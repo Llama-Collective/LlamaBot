@@ -172,14 +172,26 @@ export class DebugCommand implements Command {
                     .addUserOption(opt =>
                         opt
                             .setName('old_member')
-                            .setDescription('Member account to replace')
-                            .setRequired(true)
+                            .setDescription('Discord account to replace (or use old_name)')
+                            .setRequired(false)
+                    )
+                    .addStringOption(opt =>
+                        opt
+                            .setName('old_name')
+                            .setDescription('Text (non-Discord) author name to replace (or use old_member)')
+                            .setRequired(false)
                     )
                     .addUserOption(opt =>
                         opt
                             .setName('new_member')
-                            .setDescription('Member account to use instead')
-                            .setRequired(true)
+                            .setDescription('Discord member to use instead (or use new_name)')
+                            .setRequired(false)
+                    )
+                    .addStringOption(opt =>
+                        opt
+                            .setName('new_name')
+                            .setDescription('Text (non-Discord) author name to use instead (or use new_member)')
+                            .setRequired(false)
                     )
             )
             .addSubcommand(sub =>
@@ -1322,41 +1334,72 @@ export class DebugCommand implements Command {
     private async handleSwapUser(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
         await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
 
-        const oldUser = interaction.options.getUser('old_member', true);
-        const newUser = interaction.options.getUser('new_member', true);
+        const oldUser = interaction.options.getUser('old_member');
+        const oldName = interaction.options.getString('old_name')?.trim() || null;
+        const newUser = interaction.options.getUser('new_member');
+        const newName = interaction.options.getString('new_name')?.trim() || null;
 
-        if (oldUser.id === newUser.id) {
-            await interaction.editReply({ content: 'Old member and new member are the same user.' });
+        if (!!oldUser === !!oldName) {
+            await interaction.editReply({ content: 'Provide exactly one of `old_member` or `old_name`.' });
+            return;
+        }
+        if (!!newUser === !!newName) {
+            await interaction.editReply({ content: 'Provide exactly one of `new_member` or `new_name`.' });
             return;
         }
 
         const guild = guildHolder.getGuild();
-        const newMember = await guild.members.fetch(newUser.id).catch(() => null);
-        if (!newMember) {
-            await interaction.editReply({ content: `New member <@${newUser.id}> is not currently in this guild.` });
+
+        let oldAuthor: Author;
+        if (oldUser) {
+            const oldMember = await guild.members.fetch(oldUser.id).catch(() => null);
+            oldAuthor = oldMember ? {
+                type: AuthorType.DiscordInGuild,
+                id: oldMember.id,
+                username: oldMember.user.username,
+                displayName: oldMember.displayName,
+                iconURL: oldMember.user.displayAvatarURL()
+            } : {
+                type: AuthorType.DiscordExternal,
+                id: oldUser.id,
+                username: oldUser.username,
+                iconURL: oldUser.displayAvatarURL()
+            };
+        } else {
+            oldAuthor = { type: AuthorType.Unknown, username: oldName! };
+        }
+
+        let newAuthor: Author;
+        if (newUser) {
+            const newMember = await guild.members.fetch(newUser.id).catch(() => null);
+            if (!newMember) {
+                await interaction.editReply({ content: `New member <@${newUser.id}> is not currently in this guild.` });
+                return;
+            }
+            newAuthor = {
+                type: AuthorType.DiscordInGuild,
+                id: newMember.id,
+                username: newMember.user.username,
+                displayName: newMember.displayName,
+                iconURL: newMember.user.displayAvatarURL()
+            };
+        } else {
+            newAuthor = { type: AuthorType.Unknown, username: newName! };
+        }
+
+        if (this.isSwapTarget(newAuthor, oldAuthor)) {
+            await interaction.editReply({ content: 'Old and new users are the same.' });
             return;
         }
 
-        const oldMember = await guild.members.fetch(oldUser.id).catch(() => null);
-        const oldAuthor: DiscordAuthor = oldMember ? {
-            type: AuthorType.DiscordInGuild,
-            id: oldMember.id,
-            username: oldMember.user.username,
-            displayName: oldMember.displayName,
-            iconURL: oldMember.user.displayAvatarURL()
-        } : {
-            type: AuthorType.DiscordExternal,
-            id: oldUser.id,
-            username: oldUser.username,
-            iconURL: oldUser.displayAvatarURL()
-        };
-        const newAuthor: DiscordAuthor = {
-            type: AuthorType.DiscordInGuild,
-            id: newMember.id,
-            username: newMember.user.username,
-            displayName: newMember.displayName,
-            iconURL: newMember.user.displayAvatarURL()
-        };
+        // Raw <@id> mention text can only be rewritten when both sides are Discord accounts.
+        const oldUserId = oldAuthor.type !== AuthorType.Unknown ? oldAuthor.id : null;
+        const newUserId = newAuthor.type !== AuthorType.Unknown ? newAuthor.id : null;
+        const mentionIds = oldUserId && newUserId ? { oldUserId, newUserId } : null;
+        const oldLabel = this.describeSwapAuthor(oldAuthor);
+        const newLabel = this.describeSwapAuthor(newAuthor);
+        const oldCommitLabel = oldAuthor.type === AuthorType.Unknown ? `"${oldAuthor.username}"` : `${oldAuthor.username} (${oldAuthor.id})`;
+        const newCommitLabel = newAuthor.type === AuthorType.Unknown ? `"${newAuthor.username}"` : `${newAuthor.username} (${newAuthor.id})`;
 
         const submissionsManager = guildHolder.getSubmissionsManager();
         const submissionIds = await submissionsManager.getSubmissionsList();
@@ -1387,7 +1430,7 @@ export class DebugCommand implements Command {
                         authorsChanged = true;
                     }
 
-                    if (this.swapAuthorReasonMentionSource(authors, oldUser.id, newMember.id)) {
+                    if (mentionIds && this.swapAuthorReasonMentionSource(authors, mentionIds.oldUserId, mentionIds.newUserId)) {
                         authorsChanged = true;
                     }
 
@@ -1404,7 +1447,8 @@ export class DebugCommand implements Command {
                 }
 
                 const endorsers = config.getConfig(SubmissionConfigs.ENDORSERS);
-                const swappedEndorsers = this.swapAuthorsInList(endorsers, oldAuthor, newAuthor);
+                // Submission endorsers must be Discord accounts
+                const swappedEndorsers = newAuthor.type !== AuthorType.Unknown ? this.swapAuthorsInList(endorsers, oldAuthor, newAuthor) : { changed: false, list: endorsers };
                 if (swappedEndorsers.changed) {
                     config.setConfig(SubmissionConfigs.ENDORSERS, swappedEndorsers.list as DiscordAuthor[]);
                     changed = true;
@@ -1428,7 +1472,7 @@ export class DebugCommand implements Command {
                     changed = true;
                 }
 
-                if (await this.swapRevisionAuthors(submission, oldAuthor, newAuthor, oldUser.id, newMember.id, guildHolder)) {
+                if (await this.swapRevisionAuthors(submission, oldAuthor, newAuthor, mentionIds, guildHolder)) {
                     changed = true;
                 }
 
@@ -1461,7 +1505,7 @@ export class DebugCommand implements Command {
                         changed = true;
                     }
 
-                    const authorReasonChanged = this.swapAuthorReasonMentionSource(data.authors || [], oldUser.id, newMember.id);
+                    const authorReasonChanged = mentionIds ? this.swapAuthorReasonMentionSource(data.authors || [], mentionIds.oldUserId, mentionIds.newUserId) : false;
                     const authorReferencesChanged = this.swapUserMentionsInReferences(data.author_references || [], oldAuthor, newAuthor);
                     if (authorReasonChanged || authorReferencesChanged) {
                         data.author_references = await tagReferencesInAcknowledgements(data.authors || [], data.author_references || [], guildHolder, data.id);
@@ -1474,7 +1518,7 @@ export class DebugCommand implements Command {
                         changed = true;
                     }
 
-                    const recordSourceChanged = this.swapSubmissionRecordMentionSource(data.records || {}, oldUser.id, newMember.id);
+                    const recordSourceChanged = mentionIds ? this.swapSubmissionRecordMentionSource(data.records || {}, mentionIds.oldUserId, mentionIds.newUserId) : false;
                     const referencesChanged = this.swapUserMentionsInReferences(data.references || [], oldAuthor, newAuthor);
                     if (recordSourceChanged || referencesChanged) {
                         data.references = await tagReferencesInSubmissionRecords(data.records, data.references || [], guildHolder, data.id);
@@ -1528,7 +1572,7 @@ export class DebugCommand implements Command {
 
                 if (archivePostsUpdated > 0) {
                     await repositoryManager.buildPersistentIndexAndEmbeddings();
-                    await repositoryManager.commit(`Swap member ${oldUser.username} (${oldUser.id}) to ${newMember.user.username} (${newMember.id})`);
+                    await repositoryManager.commit(`Swap member ${oldCommitLabel} to ${newCommitLabel}`);
                     await repositoryManager.push().catch((e: any) => {
                         console.error('Error pushing swapuser archive-only changes:', e.message || e);
                     });
@@ -1545,16 +1589,34 @@ export class DebugCommand implements Command {
 
         await interaction.editReply({
             content:
-                `swapuser complete: replaced <@${oldUser.id}> with <@${newMember.id}>.\n` +
+                `swapuser complete: replaced ${oldLabel} with ${newLabel}.\n` +
                 `Submissions: ${updatedSubmissions}/${scannedSubmissions} updated. ` +
                 `Archive posts: ${archivePostsUpdated}. Errors: ${errors}.`
         });
     }
 
-    private swapAuthorsInList<T extends Author>(authors: T[], oldAuthor: DiscordAuthor, newAuthor: DiscordAuthor): { changed: boolean; list: T[] } {
+    /**
+     * Text (unknown) authors are matched by name case-insensitively; Discord authors by ID.
+     */
+    private isSwapTarget(author: Author | null | undefined, oldAuthor: Author): boolean {
+        if (!author) {
+            return false;
+        }
+        if (oldAuthor.type === AuthorType.Unknown) {
+            return author.type === AuthorType.Unknown &&
+                author.username.trim().toLowerCase() === oldAuthor.username.trim().toLowerCase();
+        }
+        return areAuthorsSame(author, oldAuthor);
+    }
+
+    private describeSwapAuthor(author: Author): string {
+        return author.type === AuthorType.Unknown ? `"${author.username}"` : `<@${author.id}>`;
+    }
+
+    private swapAuthorsInList<T extends Author>(authors: T[], oldAuthor: Author, newAuthor: Author): { changed: boolean; list: T[] } {
         let changed = false;
         const swappedList = authors.map(author => {
-            if (!areAuthorsSame(author, oldAuthor)) {
+            if (!this.isSwapTarget(author, oldAuthor)) {
                 return author;
             }
 
@@ -1582,10 +1644,14 @@ export class DebugCommand implements Command {
         return { changed, list };
     }
 
-    private swapUserMentionsInReferences(references: Reference[], oldAuthor: DiscordAuthor, newAuthor: DiscordAuthor): boolean {
+    private swapUserMentionsInReferences(references: Reference[], oldAuthor: Author, newAuthor: Author): boolean {
+        // User mention references can only point at Discord accounts
+        if (newAuthor.type === AuthorType.Unknown) {
+            return false;
+        }
         let changed = false;
         for (const reference of references) {
-            if (reference.type !== ReferenceType.USER_MENTION || !areAuthorsSame(reference.user, oldAuthor)) {
+            if (reference.type !== ReferenceType.USER_MENTION || !this.isSwapTarget(reference.user, oldAuthor)) {
                 continue;
             }
 
@@ -1595,10 +1661,10 @@ export class DebugCommand implements Command {
         return changed;
     }
 
-    private swapAttachmentAuthors<T extends BaseAttachment>(attachments: T[], oldAuthor: DiscordAuthor, newAuthor: DiscordAuthor): boolean {
+    private swapAttachmentAuthors<T extends BaseAttachment>(attachments: T[], oldAuthor: Author, newAuthor: Author): boolean {
         let changed = false;
         for (const attachment of attachments) {
-            if (!areAuthorsSame(attachment.author, oldAuthor)) {
+            if (!this.isSwapTarget(attachment.author, oldAuthor)) {
                 continue;
             }
 
@@ -1608,10 +1674,10 @@ export class DebugCommand implements Command {
         return changed;
     }
 
-    private swapCommentAuthors(comments: ArchiveComment[], oldAuthor: DiscordAuthor, newAuthor: DiscordAuthor): boolean {
+    private swapCommentAuthors(comments: ArchiveComment[], oldAuthor: Author, newAuthor: Author): boolean {
         let changed = false;
         for (const comment of comments) {
-            if (areAuthorsSame(comment.sender, oldAuthor)) {
+            if (this.isSwapTarget(comment.sender, oldAuthor)) {
                 comment.sender = this.makeReplacementAuthor(comment.sender, newAuthor);
                 changed = true;
             }
@@ -1625,10 +1691,9 @@ export class DebugCommand implements Command {
 
     private async swapRevisionAuthors(
         submission: Submission,
-        oldAuthor: DiscordAuthor,
-        newAuthor: DiscordAuthor,
-        oldUserId: Snowflake,
-        newUserId: Snowflake,
+        oldAuthor: Author,
+        newAuthor: Author,
+        mentionIds: { oldUserId: Snowflake; newUserId: Snowflake } | null,
         guildHolder: GuildHolder
     ): Promise<boolean> {
         let changed = false;
@@ -1642,7 +1707,7 @@ export class DebugCommand implements Command {
                 continue;
             }
 
-            const recordsChanged = this.swapSubmissionRecordMentionSource(revision.records, oldUserId, newUserId);
+            const recordsChanged = mentionIds ? this.swapSubmissionRecordMentionSource(revision.records, mentionIds.oldUserId, mentionIds.newUserId) : false;
             const referencesChanged = this.swapUserMentionsInReferences(revision.references || [], oldAuthor, newAuthor);
 
             if (!recordsChanged && !referencesChanged) {
@@ -1779,7 +1844,7 @@ export class DebugCommand implements Command {
         }
     }
 
-    private makeReplacementAuthor<T extends Author>(oldAuthor: T, newAuthor: DiscordAuthor): T {
+    private makeReplacementAuthor<T extends Author>(oldAuthor: T, newAuthor: Author): T {
         return {
             ...newAuthor,
             reason: oldAuthor.reason,
