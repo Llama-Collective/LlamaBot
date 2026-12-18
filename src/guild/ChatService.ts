@@ -23,7 +23,7 @@ export class ChatService {
     constructor(private readonly guildHolder: GuildHolder, private readonly autoLookup: AutoLookup) { }
 
     public canConverse() {
-        return this.guildHolder.getBot().openAIClient !== undefined;
+        return this.guildHolder.getBot().models.client() !== null;
     }
 
     public getLastToolUsages(): undefined | ToolUsage[] {
@@ -130,8 +130,8 @@ export class ChatService {
     }
 
     public async respondToConversation(channel: TextChannel | TextThreadChannel, message: Message) {
-        const openAIClient = this.guildHolder.getBot().openAIClient;
-        if (!openAIClient) {
+        const llm = this.guildHolder.getBot().models.client();
+        if (!llm) {
             throw new Error('LLM client not configured');
         }
         const guild = this.guildHolder.getGuild();
@@ -163,7 +163,7 @@ export class ChatService {
         const specialQuestions = ['who is right', 'is this true', 'translate'];
         if (specialQuestions.some(q => message.content.toLowerCase().includes(q))) {
             contextLength = 50; // more context for "who is right" questions
-            model = openAIClient("gpt-6.1-sol"); // use better model for complex questions
+            model = llm.model("chatComplex"); // use better model for complex questions
             const specialPromptLines = [
                 sharedPrompt,
                 'You are reviewing conflicting or high-risk claims, so double-check every statement with the facts tool or other resources before responding.',
@@ -173,7 +173,7 @@ export class ChatService {
             systemPrompt = specialPromptLines.join('\n\n');
         } else {
             contextLength = 10;
-            model = openAIClient("gpt-6.1-terra"); // use faster model for normal questions
+            model = llm.model("chatFast"); // use faster model for normal questions
             const defaultPromptLines = [
                 sharedPrompt,
                 `You are talking in a channel called #${channelName}.`,

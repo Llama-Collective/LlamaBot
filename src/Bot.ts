@@ -23,7 +23,7 @@ import { GuildWhitelistManager } from "./config/GuildWhitelistManager.js";
 import { APITokenManager } from "./api/APITokenManager.js";
 import { SysAdminCommandHandler } from "./sysadmin/SysAdminCommandHandler.js";
 import { safeJoinPath } from "./utils/SafePath.js";
-import { createOpenAI, OpenAIProvider } from "@ai-sdk/openai";
+import { Models, type ModelRole } from "./llm/Models.js";
 
 export const SysAdmin = '239078039831445504';
 
@@ -36,6 +36,8 @@ export type Secrets = {
     githubAppId: string;
     // xaiApiKey?: string;
     openAIApiKey?: string;
+    /** Model id per role, overriding the defaults (src/llm/Models.ts). Optional. */
+    models?: Partial<Record<ModelRole, string>>;
 }
 
 /**
@@ -99,8 +101,8 @@ export class Bot {
     //  */
     // xaiClient?: XaiProvider;
 
-    // OpenAI client
-    openAIClient?: OpenAIProvider;
+    /** The language models (src/llm/Models.ts): none until start() has read the secrets. */
+    models: Models = Models.none();
 
     /**
      * Global Discord servers dictionary, shared across guilds.
@@ -190,12 +192,8 @@ export class Bot {
         //     });
         //     this.xaiClient = xaiClient;
         // }
-        if (secrets.openAIApiKey) {
-            const openAIClient = createOpenAI({
-                apiKey: secrets.openAIApiKey
-            });
-            this.openAIClient = openAIClient;
-        }
+        this.models = Models.fromConfig(secrets);
+        for (const { role, model } of this.models.overrides()) console.log(`LLM role ${role} uses model ${model}`);
 
         return new Promise((resolve, reject) => {
             this.client.once('clientReady', async () => {

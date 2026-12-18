@@ -172,7 +172,7 @@ export class ThanksService {
     }
 
     private async inferThanksRecipient(message: Message): Promise<{ userId: Snowflake | null, usernameHint?: string }> {
-        const client = this.guildHolder.getBot().openAIClient;
+        const client = this.guildHolder.getBot().models.client();
         if (!client) {
             return { userId: null };
         }
@@ -213,7 +213,7 @@ export class ThanksService {
         const userPrompt = `Recent messages in the channel from oldest to newest:\n${history}\n\nFigure out who <@${message.author.id}> is thanking in the message marked "(thanks message)". This may be a false positive, so if there is no valid help request being answered, respond with null.`;
 
         const response = await generateText({
-            model: client("gpt-6-luna"),
+            model: client.model("thanks"),
             system: systemPrompt,
             prompt: userPrompt,
             maxOutputTokens: 800,

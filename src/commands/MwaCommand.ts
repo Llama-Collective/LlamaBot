@@ -1,7 +1,9 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, MessageFlags, escapeMarkdown } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
-import { CREA_FEATURES, enabledCreaFeatures, isCreaFeature, type CreaFeature } from "../crea/CreaFeatures.js";
+import { CREA_FEATURES, isCreaFeature, type CreaFeature } from "../crea/CreaFeatures.js";
+import { type ConfigSetting, creaFeatureSettingFor, describeSettings, findConfigSetting, setConfigChoices, unknownConfigProblem } from "../config/Settings.js";
+import { answerEphemeral } from "../interaction/Reply.js";
 import { getAuthorFromIdentifier, getAuthorsString, isAdmin, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
 import { getRepositoryKey } from "../utils/GithubUrls.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -256,16 +258,7 @@ export class Mwa implements Command {
                             .setName('name')
                             .setDescription('Config to set')
                             .setRequired(true)
-                            .addChoices(
-                                { name: 'Auto-join server links', value: 'autojoin' },
-                                { name: 'Auto-lookup post codes', value: 'autolookup' },
-                                { name: 'Minimum endorsements required', value: 'minendorsements' },
-                                { name: 'Helper role threshold', value: 'helperrolethreshold' },
-                                { name: 'Conversational LLM enabled', value: 'llmenabled' },
-                                { name: 'Conversational LLM channel', value: 'llmchannel' },
-                                { name: 'Editor rotation enabled', value: 'editorrotation' },
-                                { name: 'Self endorsement disallowed', value: 'selfendorsementdisallowed' },
-                            )
+                            .addChoices(...setConfigChoices())
                     )
                     .addStringOption(option =>
                         option
@@ -273,6 +266,11 @@ export class Mwa implements Command {
                             .setDescription('Value for the config (boolean, number, or channel id/mention)')
                             .setRequired(true)
                     )
+            )
+            .addSubcommand(subcommand =>
+                subcommand
+                    .setName('settings')
+                    .setDescription('Show every setting for this server with its current value and default')
             )
         return data;
     }
@@ -327,6 +325,8 @@ export class Mwa implements Command {
             await this.setFeature(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setconfig') {
             this.setConfig(guildHolder, interaction);
+        } else if (interaction.options.getSubcommand() === 'settings') {
+            await this.showSettings(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'alias') {
             this.setAlias(guildHolder, interaction);
         } else {
@@ -335,7 +335,10 @@ export class Mwa implements Command {
         }
     }
 
-    /** Turns one Crea feature flag on or off (decision 103: every feature starts off). The reply is private. */
+    /**
+     * Turns one Crea feature flag on or off (decision 103: every feature starts off). An alias of the feature's setting
+     * in the registry (src/config/Settings.ts), which `/mwa setconfig` also sets. The reply is private.
+     */
     async setFeature(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
         const feature = interaction.options.getString('feature', true);
         const enabled = interaction.options.getBoolean('enabled', true);
@@ -343,13 +346,29 @@ export class Mwa implements Command {
             await replyEphemeral(interaction, 'Unknown feature.');
             return;
         }
-        const config = guildHolder.getConfigManager();
-        const stored = config.getConfig(GuildConfigs.CREA_FEATURES);
-        const next = enabled ? Array.from(new Set([...stored, feature])) : stored.filter(name => name !== feature);
-        config.setConfig(GuildConfigs.CREA_FEATURES, next);
-        guildHolder.getBot().redeployCommands(guildHolder);
-        const on = enabledCreaFeatures(next);
-        await replyEphemeral(interaction, `${CREA_FEATURES[feature]}: ${enabled ? 'on' : 'off'}. Enabled now: ${on.length ? on.map(name => `\`${name}\``).join(', ') : 'none'}.`);
+        await this.applySetting(guildHolder, interaction, creaFeatureSettingFor(feature), enabled ? 'true' : 'false');
+    }
+
+    /** Sets a registry setting from an admin's text and answers as that setting says (refusals privately). */
+    private async applySetting(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction, setting: ConfigSetting, rawValue: string) {
+        const outcome = await setting.set(rawValue, guildHolder.getConfigManager(), {
+            fetchChannel: id => guildHolder.getGuild().channels.fetch(id).catch(() => null),
+            redeployCommands: () => guildHolder.getBot().redeployCommands(guildHolder),
+        });
+        if (!outcome.ok) {
+            await replyEphemeral(interaction, outcome.problem);
+        } else if (outcome.visibility === 'private') {
+            await replyEphemeral(interaction, outcome.reply);
+        } else {
+            await interaction.reply(outcome.reply);
+        }
+    }
+
+    /** Every setting with its current value and default; private, with mentions shown but not pinging. */
+    async showSettings(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
+        for (const chunk of splitIntoChunks(describeSettings(guildHolder.getConfigManager()), 2000)) {
+            await answerEphemeral(interaction, chunk);
+        }
     }
 
     async setWebsite(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
@@ -523,83 +542,12 @@ export class Mwa implements Command {
             return;
         }
 
-        if (configName === 'autojoin' || configName === 'autolookup' || configName === 'acknowledgethanks' || configName === 'llmenabled' || configName === 'editorrotation' || configName === 'selfendorsementdisallowed') {
-            const normalized = rawValue.toLowerCase();
-            if (normalized !== 'true' && normalized !== 'false') {
-                await replyEphemeral(interaction, 'Provide a boolean value (true/false) for this config.');
-                return;
-            }
-
-            const value = normalized === 'true';
-            const configMap = {
-                autojoin: GuildConfigs.AUTOJOIN_ENABLED,
-                autolookup: GuildConfigs.AUTOLOOKUP_ENABLED,
-                acknowledgethanks: GuildConfigs.ACKNOWLEDGE_THANKS,
-                llmenabled: GuildConfigs.CONVERSATIONAL_LLM_ENABLED,
-                editorrotation: GuildConfigs.EDITOR_ROTATION_ENABLED,
-                selfendorsementdisallowed: GuildConfigs.SELF_ENDORSEMENT_DISALLOWED,
-            } as const;
-
-            guildHolder.getConfigManager().setConfig(configMap[configName], value);
-            await interaction.reply(`Set \`${configName}\` to ${value ? 'enabled' : 'disabled'}.`);
+        const setting = findConfigSetting(configName);
+        if (!setting) {
+            await replyEphemeral(interaction, unknownConfigProblem());
             return;
         }
-
-        if (configName === 'llmchannel') {
-            const normalized = rawValue.trim();
-            const lower = normalized.toLowerCase();
-            const clear = lower === 'clear' || lower === 'none';
-
-            if (clear || normalized === '') {
-                guildHolder.getConfigManager().setConfig(GuildConfigs.CONVERSATIONAL_LLM_CHANNEL, '');
-                await interaction.reply('Cleared the conversational LLM channel.');
-                return;
-            }
-
-            const mentionMatch = normalized.match(/^<#(\d+)>$/);
-            const channelId = mentionMatch ? mentionMatch[1] : normalized;
-
-            if (!/^[0-9]{17,20}$/.test(channelId)) {
-                await replyEphemeral(interaction, 'Provide a valid text channel mention or ID for this config.');
-                return;
-            }
-
-            const channel = await guildHolder.getGuild().channels.fetch(channelId).catch(() => null);
-            if (!channel || channel.type !== ChannelType.GuildText) {
-                await replyEphemeral(interaction, 'Conversational LLM channel must be a text channel.');
-                return;
-            }
-
-            guildHolder.getConfigManager().setConfig(GuildConfigs.CONVERSATIONAL_LLM_CHANNEL, channel.id);
-            await interaction.reply(`Set conversational LLM channel to <#${channel.id}>.`);
-            return;
-        }
-
-        if (configName === 'minendorsements') {
-            const parsed = Number(rawValue);
-            if (!Number.isInteger(parsed) || parsed < 0) {
-                await replyEphemeral(interaction, 'Provide a non-negative integer for minimum endorsements.');
-                return;
-            }
-
-            guildHolder.getConfigManager().setConfig(GuildConfigs.MIN_ENDORSEMENTS_REQUIRED, parsed);
-            await interaction.reply(`Set \`minEndorsements\` to ${parsed}.`);
-            return;
-        }
-
-        if (configName === 'helperrolethreshold') {
-            const parsed = Number(rawValue);
-            if (!Number.isInteger(parsed) || parsed < 0) {
-                await replyEphemeral(interaction, 'Provide a non-negative integer for the helper role threshold.');
-                return;
-            }
-
-            guildHolder.getConfigManager().setConfig(GuildConfigs.HELPER_ROLE_THRESHOLD, parsed);
-            await interaction.reply(`Set \`helperRoleThreshold\` to ${parsed}.`);
-            return;
-        }
-
-        await replyEphemeral(interaction, 'Invalid config name. Valid options: autojoin, autolookup, minendorsements, helperrolethreshold, llmenabled, llmchannel, editorrotation, selfendorsementdisallowed.');
+        await this.applySetting(guildHolder, interaction, setting, rawValue);
     }
 
     async setEndorseRoles(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {

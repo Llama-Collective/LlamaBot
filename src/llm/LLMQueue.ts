@@ -146,13 +146,13 @@ export class LLMQueue {
     }
 
     private async paidModelProcess(request: LLMRequest): Promise<LLMResponse> {
-        const paidLLMClient = this.bot.openAIClient;
+        const paidLLMClient = this.bot.models.client();
         if (!paidLLMClient) {
             throw new Error('Paid LLM client is not configured');
         }
 
         const result = await generateText({
-            model: paidLLMClient("gpt-6-luna"),
+            model: paidLLMClient.model('extraction'),
             output: Output.object({
                 schema: jsonSchema(this.toOpenAIStrictSchema(request.schema))
             }),
@@ -267,7 +267,7 @@ export class LLMQueue {
 
     private async processRequest(request: LLMRequest): Promise<LLMResponse> {
         try {
-            const paidLLMClient = this.bot.openAIClient;
+            const paidLLMClient = this.bot.models.client();
             if (!paidLLMClient) {
                 return await this.localModelProcess(request);
             }
