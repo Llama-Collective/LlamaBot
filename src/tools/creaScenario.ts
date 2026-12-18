@@ -6,7 +6,8 @@
  *            two people with the thread's messages sent to Crea -> the grants written to a file (mode 600) for the
  *            driver, which has 15 minutes to use them.
  *   publish: (after the driver) Crea drafts what of the session to leave out -> the choice is confirmed as an editor
- *            confirms it in /crea publish -> the submission is published -> the copy lands as <entry>/crea/ in the
+ *            confirms it in /crea publish -> the public record is read without signing in (both people, their
+ *            work, the fold) -> the submission is published -> the copy lands as <entry>/crea/ in the
  *            archive repository, committed and pushed -> retract and delete the thread.
  *
  * Run with the staging bot stopped (one gateway session per token):
@@ -25,6 +26,7 @@ import { Bot } from '../Bot.js';
 import { TestWithCreaButton } from '../components/buttons/TestWithCreaButton.js';
 import { signGrant, type GrantRole } from '../crea/CreaGrant.js';
 import { sendThreadSnapshot } from '../crea/CreaClient.js';
+import { fetchCreaRecord } from '../crea/CreaRecord.js';
 import { CREA_FOLDER, CREA_INDEX_FILE, CREA_SESSION_FILE, CREA_TRANSPORT, draftPrune, requestExport, type CreaPublishChoice } from '../crea/CreaPublish.js';
 import { copyRepositoryOf, publishesToCrea } from '../crea/CreaPublishing.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
@@ -98,6 +100,19 @@ async function publish(bot: Bot, grantsFile: string, driverFile: string): Promis
         await submission.run(async () => { config.setConfig(SubmissionConfigs.CREA_PUBLISH, choice); });
         const job = await requestExport(CREA_TRANSPORT, target, choice);
         check('the export was asked for', job.state !== 'failed', `${job.state}, leaving out ${choice.leaveOut.join(', ') || 'nothing'}`);
+
+        // M4: the public record, read as anyone with its link reads it (no sign-in), names both people and what they did.
+        const record = await fetchCreaRecord(grants.archive, grants.submission, key);
+        const response = await fetch(`${PUBLIC_API}/records?r=${encodeURIComponent(record.id)}`);
+        const view = await response.json() as { readonly staff?: boolean; readonly people?: readonly { readonly user: string }[]; readonly events?: readonly { readonly kind: string; readonly user: string; readonly branch?: number }[] };
+        check('the public record opens without signing in', response.ok && view.staff === false, `${response.status}, ${record.people} people`);
+        const people = new Set((view.people ?? []).map(person => person.user));
+        check('the record names both people', PEOPLE.every(person => people.has(person.user)));
+        const events = view.events ?? [];
+        const did = (kind: string, user: string): boolean => events.some(event => event.kind === kind && event.user === user);
+        check("the record shows each person's work", did('sessionBase', PEOPLE[0]!.user) && did('timeline', PEOPLE[0]!.user) && did('timeline', PEOPLE[1]!.user),
+            Array.from(new Set(events.map(event => event.kind))).join(', '));
+        check('the record shows the fold', Array.from(folded).every(branch => events.some(event => event.kind === 'folded' && event.branch === branch)));
 
         await endorseAsBot(bot, holder, submission);
         await submission.run(() => submission.publish(true));
