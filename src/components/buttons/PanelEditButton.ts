@@ -1,0 +1,33 @@
+import { ButtonBuilder, ButtonInteraction, ButtonStyle, MessageFlags } from "discord.js";
+import type { GuildHolder } from "../../GuildHolder.js";
+import type { Button } from "../../interface/Button.js";
+import { answerEphemeral } from "../../interaction/Reply.js";
+import { recordLook } from "../../submissions/sections/LastLooked.js";
+import { PanelIds } from "../../submissions/sections/PanelIds.js";
+import { panelSubmission } from "../../submissions/sections/PanelViews.js";
+import { PanelEditMenu } from "../menus/PanelEditMenu.js";
+
+/** "Edit post ▾" (plan §11.3 B, flag `panel`): the same button for everyone, opening a private menu of what they may change. */
+export class PanelEditButton implements Button {
+    readonly customId = PanelIds.editButton;
+
+    getID(): string {
+        return this.customId.id;
+    }
+
+    getBuilder(): ButtonBuilder {
+        return new ButtonBuilder().setCustomId(this.customId.write()).setLabel("Edit post ▾").setStyle(ButtonStyle.Secondary);
+    }
+
+    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
+        const submission = await panelSubmission(guildHolder, interaction);
+        if (!submission) return;
+        recordLook(submission, interaction.user.id);
+        const row = PanelEditMenu.row(guildHolder, interaction, submission);
+        if (!row) {
+            await answerEphemeral(interaction, "Only the post's authors and the archive's staff can edit it.");
+            return;
+        }
+        await interaction.reply({ content: "Edit post", components: [row], flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } });
+    }
+}

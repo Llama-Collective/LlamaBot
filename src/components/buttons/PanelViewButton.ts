@@ -1,0 +1,37 @@
+import { ButtonBuilder, ButtonInteraction, ButtonStyle, MessageFlags } from "discord.js";
+import type { GuildHolder } from "../../GuildHolder.js";
+import type { Button } from "../../interface/Button.js";
+import { RevisionEmbed } from "../../embed/RevisionEmbed.js";
+import { answerEphemeral } from "../../interaction/Reply.js";
+import { recordLook } from "../../submissions/sections/LastLooked.js";
+import { PanelIds } from "../../submissions/sections/PanelIds.js";
+import { panelSubmission, sendEmbeds } from "../../submissions/sections/PanelViews.js";
+
+/** "View post" (plan §11.3 A, flag `panel`): the current draft, privately, without scrolling up the thread. */
+export class PanelViewButton implements Button {
+    readonly customId = PanelIds.viewButton;
+
+    getID(): string {
+        return this.customId.id;
+    }
+
+    getBuilder(): ButtonBuilder {
+        return new ButtonBuilder().setCustomId(this.customId.write()).setLabel("View post").setStyle(ButtonStyle.Secondary);
+    }
+
+    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
+        const submission = await panelSubmission(guildHolder, interaction);
+        if (!submission) return;
+        recordLook(submission, interaction.user.id);
+        const current = submission.getRevisionsManager().getCurrentRevision();
+        const revision = current ? await submission.getRevisionsManager().getRevisionById(current.id) : null;
+        if (!revision) {
+            await answerEphemeral(interaction, "This submission has no draft yet.");
+            return;
+        }
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        // The draft's own buttons are left off: they act on the draft's messages in the thread.
+        const { embeds } = await RevisionEmbed.render(submission, revision, true);
+        await sendEmbeds(interaction, embeds);
+    }
+}

@@ -1,0 +1,49 @@
+import type { Snowflake } from "discord.js";
+import { isFeatureOn } from "../../features/Features.js";
+import type { Submission } from "../Submission.js";
+import { SubmissionConfigs } from "../SubmissionConfigs.js";
+import { onSubmissionMessage } from "../SubmissionHooks.js";
+
+/**
+ * When each person last looked at a submission (plan §11.6.2 "since you last looked"): their last press of a panel
+ * button or their last message in the thread, with the revision that was current then. Recorded only where the
+ * archive turned `panel` on.
+ */
+
+/** The panel shows an endorser's last look; past this it is redrawn even when the revision they saw is the same. */
+const STALE_LOOK_MS = 60 * 60 * 1000;
+
+/** Records that the person looked now, and redraws the panel when what it shows about them changes. */
+export function recordLook(submission: Submission, userId: Snowflake, now: number = Date.now()): void {
+    const config = submission.getConfigManager();
+    const looked = config.getConfig(SubmissionConfigs.LAST_LOOKED);
+    const previous = looked[userId];
+    const revisionId = submission.getRevisionsManager().getCurrentRevision()?.id ?? null;
+    config.setConfig(SubmissionConfigs.LAST_LOOKED, { ...looked, [userId]: { at: now, revisionId } });
+
+    // Only endorsers' looks are on the panel (ReviewersSection).
+    const shown = config.getConfig(SubmissionConfigs.ENDORSERS).some(endorser => endorser.id === userId);
+    if (shown && (!previous || previous.revisionId !== revisionId || now - previous.at > STALE_LOOK_MS)) schedulePanelRedraw(submission);
+}
+
+/**
+ * Redraws the panel after the work in progress on the submission (never awaited: callers are in its work queue). Only
+ * the panel message is edited; nothing else about the submission is refreshed.
+ */
+export function schedulePanelRedraw(submission: Submission): void {
+    submission.run(async () => {
+        const messageId = submission.getConfigManager().getConfig(SubmissionConfigs.STATUS_MESSAGE_ID);
+        const channel = await submission.getSubmissionChannel(true);
+        if (!messageId || !channel) return;
+        const message = await channel.messages.fetch(messageId);
+        // Loaded when needed: the panel module loads this one (through the feature modules).
+        const { renderPanel } = await import("../SubmissionPanel.js");
+        await renderPanel(submission, message);
+    }).catch(error => console.error("Failed to redraw the panel:", error));
+}
+
+onSubmissionMessage("panel-last-looked", async (submission, message) => {
+    if (!isFeatureOn(submission.getGuildHolder(), "panel")) return;
+    if (message.author.bot) return;
+    recordLook(submission, message.author.id);
+});
