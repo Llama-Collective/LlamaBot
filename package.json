@@ -7,8 +7,10 @@
   "scripts": {
     "start": "node index.js",
     "dev": "tsx watch src/index.ts",
-    "test": "jest",
-    "lint": "eslint ."
+    "test": "node --import tsx --test \"src/**/*.test.ts\"",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p .",
+    "replay": "tsx src/tools/replayData.ts"
   },
   "author": "andrews54757",
   "license": "AGPL-3.0",
