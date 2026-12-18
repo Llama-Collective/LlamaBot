@@ -168,8 +168,8 @@ export class StarterEmbed {
             row.addComponents(new PublishButton().getBuilder(status === SubmissionStatus.ACCEPTED));
         }
 
-        // Testing in Crea, once the archive turns it on (decision 103) and the submission has something to test.
-        const testRow = authors !== null && status !== SubmissionStatus.REJECTED && TestWithCreaButton.shown(submission.getGuildHolder())
+        // Testing in Crea, once the archive turns it on (decision 103) and the submission has a draft to test.
+        const testRow = currentRevision && status !== SubmissionStatus.REJECTED && TestWithCreaButton.shown(submission.getGuildHolder())
             ? new ActionRowBuilder().addComponents(new TestWithCreaButton().getBuilder())
             : null;
 

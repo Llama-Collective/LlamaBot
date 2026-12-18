@@ -12,6 +12,7 @@ import { extractUserIdsFromText, getDiscordAuthorsFromIDs, isDiscordAuthor, recl
 import { Attachment, BaseAttachment } from "./Attachment.js";
 import { RevisionManager } from "./RevisionManager.js";
 import { Revision, RevisionType } from "./Revision.js";
+import { suggestTestWithCrea } from "../crea/CreaSuggestion.js";
 import { RevisionEmbed } from "../embed/RevisionEmbed.js";
 import { ModificationPrompt } from "../llm/prompts/ModificationPrompt.js";
 import { SubmissionStatus } from "./SubmissionStatus.js";
@@ -330,6 +331,7 @@ export class Submission {
         }
 
         this.reviewLocked = true; // Lock the review process to prevent multiple submissions
+        let firstDraft = false;
         try {
             const initialRevision = await this.getInitialRevision();
 
@@ -344,11 +346,14 @@ export class Submission {
 
             await this.getRevisionsManager().createRevision(initialRevision);
             this.getRevisionsManager().setCurrentRevision(initialRevision.id);
+            firstDraft = true;
         } catch (error) {
             console.error('Error creating initial revision:', error);
         }
         this.reviewLocked = false; // Unlock the review process
         await this.statusUpdated(); // Update the status of the submission
+        // Last, so it sits under the draft and the status messages.
+        if (firstDraft) await suggestTestWithCrea(this);
     }
 
     public async getInitialRevision(): Promise<Revision> {
