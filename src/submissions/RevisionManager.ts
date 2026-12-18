@@ -1,3 +1,4 @@
+import { isFeatureOn } from "../features/Features.js";
 import { Snowflake } from "discord.js";
 import { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
@@ -77,10 +78,11 @@ export class RevisionManager {
         }
 
         // A draft edited in place (quietBot) shares its messages with the revision it replaced: those now show the new
-        // one and are not archived.
-        const newCurrent = oldCurrentRevisions.some(revision => revision.id === id) ? null : await this.getRevisionById(id);
+        // one and are not archived. Elsewhere every old current revision is redrawn as before.
+        const inPlace = isFeatureOn(this.submission.getGuildHolder(), "quietBot");
+        const newCurrent = !inPlace || oldCurrentRevisions.some(revision => revision.id === id) ? null : await this.getRevisionById(id);
         const keep = new Set(newCurrent?.messageIds ?? []);
-        await Promise.all(oldCurrentRevisions.filter(revision => revision.id !== id).map(async (revision) => {
+        await Promise.all(oldCurrentRevisions.filter(revision => !inPlace || revision.id !== id).map(async (revision) => {
             const revisionData = await this.getRevisionById(revision.id);
             if (!revisionData) return;
             const own = revisionData.messageIds.filter(messageId => !keep.has(messageId));

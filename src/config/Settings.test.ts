@@ -196,8 +196,24 @@ test("the settings view lists every setting with its value and default", () => {
     config.setConfig(GuildConfigs.MIN_ENDORSEMENTS_REQUIRED, 4);
     config.setConfig(GuildConfigs.ENDORSE_ROLE_IDS, [TEXT_CHANNEL]);
     const text = describeSettings(config);
-    for (const s of SETTINGS) assert.ok(text.includes(`\`${s.name}\``), `${s.name} missing`);
+    const shown = SETTINGS.filter(s => !s.shownWhen);
+    for (const s of shown) assert.ok(text.includes(`\`${s.name}\``), `${s.name} missing`);
     assert.ok(text.includes("`minendorsements`: 4, default 1"));
     assert.ok(text.includes(`\`endorseroles\`: <@&${TEXT_CHANNEL}>, default none (set with \`/mwa setendorseroles\`)`));
-    assert.equal(CONFIG_SETTINGS.every(s => text.includes(`\`${s.name}\`: `)), true);
+    assert.equal(CONFIG_SETTINGS.filter(s => !s.shownWhen).every(s => text.includes(`\`${s.name}\`: `)), true);
+    assert.ok(text.includes("(Crea features with `/mwa setfeature`)"));
+});
+
+test("a feature's settings are listed only once the feature is on, so an archive that turned nothing on reads the old list", () => {
+    const config = store();
+    const before = describeSettings(config);
+    for (const name of ["quietBot", "reviewBoard", "reviewboardchannel", "digestchannel", "agentmonthlytokens", "guidemaintainerrole", "guidedigestchannel"]) {
+        assert.ok(!before.includes(`\`${name}\``), `${name} listed while off`);
+    }
+    assert.ok(before.includes("`testWithCrea`"));
+    config.setConfig(GuildConfigs.BOT_FEATURES, ["reviewBoard"]);
+    const after = describeSettings(config);
+    for (const name of ["reviewBoard", "reviewboardchannel", "digestchannel", "agentmonthlytokens"]) assert.ok(after.includes(`\`${name}\``), `${name} missing`);
+    assert.ok(!after.includes("`guidedigestchannel`"));
+    assert.ok(after.includes("(features with `/mwa setfeature`)"));
 });

@@ -49,6 +49,8 @@ interface SettingInfo {
     readonly defaultText: string;
     /** The value in effect, as shown to admins. */
     currentText(store: SettingsStore): string;
+    /** Whether `/mwa settings` lists it; always when absent. A feature's own settings are listed once it is on. */
+    readonly shownWhen?: (store: SettingsStore) => boolean;
 }
 
 /** A setting set by `/mwa setconfig name:<name> value:<text>`. */
@@ -282,6 +284,9 @@ function featureSetting(feature: Feature): ConfigSetting {
     return {
         ...info({ name: feature, label: `${isBotFeature(feature) ? "Feature" : "Crea"}: ${feature}`, description: featureDescription(feature) }, config, "boolean", () => "off"),
         currentText: store => onOff(featureOn(store, feature)),
+        // The Crea features are listed as before; the bot's own once on, so an archive that turned nothing on reads
+        // the settings it always had.
+        shownWhen: isBotFeature(feature) ? store => featureOn(store, feature) : undefined,
         via: "setconfig",
         offered: false,
         async set(raw, store, context) {
@@ -320,6 +325,11 @@ function commandSetting<T>(spec: Described & {
  * Every admin-settable per-archive setting. The `/mwa setconfig` choices are the offered ones, in this order (the order
  * and labels the command has always had).
  */
+/** The setting, listed by `/mwa settings` only while one of the features it serves is on. */
+function shownWith<T extends Setting>(features: readonly Feature[], setting: T): T {
+    return { ...setting, shownWhen: (store: SettingsStore) => features.some(feature => featureOn(store, feature)) };
+}
+
 export const SETTINGS: readonly Setting[] = [
     booleanSetting({
         name: "autojoin", label: "Auto-join server links", offered: true, config: GuildConfigs.AUTOJOIN_ENABLED,
@@ -365,7 +375,7 @@ export const SETTINGS: readonly Setting[] = [
         description: "Post a message when someone receives a thank-you point (otherwise react with a heart)",
     }),
     ...allFeatures().map(featureSetting),
-    channelSetting({
+    shownWith(["reviewBoard"], channelSetting({
         name: "reviewboardchannel", label: "Review board channel", offered: false, config: GuildConfigs.REVIEW_BOARD_CHANNEL_ID,
         description: "The staff channel where the review board is kept (`reviewBoard`; `clear` removes it)",
         channelTypes: [ChannelType.GuildText], clearable: true,
@@ -373,8 +383,8 @@ export const SETTINGS: readonly Setting[] = [
         wrongType: "The review board channel must be a text channel.",
         cleared: "Cleared the review board channel.",
         confirm: id => `Set the review board channel to <#${id}>.`,
-    }),
-    channelSetting({
+    })),
+    shownWith(["reviewBoard"], channelSetting({
         name: "digestchannel", label: "Staff digest channel", offered: false, config: GuildConfigs.DIGEST_CHANNEL_ID,
         description: "Where the weekly staff digest is posted (`reviewBoard`; `clear`: by DM only)",
         channelTypes: [ChannelType.GuildText], clearable: true,
@@ -382,17 +392,17 @@ export const SETTINGS: readonly Setting[] = [
         wrongType: "The digest channel must be a text channel.",
         cleared: "Cleared the digest channel.",
         confirm: id => `Set the digest channel to <#${id}>.`,
-    }),
-    integerSetting({
+    })),
+    shownWith(["submissionAgent", "aiAnnouncements", "reviewBoard", "archiveHealth", "testingGuides"], integerSetting({
         name: "agentmonthlytokens", label: "AI monthly token cap", offered: false, config: GuildConfigs.AGENT_MONTHLY_TOKENS,
         description: "Tokens the bot's AI may use for this archive each month; past it, everything falls back to manual",
         bounds: { min: 0 }, problem: "Provide a non-negative integer for the monthly token cap.", shownAs: "agentMonthlyTokens",
-    }),
-    roleSetting({
+    })),
+    shownWith(["testingGuides"], roleSetting({
         name: "guidemaintainerrole", label: "Guide maintainer role", config: GuildConfigs.GUIDE_MAINTAINER_ROLE_ID,
         description: "A role that maintains the testing guides with the editors (`clear` removes it)",
-    }),
-    channelSetting({
+    })),
+    shownWith(["testingGuides"], channelSetting({
         name: "guidedigestchannel", label: "Guide digest channel", offered: false, config: GuildConfigs.GUIDE_DIGEST_CHANNEL_ID,
         description: "Where the weekly testing-guide digest is posted (`testingGuides`; `clear` removes it)",
         channelTypes: [ChannelType.GuildText], clearable: true,
@@ -400,7 +410,7 @@ export const SETTINGS: readonly Setting[] = [
         wrongType: "The guide digest channel must be a text channel.",
         cleared: "Cleared the guide digest channel.",
         confirm: id => `Set the guide digest channel to <#${id}>.`,
-    }),
+    })),
     commandSetting({
         name: "submissions", label: "Submission forum", config: GuildConfigs.SUBMISSION_CHANNEL_ID, type: "channel", format: channelText,
         description: "The forum where designs are submitted", command: "/mwa setsubmissions",
@@ -494,11 +504,12 @@ export function describeSettings(store: SettingsStore): string {
         const how = setting.via === "setconfig" ? "" : ` (set with \`${setting.command}\`)`;
         return `- **${setting.label}** \`${setting.name}\`: ${setting.currentText(store)}, default ${setting.defaultText}${how}. ${setting.description}.`;
     };
-    const configured = SETTINGS.filter(setting => setting.via === "setconfig");
-    const others = SETTINGS.filter(setting => setting.via === "command");
+    const shown = SETTINGS.filter(setting => !setting.shownWhen || setting.shownWhen(store));
+    const configured = shown.filter(setting => setting.via === "setconfig");
+    const others = shown.filter(setting => setting.via === "command");
     return [
         "## Settings",
-        "Change these with `/mwa setconfig` (features with `/mwa setfeature`):",
+        `Change these with \`/mwa setconfig\` (${allFeatures().some(feature => isBotFeature(feature) && featureOn(store, feature)) ? "features" : "Crea features"} with \`/mwa setfeature\`):`,
         ...configured.map(line),
         "",
         "Set with their own commands:",

@@ -1,3 +1,4 @@
+import { isFeatureOn } from "../features/Features.js";
 import { TestWithCreaButton } from "../components/buttons/TestWithCreaButton.js";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from "discord.js";
 import { recordLink } from "../crea/CreaRecord.js";
@@ -6,6 +7,8 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { SetArchiveChannelButton } from "../components/buttons/SetArchiveChannelButton.js";
 import { SetTagsButton } from "../components/buttons/SetTagsButton.js";
 import { SetAttachmentsButton } from "../components/buttons/SetAttachmentsButton.js";
+import { SetImagesButton } from "../components/buttons/SetImagesButton.js";
+import { RenameButton } from "../components/buttons/RenameButton.js";
 import { SetAuthorsButton } from "../components/buttons/SetAuthorsButton.js";
 import { getAuthorsString } from "../utils/Util.js";
 import { PublishButton } from "../components/buttons/PublishButton.js";
@@ -164,8 +167,9 @@ export class StarterEmbed {
             }
         }
 
-        // An embed's text holds at most 4,096 characters.
-        embed.setDescription(description.length > 4096 ? `${description.slice(0, 4093)}…` : description)
+        // An embed's text holds at most 4,096 characters: with the panel's sections it is cut to fit (without them, as
+        // before, a longer one fails and the panel is left as it was).
+        embed.setDescription(isFeatureOn(submission.getGuildHolder(), "panel") && description.length > 4096 ? `${description.slice(0, 4093)}…` : description)
 
 
         // Post
@@ -180,18 +184,19 @@ export class StarterEmbed {
                 row.addComponents(new SetTagsButton().getBuilder(tags !== null))
 
                 if (tags !== null) {
+                    // Once both are set, images and attachments are changed apart (statement 53).
+                    if (attachments !== null && images !== null) row.addComponents(new SetImagesButton().getBuilder());
                     row.addComponents(new SetAttachmentsButton().getBuilder(attachments !== null));
                 }
             }
         }
 
-        if (submission.isPublishable()) {
-            row.addComponents(new PublishButton().getBuilder(status === SubmissionStatus.ACCEPTED));
-        }
-
-        // Testing in Crea, once the archive turns it on (decision 103) and the submission has a draft to test; the
-        // public record (M4) once anyone has tested it, readable even after a rejection (decision 53).
+        // The second row: what is done to the whole submission. Rename (statement 53) and Publish, then testing in
+        // Crea once the archive turns it on (decision 103) and the submission has a draft to test, and the public
+        // record (M4) once anyone has tested it, readable even after a rejection (decision 53).
         const testButtons: ButtonBuilder[] = [];
+        if (status !== SubmissionStatus.REJECTED && status !== SubmissionStatus.RETRACTED) testButtons.push(new RenameButton().getBuilder());
+        if (submission.isPublishable()) testButtons.push(new PublishButton().getBuilder(status === SubmissionStatus.ACCEPTED));
         if (currentRevision && status !== SubmissionStatus.REJECTED && TestWithCreaButton.shown(submission.getGuildHolder())) testButtons.push(new TestWithCreaButton().getBuilder());
         if (creaRecord !== null && creaRecord.people > 0) testButtons.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Tests").setURL(recordLink(creaRecord.id)));
         const testRow = testButtons.length > 0 ? new ActionRowBuilder<ButtonBuilder>().addComponents(testButtons) : null;

@@ -94,6 +94,8 @@ export const CustomIds = {
     refreshListButton: codec<boolean>("refresh-list-button", isImages => [isImages ? "y" : "n"], args => args[0] === "y"),
     setArchiveChannelButton: bare("set-archive-channel-button"),
     setAttachmentsButton: bare("set-attachments-button"),
+    setImagesButton: bare("set-images-button"),
+    renameButton: bare("rename-button"),
     /** Whether the authors are already set. Panels sent before 2025-12-28 carry the bare id: not set. */
     setAuthorsButton: codec<boolean>("set-authors-button", isSet => [isSet ? "set" : "unset"], args => args[0] === "set"),
     setDescriptionButton: attachmentInfo("set-desc-btn"),
@@ -129,6 +131,7 @@ export const CustomIds = {
 
     // Modals
     addAttachmentModal: bare("add-attachment-modal"),
+    renameModal: bare("rename-modal"),
     addImageModal: bare("add-image-modal"),
     attachmentInfoModal: attachmentInfo("att-info-mdl"),
     /** The edited author's key cut to 50 characters, or "" when adding one. */

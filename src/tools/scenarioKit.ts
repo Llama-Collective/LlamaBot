@@ -66,6 +66,13 @@ export async function testGuild(bot: Bot): Promise<GuildHolder> {
  * revision. `thread` is set as soon as it exists, so a caller's cleanup can delete it whatever fails after.
  */
 export async function openSubmission(holder: GuildHolder, imagePath: string, litematicPath: string, opened: (thread: ThreadChannel) => void): Promise<{ readonly thread: ThreadChannel; readonly submission: Submission }> {
+    const started = await startSubmission(holder, imagePath, litematicPath, opened);
+    await fillSubmission(holder, started.thread, started.submission);
+    return started;
+}
+
+/** The thread posted and the submission started, with its status panel; nothing filled in yet. */
+export async function startSubmission(holder: GuildHolder, imagePath: string, litematicPath: string, opened: (thread: ThreadChannel) => void): Promise<{ readonly thread: ThreadChannel; readonly submission: Submission }> {
     const forum = await holder.getGuild().channels.fetch(holder.getSubmissionsChannelId());
     if (!forum || forum.type !== ChannelType.GuildForum) throw new Error('The submissions channel is not a forum');
     const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
@@ -87,8 +94,13 @@ export async function openSubmission(holder: GuildHolder, imagePath: string, lit
     const config = submission.getConfigManager();
     const statusMessage = await waitFor('the status panel', async () => config.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID), 60_000);
     check('submission started with a status panel', !!statusMessage);
+    return { thread, submission };
+}
 
-    // The fields a submitter sets through the menus.
+/** The fields a submitter sets through the menus, up to the first revision. */
+export async function fillSubmission(holder: GuildHolder, thread: ThreadChannel, submission: Submission): Promise<void> {
+    const config = submission.getConfigManager();
+    const starter = await thread.fetchStarterMessage() as Message;
     const files = getAttachmentsFromMessage(starter);
     const images = files.filter(file => file.name.endsWith('.png')) as Image[];
     const attachments = files.filter(file => file.name.endsWith('.litematic')) as Attachment[];
@@ -115,7 +127,6 @@ export async function openSubmission(holder: GuildHolder, imagePath: string, lit
         return submission.getRevisionsManager().getRevisionsList().length > 0;
     }, 180_000);
     check('first revision created', !!revision);
-    return { thread, submission };
 }
 
 /** Endorsed by the bot's own account, so the submission can be published. */

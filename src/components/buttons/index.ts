@@ -25,6 +25,8 @@ import { RefreshListButton } from "./RefreshListButton.js";
 import { SetArchiveChannelButton } from "./SetArchiveChannelButton.js";
 import { EditDictionaryEntryButton } from "./EditDictionaryEntryButton.js";
 import { SetAttachmentsButton } from "./SetAttachmentsButton.js";
+import { SetImagesButton } from "./SetImagesButton.js";
+import { RenameButton } from "./RenameButton.js";
 import { SetAuthorsButton } from "./SetAuthorsButton.js";
 import { SetTagsButton } from "./SetTagsButton.js";
 import { SkipAttachmentsButton } from "./SkipAttachmentsButton.js";
@@ -45,6 +47,8 @@ export function getButtons() {
         new SetAuthorsButton(),
         new SetTagsButton(),
         new SetAttachmentsButton(),
+        new SetImagesButton(),
+        new RenameButton(),
         new EditSubmissionButton(),
         new MakeRevisionCurrentButton(),
         new AddAuthorButton(),

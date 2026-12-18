@@ -37,7 +37,12 @@ export class PublishButton implements Button {
         // AI-drafted announcements (plan §11.8): every publish, new or not, goes through the modal pre-filled with the
         // draft, so the person publishing reads it first. A fresh draft opens at once; otherwise it is drafted now.
         if (isFeatureOn(guildHolder, "aiAnnouncements")) {
-            const draft = await freshDraft(submission).catch(() => null);
+            // A modal must open within Discord's three seconds; working out whether the stored draft is still fresh
+            // reads the archived entry, so past a second and a half the slower path below is taken.
+            const draft = await Promise.race([
+                freshDraft(submission).catch(() => null),
+                new Promise<null>(resolve => setTimeout(() => resolve(null), 1500)),
+            ]);
             if (draft) {
                 await openDraftedAnnouncement(interaction, draft);
                 return;

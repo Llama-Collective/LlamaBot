@@ -1,3 +1,4 @@
+import { onFreshSubmission } from "../agent/PendingStore.js";
 import { z } from "zod";
 import { runAgent } from "../agent/Agent.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -99,8 +100,7 @@ export async function draftAnnouncement(submission: Submission): Promise<Announc
         at: Date.now(),
     };
     if (!anythingChanged(facts)) {
-        config.setConfig(SubmissionConfigs.ANNOUNCEMENT, { ...fallback, size: "trivial" });
-        return config.getConfig(SubmissionConfigs.ANNOUNCEMENT);
+        return storeDraft(submission, { ...fallback, size: "trivial" });
     }
 
     const material = await announcementMaterial(submission, facts, old);
@@ -129,8 +129,19 @@ export async function draftAnnouncement(submission: Submission): Promise<Announc
             at: Date.now(),
         }
         : fallback;
-    config.setConfig(SubmissionConfigs.ANNOUNCEMENT, draft);
-    return config.getConfig(SubmissionConfigs.ANNOUNCEMENT);
+    return storeDraft(submission, draft);
+}
+
+/**
+ * Stores the draft on the submission as it is now, in its work queue: the model calls took a while, and the object
+ * this started from may have been reloaded meanwhile. Never call it from inside that queue.
+ */
+async function storeDraft(submission: Submission, draft: AnnouncementDraft): Promise<AnnouncementDraft> {
+    await onFreshSubmission(submission, async fresh => {
+        fresh.getConfigManager().setConfig(SubmissionConfigs.ANNOUNCEMENT, draft);
+        await fresh.save();
+    });
+    return draft;
 }
 
 /** Everything the agent reads, as named blocks (each is untrusted data). */

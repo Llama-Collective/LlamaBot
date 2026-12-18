@@ -1,0 +1,162 @@
+/**
+ * The staging scenario for the bot's own features (plan §16.7): on the test guild only, with the staging bot stopped,
+ * it turns the features on, opens a submission through the real code paths and checks each milestone. Checks marked
+ * "(model)" depend on a model call answering well; they verify that the call is made and its result lands.
+ *
+ *   npx tsx src/tools/featureScenario.ts <image.png> <device.litematic>
+ *
+ * Leaves the features on in the test guild (it is the owner's place to try them), and cleans up its submission.
+ */
+import fs from 'fs/promises';
+import path from 'path';
+import { AttachmentBuilder, type Message, type ThreadChannel } from 'discord.js';
+import { Bot } from '../Bot.js';
+import { GuildConfigs } from '../config/GuildConfigs.js';
+import { BotStateConfigs } from '../features/BotState.js';
+import { featureOn } from '../features/Features.js';
+import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
+import { postRevision } from '../submissions/RevisionPosting.js';
+import { runMessageHooks } from '../submissions/SubmissionHooks.js';
+import { captureMessage } from '../candidates/CandidateCapture.js';
+import { tellPerson } from '../notify/DirectNotice.js';
+import { RevisionType } from '../submissions/Revision.js';
+import { draftAnnouncement } from '../announce/AnnouncementDraft.js';
+import { checkDraft } from '../announce/AnnouncementCheck.js';
+import { changeFacts } from '../announce/AnnouncementDraft.js';
+import { assertTestGuildOnly, check, endorseAsBot, fillSubmission, finish, startSubmission, testGuild, waitFor } from './scenarioKit.js';
+
+const FEATURES = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements'];
+
+async function botMessages(thread: ThreadChannel, botId: string): Promise<Message[]> {
+    const fetched = await thread.messages.fetch({ limit: 100 });
+    return [...fetched.values()].filter(message => message.author.id === botId).sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+}
+
+async function main(): Promise<void> {
+    const [imagePath, litematicPath] = process.argv.slice(2);
+    if (!imagePath || !litematicPath) throw new Error('usage: featureScenario.ts <image.png> <device.litematic>');
+    await assertTestGuildOnly();
+    const bot = new Bot();
+    await bot.start();
+    const holder = await testGuild(bot);
+    const botId = bot.client.user!.id;
+    const config = holder.getConfigManager();
+    const made: { thread: ThreadChannel | null } = { thread: null };
+    try {
+        config.setConfig(GuildConfigs.BOT_FEATURES, Array.from(new Set([...config.getConfig(GuildConfigs.BOT_FEATURES), ...FEATURES])));
+        check('features on', FEATURES.every(feature => featureOn(config, feature as never)), FEATURES.join(', '));
+
+        // L1, L2, L5: a new submission in a quiet archive, the agent's checklist, the first draft in place with its line.
+        const { thread, submission } = await startSubmission(holder, imagePath, litematicPath, opened => { made.thread = opened; });
+        const sconfig = submission.getConfigManager();
+        const checklist = await waitFor('the checklist proposal', async () => (sconfig.getConfig(SubmissionConfigs.PENDING_CHANGES) ?? []).find(change => change.kind === 'checklist'), 120_000);
+        check('(model) the agent proposed the checklist for the thread owner', !!checklist && checklist.forUser === thread.ownerId, checklist ? `${checklist.summary}: ${Object.keys(checklist.reasons).join(', ')}` : 'none');
+        const quiet = (await botMessages(thread, botId)).filter(message => message.id !== thread.id && message.id !== sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID));
+        check('a new submission in a quiet archive gets no welcome messages', quiet.length === 0, quiet.map(message => (message.content || message.embeds.map(embed => embed.title ?? embed.description ?? '').join('/')).slice(0, 60)).join(' | '));
+        await fillSubmission(holder, thread, submission);
+        const firstRef = submission.getRevisionsManager().getCurrentRevision();
+        const first = firstRef ? await submission.getRevisionsManager().getRevisionById(firstRef.id) : null;
+        check('first revision has an id of its own (not a message id)', !!first && !first.messageIds.includes(first.id), first?.id ?? '');
+        check('first revision records who and how', first?.source === 'extraction' && first?.summary === 'first draft');
+        const line1 = sconfig.getConfig(SubmissionConfigs.REVISION_LINE);
+        check('one line for the first revision', !!line1 && line1.text.startsWith('-# rev 1 · LlamaBot'), line1?.text ?? '');
+
+        // L2: a manual edit edits the draft in place and writes a line; a second soon after by the same person merges.
+        const draftIds = [...(first?.messageIds ?? [])];
+        const edited = { ...(first?.records ?? {}), description: 'A compact 2-wide item sorter. It filters one item type per slice into a chest; throughtput is about 3.3 items per second.' };
+        const second = await submission.run(() => postRevision(submission, { type: RevisionType.Manual, parentRevision: first!.id, timestamp: Date.now(), records: edited, styles: first!.styles, references: first!.references }, { by: botId, source: 'manual' }, true));
+        check('the edit kept the draft messages (edited in place)', JSON.stringify(second.messageIds) === JSON.stringify(draftIds), `${second.messageIds.length} messages`);
+        const third = await submission.run(() => postRevision(submission, { type: RevisionType.Manual, parentRevision: second.id, timestamp: Date.now(), records: { ...edited, notes: 'Works with any item.' }, styles: second.styles, references: second.references }, { by: botId, source: 'manual' }, true));
+        const mechanical = (await submission.getRevisionsManager().getRevisionById(third.id))?.summary;
+        const line2 = sconfig.getConfig(SubmissionConfigs.REVISION_LINE);
+        check('two quick edits by one person share one line', !!line2 && line2.revisionIds.length === 2 && line2.revisionIds[1] === third.id && line2.text.includes('revs 2–3'), line2?.text ?? '');
+
+        // L5: the agent's summary replaces the mechanical one, and (model) a trivial fix of the typo follows.
+        const summarised = await waitFor('the agent summary', async () => {
+            const stored = await submission.getRevisionsManager().getRevisionById(third.id);
+            return stored && stored.summary && stored.summary !== mechanical ? stored.summary : null;
+        }, 120_000);
+        check('(model) the agent wrote the revision summary', !!summarised, summarised ?? '');
+        const trivial = await waitFor('a trivial fix', async () => {
+            for (const ref of submission.getRevisionsManager().getRevisionsList()) {
+                const revision = await submission.getRevisionsManager().getRevisionById(ref.id);
+                if (revision?.source === 'trivial') return revision;
+            }
+            return null;
+        }, 150_000);
+        check('(model) the typo was fixed as a trivial revision', !!trivial && JSON.stringify(trivial.records).includes('throughput'), trivial?.summary ?? 'none');
+
+        // L4: a file posted in the thread is captured silently as a candidate and listed in the panel.
+        const before = (await botMessages(thread, botId)).length;
+        const posted = await thread.send({ content: 'here is a fixed version', files: [new AttachmentBuilder(litematicPath, { name: 'sorter_v2.litematic' })] });
+        await submission.run(() => runMessageHooks(submission, posted));
+        check('a file the bot itself posts is not a candidate', !(sconfig.getConfig(SubmissionConfigs.CANDIDATES) ?? []).some(entry => entry.messageId === posted.id));
+        // As if a person had posted it (the scenario can post only as the bot).
+        await submission.run(() => captureMessage(submission, posted));
+        const candidate = (sconfig.getConfig(SubmissionConfigs.CANDIDATES) ?? []).find(entry => entry.messageId === posted.id);
+        check('the posted file is a candidate', !!candidate && candidate.kind === 'schematic' && candidate.state === 'open', candidate?.name ?? 'none');
+        const after = (await botMessages(thread, botId)).length;
+        check('capturing posted nothing (only the scenario\'s own message is new)', after === before + 1, `${before} → ${after}`);
+
+        // L3: the panel shows whose turn it is and its actions.
+        const panel = await thread.messages.fetch(sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID));
+        const ids = panel.components.flatMap(row => 'components' in row ? row.components.map(component => ('customId' in component ? component.customId : null) ?? '') : []);
+        check('the panel has Edit post, View post, History and Since you looked', ['p-edit', 'p-view', 'p-history', 'p-since'].every(id => ids.some(customId => customId === id || customId.startsWith(`${id}|`))), ids.join(' '));
+        const description = panel.embeds[0]?.description ?? '';
+        check('the panel says what happens next and lists the posted file', description.startsWith('**') && description.includes('sorter_v2.litematic'), description.split('\n')[0]);
+
+        // L2: ready to publish posts no status message; the owner (the bot: its DM fails) gets one short line instead.
+        await endorseAsBot(bot, holder, submission);
+        const messages = await botMessages(thread, botId);
+        check('no "ready to publish" message in the thread', !messages.some(message => /congratulations|ready to be published/i.test(message.content + JSON.stringify(message.embeds.map(embed => embed.data)))));
+        // The thread is the bot's, so nobody is told; tell the bot itself, whose DMs cannot open, for the fallback.
+        const how = await submission.run(() => tellPerson(submission, botId, 'can publish it now.', 'ready'));
+        const action = sconfig.getConfig(SubmissionConfigs.ACTION_LINE);
+        const after2 = await botMessages(thread, botId);
+        check('closed DMs: one short line names the person', how === 'thread' && !!action && after2.some(message => message.id === action.messageId), `${how} ${action?.state ?? 'none'}`);
+
+        // L8: the announcement is drafted from the data and passes its checks; the publish uses it.
+        const draft = await draftAnnouncement(submission);
+        const { facts } = await changeFacts(submission);
+        check('(model) the announcement was drafted', !!draft && draft.title.length > 0 && draft.size !== 'trivial', draft ? `${draft.size}: ${draft.title}` : 'none');
+        check('the draft agrees with the data', !!draft && checkDraft({ title: draft.title, body: draft.body, size: draft.size, sectionsMentioned: facts.sections }, facts).filter(problem => !problem.startsWith('names') && !problem.startsWith('leaves')).length === 0);
+        await submission.run(() => submission.publish(false, false, false, { message: draft?.title, detailedDescription: draft?.body }));
+        const entry = await holder.getRepositoryManager().findEntryBySubmissionId(submission.getId());
+        check('published', sconfig.getConfig(SubmissionConfigs.STATUS) === 'accepted' && !!entry, entry?.entry.getData().code ?? '');
+        check('the action line is gone once published', sconfig.getConfig(SubmissionConfigs.ACTION_LINE) === null);
+        const log = holder.getBotState().getConfig(BotStateConfigs.ANNOUNCEMENT_LOG)[submission.getId()];
+        check('the update was announced and remembered for merging', !config.getConfig(GuildConfigs.LOGS_CHANNEL_ID) || !!log, log ? log.title : 'no updates channel');
+
+        // L8: a republish within 30 minutes edits the same announcement.
+        if (log) {
+            await submission.run(async () => {
+                sconfig.setConfig(SubmissionConfigs.IS_LOCKED, false);
+                await submission.publish(false, true, false, { message: 'also tidied the notes', detailedDescription: 'Small text changes.' });
+            });
+            const merged = holder.getBotState().getConfig(BotStateConfigs.ANNOUNCEMENT_LOG)[submission.getId()];
+            check('a republish within 30 minutes edited the same announcement', !!merged && merged.messageId === log.messageId);
+        }
+
+        // Clean up.
+        await submission.run(async () => {
+            sconfig.setConfig(SubmissionConfigs.RETRACTION_REASON, 'feature scenario cleanup');
+            await submission.retract();
+        });
+        check('retracted', sconfig.getConfig(SubmissionConfigs.STATUS) === 'retracted');
+    } finally {
+        if (made.thread) {
+            const folder = path.join(holder.getGuildFolder(), 'submissions', made.thread.id);
+            await made.thread.delete().catch(error => console.error('Failed to delete the scenario thread:', error));
+            const gone = await waitFor('the submission folder to be removed', async () => !(await fs.access(folder).then(() => true, () => false)), 30_000);
+            check('submission folder removed after the thread was deleted', !!gone);
+        }
+        await bot.flushAll().catch(() => { });
+        await bot.client.destroy();
+    }
+    finish();
+}
+
+main().catch(error => {
+    console.error(error);
+    process.exit(1);
+});

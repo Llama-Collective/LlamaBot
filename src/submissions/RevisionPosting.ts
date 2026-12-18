@@ -24,6 +24,11 @@ export type RevisionMeta = {
     readonly source: RevisionSource;
     /** One line saying what changed; when absent, one is made from the sections that changed. */
     readonly summary?: string;
+    /**
+     * Where drafts are reposted: redraw the new draft as current after posting it, as the first draft always was.
+     * Ignored where drafts are edited in place.
+     */
+    readonly redrawCurrent?: boolean;
 };
 
 /** Edits by the same person within this window update one line instead of posting another. */
@@ -58,7 +63,7 @@ export async function postRevision(submission: Submission, draft: NewRevision, m
         revision.id = messages[messages.length - 1].id;
         revision.messageIds = messages.map(message => message.id);
         await revisions.createRevision(revision);
-        if (setCurrent) await revisions.setCurrentRevision(revision.id, false);
+        if (setCurrent) await revisions.setCurrentRevision(revision.id, meta.redrawCurrent === true);
         runRevisionHooks(submission, revision, meta);
         return revision;
     }

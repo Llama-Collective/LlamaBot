@@ -27,11 +27,11 @@ export class PanelRestoreButton implements Button<string> {
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, revisionId: string): Promise<void> {
         const submission = await panelSubmission(guildHolder, interaction);
         if (!submission) return;
-        recordLook(submission, interaction.user.id);
         if (!canEditSubmission(interaction, submission)) {
             await answerEphemeral(interaction, "You do not have permission to use this!");
             return;
         }
+        recordLook(submission, interaction.user.id);
         const revisions = submission.getRevisionsManager();
         const revision = await revisions.getRevisionById(revisionId);
         const number = revisionNumberOf(submission, revisionId);

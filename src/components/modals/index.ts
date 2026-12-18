@@ -7,6 +7,7 @@ import { SetTemplateModal } from "./SetTemplateModal.js";
 import { DictionaryEditModal } from "./DictionaryEditModal.js";
 import { AddAttachmentModal } from "./AddAttachmentModal.js";
 import { AddImageModal } from "./AddImageModal.js";
+import { RenameModal } from "./RenameModal.js";
 import { FactEditModal } from "./FactEditModal.js";
 import { AttachmentInfoModal } from "./AttachmentInfoModal.js";
 import { GlobalTagModal } from "./GlobalTagModal.js";
@@ -19,6 +20,7 @@ export function getModals(): Modal[] {
         new SetTemplateModal(),
         new AddAttachmentModal(),
         new AddImageModal(),
+        new RenameModal(),
         new DictionaryEditModal(),
         new FactEditModal(),
         new AttachmentInfoModal(),

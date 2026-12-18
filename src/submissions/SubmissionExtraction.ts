@@ -183,7 +183,7 @@ export class SubmissionExtraction {
                 throw new Error('Submission channel not found');
             }
             if (!channel.isSendable()) throw new Error('Cannot send messages in this submission channel.');
-            await postRevision(submission, initialRevision, { by: null, source: "extraction", summary: "first draft" }, true);
+            await postRevision(submission, initialRevision, { by: null, source: "extraction", summary: "first draft", redrawCurrent: true }, true);
             firstDraft = true;
         } catch (error) {
             console.error('Error creating initial revision:', error);
