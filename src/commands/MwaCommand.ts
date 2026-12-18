@@ -361,6 +361,7 @@ export class Mwa implements Command {
         const stored = config.getConfig(GuildConfigs.CREA_FEATURES);
         const next = enabled ? Array.from(new Set([...stored, feature])) : stored.filter(name => name !== feature);
         config.setConfig(GuildConfigs.CREA_FEATURES, next);
+        guildHolder.getBot().redeployCommands(guildHolder);
         const on = enabledCreaFeatures(next);
         await replyEphemeral(interaction, `${CREA_FEATURES[feature]}: ${enabled ? 'on' : 'off'}. Enabled now: ${on.length ? on.map(name => `\`${name}\``).join(', ') : 'none'}.`);
     }

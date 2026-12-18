@@ -37,7 +37,18 @@ export function signPayload(payload: GrantPayload, key: KeyObject): string {
     return `v1.${body}.${signature}`;
 }
 
-export function signGrant(request: GrantRequest, key: KeyObject, nowS = Math.floor(Date.now() / 1000)): string {
+/**
+ * Signs a bot message (thread snapshots, staff actions): `m1.<payload>.<signature>`. The prefix differs from grants'
+ * so neither can stand in for the other. Every message carries `archive`, `iat` and a fresh `jti`.
+ */
+export function signMessage(fields: { archive: string; kind: string } & Record<string, unknown>, key: KeyObject, nowS = Math.floor(Date.now() / 1000)): string {
+    const payload = { ...fields, iat: nowS, jti: randomBytes(16).toString("base64url") };
+    const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+    return `m1.${body}.${sign(null, Buffer.from(`m1.${body}`, "ascii"), key).toString("base64url")}`;
+}
+
+/** A fresh grant for the request: its token, and its jti (which names the thread snapshot sent with it). */
+export function signGrant(request: GrantRequest, key: KeyObject, nowS = Math.floor(Date.now() / 1000)): { token: string; jti: string } {
     const payload: GrantPayload = {
         archive: request.archive,
         submission: request.submission,
@@ -49,7 +60,7 @@ export function signGrant(request: GrantRequest, key: KeyObject, nowS = Math.flo
         exp: nowS + GRANT_LIFETIME_S,
         jti: randomBytes(16).toString("base64url"),
     };
-    return signPayload(payload, key);
+    return { token: signPayload(payload, key), jti: payload.jti };
 }
 
 /** The public key in the form Crea's CREA_ARCHIVES entry takes (the JWK `x`). */

@@ -1,3 +1,4 @@
+import { TestWithCreaButton } from "./TestWithCreaButton.js";
 import { AddAttachmentButton } from "./AddAttachmentButton.js";
 import { AddAuthorButton } from "./AddAuthorButton.js";
 import { AddImageButton } from "./AddImageButton.js";
@@ -37,6 +38,7 @@ export function getButtons() {
         new MakeRevisionCurrentButton(),
         new AddAuthorButton(),
         new PublishButton(),
+        new TestWithCreaButton(),
         new SkipImagesButton(),
         new SkipAttachmentsButton(),
         new ConfirmAuthorsButton(),

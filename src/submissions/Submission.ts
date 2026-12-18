@@ -103,7 +103,7 @@ export class Submission {
             if (!channel) {
                 return;
             }
-            const message = await channel.send({ embeds: [starterEmbed.getEmbed()], components: [starterEmbed.getRow() as any] })
+            const message = await channel.send({ embeds: [starterEmbed.getEmbed()], components: starterEmbed.getRows() as any[] })
             message.pin()
             this.config.setConfig(SubmissionConfigs.STATUS_MESSAGE_ID, message.id);
 
@@ -546,7 +546,7 @@ export class Submission {
             }
 
             const starterEmbed = await StarterEmbed.create(this);
-            await message.edit({ embeds: [starterEmbed.getEmbed()], components: [starterEmbed.getRow() as any] });
+            await message.edit({ embeds: [starterEmbed.getEmbed()], components: starterEmbed.getRows() as any[] });
 
 
             const status = this.config.getConfig(SubmissionConfigs.STATUS);

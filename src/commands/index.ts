@@ -1,3 +1,4 @@
+import { CreaCommand } from "./CreaCommand.js";
 import { BulkDeleteCommand } from "./BulkDeleteCommand.js";
 import { EditCommand } from "./EditCommand.js";
 import { EditorPowersCommand } from "./EditorPowersCommand.js";
@@ -39,6 +40,7 @@ export function getCommands() {
         new EditCommand(),
         new ToggleHelper(),
         new ToggleDncCommand(),
+        new CreaCommand(),
         new MoveConvoStartContextCommand(),
         new MoveConvoEndContextCommand(),
         new MoveConvoCommand(),

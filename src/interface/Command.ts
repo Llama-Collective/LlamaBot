@@ -21,6 +21,12 @@ export interface Command {
     execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void>;
 
     /**
+     * Whether the guild gets the command at all (default: yes). A command behind a feature flag is registered only
+     * where the flag is on, so archives that have not turned it on see nothing new (decision 103).
+     */
+    isAvailable?(guildHolder: GuildHolder): boolean;
+
+    /**
      * Autocomplete handler for the command.
      */
     autocomplete?(guildHolder: GuildHolder, interaction: AutocompleteInteraction): Promise<void>;

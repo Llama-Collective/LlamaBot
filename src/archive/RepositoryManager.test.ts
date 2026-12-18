@@ -1,25 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
-import { registerHooks } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 import type { GuildHolder } from '../GuildHolder.js';
 import { GuildConfigs } from '../config/GuildConfigs.js';
+import '../testing/nativeStubs.js';
 
-// hnswlib-node is a native addon that need not be built for the Node running the tests, and nothing tested here
-// uses embeddings: resolve it to an empty stand-in.
-const HNSW_STUB = 'data:text/javascript,' + encodeURIComponent('export class HierarchicalNSW {} export default { HierarchicalNSW };');
-registerHooks({
-    resolve(specifier, context, next) {
-        if (specifier === 'hnswlib-node') {
-            return { url: HNSW_STUB, format: 'module', shortCircuit: true };
-        }
-        return next(specifier, context);
-    },
-});
+
 const { RepositoryManager } = await import('./RepositoryManager.js');
 
 const exec = promisify(execFile);

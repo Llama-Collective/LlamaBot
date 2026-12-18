@@ -1,3 +1,5 @@
+import type { KeyObject } from "crypto";
+import { loadGrantKey, publicGrantKey } from "./crea/CreaGrant.js";
 import { AutocompleteInteraction, ChatInputCommandInteraction, Client, ContextMenuCommandInteraction, Events, GatewayIntentBits, Guild, Interaction, Partials, Snowflake } from "discord.js";
 import { GuildHolder } from "./GuildHolder.js";
 import { LLMQueue } from "./llm/LLMQueue.js";
@@ -109,6 +111,8 @@ export class Bot {
     
     dayTaskTimestamps: Map<string, number> = new Map();
 
+    private creaGrantKey: KeyObject | null = null;
+
     constructor() {
         this.guilds = new Map()
         this.llmQueue = new LLMQueue(this)
@@ -160,6 +164,8 @@ export class Bot {
 
         await this.apiTokenManager.load();
         await this.guildWhitelistManager.load();
+        this.creaGrantKey = await loadGrantKey();
+        if (this.creaGrantKey) console.log(`Crea grants are signed with key ${publicGrantKey(this.creaGrantKey)}`);
 
         this.commands = getItemsFromArray(getCommands())
         this.buttons = getItemsFromArray(getButtons())
@@ -508,8 +514,14 @@ export class Bot {
         await holder.whenLoaded();
         this.guilds.set(guild.id, holder);
         this.dayTaskTimestamps.set(guild.id, Date.now() + firstDayTaskIn);
+        this.redeployCommands(holder);
+    }
+
+    /** Registers the guild's slash commands again (after a feature flag changes which ones it gets). */
+    public redeployCommands(holder: GuildHolder): void {
+        if (!this.secrets) return;
         deployCommands(this.commands, holder, this.secrets).catch(error => {
-            console.error(`Error deploying commands for guild ${guild.name} (${guild.id}):`, error);
+            console.error(`Error deploying commands for guild ${holder.getGuild().name} (${holder.getGuildId()}):`, error);
         });
     }
 
@@ -593,6 +605,11 @@ export class Bot {
      * Get the Github installation token for an organization.
      * @param orgId The ID of the organization.
      */
+    /** This instance's Crea grant signing key (crea-grant-key.pem), or null when it has none. */
+    public getCreaGrantKey(): KeyObject | null {
+        return this.creaGrantKey;
+    }
+
     public async getGithubInstallationToken(orgId: string): Promise<string> {
         const installations: { access_tokens_url: any; }[] = [];
         await this.githubClient?.eachInstallation(({ installation }) => {

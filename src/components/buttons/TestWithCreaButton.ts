@@ -1,0 +1,70 @@
+import { ButtonBuilder, ButtonInteraction, ButtonStyle, MessageFlags } from "discord.js";
+import { GuildHolder } from "../../GuildHolder.js";
+import { Button } from "../../interface/Button.js";
+import { replyEphemeral } from "../../utils/Util.js";
+import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
+import { SubmissionStatus } from "../../submissions/SubmissionStatus.js";
+import { GuildConfigs } from "../../config/GuildConfigs.js";
+import { enabledCreaFeatures } from "../../crea/CreaFeatures.js";
+import { signGrant } from "../../crea/CreaGrant.js";
+import { creaRole, grantLink, sendThreadSnapshot } from "../../crea/CreaClient.js";
+
+/**
+ * "Test with Crea" (plans/CREA_LLAMABOT_DEVICE_TESTING_2026-12-17.md §16.3): a private link that opens this
+ * submission in Crea, signed in as the person with no account, on the archive's shared testing budget. Only people
+ * involved (authors, endorsers, staff: decision 3) get one. The thread as of now follows in the background.
+ */
+export class TestWithCreaButton implements Button {
+    getID(): string {
+        return "test-with-crea-button";
+    }
+
+    getBuilder(): ButtonBuilder {
+        return new ButtonBuilder()
+            .setCustomId(this.getID())
+            .setLabel("Test with Crea")
+            .setStyle(ButtonStyle.Secondary);
+    }
+
+    /** Whether the panel shows the button: the archive turned the feature on and this bot can sign grants. */
+    static shown(guildHolder: GuildHolder): boolean {
+        return enabledCreaFeatures(guildHolder.getConfigManager().getConfig(GuildConfigs.CREA_FEATURES)).includes("testWithCrea")
+            && guildHolder.getBot().getCreaGrantKey() !== null;
+    }
+
+    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
+        const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
+        if (!submission) {
+            await replyEphemeral(interaction, "Submission not found");
+            return;
+        }
+        const key = guildHolder.getBot().getCreaGrantKey();
+        if (!TestWithCreaButton.shown(guildHolder) || key === null) {
+            await replyEphemeral(interaction, "Testing in Crea is not turned on for this archive.");
+            return;
+        }
+        const role = creaRole(interaction, submission);
+        if (role === null) {
+            await replyEphemeral(interaction, "Only the submission's authors, endorsers and the archive's staff can test it with the shared budget.");
+            return;
+        }
+        if (submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.REJECTED) {
+            await replyEphemeral(interaction, "This submission was rejected, so it takes no new testing.");
+            return;
+        }
+        const revision = submission.getRevisionsManager().getCurrentRevision();
+        if (!revision) {
+            await replyEphemeral(interaction, "This submission has no revision to test yet.");
+            return;
+        }
+        const name = (interaction.inCachedGuild() ? interaction.member.displayName : null) || interaction.user.displayName || interaction.user.username;
+        const cutoff = Date.now();
+        const { token, jti } = signGrant({ archive: guildHolder.getGuild().id, submission: submission.getId(), revision: revision.id, user: interaction.user.id, name, role }, key);
+        await interaction.reply({
+            content: `**[Open this submission in Crea](${grantLink(token)})**\nThe link is yours alone and works once, within 15 minutes. Everything you do there is public, under your Discord name.`,
+            flags: MessageFlags.Ephemeral,
+        });
+        const channel = await submission.getSubmissionChannel(true);
+        if (channel) sendThreadSnapshot(channel, guildHolder.getGuild().id, submission.getId(), jti, cutoff, key);
+    }
+}

@@ -34,7 +34,9 @@ export async function deployCommands(
     guildHolder: GuildHolder,
     secrets: Secrets
 ) {
-    const commands = Array.from(commandsMap, command => command[1].getBuilder(guildHolder).toJSON())
+    const commands = Array.from(commandsMap.values())
+        .filter(command => !("isAvailable" in command) || typeof command.isAvailable !== "function" || command.isAvailable(guildHolder))
+        .map(command => command.getBuilder(guildHolder).toJSON())
 
     const rest = new REST().setToken(secrets.token)
 

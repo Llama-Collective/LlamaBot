@@ -1,3 +1,4 @@
+import { TestWithCreaButton } from "../components/buttons/TestWithCreaButton.js";
 import { ActionRowBuilder, EmbedBuilder } from "discord.js";
 import { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
@@ -12,10 +13,13 @@ import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 export class StarterEmbed {
     private embed: EmbedBuilder;
     private row: ActionRowBuilder;
+    /** A second row for testing in Crea: a row holds at most five buttons, and the first can be full. */
+    private testRow: ActionRowBuilder | null;
 
-    constructor(embed: EmbedBuilder, row: ActionRowBuilder) {
+    constructor(embed: EmbedBuilder, row: ActionRowBuilder, testRow: ActionRowBuilder | null = null) {
         this.embed = embed;
         this.row = row;
+        this.testRow = testRow;
     }
 
     public getEmbed(): EmbedBuilder {
@@ -24,6 +28,11 @@ export class StarterEmbed {
 
     public getRow(): ActionRowBuilder {
         return this.row;
+    }
+
+    /** Every button row of the panel, in order. */
+    public getRows(): ActionRowBuilder[] {
+        return this.testRow ? [this.row, this.testRow] : [this.row];
     }
 
     public static async create(submission: Submission): Promise<StarterEmbed> {
@@ -159,7 +168,12 @@ export class StarterEmbed {
             row.addComponents(new PublishButton().getBuilder(status === SubmissionStatus.ACCEPTED));
         }
 
-        return new StarterEmbed(embed, row);
+        // Testing in Crea, once the archive turns it on (decision 103) and the submission has something to test.
+        const testRow = authors !== null && status !== SubmissionStatus.REJECTED && TestWithCreaButton.shown(submission.getGuildHolder())
+            ? new ActionRowBuilder().addComponents(new TestWithCreaButton().getBuilder())
+            : null;
+
+        return new StarterEmbed(embed, row, testRow);
     }
 
 }

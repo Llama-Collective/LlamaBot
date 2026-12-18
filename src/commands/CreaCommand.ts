@@ -1,0 +1,73 @@
+import { ChatInputCommandInteraction, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
+import { GuildHolder } from "../GuildHolder.js";
+import { Command } from "../interface/Command.js";
+import { replyEphemeral } from "../utils/Util.js";
+import { enabledCreaFeatures } from "../crea/CreaFeatures.js";
+import { GuildConfigs } from "../config/GuildConfigs.js";
+import { signMessage } from "../crea/CreaGrant.js";
+import { canManageCrea, sendToCrea } from "../crea/CreaClient.js";
+
+/**
+ * Staff controls for testing in Crea (decision 50): a submission's pool (raise or lower it, freeze it) and blocking a
+ * person. Editors and guild admins only; Crea applies the signed request. Registered only where testWithCrea is on.
+ */
+export class CreaCommand implements Command {
+    getID(): string {
+        return "crea";
+    }
+
+    isAvailable(guildHolder: GuildHolder): boolean {
+        return enabledCreaFeatures(guildHolder.getConfigManager().getConfig(GuildConfigs.CREA_FEATURES)).includes("testWithCrea");
+    }
+
+    getBuilder(_guildHolder: GuildHolder): SlashCommandBuilder {
+        const builder = new SlashCommandBuilder()
+            .setName(this.getID())
+            .setDescription("Staff controls for testing submissions in Crea")
+            .setContexts(InteractionContextType.Guild);
+        builder.addSubcommand(sub => sub.setName("pool").setDescription("Raise or lower this submission's testing pool")
+            .addNumberOption(option => option.setName("credits").setDescription("Credits added to the pool's limit (negative lowers it; replaces the last adjustment)").setRequired(true).setMinValue(-1_000_000).setMaxValue(1_000_000)));
+        builder.addSubcommand(sub => sub.setName("freeze").setDescription("Stop testing spending on this submission"));
+        builder.addSubcommand(sub => sub.setName("unfreeze").setDescription("Allow testing spending on this submission again"));
+        builder.addSubcommand(sub => sub.setName("block").setDescription("Stop someone testing in Crea with this archive's budget")
+            .addUserOption(option => option.setName("user").setDescription("Who").setRequired(true)));
+        builder.addSubcommand(sub => sub.setName("unblock").setDescription("Let someone test in Crea again")
+            .addUserOption(option => option.setName("user").setDescription("Who").setRequired(true)));
+        return builder;
+    }
+
+    async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
+        const key = guildHolder.getBot().getCreaGrantKey();
+        if (!this.isAvailable(guildHolder) || key === null) {
+            await replyEphemeral(interaction, "Testing in Crea is not turned on for this archive.");
+            return;
+        }
+        if (!canManageCrea(interaction, guildHolder)) {
+            await replyEphemeral(interaction, "Only editors and admins can change testing in Crea.");
+            return;
+        }
+        const archive = guildHolder.getGuild().id, by = interaction.user.id;
+        const sub = interaction.options.getSubcommand();
+        let message: string, done: string;
+        if (sub === "block" || sub === "unblock") {
+            const user = interaction.options.getUser("user", true);
+            message = signMessage({ archive, kind: sub, user: user.id, by }, key);
+            done = sub === "block" ? `<@${user.id}> can no longer test in Crea with this archive's budget.` : `<@${user.id}> can test in Crea again.`;
+        } else {
+            const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
+            if (!submission) {
+                await replyEphemeral(interaction, "Use this in a submission thread.");
+                return;
+            }
+            const amount = sub === "pool" ? interaction.options.getNumber("credits", true) : 0;
+            message = signMessage({ archive, kind: "pool", submission: submission.getId(), action: sub === "pool" ? "adjust" : sub, amount, by }, key);
+            done = sub === "pool" ? `This submission's testing pool is now adjusted by ${amount} credits.` : sub === "freeze" ? "Testing spending on this submission is frozen." : "Testing spending on this submission is allowed again.";
+        }
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        // Crea answers in the background: the submission's work queue never waits on another service (decision 41).
+        void sendToCrea(message).then(
+            () => interaction.editReply({ content: done, allowedMentions: { parse: [] } }),
+            (error: any) => interaction.editReply({ content: `Crea did not apply it: ${error?.message ?? error}. Try again in a moment.`, allowedMentions: { parse: [] } }),
+        ).catch(error => console.warn("Could not answer /crea:", error));
+    }
+}
