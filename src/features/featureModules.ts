@@ -14,6 +14,8 @@ import "../submissions/sections/ReviewersSection.js";
 import "../agent/Checklist.js";
 import "../agent/TypedRequests.js";
 import "../agent/RevisionAgent.js";
+import "../agent/FeedbackList.js";
 import "../submissions/sections/PendingSection.js";
+import "../submissions/sections/FeedbackSection.js";
 import "../announce/AnnouncementHooks.js";
 export {};

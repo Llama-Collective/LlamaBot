@@ -2,6 +2,7 @@ import { AnnouncementOpenButton } from "../../announce/AnnouncementButton.js";
 import { GuideAcceptButton, GuideEditButton, GuideRejectButton } from "../../guides/GuideDigest.js";
 import { candidateButtons } from "../../candidates/CandidateComponents.js";
 import { PendingActionButton, PendingListButton } from "../../agent/PendingView.js";
+import { FeedbackActionButton, FeedbackListButton } from "../../agent/FeedbackView.js";
 import { AiEditDecisionButton } from "../../agent/AiEdit.js";
 import { TestWithCreaButton } from "./TestWithCreaButton.js";
 import { PanelDiffButton } from "./PanelDiffButton.js";
@@ -87,6 +88,8 @@ export function getButtons() {
         new AnnouncementOpenButton(),
         new PendingListButton(),
         new PendingActionButton(),
+        new FeedbackListButton(),
+        new FeedbackActionButton(),
         new AiEditDecisionButton(),
     ];
     return Buttons;
