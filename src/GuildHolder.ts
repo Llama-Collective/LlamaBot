@@ -1,3 +1,4 @@
+import "./features/featureModules.js";
 import { AnyThreadChannel, Guild, GuildAuditLogsEntry, GuildMember, Message, Role, PartialGuildMember, Snowflake, GuildChannel, PartialMessage } from "discord.js";
 import { JSONSchema7 } from "ai";
 import { Bot } from "./Bot.js";

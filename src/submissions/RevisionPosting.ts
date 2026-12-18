@@ -8,6 +8,7 @@ import type { Revision } from "./Revision.js";
 import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import type { RevisionSource } from "./SubmissionState.js";
+import { runRevisionHooks } from "./SubmissionHooks.js";
 
 /**
  * The one way a new revision of a submission's post is made (plan §16.7). Without quietBot it does what the bot has
@@ -57,6 +58,7 @@ export async function postRevision(submission: Submission, draft: NewRevision, m
         revision.messageIds = messages.map(message => message.id);
         await revisions.createRevision(revision);
         if (setCurrent) await revisions.setCurrentRevision(revision.id, false);
+        runRevisionHooks(submission, revision, meta);
         return revision;
     }
 
@@ -71,6 +73,7 @@ export async function postRevision(submission: Submission, draft: NewRevision, m
         await revisions.setCurrentRevision(revision.id, false);
         await writeRevisionLine(submission, revision, meta.by).catch(error => console.error("Failed to write the revision line:", error));
     }
+    runRevisionHooks(submission, revision, meta);
     return revision;
 }
 

@@ -1,0 +1,7 @@
+/**
+ * Loads every module of the bot's own features (plan §16.7), each of which registers its panel section
+ * (src/submissions/PanelSections.ts) and its hooks (src/submissions/SubmissionHooks.ts) when loaded. One import per
+ * module. GuildHolder and StarterEmbed import this file, so everything is registered before the first message or panel.
+ * Feature modules import GuildHolder and Submission as types only, so loading them here makes no import cycle.
+ */
+export {};

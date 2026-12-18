@@ -12,7 +12,7 @@ import { PublishButton } from "../components/buttons/PublishButton.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { draftsInPlace } from "../submissions/RevisionPosting.js";
 import { renderPanelSections } from "../submissions/PanelSections.js";
-import "../submissions/panelSectionList.js";
+import "../features/featureModules.js";
 
 export class StarterEmbed {
     private embed: EmbedBuilder;

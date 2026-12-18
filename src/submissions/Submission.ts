@@ -1,3 +1,4 @@
+import { runMessageHooks } from "./SubmissionHooks.js";
 import { AnyThreadChannel, Message, Snowflake, TextThreadChannel } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { ConfigManager } from "../config/ConfigManager.js";
@@ -86,8 +87,9 @@ export class Submission {
     }
 
     /** A message posted in the thread: starts the AI's extraction if it has not run yet. */
-    public async handleMessage(_message: Message): Promise<boolean> {
+    public async handleMessage(message: Message): Promise<boolean> {
         this.checkLLMExtraction();
+        await runMessageHooks(this, message);
         return false;
     }
 

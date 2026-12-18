@@ -26,17 +26,18 @@ export function splitCustomId(customId: string): { id: string; args: string[] } 
     return { id, args };
 }
 
-function codec<T>(id: string, write: (value: T) => string[], read: (args: readonly string[]) => T | null): CustomIdCodec<T> {
+/** A component with arguments (also used by the bot's own features, whose ids carry a prefix: plan §16.7). */
+export function codec<T>(id: string, write: (value: T) => string[], read: (args: readonly string[]) => T | null): CustomIdCodec<T> {
     return { id, write: value => [id, ...write(value)].join(CUSTOM_ID_SEPARATOR), read };
 }
 
 /** A component whose custom id is its id alone. Segments after it are ignored, as they always were. */
-function bare(id: string): CustomIdCodec<void> {
+export function bare(id: string): CustomIdCodec<void> {
     return { id, write: () => id, read: () => undefined };
 }
 
 /** One required argument: an id written without it was never sent. */
-function one(id: string): CustomIdCodec<string> {
+export function one(id: string): CustomIdCodec<string> {
     return codec<string>(id, value => [value], args => args.length >= 1 ? args[0] : null);
 }
 
