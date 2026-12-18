@@ -13,9 +13,22 @@ import type { Submission } from "./Submission.js";
 
 export type MessageHook = (submission: Submission, message: Message) => Promise<void>;
 export type RevisionHook = (submission: Submission, revision: Revision, meta: RevisionMeta) => Promise<void>;
+export type StartHook = (submission: Submission) => Promise<void>;
 
 const messageHooks = new Map<string, MessageHook>();
 const revisionHooks = new Map<string, RevisionHook>();
+const startHooks = new Map<string, StartHook>();
+
+/** Called once when a new submission has been set up (its panel posted, its extraction started), in its work queue. */
+export function onSubmissionStarted(name: string, hook: StartHook): void {
+    startHooks.set(name, hook);
+}
+
+export async function runStartHooks(submission: Submission): Promise<void> {
+    for (const [name, hook] of startHooks) {
+        await hook(submission).catch(error => console.error(`Submission start hook ${name} failed:`, error));
+    }
+}
 
 /** Called for every message a person posts in a submission thread after its first (not the bot's, not the starter). */
 export function onSubmissionMessage(name: string, hook: MessageHook): void {

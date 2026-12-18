@@ -1,4 +1,4 @@
-import { runMessageHooks } from "./SubmissionHooks.js";
+import { runMessageHooks, runStartHooks } from "./SubmissionHooks.js";
 import { AnyThreadChannel, Message, Snowflake, TextThreadChannel } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { ConfigManager } from "../config/ConfigManager.js";
@@ -70,6 +70,7 @@ export class Submission {
 
         await this.checkStatusMessage();
         this.checkLLMExtraction();
+        await runStartHooks(this);
     }
 
     public async getSubmissionChannel(dontUnarchive: boolean = false): Promise<TextThreadChannel | null> {

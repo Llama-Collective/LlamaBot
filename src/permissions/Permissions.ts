@@ -3,7 +3,7 @@
  * bot makes about a person, in one place. The bot's sysadmin (Bot.SysAdmin) passes the admin, moderator, editor and
  * endorser checks in every guild. These were in utils/Util.ts and crea/CreaClient.ts, which re-export them.
  */
-import { PermissionFlagsBits, type Interaction } from "discord.js";
+import { PermissionFlagsBits, type GuildMember, type Interaction, type Snowflake } from "discord.js";
 import { SysAdmin } from "../Bot.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -137,6 +137,21 @@ export function canEditSubmission(interaction: Interaction, submission: Submissi
     }
 
     return false;
+}
+
+/**
+ * canEditSubmission for someone known only as a guild member (a person who posted a message, not one who pressed a
+ * button): the same roles and the same authorship. `threadOwnerId` is the submission thread's owner.
+ */
+export function memberCanEditSubmission(member: GuildMember, submission: Submission, threadOwnerId: Snowflake | null): boolean {
+    if (member.id === SysAdmin) return true;
+    if (member.permissions.has(PermissionFlagsBits.Administrator) || member.permissions.has(PermissionFlagsBits.ManageMessages)) return true;
+    const config = submission.getGuildHolder().getConfigManager();
+    const roles = [...config.getConfig(GuildConfigs.EDITOR_ROLE_IDS), ...config.getConfig(GuildConfigs.ENDORSE_ROLE_IDS)];
+    if (roles.some(roleId => member.roles.cache.has(roleId))) return true;
+    if (threadOwnerId !== null && member.id === threadOwnerId) return true;
+    const authors = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) ?? [];
+    return authors.some(author => author.type !== AuthorType.Unknown && !author.dontDisplay && author.id === member.id);
 }
 
 export function canPublishSubmission(interaction: Interaction, submission: Submission): boolean {
