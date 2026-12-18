@@ -1,7 +1,8 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, ForumChannel, GuildForumTag, SortOrderType, Snowflake, MessageFlags } from "discord.js";
+import fs from "fs/promises";
+import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, ForumChannel, GuildForumTag, SortOrderType, Snowflake, MessageFlags, escapeMarkdown } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
-import { areAuthorsSame, getAuthorFromIdentifier, getAuthorsString, getCodeAndDescriptionFromTopic, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
+import { areAuthorsSame, getAuthorFromIdentifier, getAuthorsString, getCodeAndDescriptionFromTopic, getGithubOwnerAndProject, isAdmin, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { SetArchiveCategoriesMenu } from "../components/menus/SetArchiveCategoriesMenu.js";
 import { SetEndorseRolesMenu } from "../components/menus/SetEndorseRolesMenu.js";
@@ -9,11 +10,25 @@ import { SubmissionTags } from "../submissions/SubmissionTags.js";
 import { SetEditorRolesMenu } from "../components/menus/SetEditorRolesMenu.js";
 import { SetHelperRoleMenu } from "../components/menus/SetHelperRoleMenu.js";
 import { SetDesignerRoleMenu } from "../components/menus/SetDesignerRoleMenu.js";
-import { SetScriptModal } from "../components/modals/SetScriptModal.js";
 import { republishAllEntries } from "../archive/Tasks.js";
 import { GlobalTag, RepositoryConfigs } from "../archive/RepositoryConfigs.js";
 import { GlobalTagSelectMenu } from "../components/menus/GlobalTagSelectMenu.js";
 import { GlobalTagModal } from "../components/modals/GlobalTagModal.js";
+import { safeJoinPath } from "../utils/SafePath.js";
+
+/**
+ * The repository a GitHub URL names, as lowercase "owner/repository" (GitHub names are case-insensitive), or null if
+ * the URL does not name one. This is the repository RepositoryManager.updateRemote pushes to.
+ */
+function getRepositoryKey(url: string): string | null {
+    try {
+        const { owner, project } = getGithubOwnerAndProject(url.trim());
+        if (!owner || !project) return null;
+        return `${owner}/${project}`.toLowerCase();
+    } catch {
+        return null;
+    }
+}
 
 export class Mwa implements Command {
     getID(): string {
@@ -229,11 +244,6 @@ export class Mwa implements Command {
             )
             .addSubcommand(subcommand =>
                 subcommand
-                    .setName('setscript')
-                    .setDescription('Set the rules script for a channel subscription')
-            )
-            .addSubcommand(subcommand =>
-                subcommand
                     .setName('setconfig')
                     .setDescription('Set a guild config value')
                     .addStringOption(option =>
@@ -263,6 +273,11 @@ export class Mwa implements Command {
     }
 
     async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
+        if (!isAdmin(interaction)) {
+            await replyEphemeral(interaction, 'You do not have permission to use this command.');
+            return;
+        }
+
         if (interaction.options.getSubcommand() === 'setsubmissions') {
             this.setSubmissions(guildHolder, interaction)
         } else if (interaction.options.getSubcommand() === 'setarchives') {
@@ -303,8 +318,6 @@ export class Mwa implements Command {
             this.refreshDesignerRoles(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setwebsite') {
             this.setWebsite(guildHolder, interaction);
-        } else if (interaction.options.getSubcommand() === 'setscript') {
-            this.setScript(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setconfig') {
             this.setConfig(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'alias') {
@@ -360,7 +373,8 @@ export class Mwa implements Command {
         guildHolder.getConfigManager().setConfig(GuildConfigs.THANKS_BLACKLIST, blacklistedUsers);
 
         interaction.reply({
-            content: `Successfully added ${getAuthorsString([author])} to the thank you blacklist for reason: ${reason}`,
+            content: `Successfully added ${getAuthorsString([author])} to the thank you blacklist for reason: ${escapeMarkdown(reason)}`,
+            allowedMentions: { parse: [], users: author.id ? [author.id] : [] },
         });
 
         const member = await guildHolder.getGuild().members.fetch(author.id || '').catch(() => null);
@@ -448,6 +462,19 @@ export class Mwa implements Command {
             return
         }
 
+        const repoKey = getRepositoryKey(url);
+        if (!repoKey) {
+            await replyEphemeral(interaction, 'Invalid URL. Provide a GitHub repository URL such as https://github.com/owner/repository.')
+            return
+        }
+
+        const otherGuildId = await this.findOtherGuildUsingRepository(guildHolder, repoKey);
+        if (otherGuildId) {
+            console.warn(`Refused /mwa setrepo in guild ${guildHolder.getGuildId()}: ${repoKey} is already used by guild ${otherGuildId}`);
+            await replyEphemeral(interaction, 'This repository is already used by another archive server. Each server must use its own repository.')
+            return
+        }
+
         guildHolder.getConfigManager().setConfig(GuildConfigs.GITHUB_REPO_URL, url)
         await replyEphemeral(interaction, `Successfully set Git repository URL to ${url}!`);
         interaction.followUp({
@@ -462,6 +489,44 @@ export class Mwa implements Command {
             await replyEphemeral(interaction, 'Error setting remote repository. Please check the URL and try again.')
             return
         }
+    }
+
+    /**
+     * Finds another whitelisted guild whose GitHub repository is the given one. Guilds the bot has loaded are read
+     * from memory; other whitelisted guilds with a config folder (the bot is not in them at the moment) are read
+     * from their config.json on disk, read-only.
+     * @returns The other guild's id, or null if no other guild uses the repository.
+     */
+    private async findOtherGuildUsingRepository(guildHolder: GuildHolder, repoKey: string): Promise<string | null> {
+        const bot = guildHolder.getBot();
+        const ownGuildId = guildHolder.getGuildId();
+
+        for (const [guildId, otherHolder] of bot.guilds.entries()) {
+            if (guildId === ownGuildId) continue;
+            const otherUrl = otherHolder.getConfigManager().getConfig(GuildConfigs.GITHUB_REPO_URL);
+            if (otherUrl && getRepositoryKey(otherUrl) === repoKey) {
+                return guildId;
+            }
+        }
+
+        const configRoot = safeJoinPath(process.cwd(), 'config');
+        const entries = await fs.readdir(configRoot, { withFileTypes: true }).catch(() => []);
+        const whitelist = bot.getGuildWhitelistManager();
+        for (const entry of entries) {
+            const guildId = entry.name;
+            if (!entry.isDirectory() || !/^\d{17,20}$/.test(guildId)) continue;
+            if (guildId === ownGuildId || bot.guilds.has(guildId) || !whitelist.isGuildAllowed(guildId)) continue;
+            try {
+                const raw = await fs.readFile(safeJoinPath(configRoot, guildId, 'config.json'), 'utf-8');
+                const otherUrl = (JSON.parse(raw) as Record<string, unknown>)[GuildConfigs.GITHUB_REPO_URL.id];
+                if (typeof otherUrl === 'string' && otherUrl && getRepositoryKey(otherUrl) === repoKey) {
+                    return guildId;
+                }
+            } catch {
+                // No readable config for this guild: it has no repository to compare.
+            }
+        }
+        return null;
     }
 
     async setSubmissions(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
@@ -581,12 +646,6 @@ export class Mwa implements Command {
         }
 
         await replyEphemeral(interaction, 'Invalid config name. Valid options: autojoin, autolookup, minendorsements, helperrolethreshold, llmenabled, llmchannel, editorrotation, selfendorsementdisallowed.');
-    }
-
-    async setScript(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
-        const channelSubscriptions = await guildHolder.getChannelSubscriptionManager().getSubscriptions();
-        const modal = new SetScriptModal().getBuilder(channelSubscriptions[interaction.channelId]?.code || '');
-        await interaction.showModal(modal);
     }
 
     async setEndorseRoles(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {

@@ -530,6 +530,10 @@ export class Bot {
         return this.apiTokenManager;
     }
 
+    public getGuildWhitelistManager(): GuildWhitelistManager {
+        return this.guildWhitelistManager;
+    }
+
     /**
      * Get the Github installation token for an organization.
      * @param orgId The ID of the organization.

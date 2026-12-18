@@ -288,8 +288,9 @@ Crea access:
 
 Behavior:
 
-- If file is locally available, streams the file (`200`)
-- Otherwise, redirects (`302`) to upstream URL when available
+- Only attachments listed in the submission are served
+- If file is locally available, streams the file (`200`) with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`
+- Never redirects: an attachment without a local copy (for example an external link) returns `404`
 - Returns `404` if attachment or content is unavailable
 - Returns `403` when a server-scoped token targets a different server
 
@@ -299,7 +300,7 @@ Returns image content.
 
 Behavior:
 
-- If file is locally available, streams the file (`200`)
+- If file is locally available, streams the file (`200`) with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`
 - Otherwise, redirects (`302`) to upstream URL when available
 - Returns `404` if image or content is unavailable
 - Returns `403` when a server-scoped token targets a different server

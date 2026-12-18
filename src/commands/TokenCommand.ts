@@ -3,7 +3,7 @@ import { SysAdmin } from "../Bot.js";
 import type { APITokenRecord, APITokenScope } from "../api/APITokenManager.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
-import { replyEphemeral, splitIntoChunks } from "../utils/Util.js";
+import { isAdmin, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
 
 export class TokenCommand implements Command {
     getID(): string {
@@ -65,6 +65,11 @@ export class TokenCommand implements Command {
     }
 
     async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
+        if (!isAdmin(interaction)) {
+            await replyEphemeral(interaction, "You do not have permission to use this command.");
+            return;
+        }
+
         const subcommand = interaction.options.getSubcommand();
         if (subcommand === "get") {
             await this.getToken(guildHolder, interaction);

@@ -1,6 +1,5 @@
 import { Modal } from "../../interface/Modal.js";
 import { EditRevisionModal } from "./EditRevisionModal.js";
-import { SetScriptModal } from "./SetScriptModal.js";
 import { SetTemplateModal } from "./SetTemplateModal.js";
 import { DictionaryEditModal } from "./DictionaryEditModal.js";
 import { AddAttachmentModal } from "./AddAttachmentModal.js";
@@ -15,7 +14,6 @@ export function getModals(): Modal[] {
         new EditRevisionModal(),
         new AuthorModal(),
         new SetTemplateModal(),
-        new SetScriptModal(),
         new AddAttachmentModal(),
         new AddImageModal(),
         new DictionaryEditModal(),

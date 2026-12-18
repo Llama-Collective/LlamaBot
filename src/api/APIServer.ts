@@ -353,18 +353,14 @@ export class APIServer {
 			return;
 		}
 
+		// Only the bot's stored copy is served. Attachments without one (external links such as Mediafire, or files
+		// that were never downloaded) are not available here; the API never redirects to a stored external URL.
 		if (attachment.path) {
 			const filePath = this.resolveSafePath(submission.getAttachmentFolder(), attachment.path);
 			if (filePath && await this.fileExists(filePath)) {
 				await this.sendFile(res, filePath, this.resolveContentType(attachment.contentType, attachment.name), attachment.name);
 				return;
 			}
-		}
-
-		const fallbackUrl = attachment.downloadUrl || attachment.url;
-		if (fallbackUrl) {
-			this.redirect(res, fallbackUrl);
-			return;
 		}
 
 		this.respondError(res, 404, `Attachment content not available: ${attachmentId}`);
@@ -529,7 +525,8 @@ export class APIServer {
 		res.status(200);
 		res.setHeader("Content-Type", contentType);
 		res.setHeader("Content-Length", stats.size.toString());
-		res.setHeader("Content-Disposition", `inline; filename="${this.escapeHeaderValue(fileName)}"`);
+		res.setHeader("Content-Disposition", this.buildContentDisposition(fileName));
+		res.setHeader("X-Content-Type-Options", "nosniff");
 
 		const stream = createReadStream(filePath);
 		stream.once("error", (error) => {
@@ -562,8 +559,21 @@ export class APIServer {
 		return "application/octet-stream";
 	}
 
-	private escapeHeaderValue(value: string): string {
-		return value.replace(/[\\\"\r\n]/g, "_");
+	/**
+	 * A Content-Disposition header that makes browsers download the file rather than render it (RFC 6266), with an
+	 * ASCII-only quoted filename for old clients and the exact name in filename* (RFC 8187, UTF-8 percent-encoded).
+	 */
+	private buildContentDisposition(fileName: string): string {
+		const name = fileName || "download";
+		const fallback = name.replace(/[^\x20-\x7e]|["\\%]/g, "_");
+		let encoded: string;
+		try {
+			encoded = encodeURIComponent(name).replace(/['()*]/g, char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
+		} catch {
+			// A name that is not valid UTF-16 (a lone surrogate) cannot be percent-encoded: send the ASCII name only.
+			return `attachment; filename="${fallback}"`;
+		}
+		return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 	}
 
 	private resolveSafePath(basePath: string, relativePath: string): string | null {

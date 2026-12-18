@@ -2,6 +2,7 @@ import fs from 'fs/promises';
 import { AttachmentsState, UserData } from './UserData.js';
 import { Snowflake } from 'discord.js';
 import { safeJoinPath, safeWorkspacePath } from '../utils/SafePath.js';
+import { writeFileAtomic } from '../utils/AtomicFile.js';
 
 export class UserManager {
     private folderPath: string;
@@ -19,7 +20,8 @@ export class UserManager {
         try {
             const data = JSON.parse(await fs.readFile(userPath, 'utf-8')) as UserData;
             if (!data.attachmentsAllowedState) {
-                data.attachmentsAllowedState = AttachmentsState.ALLOWED;
+                // Every stored record has a state (2026-12-18); one without is unverified, so it is not allowed.
+                data.attachmentsAllowedState = AttachmentsState.DISALLOWED;
             }
             return data;
         } catch (error: any) {
@@ -64,7 +66,7 @@ export class UserManager {
 
     public async saveUserData(userData: UserData): Promise<void> {
         const userPath = safeJoinPath(this.folderPath, `${userData.id}.json`);
-        await fs.writeFile(userPath, JSON.stringify(userData, null, 2), 'utf-8');
+        await writeFileAtomic(userPath, JSON.stringify(userData, null, 2));
     }
 
 }

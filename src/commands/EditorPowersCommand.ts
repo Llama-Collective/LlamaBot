@@ -1,4 +1,4 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, ChannelType, ForumChannel, CategoryChannel } from "discord.js";
+import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, ChannelType, ForumChannel, CategoryChannel, escapeMarkdown, MessageMentionOptions } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { getCodeAndDescriptionFromTopic, isEditor, isEndorser, isModerator, replyEphemeral, truncateStringWithEllipsis } from "../utils/Util.js";
@@ -8,6 +8,16 @@ import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { SetTemplateModal } from "../components/modals/SetTemplateModal.js";
 import { retagEverythingTask } from "../archive/Tasks.js";
 import { PublishCommitMessage } from "../submissions/Publish.js";
+
+/** A user-provided reason as it is shown in a public reply: markdown escaped, or a placeholder when empty. */
+function formatReason(reason: string): string {
+    return reason ? escapeMarkdown(reason) : 'No reason provided';
+}
+
+/** Replies that echo a reason ping only the editor who ran the command, never @everyone, roles or users in the reason. */
+function onlyInvoker(interaction: ChatInputCommandInteraction): MessageMentionOptions {
+    return { parse: [], users: [interaction.user.id] };
+}
 
 export class EditorPowersCommand implements Command {
     getID(): string {
@@ -102,7 +112,7 @@ export class EditorPowersCommand implements Command {
             .addSubcommand(subcommand =>
                 subcommand
                     .setName('announce')
-                    .setDescription('Announce a submission to subscribed users and channels')
+                    .setDescription('Announce a submission to subscribed users')
             )
             .addSubcommand(subcommand =>
                 subcommand
@@ -205,7 +215,8 @@ export class EditorPowersCommand implements Command {
                 submission.getConfigManager().setConfig(SubmissionConfigs.LOCK_REASON, reason);
                 await submission.statusUpdated();
                 await interaction.reply({
-                    content: `<@${interaction.user.id}> has locked this submission. Republishing is not allowed. Reason: ${reason || 'No reason provided'}`,
+                    content: `<@${interaction.user.id}> has locked this submission. Republishing is not allowed. Reason: ${formatReason(reason)}`,
+                    allowedMentions: onlyInvoker(interaction),
                 });
                 break;
             }
@@ -231,7 +242,8 @@ export class EditorPowersCommand implements Command {
                 submission.getConfigManager().setConfig(SubmissionConfigs.HOLD_REASON, reason);
                 await submission.statusUpdated();
                 await interaction.reply({
-                    content: `<@${interaction.user.id}> has put this submission on hold. It will not be published until the hold is released. Reason: ${reason || 'No reason provided'}`,
+                    content: `<@${interaction.user.id}> has put this submission on hold. It will not be published until the hold is released. Reason: ${formatReason(reason)}`,
+                    allowedMentions: onlyInvoker(interaction),
                 });
                 break;
             }
@@ -269,7 +281,8 @@ export class EditorPowersCommand implements Command {
 
                 await submission.statusUpdated();
                 await interaction.editReply({
-                    content: `<@${interaction.user.id}> has retracted this submission. It is no longer archived. Note that the submission can be re-archived once issues are resolved. Reason: ${reason || 'No reason provided'}`,
+                    content: `<@${interaction.user.id}> has retracted this submission. It is no longer archived. Note that the submission can be re-archived once issues are resolved. Reason: ${formatReason(reason)}`,
+                    allowedMentions: onlyInvoker(interaction),
                 });
 
                 break;
@@ -284,7 +297,8 @@ export class EditorPowersCommand implements Command {
                 submission.getConfigManager().setConfig(SubmissionConfigs.REJECTION_REASON, reason);
                 await submission.statusUpdated();
                 await interaction.reply({
-                    content: `<@${interaction.user.id}> has rejected this submission. It cannot be archived in the future without a new post. Reason: ${reason || 'No reason provided'}`,
+                    content: `<@${interaction.user.id}> has rejected this submission. It cannot be archived in the future without a new post. Reason: ${formatReason(reason)}`,
+                    allowedMentions: onlyInvoker(interaction),
                 });
                 break;
             }
@@ -334,6 +348,7 @@ export class EditorPowersCommand implements Command {
 
                 await interaction.followUp({
                     content: truncateStringWithEllipsis(message + lockNote + commitMessage + detailedMessage, 2000),
+                    allowedMentions: onlyInvoker(interaction),
                 });
                 break;
             case 'announce':
@@ -344,7 +359,7 @@ export class EditorPowersCommand implements Command {
                     return;
                 }
                 await submission.sendNotificationsToSubscribers(channel);
-                await interaction.editReply('Announcement sent to all subscribed users and channels.');
+                await interaction.editReply('Announcement sent to all subscribed users.');
                 break;
             default:
                 replyEphemeral(interaction, 'Invalid subcommand. Please use one of the available subcommands.');

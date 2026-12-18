@@ -15,7 +15,6 @@ import { countCharactersInRecord, getEffectiveStyle, postToMarkdown, StyleInfo }
 import { Author, AuthorType, DiscordAuthor } from "./submissions/Author.js";
 import { generateText, JSONSchema7, ModelMessage, Output, stepCountIs, Tool, ToolLoopAgent, zodSchema } from "ai";
 import { UserSubscriptionManager } from "./config/UserSubscriptionManager.js";
-import { ChannelSubscriptionManager } from "./config/ChannelSubscriptionManager.js";
 import { AntiNukeManager } from "./support/AntiNukeManager.js";
 import { DictionaryManager } from "./archive/DictionaryManager.js";
 import { DiscordServersDictionary } from "./archive/DiscordServersDictionary.js";
@@ -59,11 +58,6 @@ export class GuildHolder {
      * User Subscription manager
      */
     private userSubscriptionManager: UserSubscriptionManager;
-
-    /**
-     * Channel subscription manager
-     */
-    private channelSubscriptionManager: ChannelSubscriptionManager
 
     private discordServersDictionary: DiscordServersDictionary
     private globalDiscordServersDictionary: DiscordServersDictionary
@@ -111,7 +105,6 @@ export class GuildHolder {
         this.discordServersDictionary = this.repositoryManager.getDiscordServersDictionary();
         this.userManager = new UserManager(safeJoinPath(this.getGuildFolder(), 'users'));
         this.userSubscriptionManager = new UserSubscriptionManager(safeJoinPath(this.getGuildFolder(), 'subscriptions.json'));
-        this.channelSubscriptionManager = new ChannelSubscriptionManager(safeJoinPath(this.getGuildFolder(), 'channel_subscriptions.json'));
         this.privateFactBase = new PrivateFactBase(safeJoinPath(this.getGuildFolder(), 'facts'));
         this.aliasManager = new AliasManager(safeJoinPath(this.getGuildFolder(), 'aliases.json'));
         this.config.loadConfig().then(async () => {
@@ -1819,10 +1812,6 @@ export class GuildHolder {
 
     public getUserSubscriptionManager(): UserSubscriptionManager {
         return this.userSubscriptionManager;
-    }
-
-    public getChannelSubscriptionManager(): ChannelSubscriptionManager {
-        return this.channelSubscriptionManager;
     }
 
 

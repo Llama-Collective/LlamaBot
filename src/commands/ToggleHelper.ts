@@ -24,18 +24,8 @@ export class ToggleHelper implements Command {
             return;
         }
 
-        let userData = await guildHolder.getUserManager().getUserData(interaction.user.id);
-        if (!userData) {
-            //await replyEphemeral(interaction, `You need at least ${guildHolder.getConfigManager().getConfig(GuildConfigs.HELPER_ROLE_THRESHOLD)} thank-you points to toggle the helper role.`);
-            userData = {
-                id: interaction.user.id,
-                username: interaction.user.username,
-                thankedCountTotal: 0,
-                thankedBuffer: [],
-                llmWarnings: [],
-                disableRole: false // Initialize disableRole to false
-            };
-        }
+        // A new user gets the same complete record as everywhere else (attachments disallowed until verified).
+        const userData = await guildHolder.getUserManager().getOrCreateUserData(interaction.user.id, interaction.user.username);
 
         userData.disableRole = !userData.disableRole;
         await guildHolder.getUserManager().saveUserData(userData);

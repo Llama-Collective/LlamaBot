@@ -1,4 +1,4 @@
-import { ActionRowBuilder, AnyThreadChannel, ChannelType, EmbedBuilder, Message, Snowflake, TextThreadChannel } from "discord.js";
+import { ActionRowBuilder, AnyThreadChannel, ChannelType, escapeMarkdown, Message, Snowflake, TextThreadChannel } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
@@ -8,7 +8,7 @@ import { LLMResponseStatus } from "../llm/LLMResponseStatus.js";
 import { LLMRequest } from "../llm/LLMRequest.js";
 import { ExtractionPrompt } from "../llm/prompts/ExtractionPrompt.js";
 import { LLMResponse } from "../llm/LLMResponse.js";
-import { extractUserIdsFromText, getAuthorsString, getDiscordAuthorsFromIDs, isDiscordAuthor, reclassifyAuthors, splitIntoChunks } from "../utils/Util.js";
+import { extractUserIdsFromText, getDiscordAuthorsFromIDs, isDiscordAuthor, reclassifyAuthors, splitIntoChunks } from "../utils/Util.js";
 import { Attachment, BaseAttachment } from "./Attachment.js";
 import { RevisionManager } from "./RevisionManager.js";
 import { Revision, RevisionType } from "./Revision.js";
@@ -20,7 +20,6 @@ import { SubmissionTagNames, SubmissionTags } from "./SubmissionTags.js";
 import { DiscordAuthor } from "./Author.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { processImages, processAttachments, getAllAttachments, optimizeAttachments } from "../utils/AttachmentUtils.js";
-import { RuleMatcher } from "../utils/RuleMatcher.js";
 import { tagReferencesInAcknowledgements, tagReferencesInSubmissionRecords } from "../utils/ReferenceUtils.js";
 import { PublishCommitMessage } from "./Publish.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
@@ -509,47 +508,6 @@ export class Submission {
                 await channel.send({ content: msg });
             }
         }
-
-        // channel subscriptions
-        const channelSubscriptionManager = this.guildHolder.getChannelSubscriptionManager();
-        const channelSubscriptions = await channelSubscriptionManager.getSubscriptions();
-
-        const matched = await RuleMatcher.matchAll(this, channelSubscriptions);
-
-        const authorsString = getAuthorsString(this.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) || []);
-        const tagString = (this.getConfigManager().getConfig(SubmissionConfigs.TAGS) || []).map((tag) => tag.name).join(', ');
-        const textArr = [
-            `**Authors:** ${authorsString}`,
-            `**Tags:** ${tagString || 'None'}`,
-            `**Channel:** <#${archiveChannelId}>`,
-        ];
-
-        // if (record && record.records.description) {
-        //     textArr.push(`\n${record.records.description}`);
-        // }
-
-        const text = textArr.join('\n');
-        for (const [logChannelId, _] of Object.entries(matched)) {
-            const logChannel = await this.guildHolder.getGuild().channels.fetch(logChannelId).catch(() => null);
-            const embed = new EmbedBuilder()
-                .setTitle(this.getConfigManager().getConfig(SubmissionConfigs.NAME) || 'Unnamed Submission')
-                .setDescription(text)
-                .setURL(channel.url)
-                .setColor(0x00FF00)
-
-            // check if it has image
-            const images = this.getConfigManager().getConfig(SubmissionConfigs.IMAGES) || [];
-            if (images.length > 0) {
-                embed.setThumbnail(images[0].url);
-            }
-
-            if (logChannel && logChannel.isSendable()) {
-                await logChannel.send({
-                    embeds: [embed],
-                    allowedMentions: { parse: [] }
-                });
-            }
-        }
     }
 
     public async statusUpdated() {
@@ -612,7 +570,8 @@ export class Submission {
 
                     if (this.getConfigManager().getConfig(SubmissionConfigs.ON_HOLD)) {
                         await channel.send({
-                            content: `<@${channel.ownerId}> Your submission is now ready to be published, but it is currently on hold. Editors must release the hold before it can be published. The reason for the hold is: ${this.getConfigManager().getConfig(SubmissionConfigs.HOLD_REASON) || 'No reason provided.'}`,
+                            content: `<@${channel.ownerId}> Your submission is now ready to be published, but it is currently on hold. Editors must release the hold before it can be published. The reason for the hold is: ${escapeMarkdown(this.getConfigManager().getConfig(SubmissionConfigs.HOLD_REASON)) || 'No reason provided.'}`,
+                            allowedMentions: { parse: [], users: channel.ownerId ? [channel.ownerId] : [] },
                         });
                     } else {
                         const publishButton = new PublishButton().getBuilder(false);
@@ -879,16 +838,13 @@ export class Submission {
         return this.cachedAttachments.get();
     }
 
+    /**
+     * Finds an attachment listed in this submission. Only attachments the submission lists are returned;
+     * other files posted in the thread are never served.
+     */
     async getAttachmentById(attachmentId: string): Promise<Attachment | null> {
-        const currentAttachments = await this.config.getConfig(SubmissionConfigs.ATTACHMENTS) || [];
-        const attachment = currentAttachments.find((att: Attachment) => att.id === attachmentId);
-        if (attachment) {
-            return attachment;
-        }
-        // otherwise, check all attachments in the channel
-        const allAttachments = await this.getAttachments();
-        const found = allAttachments.find(att => att.id === attachmentId);
-        return found || null;
+        const currentAttachments = this.config.getConfig(SubmissionConfigs.ATTACHMENTS) || [];
+        return currentAttachments.find((att: Attachment) => att.id === attachmentId) || null;
     }
 
     public async publish(silent: boolean = false, force: boolean = false, reprocessImages: boolean = false, details?: PublishCommitMessage, statusCallback?: (status: string) => Promise<void>) {

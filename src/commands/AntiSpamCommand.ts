@@ -2,7 +2,7 @@ import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, 
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
-import { escapeDiscordString, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
+import { escapeDiscordString, isAdmin, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
 import { NotABotButton } from "../components/buttons/NotABotButton.js";
 
 export class AntiSpamCommand implements Command {
@@ -107,6 +107,11 @@ export class AntiSpamCommand implements Command {
     }
 
     async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
+        if (!isAdmin(interaction)) {
+            await replyEphemeral(interaction, 'You do not have permission to use this command.');
+            return;
+        }
+
         if (interaction.options.getSubcommand() === 'setmodlog') {
             await this.setModLog(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'sethoneypot') {

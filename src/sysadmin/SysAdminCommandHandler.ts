@@ -28,14 +28,16 @@ export class SysAdminCommandHandler {
     }
 
     public async handleMessage(message: Message): Promise<void> {
-        console.log(`Received admin message: ${message.content} from ${message.author.tag} (${message.author.id})`);
         if (message.inGuild()) {
             return;
         }
 
+        // Only the SysAdmin's own messages are commands; other users' DMs are private and their content is never logged.
         if (message.author.id !== this.sysAdminId) {
             return;
         }
+
+        console.log(`Received admin message: ${message.content} from ${message.author.tag} (${message.author.id})`);
 
         if (!message.content.startsWith("/")) {
             await message.reply("Please start your command with `/`");
@@ -55,7 +57,12 @@ export class SysAdminCommandHandler {
             return;
         }
 
-        await command.execute(this.context, message, args);
+        try {
+            await command.execute(this.context, message, args);
+        } catch (error) {
+            console.error(`Sysadmin command ${commandName} failed:`, error);
+            await message.reply(`Command failed: ${error instanceof Error ? error.message : String(error)}`).catch(() => {});
+        }
     }
 
     private createCommandMap(commands: SysAdminCommand[]): Map<string, SysAdminCommand> {

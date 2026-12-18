@@ -4,18 +4,82 @@ import { Attachment, AttachmentSource, BaseAttachment } from '../submissions/Att
 import { Image } from '../submissions/Image.js'
 import Path from 'path'
 import fs from 'fs/promises'
+import { createWriteStream } from 'fs'
+import { Transform } from 'stream'
+import { pipeline } from 'stream/promises'
 import got from 'got'
 import sharp from 'sharp'
 import { MCMeta } from './MCMeta.js'
 import { deepClone, escapeDiscordString, escapeString, formatSize, getMessageAuthor, truncateStringWithEllipsis } from './Util.js'
 import { Author } from '../submissions/Author.js'
-import { findWorldsInZip, optimizeWorldsInZip } from './WDLUtils.js'
+import { findWorldsInZip, optimizeWorldsInZip, parseNbtWithLimit } from './WDLUtils.js'
 import { safeJoinPath } from './SafePath.js'
 import { createHash } from 'crypto'
-import nbt from 'prismarine-nbt';
 
 // Matches both cdn.discordapp.com and media.discordapp.net attachment URLs
 const DISCORD_ATTACHMENT_REGEX = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/attachments\//;
+
+/**
+ * The most bytes downloaded for one attachment or image. Every downloadable attachment is a Discord file, and
+ * Discord's largest upload limit (Nitro) is 500 MB, so this is twice the largest legitimate file.
+ */
+export const MAX_ATTACHMENT_DOWNLOAD_BYTES = 1024 * 1024 * 1024; // 1 GB
+
+/**
+ * The most bytes a litematic or schematic may take once gunzipped. The largest real litematics are tens of MB
+ * uncompressed; parsing builds a JS object several times the data's size, so data beyond this would exhaust memory.
+ * A file over the limit keeps its attachment; only its version and size are not read.
+ */
+const MAX_SCHEMATIC_NBT_BYTES = 256 * 1024 * 1024; // 256 MB
+
+class DownloadTooLargeError extends Error {
+    constructor(readonly maxBytes: number) {
+        super(`Download exceeds the ${formatSize(maxBytes)} limit`);
+    }
+}
+
+/**
+ * Streams a URL into a file, aborting once more than maxBytes arrive (or the response says it is larger). The file
+ * is written beside its target and renamed into place only when complete, so a failed download leaves no file.
+ * @returns The SHA-256 hex digest of the downloaded bytes.
+ */
+async function downloadToFile(url: string, filePath: string, maxBytes: number = MAX_ATTACHMENT_DOWNLOAD_BYTES): Promise<string> {
+    const partPath = `${filePath}.part`;
+    const hash = createHash('sha256');
+    let received = 0;
+    let tooLarge = false;
+    const counter = new Transform({
+        transform(chunk: Buffer, _encoding, callback) {
+            received += chunk.length;
+            if (received > maxBytes) {
+                tooLarge = true;
+                callback(new DownloadTooLargeError(maxBytes));
+                return;
+            }
+            hash.update(chunk);
+            callback(null, chunk);
+        }
+    });
+
+    const download = got.stream(url);
+    download.once('response', (response: { headers: Record<string, string | string[] | undefined> }) => {
+        const declared = Number(response.headers['content-length']);
+        if (Number.isFinite(declared) && declared > maxBytes) {
+            tooLarge = true;
+            download.destroy(new DownloadTooLargeError(maxBytes));
+        }
+    });
+
+    try {
+        await pipeline(download, counter, createWriteStream(partPath));
+        await fs.rename(partPath, filePath);
+    } catch (error) {
+        await fs.rm(partPath, { force: true }).catch(() => { });
+        // got wraps an error passed to destroy() in its own RequestError; report the limit either way.
+        throw tooLarge ? new DownloadTooLargeError(maxBytes) : error;
+    }
+    return hash.digest('hex');
+}
 
 export async function changeImageName(processed_folder: string, oldImage: BaseAttachment, newImage: BaseAttachment): Promise<void> {
 
@@ -115,13 +179,14 @@ export async function processImages(images: Image[], download_folder: string, pr
         }
 
         const downloadPath = safeJoinPath(download_folder, getFileKey(image));
-        let imageData;
         try {
-            imageData = await got(refreshedURLs[i], { responseType: 'buffer' });
+            await downloadToFile(refreshedURLs[i], downloadPath);
         } catch (error) {
+            if (error instanceof DownloadTooLargeError) {
+                throw new Error(`Image ${image.name} is larger than the ${formatSize(error.maxBytes)} download limit.`);
+            }
             throw new Error(`Failed to download image ${image.name} at ${refreshedURLs[i]}, try reuploading the file directly to the thread.`);
         }
-        await fs.writeFile(downloadPath, imageData.body);
         const metadata = await optimizeImage(downloadPath, processedPath);
         image.width = metadata.width;
         image.height = metadata.height;
@@ -311,11 +376,12 @@ export async function processAttachments(attachments: Attachment[], attachments_
             // If the attachment already exists, skip download
             if (!await fs.access(attachmentPath).then(() => true).catch(() => false)) {
                 try {
-                    const attachmentData = await got(attachmentURLsRefreshed[index], { responseType: 'buffer' });
-                    await fs.writeFile(attachmentPath, attachmentData.body);
-                    attachment.hash = createHash('sha256').update(attachmentData.body).digest('hex');
+                    attachment.hash = await downloadToFile(attachmentURLsRefreshed[index], attachmentPath);
                     attachment.path = key;
                 } catch (error) {
+                    if (error instanceof DownloadTooLargeError) {
+                        throw new Error(`Attachment ${attachment.name} is larger than the ${formatSize(error.maxBytes)} download limit.`);
+                    }
                     throw new Error(`Failed to download attachment ${attachment.name} at ${attachmentURLsRefreshed[index]}, try reuploading the file directly to the thread.`);
                 }
             }
@@ -377,10 +443,19 @@ async function analyzeImage(attachment: Attachment, attachmentPath: string): Pro
     }
 }
 
+/** Reads a litematic or schematic, refusing a file larger than its data may be once decompressed. */
+async function readNbtFile(filePath: string): Promise<Buffer> {
+    const stats = await fs.stat(filePath);
+    if (stats.size > MAX_SCHEMATIC_NBT_BYTES) {
+        throw new Error(`File exceeds ${MAX_SCHEMATIC_NBT_BYTES} bytes`);
+    }
+    return fs.readFile(filePath);
+}
+
 async function analyzeLitematic(attachment: Attachment, attachmentPath: string, mcMeta: MCMeta): Promise<void> {
     try {
-        const litematicFile = await fs.readFile(attachmentPath);
-        const parsed = await nbt.parse(litematicFile);
+        const litematicFile = await readNbtFile(attachmentPath);
+        const parsed = await parseNbtWithLimit(litematicFile, MAX_SCHEMATIC_NBT_BYTES);
         const data = parsed.parsed as any;
         const minecraftDataVersion = data?.value?.MinecraftDataVersion?.value;
         if (minecraftDataVersion === undefined) {
@@ -423,8 +498,8 @@ async function analyzeLitematic(attachment: Attachment, attachmentPath: string, 
 
 async function analyzeSchematic(attachment: Attachment, attachmentPath: string, mcMeta: MCMeta): Promise<void> {
     try {
-        const schematicFile = await fs.readFile(attachmentPath);
-        const parsed = await nbt.parse(schematicFile);
+        const schematicFile = await readNbtFile(attachmentPath);
+        const parsed = await parseNbtWithLimit(schematicFile, MAX_SCHEMATIC_NBT_BYTES);
         const data = parsed.parsed as any;
         const schematicTag = data?.value?.Schematic?.value ?? data?.value;
         if (!schematicTag) {

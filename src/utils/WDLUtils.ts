@@ -4,6 +4,7 @@ import Path from 'path';
 import { pipeline } from 'stream/promises';
 import { spawn } from 'child_process';
 import yauzl from 'yauzl';
+import zlib from 'zlib';
 import nbt from 'prismarine-nbt';
 import { safeJoinPath, safeResolvePath, safeWorkspacePath } from './SafePath.js';
 
@@ -11,7 +12,12 @@ const MAX_ENTRY_UNCOMPRESSED_BYTES = 1 * 1024 * 1024 * 1024; // 1 GB per entry
 const MAX_TOTAL_UNCOMPRESSED_BYTES = 5 * 1024 * 1024 * 1024; // 5 GB overall
 const MAX_ENTRIES = 20000;
 
+// Zips inside zips are followed at most this deep (a world zip inside a zip of worlds is depth 1). Real uploads nest
+// one or two levels; the limit stops self-containing ("quine") zips.
+const MAX_ZIP_NESTING_DEPTH = 8;
+
 const MC_SELECTOR_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
+// level.dat is a few KB to a few MB; this bounds both its stored size and its size once gunzipped.
 const MAX_LEVEL_DAT_BYTES = 64 * 1024 * 1024; // 64 MB
 
 const ARTIFICIAL_BLOCKS = [
@@ -157,6 +163,30 @@ const ARTIFICIAL_BLOCKS = [
 const MC_SELECTOR_QUERY = `InhabitedTime = 0 AND !(Palette intersects "${ARTIFICIAL_BLOCKS.join(',')}")`;
 const MC_SELECTOR_JAR = safeJoinPath(process.cwd(), 'java', 'mcaselector-2.9.jar');
 
+/**
+ * Parses NBT data that may be gzip-compressed, refusing data larger than maxUncompressedBytes once decompressed (a
+ * small gzip file can otherwise inflate to gigabytes). Uncompressed data is parsed as it is, as prismarine-nbt would.
+ */
+export async function parseNbtWithLimit(data: Buffer, maxUncompressedBytes: number) {
+    let uncompressed = data;
+    if (data.length >= 2 && data[0] === 0x1f && data[1] === 0x8b) {
+        uncompressed = await new Promise<Buffer>((resolve, reject) => {
+            zlib.gunzip(data, { maxOutputLength: maxUncompressedBytes }, (error, result) => {
+                if (error) {
+                    const tooLarge = error instanceof RangeError || (error as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE';
+                    reject(tooLarge ? new Error(`NBT data exceeds ${maxUncompressedBytes} bytes when decompressed`) : error);
+                    return;
+                }
+                resolve(result);
+            });
+        });
+    }
+    if (uncompressed.length > maxUncompressedBytes) {
+        throw new Error(`NBT data exceeds ${maxUncompressedBytes} bytes`);
+    }
+    return nbt.parse(uncompressed);
+}
+
 export type WorldMetadata = {
     path: string; // always relative to root zip; nested zips separated by '/'
     version?: string;
@@ -212,6 +242,7 @@ export async function optimizeWorldsInZip(zipPath: string, tempDir: string, outp
     await extractArchiveRecursive({
         source: { zipPath: sourceZipPath },
         relPath: '',
+        depth: 0,
         extractDir: rootExtractDir,
         getNextExtractDir: (suffix: string) => safeJoinPath(sessionRoot, `nested-${nestedCounter++}-${suffix}`),
         budget,
@@ -248,17 +279,22 @@ export async function findWorldsInZip(zipSource: string | Buffer, budget?: Extra
 async function extractArchiveRecursive(params: {
     source: ZipSource;
     relPath: string;
+    depth: number;
     extractDir: string;
     getNextExtractDir: (suffix: string) => string;
     budget: ExtractionBudget;
     contexts: ArchiveContext[];
 }): Promise<void> {
-    const { source, relPath, extractDir, getNextExtractDir, budget, contexts } = params;
+    const { source, relPath, depth, extractDir, getNextExtractDir, budget, contexts } = params;
+    if (depth > MAX_ZIP_NESTING_DEPTH) {
+        throw new Error(`Zip archives are nested more than ${MAX_ZIP_NESTING_DEPTH} levels deep (${relPath})`);
+    }
     contexts.push({ relPath, extractDir, zipOutputPath: relPath ? extractDir.replace(/\/$/, '') : undefined });
 
     await extractArchiveContents({
         source,
         relPath,
+        depth,
         extractDir,
         getNextExtractDir,
         budget,
@@ -269,12 +305,13 @@ async function extractArchiveRecursive(params: {
 async function extractArchiveContents(params: {
     source: ZipSource;
     relPath: string;
+    depth: number;
     extractDir: string;
     getNextExtractDir: (suffix: string) => string;
     budget: ExtractionBudget;
     contexts: ArchiveContext[];
 }): Promise<void> {
-    const { source, relPath, extractDir, getNextExtractDir, budget, contexts } = params;
+    const { source, relPath, depth, extractDir, getNextExtractDir, budget, contexts } = params;
     await fs.mkdir(extractDir, { recursive: true });
 
     const zipfile = await openZipSource(source);
@@ -386,6 +423,7 @@ async function extractArchiveContents(params: {
                 await extractArchiveRecursive({
                     source: { zipPath: target },
                     relPath: nestedRel,
+                    depth: depth + 1,
                     extractDir: nestedDir,
                     getNextExtractDir,
                     budget,
@@ -446,7 +484,7 @@ async function parseWorldMetadataFromDisk(worldDir: string, relativePath: string
 async function parseWorldMetadataFromBuffer(worldPath: string, buffer: Buffer): Promise<WorldMetadata> {
     const meta: WorldMetadata = { path: worldPath };
     try {
-        const parsed = await nbt.parse(buffer);
+        const parsed = await parseNbtWithLimit(buffer, MAX_LEVEL_DAT_BYTES);
         const data = parsed.parsed as any;
         const dataTag = data?.value?.Data;
         const versionTag = dataTag?.value?.Version;
@@ -638,7 +676,10 @@ async function tryZipBinary(cwd: string, relativePaths: string[], outputZipPath:
 
 // -------- Read-only analysis (no writes) --------
 
-async function analyzeZipRecursive(source: ZipSource, relPath: string, budget: ExtractionBudget): Promise<WorldMetadata[]> {
+async function analyzeZipRecursive(source: ZipSource, relPath: string, budget: ExtractionBudget, depth: number = 0): Promise<WorldMetadata[]> {
+    if (depth > MAX_ZIP_NESTING_DEPTH) {
+        throw new Error(`Zip archives are nested more than ${MAX_ZIP_NESTING_DEPTH} levels deep (${relPath})`);
+    }
     const zipfile = await openZipSource(source);
     const results: WorldMetadata[] = [];
 
@@ -709,7 +750,7 @@ async function analyzeZipRecursive(source: ZipSource, relPath: string, budget: E
                 }
                 const buffer = await readEntryToBuffer(zipfile, entry, budget);
                 const nestedRel = combineRelPath(relPath, normalized);
-                const nestedResults = await analyzeZipRecursive({ buffer }, nestedRel, budget);
+                const nestedResults = await analyzeZipRecursive({ buffer }, nestedRel, budget, depth + 1);
                 results.push(...nestedResults);
                 zipfile.readEntry();
                 return;

@@ -55,6 +55,11 @@ export class AskCommand implements Command {
             return;
         }
 
+        if (!isAdmin(interaction)) {
+            await replyEphemeral(interaction, "You do not have permission to use this command.");
+            return;
+        }
+
         const question = interaction.options.getString("question", true).trim();
 
         if (question.length === 0) {
