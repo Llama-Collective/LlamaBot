@@ -31,9 +31,13 @@ export type AiMonth = {
 
 export type AiSpend = { current: AiMonth; previous: AiMonth | null };
 
+/** The last update announcement per entry (by submission id), so publishes within the window merge (decision 82). */
+export type AnnouncementLog = Record<string, { channelId: string; messageId: string; at: number; title: string }>;
+
 export const BotStateConfigs = {
     NOTICE_COUNTS: new Config<NoticeCounts | null>("notice_counts", null, isObjectOrNull),
     AI_SPEND: new Config<AiSpend | null>("ai_spend", null, isObjectOrNull),
+    ANNOUNCEMENT_LOG: new Config<AnnouncementLog>("announcement_log", {}),
 };
 
 /** "2026-W51" for the ISO week the time falls in. */

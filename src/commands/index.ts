@@ -1,3 +1,4 @@
+import { GuideCommand } from "./GuideCommand.js";
 import { CreaCommand } from "./CreaCommand.js";
 import { BulkDeleteCommand } from "./BulkDeleteCommand.js";
 import { EditCommand } from "./EditCommand.js";
@@ -12,6 +13,7 @@ import { KickRoleCommand } from "./KickRoleCommand.js";
 import { MoveConvoCommand } from "./MoveConvoCommand.js";
 import { MoveConvoEndContextCommand } from "./MoveConvoEndContextCommand.js";
 import { MoveConvoStartContextCommand } from "./MoveConvoStartContextCommand.js";
+import { LlamaBotMenuCommand } from "./LlamaBotMenuCommand.js";
 import { Mwa } from "./MwaCommand.js";
 import { DictionaryEditCommand } from "./DictionaryEditCommand.js";
 import { SubscribeCommand } from "./SubscribeCommand.js";
@@ -26,6 +28,7 @@ import { SearchCommand } from "./SearchCommand.js";
 import { JoinDiscordCommand } from "./JoinDiscordCommand.js";
 import { AskCommand } from "./AskCommand.js";
 import { TokenCommand } from "./TokenCommand.js";
+import { ReviewCommand } from "./ReviewCommand.js";
 export function getCommands() {
     const Commands = [
         new Mwa(),
@@ -43,6 +46,7 @@ export function getCommands() {
         new CreaCommand(),
         new MoveConvoStartContextCommand(),
         new MoveConvoEndContextCommand(),
+        new LlamaBotMenuCommand(),
         new MoveConvoCommand(),
         new BulkDeleteCommand(),
         new KickRoleCommand(),
@@ -55,7 +59,9 @@ export function getCommands() {
         new DebugCommand(),
         new DefineCommand(),
         new SearchCommand(),
-        new JoinDiscordCommand()
+        new JoinDiscordCommand(),
+        new GuideCommand(),
+        new ReviewCommand(),
     ];
     return Commands;
 }

@@ -1,4 +1,15 @@
+import { AnnouncementOpenButton } from "../../announce/AnnouncementButton.js";
+import { GuideAcceptButton, GuideEditButton, GuideRejectButton } from "../../guides/GuideDigest.js";
+import { candidateButtons } from "../../candidates/CandidateComponents.js";
+import { PendingActionButton, PendingListButton } from "../../agent/PendingView.js";
+import { AiEditDecisionButton } from "../../agent/AiEdit.js";
 import { TestWithCreaButton } from "./TestWithCreaButton.js";
+import { PanelDiffButton } from "./PanelDiffButton.js";
+import { PanelEditButton } from "./PanelEditButton.js";
+import { PanelHistoryButton } from "./PanelHistoryButton.js";
+import { PanelRestoreButton } from "./PanelRestoreButton.js";
+import { PanelSinceButton } from "./PanelSinceButton.js";
+import { PanelViewButton } from "./PanelViewButton.js";
 import { AddAttachmentButton } from "./AddAttachmentButton.js";
 import { AddAuthorButton } from "./AddAuthorButton.js";
 import { AddImageButton } from "./AddImageButton.js";
@@ -39,6 +50,12 @@ export function getButtons() {
         new AddAuthorButton(),
         new PublishButton(),
         new TestWithCreaButton(),
+        new PanelEditButton(),
+        new PanelViewButton(),
+        new PanelHistoryButton(),
+        new PanelSinceButton(),
+        new PanelDiffButton(),
+        new PanelRestoreButton(),
         new SkipImagesButton(),
         new SkipAttachmentsButton(),
         new ConfirmAuthorsButton(),
@@ -58,7 +75,15 @@ export function getButtons() {
         new LiftTimeoutButton(),
         new BanUserButton(),
         new EditAuthorButton(),
-        new EditAuthorsButton()
+        ...candidateButtons(),
+        new EditAuthorsButton(),
+        new GuideAcceptButton(),
+        new GuideEditButton(),
+        new GuideRejectButton(),
+        new AnnouncementOpenButton(),
+        new PendingListButton(),
+        new PendingActionButton(),
+        new AiEditDecisionButton(),
     ];
     return Buttons;
 }

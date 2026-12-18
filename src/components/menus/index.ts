@@ -10,6 +10,10 @@ import { SetHelperRoleMenu } from "./SetHelperRoleMenu.js";
 import { SetImagesMenu } from "./SetImagesMenu.js";
 import { SetTagsMenu } from "./SetTagsMenu.js";
 import { GlobalTagSelectMenu } from "./GlobalTagSelectMenu.js";
+import { PanelEditMenu } from "./PanelEditMenu.js";
+import { PanelHistoryMenu } from "./PanelHistoryMenu.js";
+import { candidateMenus } from "../../candidates/CandidateComponents.js";
+import { LlamaBotMenuSelect } from "../../commands/LlamaBotMenuCommand.js";
 
 export function getMenus() {
     const Menus = [
@@ -25,6 +29,10 @@ export function getMenus() {
         new SetTagsMenu(),
         new SetImagesMenu(),
         new SetAttachmentsMenu(),
+        new PanelEditMenu(),
+        new PanelHistoryMenu(),
+        ...candidateMenus(),
+        new LlamaBotMenuSelect(),
         new GlobalTagSelectMenu()
     ];
     return Menus;
