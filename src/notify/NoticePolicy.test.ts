@@ -5,7 +5,7 @@ import { fakeGuild } from "../testing/FakeGuild.js";
 import { routeNotice, THREAD_DAILY_CAP } from "./NoticePolicy.js";
 import type { NoticeCategory } from "./Notifier.js";
 
-const EVERY: NoticeCategory[] = ["panel", "status", "assignment", "subscribers", "revision", "crea", "activity", "upload", "publish", "archive-log", "comments", "autolookup", "chat", "thanks", "moderation", "dictionary", "command-output", "import", "move-convo"];
+const EVERY: NoticeCategory[] = ["panel", "status", "assignment", "subscribers", "revision", "crea", "activity", "upload", "publish", "archive-log", "comments", "autolookup", "chat", "thanks", "moderation", "dictionary", "command-output", "import", "move-convo", "digest"];
 
 test("with quietBot off everything is posted and nothing is counted", () => {
     const guild = fakeGuild([]);

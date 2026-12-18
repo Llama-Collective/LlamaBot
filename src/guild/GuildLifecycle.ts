@@ -1,3 +1,4 @@
+import { guideAgentIfDue } from "../guides/GuideAgent.js";
 import { retagEverythingTask, updateMetadataTask } from "../archive/Tasks.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { AntiSpamSystem } from "../support/AntiSpamSystem.js";
@@ -82,6 +83,11 @@ export class GuildLifecycle {
     /** Once a day (and at start-up): expire old thanks, refresh entry metadata, and retag when something asked for it. */
     public async dayTasks() {
         await this.services.thanks.purgeThanksBuffer();
+
+        // The guide agent's weekly run, where testingGuides is on (plan §5.4).
+        await guideAgentIfDue(this.guildHolder).catch(e => {
+            console.error('Error running the guide agent:', e);
+        });
 
         await updateMetadataTask(this.guildHolder).catch(e => {
             console.error('Error updating entry authors:', e);

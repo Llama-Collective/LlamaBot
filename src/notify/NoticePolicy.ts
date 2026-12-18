@@ -15,7 +15,7 @@ export type NoticeRoute = "post" | "drop";
 /** Posted as before, even in a quiet archive (decisions 65, 67, 75, 113; the archive's own channels and moderation). */
 const ALWAYS: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>([
     "panel", "subscribers", "autolookup", "crea", "publish", "archive-log", "upload", "moderation", "dictionary",
-    "command-output", "import", "move-convo", "chat", "revision",
+    "command-output", "import", "move-convo", "chat", "revision", "digest",
 ]);
 
 /** Never posted in a quiet archive: the panel, History and DMs carry them. */
@@ -25,7 +25,7 @@ const NEVER: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>(["status", "a
 const IN_QUIET_THREAD: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>(["panel", "publish", "archive-log", "moderation", "move-convo"]);
 
 /** Exempt from the per-thread cap: required by decisions 67 and 75, and the panel. */
-const UNCAPPED: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>(["panel", "subscribers", "autolookup", "publish", "archive-log", "moderation", "move-convo", "import"]);
+const UNCAPPED: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>(["panel", "subscribers", "autolookup", "publish", "archive-log", "moderation", "move-convo", "import", "digest"]);
 
 /** At most this many capped posts per thread per day; more is a defect (logged), not normal behaviour (§11.7). */
 export const THREAD_DAILY_CAP = 3;

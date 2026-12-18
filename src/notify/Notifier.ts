@@ -54,7 +54,9 @@ export type NoticeCategory =
     /** Threads recreated by the import tasks, posted by webhook. */
     | "import"
     /** Messages copied by /moveconvo (webhook) and its notices and confirmation in both channels. */
-    | "move-convo";
+    | "move-convo"
+    /** Staff-channel posts of the bot's own features: the review board, the weekly digests, guide proposals (plan §16.7). */
+    | "digest";
 
 type SendOptions = string | MessagePayload | MessageCreateOptions;
 type ReplyOptions = string | MessagePayload | MessageReplyOptions;
