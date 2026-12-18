@@ -61,11 +61,6 @@ export class ArchiveChannel {
         return writeFileAtomic(dataPath, JSON.stringify(dataCleaned, null, 2));
     }
 
-    public async load(): Promise<void> {
-        const dataPath = this.getDataPath();
-        this.data = JSON.parse(await fs.readFile(dataPath, 'utf-8')) as ArchiveChannelData;
-    }
-
     public static newFromReference(reference: ArchiveChannelReference, channelPath: string): ArchiveChannel {
         const data = {
             id: reference.id,

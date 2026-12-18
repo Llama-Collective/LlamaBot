@@ -1,0 +1,249 @@
+import { AnyThreadChannel, ChannelType, GuildAuditLogsEntry, GuildChannel, GuildMember, Message, PartialGuildMember, PartialMessage, Role, Snowflake } from "discord.js";
+import fs from "fs/promises";
+import { GuildConfigs } from "../config/GuildConfigs.js";
+import type { GuildHolder } from "../GuildHolder.js";
+import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import type { AntiNukeManager } from "../support/AntiNukeManager.js";
+import type { AntiSpamSystem } from "../support/AntiSpamSystem.js";
+import type { AltAccounts } from "./AltAccounts.js";
+import type { AutoLookup } from "./AutoLookup.js";
+import type { ChatService } from "./ChatService.js";
+import type { DesignerRoles } from "./DesignerRoles.js";
+import type { ThanksService } from "./ThanksService.js";
+
+/** The services a guild's Discord events are routed to. */
+export type GuildEventServices = {
+    antiNuke: AntiNukeManager;
+    antiSpam: AntiSpamSystem;
+    altAccounts: AltAccounts;
+    autoLookup: AutoLookup;
+    chat: ChatService;
+    designerRoles: DesignerRoles;
+    thanks: ThanksService;
+};
+
+/**
+ * Routes a guild's Discord events: messages and threads by where they are (an archive post, a submission thread, the
+ * dictionary forum, elsewhere), and member, role and channel events to moderation and roles.
+ */
+export class GuildEvents {
+    constructor(private readonly guildHolder: GuildHolder, private readonly services: GuildEventServices) { }
+
+    private isArchiveChannel(channelId: Snowflake | null | undefined): boolean {
+        return !!(channelId && this.guildHolder.getRepositoryManager().getIndexManager().getArchiveChannelIds().includes(channelId));
+    }
+
+    private getDictionaryChannelId() {
+        return this.guildHolder.getConfigManager().getConfig(GuildConfigs.DICTIONARY_CHANNEL_ID);
+    }
+
+    handleAuditLogEntry(entry: GuildAuditLogsEntry) {
+        this.services.antiNuke.handleAuditLogEntry(entry).catch(e => console.error('Error handling audit log entry:', e));
+    }
+
+    public async handleChannelCreate(channel: GuildChannel) {
+        if (channel.isDMBased() || !channel.guild || channel.type !== ChannelType.GuildForum) return;
+        await this.guildHolder.updatePostChannelsCache();
+    }
+
+    public async handleChannelDelete(channel: GuildChannel) {
+        if (channel.isDMBased() || !channel.guild || channel.type !== ChannelType.GuildForum) return;
+        await this.guildHolder.updatePostChannelsCache();
+    }
+
+    handleRoleDelete(role: Role) {
+        this.services.antiNuke.handleRoleDelete(role).catch(e => console.error('Error handling role delete:', e));
+    }
+
+    async handleMemberAdd(member: GuildMember) {
+        this.services.antiNuke.handleMemberAdd(member).catch(e => console.error('Error handling member add:', e));
+
+        this.services.altAccounts.checkAltAccount(member).catch(e => console.error(`Error checking alt account for user ${member.id}:`, e));
+
+        // check thanks
+        const userData = await this.guildHolder.getUserManager().getUserData(member.id);
+        if (userData) {
+            await this.services.thanks.checkHelper(userData, member).catch(e => {
+                console.error(`Error checking helper role for user ${member.id}:`, e);
+            });
+
+            // check if designer role should be assigned
+            await this.services.designerRoles.assignOnJoin(member, userData);
+        }
+    }
+
+    handleMemberUpdate(oldMember: GuildMember | PartialGuildMember, newMember: GuildMember) {
+        this.services.antiNuke.handleMemberUpdate(oldMember, newMember).catch(e => console.error('Error handling member update:', e));
+    }
+
+    handleMemberRemove(member: GuildMember | PartialGuildMember) {
+        this.services.antiNuke.handleMemberRemove(member).catch(e => console.error('Error handling member remove:', e));
+    }
+
+    /**
+     * Handles a message received in the guild.
+     */
+    public async handleMessage(message: Message) {
+        if (message.author.bot || message.system) return; // skip bot messages
+
+        // Handle message inside archived post
+        if (message.channel.isThread() && this.isArchiveChannel(message.channel.parentId)) {
+            this.guildHolder.getRepositoryManager().handlePostOrUpdateMessage(message).catch(e => {
+                console.error('Error handling post message:', e);
+            });
+            return;
+        }
+
+        // Handle submissions
+        else if (message.channel.isThread() && message.channel.parentId === this.guildHolder.getSubmissionsChannelId()) {
+            await this.handleSubmissionMessage(message).catch(e => {
+                console.error('Error handling submission message:', e);
+                return true;
+            });
+
+            // make sure message isn't first message
+            if (message.id === message.channel.id) {
+                return;
+            }
+
+            await this.services.autoLookup.handleMessageReferences(message).catch(e => {
+                console.error('Error handling post references:', e);
+            });
+
+            await this.services.thanks.handleThanks(message).catch(e => {
+                console.error('Error handling thanks message:', e);
+            });
+
+            return;
+        } else if (message.channel.isThread()) {
+            const dictionaryChannelId = this.getDictionaryChannelId();
+            if (dictionaryChannelId && message.channel.parentId === dictionaryChannelId) {
+                await this.guildHolder.getDictionaryManager().handleDictionaryMessage(message).catch(e => {
+                    console.error('Error handling dictionary message:', e);
+                });
+                return;
+            }
+        }
+
+        if (await this.services.antiSpam.handleMessage(message)) return;
+
+        await this.services.autoLookup.handleMessageReferences(message).catch(e => {
+            console.error('Error handling post references:', e);
+        });
+
+        await this.services.thanks.handleThanks(message).catch(e => {
+            console.error('Error handling thanks message:', e);
+        });
+
+        await this.services.chat.handleMessage(message);
+    }
+
+    public async handleMessageUpdate(oldMessage: Message | PartialMessage, newMessage: Message) {
+        this.services.antiNuke.handleMessageUpdate(oldMessage, newMessage).catch(e => console.error('Error handling message update:', e));
+
+        if (newMessage.author.bot || newMessage.system) return
+
+        // Handle message inside archived post
+        if (newMessage.channel.isThread() && this.isArchiveChannel(newMessage.channel.parentId)) {
+            this.guildHolder.getRepositoryManager().handlePostOrUpdateMessage(newMessage).catch(e => {
+                console.error('Error handling post message:', e);
+            });
+        }
+    }
+
+    /**
+     * Handles a message deletion in the guild.
+     */
+    // id, channel_id, guild_id
+    public async handleMessageDelete(message: Message | PartialMessage) {
+        this.services.antiNuke.handleMessageDelete(message).catch(e => console.error('Error handling message delete:', e));
+
+        // Handle message inside archived post
+        const channelId = message.channelId;
+        const channel = message.channel || await this.guildHolder.getGuild().channels.fetch(channelId).catch(() => null);
+
+        if (channel && channel.isThread() && this.isArchiveChannel(channel.parentId)) {
+            this.guildHolder.getRepositoryManager().handlePostMessageDelete(message).catch(e => {
+                console.error('Error handling post message:', e);
+            });
+        }
+    }
+
+    /**
+     * Handles a thread deletion in the guild.
+     */
+    // id, guild_id, parent_id, type
+    public async handleThreadDelete(thread: AnyThreadChannel) {
+        this.services.antiNuke.handleThreadDelete(thread).catch(e => console.error('Error handling thread delete:', e));
+
+        // Handle message inside archived post
+        if (this.isArchiveChannel(thread.parentId)) {
+            this.guildHolder.getRepositoryManager().handlePostThreadDelete(thread).catch(e => {
+                console.error('Error handling post thread deletion:', e);
+            });
+        }
+
+        // Handle submission thread deletion
+        if (thread.parentId === this.guildHolder.getSubmissionsChannelId()) {
+            const submissions = this.guildHolder.getSubmissionsManager();
+            const submissionId = thread.id;
+            try {
+                const submission = await submissions.getSubmission(submissionId);
+                if (submission && submission.canDiscard() && submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) !== SubmissionStatus.ACCEPTED) {
+                    const folder = submission.getFolderPath();
+                    // Forget it first, so no save recreates the folder after it is deleted.
+                    submissions.forgetSubmission(submissionId);
+                    // Delete the submission folder recursively
+                    await fs.rm(folder, { recursive: true, force: true });
+                }
+            } catch (e) {
+                console.error('Error handling submission thread deletion:', e);
+            }
+        }
+
+        const dictionaryChannelId = this.getDictionaryChannelId();
+        if (dictionaryChannelId && thread.parentId === dictionaryChannelId) {
+            const dictionaryManager = this.guildHolder.getDictionaryManager();
+            const entry = await dictionaryManager.getEntry(thread.id);
+            if (entry) {
+                await dictionaryManager.deleteEntry(entry).catch(e => {
+                    console.error('Error handling dictionary thread deletion:', e);
+                });
+            }
+        }
+    }
+
+    public async handleThreadUpdate(oldThread: AnyThreadChannel, newThread: AnyThreadChannel) {
+        this.services.antiNuke.handleThreadUpdate(oldThread, newThread).catch(e => console.error('Error handling thread update:', e));
+
+        if (this.isArchiveChannel(newThread.parentId)) {
+            this.guildHolder.getRepositoryManager().handlePostThreadUpdate(oldThread, newThread).catch(e => {
+                console.error('Error handling post thread update:', e);
+            });
+        } else if (newThread.parentId === this.guildHolder.getSubmissionsChannelId()) {
+            const submissionId = newThread.id;
+            try {
+                const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
+                if (submission) {
+                    await submission.handleThreadUpdate(oldThread, newThread);
+                }
+            } catch (e) {
+                console.error('Error handling submission thread deletion:', e);
+            }
+        }
+    }
+
+    public async handleSubmissionMessage(message: Message): Promise<boolean> {
+        const submissionId = message.channel.id
+        const { submission, created } = await this.guildHolder.getSubmissionsManager().getOrMakeSubmission(submissionId)
+        if (created) {
+            submission.run(() => submission.init()).catch(e => {
+                console.error('Error initializing submission:', e)
+            })
+            return false;
+        }
+        // Thread messages have no reply deadline: each waits for earlier work on the submission to finish.
+        return await submission.run(() => submission.handleMessage(message))
+    }
+}

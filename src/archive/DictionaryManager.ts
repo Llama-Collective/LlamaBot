@@ -7,13 +7,11 @@ import { DictionaryTermIndex, Reference, tagReferences, transformOutputWithRefer
 import { ArchiveIndex, BasicDictionaryIndexEntry, IndexManager } from "./IndexManager.js";
 import { RepositoryManager } from "./RepositoryManager.js";
 import { Lock } from "../utils/Lock.js";
-import { chunkArray, truncateStringWithEllipsis } from "../utils/Util.js";
+import { truncateStringWithEllipsis } from "../utils/Util.js";
 import { EditDictionaryEntryButton } from "../components/buttons/EditDictionaryEntryButton.js";
 import { buildDictionarySlug } from "../utils/SlugUtils.js";
-import { base64ToInt8Array, EmbeddingsEntry, EmbeddingsSearchResult, generateDocumentEmbeddings, getClosestWithIndex, loadHNSWIndex, makeHNSWIndex } from "../llm/EmbeddingUtils.js";
-import { type HierarchicalNSW } from 'hnswlib-node';
-import { TemporaryCache } from "./TemporaryCache.js";
-import { runDictionaryStorageMigration } from "./DictionaryStorageMigration.js";
+import { EmbeddingsSearchResult } from "../llm/EmbeddingUtils.js";
+import { EmbeddingIndex } from "./EmbeddingIndex.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
 import { errorMessage } from "./GitUtils.js";
@@ -46,7 +44,7 @@ export class DictionaryManager {
 
     private indexRebuildRequested: boolean = false;
     private indexRebuildTimeoutHandle: NodeJS.Timeout | null = null;
-    private hnswIndexCache: TemporaryCache<HierarchicalNSW | null>;
+    private embeddingIndex: EmbeddingIndex;
 
     constructor(
         private guildHolder: GuildHolder,
@@ -56,8 +54,9 @@ export class DictionaryManager {
     ) {
         this.folderPath = safeWorkspacePath(folderPath);
         this.submissionsFolderPath = safeWorkspacePath(submissionsFolderPath);
-        this.hnswIndexCache = new TemporaryCache<HierarchicalNSW | null>(5 * 60 * 1000, async () => {
-            return await loadHNSWIndex(this.getHNSWIndexPath()).catch(() => null);
+        this.embeddingIndex = new EmbeddingIndex({
+            embeddingsPath: safeJoinPath(this.folderPath, 'embeddings.json'),
+            indexPath: safeJoinPath(this.folderPath, 'hnsw.idx'),
         });
     }
 
@@ -66,31 +65,6 @@ export class DictionaryManager {
             fs.mkdir(this.getEntriesPath(), { recursive: true }),
             fs.mkdir(this.getSubmissionEntriesPath(), { recursive: true }),
         ]);
-    }
-
-    /** Requires the repository lock. */
-    async migrateLegacyStorageAndUpdateGit(): Promise<void> {
-        const migration = await runDictionaryStorageMigration(
-            this.getEntriesPath(),
-            this.getSubmissionEntriesPath(),
-            this.repositoryManager
-        );
-
-        if (migration.movedToRepository > 0 || migration.movedToSubmissions > 0 || migration.duplicatesResolved > 0) {
-            console.log(
-                `[DictionaryMigration] moved to repository: ${migration.movedToRepository}, moved to submissions: ${migration.movedToSubmissions}, duplicates resolved: ${migration.duplicatesResolved}`
-            );
-        }
-
-        if (!migration.repositoryChanged) {
-            return;
-        }
-
-        await this.repositoryManager.commitAndPush(
-            `Migrated dictionary storage (to repo: ${migration.movedToRepository}, to submissions: ${migration.movedToSubmissions})`
-        ).catch((e) => {
-            console.error("Error committing dictionary storage migration:", errorMessage(e));
-        });
     }
 
     getEntriesPath(): string {
@@ -203,14 +177,6 @@ export class DictionaryManager {
         return false;
     }
 
-    public getDictionaryEmbeddingPath(): string {
-        return safeJoinPath(this.folderPath, 'embeddings.json');
-    }
-
-    public getHNSWIndexPath(): string {
-        return safeJoinPath(this.folderPath, 'hnsw.idx');
-    }
-
     /** Rebuilds the dictionary config, embeddings and HNSW index and stages them. Requires the repository lock. */
     async rebuildIndexAndEmbeddings(): Promise<void> {
         this.repositoryManager.assertLockHeld('DictionaryManager.rebuildIndexAndEmbeddings');
@@ -231,100 +197,25 @@ export class DictionaryManager {
         await writeFileAtomic(configPath, JSON.stringify(configData, null, 2));
         await this.repositoryManager.add(configPath);
 
-        const embeddings = await this.getEmbeddings();
-        const embeddingsMap = new Map<string, EmbeddingsEntry>(embeddings.map(e => [e.identifier, e]));
-        const seenCodes = new Set<string>();
-        const toRefreshEmbeddings = new Set<string>();
-
-
-        for (const entry of configData.entries) {
-            const data = approvedEntriesMap.get(entry.id);
-            if (!data) {
-                continue;
-            }
-            seenCodes.add(entry.id);
-            const existingEmbedding = embeddingsMap.get(entry.id);
-            if (!existingEmbedding || existingEmbedding.updated_at !== data.updatedAt) {
-                toRefreshEmbeddings.add(entry.id);
-            }
-        }
-
-        // now handle embeddings refresh
-        const embeddingsToDelete: string[] = [];
-        for (const embeddingEntry of embeddings) {
-            if (!seenCodes.has(embeddingEntry.identifier)) {
-                embeddingsToDelete.push(embeddingEntry.identifier);
-            }
-        }
-
-        for (const code of embeddingsToDelete) {
-            embeddingsMap.delete(code);
-        }
-
-        const toRefreshEmbeddingsChunked = chunkArray(Array.from(toRefreshEmbeddings), 100);
-        for (const chunk of toRefreshEmbeddingsChunked) {
-            const entries = chunk
+        await this.embeddingIndex.refresh(approvedEntries.map(entry => ({ identifier: entry.id, updatedAt: entry.updatedAt, source: entry.id })), {
+            chunkSize: 100,
+            prepare: (ids) => ids
                 .map(id => approvedEntriesMap.get(id))
-                .filter((entry): entry is DictionaryEntry => entry !== undefined);
-
-
-            // get text
-            const texts = entries.map(entryData => {
-                return "Terms: " + entryData.terms.join(", ") + `\nDefinition: ` + transformOutputWithReferencesForEmbeddings(entryData.definition, entryData.references);
-            });
-
-            const result = await generateDocumentEmbeddings(texts).catch((e) => {
-                console.error("Error generating document embeddings for dictionary entries:", e);
-                return null;
-            });
-            
-            if (result === null) {
-                continue;
-            }
-
-            for (let i = 0; i < entries.length; i++) {
-                const entryData = entries[i];
-                const embedding = result.embeddings[i];
-                embeddingsMap.set(entryData.id, {
+                .filter((entry): entry is DictionaryEntry => entry !== undefined)
+                .map(entryData => ({
                     identifier: entryData.id,
-                    updated_at: entryData.updatedAt,
-                    embedding: embedding
-                });
-            }
-        }
-
-        if (toRefreshEmbeddings.size > 0 || embeddingsToDelete.length > 0) {
-            const newEmbeddings = Array.from(embeddingsMap.values());
-            await writeFileAtomic(this.getDictionaryEmbeddingPath(), JSON.stringify(newEmbeddings, null, 2));
-            await this.repositoryManager.add(this.getDictionaryEmbeddingPath());
-            await makeHNSWIndex(newEmbeddings.map(e => base64ToInt8Array(e.embedding)), this.getHNSWIndexPath());
-            this.hnswIndexCache.clear();
-            await this.repositoryManager.add(this.getHNSWIndexPath());
-        }
-    }
-
-    public async getEmbeddings(): Promise<EmbeddingsEntry[]> {
-        const embeddingPath = this.getDictionaryEmbeddingPath();
-        return fs.readFile(embeddingPath, 'utf-8')
-            .then(data => JSON.parse(data) as EmbeddingsEntry[])
-            .catch(() => []);
-    }
-
-    public async getEmbeddingsIndex(): Promise<HierarchicalNSW | null> {
-        return this.hnswIndexCache.get();
+                    updatedAt: entryData.updatedAt,
+                    text: "Terms: " + entryData.terms.join(", ") + `\nDefinition: ` + transformOutputWithReferencesForEmbeddings(entryData.definition, entryData.references),
+                })),
+            onEmbedError: (e) => {
+                console.error("Error generating document embeddings for dictionary entries:", e);
+            },
+            stage: (path) => this.repositoryManager.add(path),
+        });
     }
 
     public async getClosest(embedding: Int8Array, numNeighbors: number): Promise<EmbeddingsSearchResult[]> {
-        const [embeddings, index] = await Promise.all([
-            this.getEmbeddings(),
-            this.getEmbeddingsIndex()
-        ]);
-
-        if (!index || embeddings.length === 0) {
-            return [];
-        }
-        
-        return getClosestWithIndex(index, embeddings, embedding, numNeighbors);
+        return this.embeddingIndex.search(embedding, numNeighbors);
     }
 
     public requestIndexRebuild(): void {

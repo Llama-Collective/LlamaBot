@@ -1,0 +1,98 @@
+import { ChannelType, Message } from "discord.js";
+import { StarterEmbed } from "../embed/StarterEmbed.js";
+import { Notifier } from "../notify/Notifier.js";
+import type { Submission } from "./Submission.js";
+import { SubmissionConfigs } from "./SubmissionConfigs.js";
+import { statusTagNames } from "./SubmissionRules.js";
+import { SubmissionTagNames, SubmissionTags } from "./SubmissionTags.js";
+
+/** A submission thread's pinned status panel (the starter embed and its buttons) and its status forum tags. */
+
+/** Posts and pins the panel when the submission has none yet, and tags a new thread "New". */
+export async function checkStatusMessage(submission: Submission) {
+    const config = submission.getConfigManager();
+    const statusMessageId = config.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID);
+    if (!statusMessageId) {
+        // post initial message
+        const starterEmbed = await StarterEmbed.create(submission);
+        const channel = await submission.getSubmissionChannel();
+        if (!channel) {
+            return;
+        }
+        const message = await Notifier.send('panel', channel, { embeds: [starterEmbed.getEmbed()], components: starterEmbed.getRows() })
+        message.pin()
+        config.setConfig(SubmissionConfigs.STATUS_MESSAGE_ID, message.id);
+
+        // set new tag
+        if (channel.parentId) {
+            const forumChannel = await submission.getGuildHolder().getGuild().channels.fetch(channel.parentId);
+            if (forumChannel && forumChannel.type === ChannelType.GuildForum) {
+                const newTag = forumChannel.availableTags.find(tag => tag.name === SubmissionTagNames.NEW);
+                if (newTag) {
+                    // check if tag is already applied
+                    if (channel.appliedTags && channel.appliedTags.includes(newTag.id)) {
+                        return;
+                    }
+                    const tags = channel.appliedTags || [];
+                    tags.push(newTag?.id || '');
+                    await channel.setAppliedTags(tags);
+                }
+            }
+        }
+    }
+}
+
+/** Redraws the panel message from the submission's current state. */
+export async function renderPanel(submission: Submission, message: Message) {
+    const starterEmbed = await StarterEmbed.create(submission);
+    await message.edit({ embeds: [starterEmbed.getEmbed()], components: starterEmbed.getRows() });
+}
+
+/** Sets the thread's status tags (status, locked, on hold), keeping every tag that is not a status tag. */
+export async function updateTags(submission: Submission) {
+    const channel = await submission.getSubmissionChannel();
+    if (!channel) {
+        console.error('Submission channel not found, cannot update tags');
+        return; // No channel found, cannot update tags
+    }
+
+    if (!channel.parentId) {
+        console.error('Submission channel has no parent channel, cannot update tags');
+        return; // No parent channel, cannot update tags
+    }
+
+
+    const forumChannel = await submission.getGuildHolder().getGuild().channels.fetch(channel.parentId);
+    if (!forumChannel || forumChannel.type !== ChannelType.GuildForum) {
+        console.error('Parent channel is not a forum channel, cannot update tags');
+        return;
+    }
+
+    const availableTags = forumChannel.availableTags;
+    const currentTags = channel.appliedTags;
+
+    const config = submission.getConfigManager();
+    const newTagNames = statusTagNames(
+        config.getConfig(SubmissionConfigs.STATUS),
+        config.getConfig(SubmissionConfigs.IS_LOCKED),
+        config.getConfig(SubmissionConfigs.ON_HOLD),
+    );
+
+    const newTags = [];
+    for (const tagName of newTagNames) {
+        const tag = availableTags.find(t => t.name === tagName);
+        if (tag) {
+            newTags.push(tag.id);
+        }
+    }
+
+    currentTags.forEach(tagId => {
+        const tag = availableTags.find(t => t.id === tagId);
+        if (tag && !SubmissionTags.find(t => t.name === tag.name)) {
+            // If the tag is not a standard submission tag, we keep it
+            newTags.push(tag.id);
+        }
+    });
+
+    await channel.setAppliedTags(newTags)
+}

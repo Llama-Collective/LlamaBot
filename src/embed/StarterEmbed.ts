@@ -1,5 +1,5 @@
 import { TestWithCreaButton } from "../components/buttons/TestWithCreaButton.js";
-import { ActionRowBuilder, EmbedBuilder } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, EmbedBuilder } from "discord.js";
 import { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { SetArchiveChannelButton } from "../components/buttons/SetArchiveChannelButton.js";
@@ -12,11 +12,11 @@ import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 
 export class StarterEmbed {
     private embed: EmbedBuilder;
-    private row: ActionRowBuilder;
+    private row: ActionRowBuilder<ButtonBuilder>;
     /** A second row for testing in Crea: a row holds at most five buttons, and the first can be full. */
-    private testRow: ActionRowBuilder | null;
+    private testRow: ActionRowBuilder<ButtonBuilder> | null;
 
-    constructor(embed: EmbedBuilder, row: ActionRowBuilder, testRow: ActionRowBuilder | null = null) {
+    constructor(embed: EmbedBuilder, row: ActionRowBuilder<ButtonBuilder>, testRow: ActionRowBuilder<ButtonBuilder> | null = null) {
         this.embed = embed;
         this.row = row;
         this.testRow = testRow;
@@ -26,12 +26,12 @@ export class StarterEmbed {
         return this.embed;
     }
 
-    public getRow(): ActionRowBuilder {
+    public getRow(): ActionRowBuilder<ButtonBuilder> {
         return this.row;
     }
 
     /** Every button row of the panel, in order. */
-    public getRows(): ActionRowBuilder[] {
+    public getRows(): ActionRowBuilder<ButtonBuilder>[] {
         return this.testRow ? [this.row, this.testRow] : [this.row];
     }
 
@@ -149,7 +149,7 @@ export class StarterEmbed {
 
         // Post
 
-        const row = new ActionRowBuilder()
+        const row = new ActionRowBuilder<ButtonBuilder>()
             .addComponents(new SetAuthorsButton().getBuilder(authors !== null))
 
         if (authors !== null) {
@@ -170,7 +170,7 @@ export class StarterEmbed {
 
         // Testing in Crea, once the archive turns it on (decision 103) and the submission has a draft to test.
         const testRow = currentRevision && status !== SubmissionStatus.REJECTED && TestWithCreaButton.shown(submission.getGuildHolder())
-            ? new ActionRowBuilder().addComponents(new TestWithCreaButton().getBuilder())
+            ? new ActionRowBuilder<ButtonBuilder>().addComponents(new TestWithCreaButton().getBuilder())
             : null;
 
         return new StarterEmbed(embed, row, testRow);

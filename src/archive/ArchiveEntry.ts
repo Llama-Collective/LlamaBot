@@ -62,10 +62,6 @@ export class ArchiveEntry {
         return this.data;
     }
 
-    public setData(data: ArchiveEntryData): void {
-        this.data = data;
-    }
-
     public getFolderPath(): string {
         return this.folderPath;
     }
@@ -99,11 +95,6 @@ export class ArchiveEntry {
         };
 
         return writeFileAtomic(dataPath, JSON.stringify(dataCleaned, null, 2));
-    }
-
-    public async load(): Promise<void> {
-        const dataPath = this.getDataPath();
-        this.data = JSON.parse(await fs.readFile(dataPath, 'utf-8')) as ArchiveEntryData;
     }
 
     public static async fromFolder(folder: string): Promise<ArchiveEntry | null> {

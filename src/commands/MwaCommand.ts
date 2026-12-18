@@ -1,36 +1,21 @@
-import fs from "fs/promises";
-import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, ForumChannel, GuildForumTag, SortOrderType, Snowflake, MessageFlags, escapeMarkdown } from "discord.js";
+import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, MessageFlags, escapeMarkdown } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { CREA_FEATURES, enabledCreaFeatures, isCreaFeature, type CreaFeature } from "../crea/CreaFeatures.js";
-import { areAuthorsSame, getAuthorFromIdentifier, getAuthorsString, getCodeAndDescriptionFromTopic, getGithubOwnerAndProject, isAdmin, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
+import { getAuthorFromIdentifier, getAuthorsString, isAdmin, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
+import { getRepositoryKey } from "../utils/GithubUrls.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { SetArchiveCategoriesMenu } from "../components/menus/SetArchiveCategoriesMenu.js";
 import { SetEndorseRolesMenu } from "../components/menus/SetEndorseRolesMenu.js";
-import { SubmissionTags } from "../submissions/SubmissionTags.js";
 import { SetEditorRolesMenu } from "../components/menus/SetEditorRolesMenu.js";
 import { SetHelperRoleMenu } from "../components/menus/SetHelperRoleMenu.js";
 import { SetDesignerRoleMenu } from "../components/menus/SetDesignerRoleMenu.js";
 import { republishAllEntries } from "../archive/Tasks.js";
-import { GlobalTag, RepositoryConfigs } from "../archive/RepositoryConfigs.js";
 import { GlobalTagSelectMenu } from "../components/menus/GlobalTagSelectMenu.js";
 import { GlobalTagModal } from "../components/modals/GlobalTagModal.js";
-import { safeJoinPath } from "../utils/SafePath.js";
+import { type ArchiveForumSetup, configureArchiveForums, resolveSubmissionForum } from "../guild/ArchiveMaintenance.js";
+import { findOtherGuildUsingRepository } from "../guild/RepositoryOwnership.js";
 import { Notifier } from "../notify/Notifier.js";
-
-/**
- * The repository a GitHub URL names, as lowercase "owner/repository" (GitHub names are case-insensitive), or null if
- * the URL does not name one. This is the repository RepositoryManager.updateRemote pushes to.
- */
-function getRepositoryKey(url: string): string | null {
-    try {
-        const { owner, project } = getGithubOwnerAndProject(url.trim());
-        if (!owner || !project) return null;
-        return `${owner}/${project}`.toLowerCase();
-    } catch {
-        return null;
-    }
-}
 
 export class Mwa implements Command {
     getID(): string {
@@ -401,34 +386,18 @@ export class Mwa implements Command {
             return;
         }
 
-        const blacklistedUsers = guildHolder.getConfigManager().getConfig(GuildConfigs.THANKS_BLACKLIST);
-        if (blacklistedUsers.some(user => areAuthorsSame(user, author))) {
+        const thanks = guildHolder.getThanksService();
+        if (!thanks.addToBlacklist(author, reason)) {
             await replyEphemeral(interaction, `User ${getAuthorsString([author])} is already in the thank you blacklist.`);
             return;
         }
-
-        author.reason = reason; // Add reason to the author object
-        blacklistedUsers.push(author);
-        guildHolder.getConfigManager().setConfig(GuildConfigs.THANKS_BLACKLIST, blacklistedUsers);
 
         interaction.reply({
             content: `Successfully added ${getAuthorsString([author])} to the thank you blacklist for reason: ${escapeMarkdown(reason)}`,
             allowedMentions: { parse: [], users: author.id ? [author.id] : [] },
         });
 
-        const member = await guildHolder.getGuild().members.fetch(author.id || '').catch(() => null);
-        if (!member) {
-            return;
-        }
-
-        const userData = await guildHolder.getUserManager().getUserData(member.id);
-        if (!userData) {
-            return;
-        }
-
-        await guildHolder.checkHelper(userData, member).catch(e => {
-            console.error(`Error checking helper role for user ${author.id}:`, e);
-        });
+        await thanks.refreshHelperRole(author.id);
     }
 
     async removeFromBlacklist(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
@@ -444,33 +413,17 @@ export class Mwa implements Command {
             return;
         }
 
-        const blacklistedUsers = guildHolder.getConfigManager().getConfig(GuildConfigs.THANKS_BLACKLIST);
-        const index = blacklistedUsers.findIndex(user => areAuthorsSame(user, author));
-        if (index === -1) {
+        const thanks = guildHolder.getThanksService();
+        if (!thanks.removeFromBlacklist(author)) {
             await replyEphemeral(interaction, `User ${getAuthorsString([author])} is not in the thank you blacklist.`);
             return;
         }
-
-        blacklistedUsers.splice(index, 1);
-        guildHolder.getConfigManager().setConfig(GuildConfigs.THANKS_BLACKLIST, blacklistedUsers);
 
         interaction.reply({
             content: `Successfully removed ${getAuthorsString([author])} from the thank you blacklist.`,
         });
 
-        const member = await guildHolder.getGuild().members.fetch(author.id || '').catch(() => null);
-        if (!member) {
-            return;
-        }
-
-        const userData = await guildHolder.getUserManager().getUserData(member.id);
-        if (!userData) {
-            return;
-        }
-
-        await guildHolder.checkHelper(userData, member).catch(e => {
-            console.error(`Error checking helper role for user ${author.id}:`, e);
-        });
+        await thanks.refreshHelperRole(author.id);
     }
 
     async listBlacklist(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
@@ -507,7 +460,7 @@ export class Mwa implements Command {
             return
         }
 
-        const otherGuildId = await this.findOtherGuildUsingRepository(guildHolder, repoKey);
+        const otherGuildId = await findOtherGuildUsingRepository(guildHolder, repoKey);
         if (otherGuildId) {
             console.warn(`Refused /mwa setrepo in guild ${guildHolder.getGuildId()}: ${repoKey} is already used by guild ${otherGuildId}`);
             await replyEphemeral(interaction, 'This repository is already used by another archive server. Each server must use its own repository.')
@@ -528,44 +481,6 @@ export class Mwa implements Command {
             await replyEphemeral(interaction, 'Error setting remote repository. Please check the URL and try again.')
             return
         }
-    }
-
-    /**
-     * Finds another whitelisted guild whose GitHub repository is the given one. Guilds the bot has loaded are read
-     * from memory; other whitelisted guilds with a config folder (the bot is not in them at the moment) are read
-     * from their config.json on disk, read-only.
-     * @returns The other guild's id, or null if no other guild uses the repository.
-     */
-    private async findOtherGuildUsingRepository(guildHolder: GuildHolder, repoKey: string): Promise<string | null> {
-        const bot = guildHolder.getBot();
-        const ownGuildId = guildHolder.getGuildId();
-
-        for (const [guildId, otherHolder] of bot.guilds.entries()) {
-            if (guildId === ownGuildId) continue;
-            const otherUrl = otherHolder.getConfigManager().getConfig(GuildConfigs.GITHUB_REPO_URL);
-            if (otherUrl && getRepositoryKey(otherUrl) === repoKey) {
-                return guildId;
-            }
-        }
-
-        const configRoot = safeJoinPath(process.cwd(), 'config');
-        const entries = await fs.readdir(configRoot, { withFileTypes: true }).catch(() => []);
-        const whitelist = bot.getGuildWhitelistManager();
-        for (const entry of entries) {
-            const guildId = entry.name;
-            if (!entry.isDirectory() || !/^\d{17,20}$/.test(guildId)) continue;
-            if (guildId === ownGuildId || bot.guilds.has(guildId) || !whitelist.isGuildAllowed(guildId)) continue;
-            try {
-                const raw = await fs.readFile(safeJoinPath(configRoot, guildId, 'config.json'), 'utf-8');
-                const otherUrl = (JSON.parse(raw) as Record<string, unknown>)[GuildConfigs.GITHUB_REPO_URL.id];
-                if (typeof otherUrl === 'string' && otherUrl && getRepositoryKey(otherUrl) === repoKey) {
-                    return guildId;
-                }
-            } catch {
-                // No readable config for this guild: it has no repository to compare.
-            }
-        }
-        return null;
     }
 
     async setSubmissions(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
@@ -739,211 +654,36 @@ export class Mwa implements Command {
         }
 
         // Setup submission channel
-        const submissionChannelId = guildHolder.getConfigManager().getConfig(GuildConfigs.SUBMISSION_CHANNEL_ID);
-        if (!submissionChannelId) {
-            await replyEphemeral(interaction, 'Submission channel is not set. Please set it using `/mwa setsubmissions` command.');
-            return;
-        }
-
-        const submissionChannel = await guildHolder.getGuild().channels.fetch(submissionChannelId);
-        if (!submissionChannel || submissionChannel.type !== ChannelType.GuildForum) {
-            await replyEphemeral(interaction, 'Submission channel is not a valid forum channel. Please set it using `/mwa setsubmissions` command.');
+        const resolved = await resolveSubmissionForum(guildHolder);
+        if ('problem' in resolved) {
+            await replyEphemeral(interaction, resolved.problem);
             return;
         }
 
         await interaction.deferReply()
 
-        let channels;
+        let setup: ArchiveForumSetup | null = null;
         try {
-
-            const tags = submissionChannel.availableTags.filter(tag => {
-                return !SubmissionTags.some(t => t.name === tag.name)
-            })
-            const newTags = SubmissionTags.map((t) => {
-                const existingTag = submissionChannel.availableTags.find(tag => tag.name === t.name);
-                if (existingTag) {
-                    return existingTag;
-                }
-                return t;
-            }).concat(tags);
-
-            await submissionChannel.setAvailableTags(newTags);
-            await submissionChannel.setDefaultReactionEmoji({
-                name: '👍',
-                id: null
-            });
-
-            const dictionaryChannelId = guildHolder.getConfigManager().getConfig(GuildConfigs.DICTIONARY_CHANNEL_ID);
-            if (dictionaryChannelId) {
-                const dictionaryChannel = await guildHolder.getGuild().channels.fetch(dictionaryChannelId).catch(() => null);
-                if (dictionaryChannel && dictionaryChannel.type === ChannelType.GuildForum) {
-                    const dictionaryStatusTags: GuildForumTag[] = [
-                        { name: 'Pending', emoji: { name: '🕒' }, moderated: true },
-                        { name: 'Approved', emoji: { name: '✅' }, moderated: true },
-                        { name: 'Rejected', emoji: { name: '🚫' }, moderated: true },
-                    ] as GuildForumTag[];
-
-                    const existingDictionaryTags = dictionaryChannel.availableTags.filter(tag => {
-                        return !dictionaryStatusTags.some(t => t.name === tag.name);
-                    });
-
-                    const mergedDictionaryTags = dictionaryStatusTags.map(t => {
-                        const existing = dictionaryChannel.availableTags.find(tag => tag.name === t.name);
-                        return existing || t;
-                    }).concat(existingDictionaryTags);
-
-                    await dictionaryChannel.setAvailableTags(mergedDictionaryTags);
-                }
-            }
-
-            const currentCategories = guildHolder.getConfigManager().getConfig(GuildConfigs.ARCHIVE_CATEGORY_IDS);
-
-            const allchannels = await guildHolder.getGuild().channels.fetch()
-
-            // get all categories in the guild
-            const categories = guildHolder.getGuild().channels.cache.filter(channel => {
-                return channel && channel.type === ChannelType.GuildCategory && currentCategories.includes(channel.id)
-            });
-
-            const endorserRoles = guildHolder.getConfigManager().getConfig(GuildConfigs.ENDORSE_ROLE_IDS);
-            const editorRoles = guildHolder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROLE_IDS);
-
-            const me = guildHolder.getGuild().members.me;
-
-            if (!me) {
-                await replyEphemeral(interaction, 'Bot is not in the guild. Please invite the bot to the guild and try again.');
-                return;
-            }
-
-            for (const category of categories.values()) {
-                // set permissions
-                if (category.type !== ChannelType.GuildCategory) {
-                    continue;
-                }
-
-                const permissions = category.permissionOverwrites;
-
-                // set permissions for the bot
-                await permissions.edit(me, {
-                    SendMessages: true,
-                    SendMessagesInThreads: true,
-                    CreatePrivateThreads: true,
-                    CreatePublicThreads: true,
-                    ManageMessages: true,
-                    ManageThreads: true,
-                    AttachFiles: true,
-                    ReadMessageHistory: true,
-                    ViewChannel: true,
-                    ManageChannels: true,
-                    ManageWebhooks: true,
-                    ManageRoles: true,
-                    EmbedLinks: true,
-                });
-
-                await permissions.edit(guildHolder.getGuild().roles.everyone, {
-                    SendMessages: false,
-                    SendMessagesInThreads: false,
-                    AddReactions: true,
-                    CreatePrivateThreads: false,
-                    CreatePublicThreads: false,
-                });
-
-
-                for (const endorserRole of endorserRoles) {
-                    await permissions.edit(endorserRole, {
-                        SendMessagesInThreads: true,
-                    })
-                }
-
-                for (const editorRole of editorRoles) {
-                    await permissions.edit(editorRole, {
-                        SendMessagesInThreads: true,
-                        ManageThreads: true,
-                        ManageMessages: true,
-                        ManageChannels: true,
-                    })
-                }
-            }
-
-            // get all channels in categories
-            channels = allchannels.filter(channel => {
-                return channel && channel.type === ChannelType.GuildForum && channel.parentId && currentCategories.includes(channel.parentId)
-            }) as unknown as ForumChannel[];
-
-            const basicTagsConfig: GlobalTag[] = guildHolder.getRepositoryManager().getConfigManager().getConfig(RepositoryConfigs.GLOBAL_TAGS);
-            // check each channel
-
-            const basicTags: GuildForumTag[] = basicTagsConfig.map(t => ({
-                name: t.name,
-                emoji: t.emoji ? { name: t.emoji } : null,
-                moderated: !!t.moderated,
-            })) as GuildForumTag[];
-
-            const codeMap = new Map<Snowflake, string>();
-            for (const channel of channels.values()) {
-                const tags = channel.availableTags.filter(tag => {
-                    return !basicTags.some(t => t.name === tag.name)
-                })
-                const newTags = basicTags.map((t) => {
-                    const existingTag = channel.availableTags.find(tag => tag.name === t.name);
-                    if (existingTag) {
-                        return existingTag;
-                    }
-                    return t;
-                }).concat(tags);
-                await channel.setAvailableTags(newTags)
-                await channel.setDefaultReactionEmoji({
-                    name: '👍',
-                    id: null
-                })
-                // await channel.setDefaultForumLayout(ForumLayoutType.ListView)
-                await channel.setDefaultSortOrder(SortOrderType.CreationDate)
-
-                // check if topic exists
-                if (channel.topic) {
-                    const { code } = getCodeAndDescriptionFromTopic(channel.topic);
-                    if (code) {
-                        codeMap.set(channel.id, code);
-                    } else {
-                        interaction.editReply(`Error: Channel ${channel.name} does not have a valid code in the topic. Please set the topic to include a code in the format "Code: <code>"`);
-                        return;
-                    }
-                } else {
-                    interaction.editReply(`Error: Channel ${channel.name} does not have a topic set. Please set the topic to include a code in the format "Code: <code>"`)
-                    return;
-                }
-            }
-
-
-            // Check if codemap has duplicates
-            const codes = Array.from(codeMap.values());
-            const duplicates = codes.filter((code, index) => codes.indexOf(code) !== index);
-            if (duplicates.length > 0) {
-                await interaction.editReply(`Error: The following codes are duplicated across channels: ${duplicates.join(', ')}`);
-                return;
-            }
-
+            setup = await configureArchiveForums(guildHolder, resolved.forum);
         } catch (error: any) {
             console.error('Error setting up archives:', error);
             await interaction.editReply(`An error occurred while setting up archives. ${error.message}`);
             return;
         }
+        if (!setup) return;
 
+        if (setup.kind === 'not-in-guild') {
+            await replyEphemeral(interaction, 'Bot is not in the guild. Please invite the bot to the guild and try again.');
+            return;
+        }
 
-        // Print each channel and its code
-        // let response = 'Channel codes:\n';
-        // codeMap.forEach((code, channelId) => {
-        //     const channel = guildHolder.getGuild().channels.cache.get(channelId);
-        //     if (channel) {
-        //         response += `- ${channel.name}: ${code}\n`;
-        //     } else {
-        //         response += `- Channel with ID ${channelId} not found.\n`;
-        //     }
-        // });
-        // await interaction.channel.send(response);
+        if (setup.kind === 'invalid') {
+            await interaction.editReply(setup.message);
+            return;
+        }
 
         try {
-            await guildHolder.getRepositoryManager().setupArchives(channels)
+            await guildHolder.getRepositoryManager().setupArchives(setup.channels)
         } catch (error) {
             console.error('Error setting up archives:', error);
             await Notifier.send('command-output', interaction.channel, 'An error occurred while setting up archives. Please check the console for details.');

@@ -31,27 +31,6 @@ export function generateDocumentEmbeddings(texts: string[]): Promise<{ embedding
 }
 
 
-export async function getClosestWithIndex(index: HNSW.HierarchicalNSW, embeddings: EmbeddingsEntry[], embedding: Int8Array, numNeighbors: number): Promise<EmbeddingsSearchResult[]> {
-    const result = index.searchKnn(Array.from(embedding), numNeighbors);
-    const results: { identifier: string; distance: number }[] = [];
-    for (let i = 0; i < result.neighbors.length; i++) {
-        const neighborIdx = result.neighbors[i];
-        const distance = result.distances[i];
-        if (neighborIdx < 0 || neighborIdx >= embeddings.length) {
-            continue;
-        }
-        results.push({
-            identifier: embeddings[neighborIdx].identifier,
-            distance: distance
-        });
-    }
-
-    // sort in ascending order of distance
-    results.sort((a, b) => a.distance - b.distance);
-    return results;
-}
-
-
 export function generateQueryEmbeddings(texts: string[]): Promise<{ embeddings: string[] }> {
     return got.post(URL, {
         json: {

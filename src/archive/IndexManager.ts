@@ -33,11 +33,6 @@ export type ArchiveIndex = {
     idToData: Map<string, ArchiveIndexEntry>,
 }
 
-export type Indexes = {
-    dictionary: DictionaryTermIndex,
-    archive: ArchiveIndex,
-}
-
 export class IndexManager {
     private cachedDictionaryIndex: TemporaryCache<DictionaryTermIndex>;
     private basicDictionaryIndexCache: TemporaryCache<BasicDictionaryIndexEntry[]>;
