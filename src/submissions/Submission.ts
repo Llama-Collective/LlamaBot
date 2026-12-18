@@ -24,6 +24,7 @@ import { tagReferencesInAcknowledgements, tagReferencesInSubmissionRecords } fro
 import { PublishCommitMessage } from "./Publish.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { TemporaryCache } from "../archive/TemporaryCache.js";
+import { WorkQueue } from "../utils/WorkQueue.js";
 
 export class Submission {
     private guildHolder: GuildHolder;
@@ -799,10 +800,43 @@ export class Submission {
     }
 
     public async save() {
+        if (this.discarded) return; // Its thread was deleted: never write it back.
         await this.config.saveConfig();
     }
 
+    /** Work on this submission, one piece at a time (see run). */
+    private readonly work = new WorkQueue();
+    /** Set when the submission's thread was deleted, so it is never saved again. */
+    private discarded = false;
+
+    /**
+     * Runs one piece of work on this submission (an interaction, a thread message) after earlier work on it has
+     * finished, so two people's edits do not interleave. It waits at most maxWaitMs for earlier work: an interaction
+     * must be answered within 3 s, so after that it runs alongside, as before. Work in flight keeps the submission
+     * in the cache. Not reentrant: call it only where work enters (dispatch), never from inside a piece of work.
+     */
+    public run<T>(work: () => Promise<T>, maxWaitMs: number = Infinity): Promise<T> {
+        return this.work.run(work, maxWaitMs);
+    }
+
+    /** Marks the submission as gone (its thread was deleted): later saves do nothing. */
+    public discard(): void {
+        this.discarded = true;
+    }
+
+    /** Whether it can be dropped from the cache: nothing in progress (canDiscard) and nothing unsaved. */
     public canJunk(): boolean {
+        if (this.config.needsSave()) {
+            return false; // Unsaved changes: the loop saves it first.
+        }
+        return this.canDiscard();
+    }
+
+    /** Whether nothing is in progress on it (work, AI responses), so it may be dropped or deleted. */
+    public canDiscard(): boolean {
+        if (this.work.inFlight > 0) {
+            return false; // Work on it is in progress: dropping it now would lose that work's changes.
+        }
         if (this.extractionResults && this.extractionResults.getStatus() === LLMResponseStatus.InProgress) {
             return false; // Cannot junk while LLM response is in progress
         }
@@ -851,47 +885,34 @@ export class Submission {
         if (this.publishLock) {
             throw new Error('Publish is already in progress');
         }
-
         this.publishLock = true;
-
-
-        let oldEntryData, newEntryData;
-
-        if (this.shouldOptimizeAttachments()) {
-            await this.optimizeAttachments(statusCallback);
-        }
-
         try {
-            const dt = await this.guildHolder.getRepositoryManager().addOrUpdateEntryFromSubmission(this, force, reprocessImages, details, statusCallback);
-            oldEntryData = dt.oldEntryData;
-            newEntryData = dt.newEntryData;
-        } catch (error) {
-            this.publishLock = false;
-            throw error;
-        }
-
-        if (statusCallback) {
-            await statusCallback('Finalizing publication...');
-        }
-
-        if (!silent) {
-            try {
-                await this.guildHolder.logUpdate(oldEntryData, newEntryData, details);
-            } catch (error) {
-                this.publishLock = false;
-                throw error;
+            if (this.shouldOptimizeAttachments()) {
+                await this.optimizeAttachments(statusCallback);
             }
+            const { oldEntryData, newEntryData } = await this.guildHolder.getRepositoryManager().addOrUpdateEntryFromSubmission(this, force, reprocessImages, details, statusCallback);
+
+            if (statusCallback) {
+                await statusCallback('Finalizing publication...');
+            }
+
+            // The entry is published: record that before announcing it, so a failed announcement cannot leave a
+            // published entry whose submission does not say it is accepted.
+            this.guildHolder.getRepositoryManager().updateSubmissionFromEntryData(this, newEntryData);
+            this.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.ACCEPTED);
+            if (this.areEndorsersRequired()) {
+                this.setLock(true, 'Auto-locked after publish to prevent republishing. Please contact an editor/endorser to unlock it if needed.');
+            }
+            try {
+                if (!silent) {
+                    await this.guildHolder.logUpdate(oldEntryData, newEntryData, details);
+                }
+            } finally {
+                await this.statusUpdated();
+            }
+        } finally {
+            this.publishLock = false;
         }
-
-        this.guildHolder.getRepositoryManager().updateSubmissionFromEntryData(this, newEntryData);
-        this.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.ACCEPTED);
-
-        if (this.areEndorsersRequired()) {
-            this.setLock(true, 'Auto-locked after publish to prevent republishing. Please contact an editor/endorser to unlock it if needed.');
-        }
-
-        await this.statusUpdated();
-        this.publishLock = false;
     }
 
     public async getPotentialAuthorsFromMessageContent(): Promise<DiscordAuthor[]> {
@@ -934,29 +955,20 @@ export class Submission {
         if (this.publishLock) {
             throw new Error('Retract is already in progress');
         }
-
         this.publishLock = true;
-        const reason = this.getConfigManager().getConfig(SubmissionConfigs.RETRACTION_REASON);
-
-        let oldEntryData;
         try {
-            oldEntryData = await this.guildHolder.getRepositoryManager().retractSubmission(this, reason);
-        } catch (error) {
+            const reason = this.getConfigManager().getConfig(SubmissionConfigs.RETRACTION_REASON);
+            const oldEntryData = await this.guildHolder.getRepositoryManager().retractSubmission(this, reason);
+            // The entry is gone: record that before announcing it (as in publish).
+            this.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.RETRACTED);
+            try {
+                await this.guildHolder.logRetraction(oldEntryData, reason);
+            } finally {
+                await this.statusUpdated();
+            }
+        } finally {
             this.publishLock = false;
-            throw error;
         }
-
-        try {
-            await this.guildHolder.logRetraction(oldEntryData, reason);
-        } catch (error) {
-            this.publishLock = false;
-            throw error;
-        }
-
-        this.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.RETRACTED);
-        await this.statusUpdated();
-        this.publishLock = false;
-
     }
 
     public async handleThreadUpdate(oldThread: AnyThreadChannel, newThread: AnyThreadChannel) {

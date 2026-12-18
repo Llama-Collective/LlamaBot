@@ -8,6 +8,7 @@ import { ArchiveChannel, ArchiveEntryReference } from "./ArchiveChannel.js";
 import { hasReferencesChanged, Reference, ReferenceType, tagReferences, tagReferencesInAcknowledgements, tagReferencesInSubmissionRecords } from "../utils/ReferenceUtils.js";
 import { iterateAllMessages } from "../utils/AttachmentUtils.js";
 import { safeJoinPath } from "../utils/SafePath.js";
+import { errorMessage } from "./GitUtils.js";
 
 export async function republishAllEntries(
     guildHolder: GuildHolder,
@@ -26,12 +27,11 @@ export async function republishAllEntries(
         throw new Error("Interaction channel is not a text channel");
     }
 
-    await repositoryManager.getLock().acquire();
-    try {
+    await repositoryManager.withRepoLock(async () => {
         const channelRefs = await repositoryManager.getChannelReferences();
         for (const channelRef of channelRefs) {
             const channelPath = safeJoinPath(repositoryManager.folderPath, channelRef.path);
-            const archiveChannel = await ArchiveChannel.fromFolder(channelPath);
+            const archiveChannel = await ArchiveChannel.requireFromFolder(channelPath);
             if (doChannel && archiveChannel.getData().id !== doChannel.id) {
                 continue;
             }
@@ -97,19 +97,8 @@ export async function republishAllEntries(
         await repositoryManager.buildPersistentIndexAndEmbeddings();
 
         // Commit changes
-        await repositoryManager.commit(`Republished all entries${doChannel ? ` in channel ${doChannel.name}` : ''}`);
-
-        try {
-            await repositoryManager.push();
-        } catch (e: any) {
-            console.error("Error pushing to remote:", e.message);
-        }
-
-        repositoryManager.getLock().release();
-    } catch (e) {
-        repositoryManager.getLock().release();
-        throw e;
-    }
+        await repositoryManager.commitAndPush(`Republished all entries${doChannel ? ` in channel ${doChannel.name}` : ''}`);
+    });
 
 }
 
@@ -119,200 +108,193 @@ export async function updateMetadataTask(guildHolder: GuildHolder): Promise<numb
         return 0;
     }
 
-    await repositoryManager.getLock().acquire();
-
     let modifiedCount = 0;
 
-    try {
-        // First, collect authors & channels
-        const authorIds: Set<Snowflake> = new Set();
-        const channelIds: Set<Snowflake> = new Set();
+    await repositoryManager.withRepoLock(async () => {
+        try {
+            // First, collect authors & channels
+            const authorIds: Set<Snowflake> = new Set();
+            const channelIds: Set<Snowflake> = new Set();
 
-        const collectFromRefs = (refs: Reference[]) => {
-            refs.forEach(ref => {
-                if (ref.type === ReferenceType.USER_MENTION) {
-                    authorIds.add(ref.user.id);
-                } else if (ref.type === ReferenceType.CHANNEL_MENTION) {
-                    channelIds.add(ref.channelID);
-                }
-            });
-        }
-
-        await repositoryManager.iterateAllEntries(async (entry: ArchiveEntry) => {
-            const entryData = entry.getData();
-            for (const author of entryData.authors) {
-                if (author.type !== AuthorType.Unknown) {
-                    authorIds.add(author.id);
-                }
-            }
-            for (const endorser of entryData.endorsers) {
-                if (endorser.type !== AuthorType.Unknown) {
-                    authorIds.add(endorser.id);
-                }
-            }
-
-            collectFromRefs(entryData.references);
-            collectFromRefs(entryData.author_references);
-        });
-
-
-        const dictionaryManager = guildHolder.getDictionaryManager();
-
-        await dictionaryManager.iterateEntries(async (definition) => {
-            collectFromRefs(definition.references);
-        });
-
-        const authorMap: Map<Snowflake, DiscordAuthor> = new Map();
-        const chunkSize = 10;
-        const authorIdsArray = Array.from(authorIds);
-        for (let i = 0; i < authorIdsArray.length; i += chunkSize) {
-            const chunk = authorIdsArray.slice(i, i + chunkSize);
-            const fetchedAuthors = await getDiscordAuthorsFromIDs(guildHolder, chunk);
-
-            fetchedAuthors.forEach(author => {
-                authorMap.set(author.id, author);
-            });
-        }
-
-        const channelMap: Map<Snowflake, {
-            name: string;
-            url: string;
-        }> = new Map();
-        for (const channelId of channelIds) {
-            const channel = await guildHolder.getGuild().channels.fetch(channelId).catch(() => null);
-            if (channel) {
-                channelMap.set(channelId, {
-                    name: channel.name,
-                    url: channel.url,
+            const collectFromRefs = (refs: Reference[]) => {
+                refs.forEach(ref => {
+                    if (ref.type === ReferenceType.USER_MENTION) {
+                        authorIds.add(ref.user.id);
+                    } else if (ref.type === ReferenceType.CHANNEL_MENTION) {
+                        channelIds.add(ref.channelID);
+                    }
                 });
             }
-        }
 
-        const updateRefs = (refs: Reference[]): boolean => {
-            let changed = false;
-            refs.forEach(ref => {
-                if (ref.type === ReferenceType.USER_MENTION) {
-                    const updatedAuthor = authorMap.get(ref.user.id);
-                    if (!updatedAuthor && ref.user.type !== AuthorType.DiscordDeleted) {
-                        ref.user = {
+            await repositoryManager.iterateAllEntries(async (entry: ArchiveEntry) => {
+                const entryData = entry.getData();
+                for (const author of entryData.authors) {
+                    if (author.type !== AuthorType.Unknown) {
+                        authorIds.add(author.id);
+                    }
+                }
+                for (const endorser of entryData.endorsers) {
+                    if (endorser.type !== AuthorType.Unknown) {
+                        authorIds.add(endorser.id);
+                    }
+                }
+
+                collectFromRefs(entryData.references);
+                collectFromRefs(entryData.author_references);
+            });
+
+
+            const dictionaryManager = guildHolder.getDictionaryManager();
+
+            await dictionaryManager.iterateEntries(async (definition) => {
+                collectFromRefs(definition.references);
+            });
+
+            const authorMap: Map<Snowflake, DiscordAuthor> = new Map();
+            const chunkSize = 10;
+            const authorIdsArray = Array.from(authorIds);
+            for (let i = 0; i < authorIdsArray.length; i += chunkSize) {
+                const chunk = authorIdsArray.slice(i, i + chunkSize);
+                const fetchedAuthors = await getDiscordAuthorsFromIDs(guildHolder, chunk);
+
+                fetchedAuthors.forEach(author => {
+                    authorMap.set(author.id, author);
+                });
+            }
+
+            const channelMap: Map<Snowflake, {
+                name: string;
+                url: string;
+            }> = new Map();
+            for (const channelId of channelIds) {
+                const channel = await guildHolder.getGuild().channels.fetch(channelId).catch(() => null);
+                if (channel) {
+                    channelMap.set(channelId, {
+                        name: channel.name,
+                        url: channel.url,
+                    });
+                }
+            }
+
+            const updateRefs = (refs: Reference[]): boolean => {
+                let changed = false;
+                refs.forEach(ref => {
+                    if (ref.type === ReferenceType.USER_MENTION) {
+                        const updatedAuthor = authorMap.get(ref.user.id);
+                        if (!updatedAuthor && ref.user.type !== AuthorType.DiscordDeleted) {
+                            ref.user = {
+                                type: AuthorType.DiscordDeleted,
+                                id: ref.user.id,
+                                username: ref.user.username,
+                            };
+                            changed = true;
+                        } else if (updatedAuthor && !areAuthorsSameStrict(ref.user, updatedAuthor)) {
+                            ref.user = deepClone(updatedAuthor);
+                            changed = true;
+                        }
+                    } else if (ref.type === ReferenceType.CHANNEL_MENTION) {
+                        const updatedChannel = channelMap.get(ref.channelID);
+                        if (updatedChannel && (ref.channelName !== updatedChannel.name || ref.channelURL !== updatedChannel.url)) {
+                            ref.channelName = updatedChannel.name;
+                            ref.channelURL = updatedChannel.url;
+                            changed = true;
+                        }
+                    }
+                });
+                return changed;
+            }
+
+            const getNewAuthors = (authors: Author[]): Author[] | null => {
+                let changed = false;
+                const newAuthors: Author[] = authors.map(author => {
+                    if (author.type === AuthorType.Unknown) {
+                        return author;
+                    }
+
+                    const found = authorMap.get(author.id);
+                    if (author.type !== AuthorType.DiscordDeleted && !found) {
+                        changed = true;
+                        return {
+                            ...author,
                             type: AuthorType.DiscordDeleted,
-                            id: ref.user.id,
-                            username: ref.user.username,
-                        };
-                        changed = true;
-                    } else if (updatedAuthor && !areAuthorsSameStrict(ref.user, updatedAuthor)) {
-                        ref.user = deepClone(updatedAuthor);
-                        changed = true;
+                        }
+                    } else if (found) {
+                        if (!areAuthorsSameStrict(author, found)) {
+                            changed = true;
+                            const cloned = deepClone(found);
+                            if (author.dontDisplay) {
+                                cloned.dontDisplay = author.dontDisplay;
+                            }
+                            if (author.reason) {
+                                cloned.reason = author.reason;
+                            }
+                            return cloned;
+                        }
                     }
-                } else if (ref.type === ReferenceType.CHANNEL_MENTION) {
-                    const updatedChannel = channelMap.get(ref.channelID);
-                    if (updatedChannel && (ref.channelName !== updatedChannel.name || ref.channelURL !== updatedChannel.url)) {
-                        ref.channelName = updatedChannel.name;
-                        ref.channelURL = updatedChannel.url;
-                        changed = true;
-                    }
-                }
-            });
-            return changed;
-        }
-
-        const getNewAuthors = (authors: Author[]): Author[] | null => {
-            let changed = false;
-            const newAuthors: Author[] = authors.map(author => {
-                if (author.type === AuthorType.Unknown) {
                     return author;
+                });
+                return changed ? newAuthors : null;
+            }
+
+            await repositoryManager.iterateAllEntries(async (entry: ArchiveEntry, _entryRef: ArchiveEntryReference, channelRef: ArchiveChannelReference) => {
+                const data = entry.getData();
+                const updatedReferences = updateRefs(data.references);
+                const updatedAuthorReferences = updateRefs(data.author_references);
+                const newAuthors = getNewAuthors(data.authors);
+                const newEndorsers = getNewAuthors(data.endorsers);
+
+                const changed = updatedReferences || updatedAuthorReferences || newAuthors !== null || newEndorsers !== null;
+                if (!changed) {
+                    return;
                 }
 
-                const found = authorMap.get(author.id);
-                if (author.type !== AuthorType.DiscordDeleted && !found) {
-                    changed = true;
-                    return {
-                        ...author,
-                        type: AuthorType.DiscordDeleted,
-                    }
-                } else if (found) {
-                    if (!areAuthorsSameStrict(author, found)) {
-                        changed = true;
-                        const cloned = deepClone(found);
-                        if (author.dontDisplay) {
-                            cloned.dontDisplay = author.dontDisplay;
-                        }
-                        if (author.reason) {
-                            cloned.reason = author.reason;
-                        }
-                        return cloned;
-                    }
+                // console.log(`For entry ${data.code}, updated, the changes are: references ${updatedReferences}, author references ${updatedAuthorReferences}, authors ${newAuthors ? 'yes' : 'no'}, endorsers ${newEndorsers ? 'yes' : 'no'}`);
+
+                if (newAuthors) {
+                    data.authors = newAuthors;
                 }
-                return author;
-            });
-            return changed ? newAuthors : null;
-        }
+                if (newEndorsers) {
+                    data.endorsers = newEndorsers;
+                }
 
-        await repositoryManager.iterateAllEntries(async (entry: ArchiveEntry, _entryRef: ArchiveEntryReference, channelRef: ArchiveChannelReference) => {
-            const data = entry.getData();
-            const updatedReferences = updateRefs(data.references);
-            const updatedAuthorReferences = updateRefs(data.author_references);
-            const newAuthors = getNewAuthors(data.authors);
-            const newEndorsers = getNewAuthors(data.endorsers);
+                await repositoryManager.addOrUpdateEntryFromData(data, channelRef.id, {}, async () => { }).catch((e) => {
+                    console.error(`Error updating references for entry ${data.name} in channel ${channelRef.name}:`, e.message);
+                });
 
-            const changed = updatedReferences || updatedAuthorReferences || newAuthors !== null || newEndorsers !== null;
-            if (!changed) {
-                return;
-            }
-
-            // console.log(`For entry ${data.code}, updated, the changes are: references ${updatedReferences}, author references ${updatedAuthorReferences}, authors ${newAuthors ? 'yes' : 'no'}, endorsers ${newEndorsers ? 'yes' : 'no'}`);
-
-            if (newAuthors) {
-                data.authors = newAuthors;
-            }
-            if (newEndorsers) {
-                data.endorsers = newEndorsers;
-            }
-
-            await repositoryManager.addOrUpdateEntryFromData(data, channelRef.id, {}, async () => { }).catch((e) => {
-                console.error(`Error updating references for entry ${data.name} in channel ${channelRef.name}:`, e.message);
+                modifiedCount++;
             });
 
-            modifiedCount++;
-        });
 
+            await dictionaryManager.iterateEntries(async (definition) => {
+                const changed = updateRefs(definition.references);
 
-        await dictionaryManager.iterateEntries(async (definition) => {
-            const changed = updateRefs(definition.references);
+                if (!changed) {
+                    return;
+                }
 
-            if (!changed) {
-                return;
-            }
+                await dictionaryManager.saveEntry(definition).catch((e) => {
+                    console.error(`Error updating references for definition ${definition.terms[0]}:`, e.message);
+                });
+                await dictionaryManager.updateStatusMessage(definition).catch((e) => {
+                    console.error(`Error updating status message for definition ${definition.terms[0]}:`, e.message);
+                });
 
-            await dictionaryManager.saveEntry(definition).catch((e) => {
-                console.error(`Error updating references for definition ${definition.terms[0]}:`, e.message);
+                modifiedCount++;
             });
-            await dictionaryManager.updateStatusMessage(definition).catch((e) => {
-                console.error(`Error updating status message for definition ${definition.terms[0]}:`, e.message);
-            });
 
-            modifiedCount++;
-        });
-
-        if (modifiedCount > 0) {
-            await repositoryManager.buildPersistentIndexAndEmbeddings();
-            try {
-                await repositoryManager.commit(`Updated metadata for ${modifiedCount} entries`);
+            if (modifiedCount > 0) {
+                await repositoryManager.buildPersistentIndexAndEmbeddings();
                 try {
-                    await repositoryManager.push();
-                } catch (e: any) {
-                    console.error("Error pushing to remote:", e.message);
+                    await repositoryManager.commitAndPush(`Updated metadata for ${modifiedCount} entries`);
+                }
+                catch (e: any) {
+                    console.error("Error committing updated authors:", errorMessage(e));
                 }
             }
-            catch (e: any) {
-                console.error("Error committing updated authors:", e.message);
-            }
+        } catch (e) {
+            console.error("Error during metadata update:", e);
         }
-    } catch (e) {
-        console.error("Error during metadata update:", e);
-    }
-
-    repositoryManager.getLock().release();
+    });
     return modifiedCount;
 }
 
@@ -324,92 +306,86 @@ export async function retagEverythingTask(guildHolder: GuildHolder): Promise<voi
 
     guildHolder.requestRetagging(false);
 
-    await repositoryManager.getLock().acquire();
+    await repositoryManager.withRepoLock(async () => {
+        try {
+            const definitionToEntryCodes: Map<string, Set<string>> = new Map();
 
-    try {
-        const definitionToEntryCodes: Map<string, Set<string>> = new Map();
+            let modifiedCount = 0;
+            await repositoryManager.iterateAllEntries(async (entry: ArchiveEntry, _entryRef: ArchiveEntryReference, channelRef: ArchiveChannelReference) => {
+                const data = entry.getData();
+                const newReferences = await tagReferencesInSubmissionRecords(data.records, data.references, guildHolder, data.id);
+                const newAuthorReferences = await tagReferencesInAcknowledgements(data.authors, data.author_references, guildHolder, data.id);
 
-        let modifiedCount = 0;
-        await repositoryManager.iterateAllEntries(async (entry: ArchiveEntry, _entryRef: ArchiveEntryReference, channelRef: ArchiveChannelReference) => {
-            const data = entry.getData();
-            const newReferences = await tagReferencesInSubmissionRecords(data.records, data.references, guildHolder, data.id);
-            const newAuthorReferences = await tagReferencesInAcknowledgements(data.authors, data.author_references, guildHolder, data.id);
+                newReferences.forEach((ref) => {
+                    if (ref.type !== ReferenceType.DICTIONARY_TERM) return;
+                    const defID = ref.id;
+                    if (!definitionToEntryCodes.has(defID)) {
+                        definitionToEntryCodes.set(defID, new Set());
+                    }
+                    definitionToEntryCodes.get(defID)!.add(data.code);
+                });
 
-            newReferences.forEach((ref) => {
-                if (ref.type !== ReferenceType.DICTIONARY_TERM) return;
-                const defID = ref.id;
-                if (!definitionToEntryCodes.has(defID)) {
-                    definitionToEntryCodes.set(defID, new Set());
+                const changed = hasReferencesChanged(data.references, newReferences).changed ||
+                    hasReferencesChanged(data.author_references, newAuthorReferences).changed;
+                if (!changed) {
+                    return;
                 }
-                definitionToEntryCodes.get(defID)!.add(data.code);
+
+                data.references = newReferences;
+
+
+                data.author_references = newAuthorReferences;
+
+                await repositoryManager.addOrUpdateEntryFromData(data, channelRef.id, {}, async () => { }).catch((e) => {
+                    console.error(`Error updating references for entry ${data.name} in channel ${channelRef.name}:`, e.message);
+                });
+                modifiedCount++;
+            }).catch((e) => {
+                console.error("Error during retagging:", e);
             });
 
-            const changed = hasReferencesChanged(data.references, newReferences).changed ||
-                hasReferencesChanged(data.author_references, newAuthorReferences).changed;
-            if (!changed) {
-                return;
-            }
+            // update definitions
+            const dictionaryManager = guildHolder.getDictionaryManager();
+            await dictionaryManager.iterateEntries(async (definition) => {
+                const newReferences = await tagReferences(definition.definition, definition.references, guildHolder, definition.id);
+                let changed = hasReferencesChanged(definition.references, newReferences).changed;
+                const entryCodes = definitionToEntryCodes.get(definition.id);
+                if (entryCodes && (entryCodes.size !== definition.referencedBy.length || entryCodes.intersection(new Set(definition.referencedBy)).size !== entryCodes.size)) {
+                    changed = true;
+                    definition.referencedBy = Array.from(entryCodes);
+                    definition.referencedBy.sort();
+                } else if (!entryCodes && definition.referencedBy.length > 0) {
+                    changed = true;
+                    definition.referencedBy = [];
+                }
 
-            data.references = newReferences;
-
-
-            data.author_references = newAuthorReferences;
-
-            await repositoryManager.addOrUpdateEntryFromData(data, channelRef.id, {}, async () => { }).catch((e) => {
-                console.error(`Error updating references for entry ${data.name} in channel ${channelRef.name}:`, e.message);
+                if (!changed) {
+                    return;
+                }
+                definition.references = newReferences;
+                await dictionaryManager.saveEntry(definition).catch((e) => {
+                    console.error(`Error updating references for definition ${definition.terms[0]}:`, e.message);
+                });
+                await dictionaryManager.updateStatusMessage(definition).catch((e) => {
+                    console.error(`Error updating status message for definition ${definition.terms[0]}:`, e.message);
+                });
+                modifiedCount++;
+            }).catch((e) => {
+                console.error("Error during retagging definitions:", e);
             });
-            modifiedCount++;
-        }).catch((e) => {
-            console.error("Error during retagging:", e);
-        });
 
-        // update definitions
-        const dictionaryManager = guildHolder.getDictionaryManager();
-        await dictionaryManager.iterateEntries(async (definition) => {
-            const newReferences = await tagReferences(definition.definition, definition.references, guildHolder, definition.id);
-            let changed = hasReferencesChanged(definition.references, newReferences).changed;
-            const entryCodes = definitionToEntryCodes.get(definition.id);
-            if (entryCodes && (entryCodes.size !== definition.referencedBy.length || entryCodes.intersection(new Set(definition.referencedBy)).size !== entryCodes.size)) {
-                changed = true;
-                definition.referencedBy = Array.from(entryCodes);
-                definition.referencedBy.sort();
-            } else if (!entryCodes && definition.referencedBy.length > 0) {
-                changed = true;
-                definition.referencedBy = [];
-            }
-
-            if (!changed) {
-                return;
-            }
-            definition.references = newReferences;
-            await dictionaryManager.saveEntry(definition).catch((e) => {
-                console.error(`Error updating references for definition ${definition.terms[0]}:`, e.message);
-            });
-            await dictionaryManager.updateStatusMessage(definition).catch((e) => {
-                console.error(`Error updating status message for definition ${definition.terms[0]}:`, e.message);
-            });
-            modifiedCount++;
-        }).catch((e) => {
-            console.error("Error during retagging definitions:", e);
-        });
-
-        if (modifiedCount > 0) {
-            try {
-                await repositoryManager.commit(`Retagged references for ${modifiedCount} items`);
+            if (modifiedCount > 0) {
                 try {
-                    await repositoryManager.push();
-                } catch (e: any) {
-                    console.error("Error pushing to remote:", e.message);
+                    await repositoryManager.commitAndPush(`Retagged references for ${modifiedCount} items`);
+                }
+                catch (e: any) {
+                    console.error("Error committing retagged references:", errorMessage(e));
                 }
             }
-            catch (e: any) {
-                console.error("Error committing retagged references:", e.message);
-            }
+        } catch (e) {
+            console.error("Error during retagging process:", e);
         }
-    } catch (e) {
-        console.error("Error during retagging process:", e);
-    }
-    repositoryManager.getLock().release();
+    });
 }
 
 export async function importLRSChannelTask(

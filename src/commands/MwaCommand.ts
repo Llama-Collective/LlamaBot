@@ -482,8 +482,8 @@ export class Mwa implements Command {
         });
 
         try {
-            await guildHolder.getRepositoryManager().updateRemote();
-            await guildHolder.getRepositoryManager().push();
+            // Under the repository lock; the error is redacted (no token in it).
+            await guildHolder.getRepositoryManager().updateRemoteAndPush();
         } catch (error) {
             console.error('Error setting remote repository:', error)
             await replyEphemeral(interaction, 'Error setting remote repository. Please check the URL and try again.')

@@ -26,8 +26,7 @@ export class LeaveSysAdminCommand implements SysAdminCommand {
 
         const guildName = guild.name;
         try {
-            context.guilds.delete(guildId);
-            context.dayTaskTimestamps.delete(guildId);
+            await context.removeGuild(guildId);
             await guild.leave();
             await message.reply(`Left ${guildName} (${guildId}).`);
         } catch (error) {

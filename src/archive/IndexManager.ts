@@ -10,6 +10,7 @@ import { GuildConfigs } from "../config/GuildConfigs.js";
 import { TemporaryCache } from "./TemporaryCache.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
+import { Lock } from "../utils/Lock.js";
 
 const INDEX_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -42,6 +43,11 @@ export class IndexManager {
     private basicDictionaryIndexCache: TemporaryCache<BasicDictionaryIndexEntry[]>;
     private cachedArchiveIndex: TemporaryCache<ArchiveIndex>;
     private cachedArchiveChannelIds: Snowflake[] = [];
+    /**
+     * Serialises read-modify-writes of post_to_submission_index.json, which run from Discord event handlers outside
+     * the repository lock as well as inside it. Innermost: nothing else is locked while it is held.
+     */
+    private postIndexLock: Lock = new Lock('post index lock');
 
     constructor(
         private dictionaryManager: DictionaryManager,
@@ -67,19 +73,38 @@ export class IndexManager {
         return safeJoinPath(this.archiveFolderPath, 'post_to_submission_index.json');
     }
 
+    /** Reads the post to submission index, creating the file (empty) if it does not exist. */
     public async getPostToSubmissionIndex(): Promise<Record<string, Snowflake>> {
         const filePath = this.getPostToSubmissionIndexPath();
-        if (!await fs.access(filePath).then(() => true).catch(() => false)) {
-            await writeFileAtomic(filePath, JSON.stringify({}, null, 2));
-            return {};
-        } else {
-            const content = await fs.readFile(filePath, 'utf-8');
-            try {
-                return JSON.parse(content);
-            } catch (e) {
-                console.error("Error parsing post_to_submission_index.json:", e);
-                return {};
+        if (!await this.postToSubmissionIndexExists()) {
+            await this.postIndexLock.runExclusive(async () => {
+                if (!await this.postToSubmissionIndexExists()) {
+                    await writeFileAtomic(filePath, JSON.stringify({}, null, 2));
+                }
+            });
+        }
+        return this.readPostToSubmissionIndex();
+    }
+
+    private postToSubmissionIndexExists(): Promise<boolean> {
+        return fs.access(this.getPostToSubmissionIndexPath()).then(() => true).catch(() => false);
+    }
+
+    private async readPostToSubmissionIndex(): Promise<Record<string, Snowflake>> {
+        const content = await fs.readFile(this.getPostToSubmissionIndexPath(), 'utf-8').catch((e) => {
+            if (e?.code === 'ENOENT') {
+                return null;
             }
+            throw e;
+        });
+        if (content === null) {
+            return {};
+        }
+        try {
+            return JSON.parse(content);
+        } catch (e) {
+            console.error("Error parsing post_to_submission_index.json:", e);
+            return {};
         }
     }
 
@@ -96,7 +121,7 @@ export class IndexManager {
             const channelReferences = await this.repositoryManager.getChannelReferences();
             for (const channelRef of channelReferences) {
                 const channelPath = safeJoinPath(this.archiveFolderPath, channelRef.path);
-                const archiveChannel = await ArchiveChannel.fromFolder(channelPath);
+                const archiveChannel = await ArchiveChannel.requireFromFolder(channelPath);
                 const entries = archiveChannel.getData().entries;
                 for (const entryRef of entries) {
                     const entryPath = safeJoinPath(channelPath, entryRef.path);
@@ -115,21 +140,25 @@ export class IndexManager {
     }
 
     public async setSubmissionIDForPostID(postID: Snowflake, submissionID: Snowflake) {
-        const index = await this.getPostToSubmissionIndex();
-        const prevValue = Object.prototype.hasOwnProperty.call(index, postID) ? index[postID] : null;
-        if (prevValue === submissionID) {
-            return;
-        }
-        index[postID] = submissionID;
-        await this.savePostToSubmissionIndex(index);
+        await this.postIndexLock.runExclusive(async () => {
+            const index = await this.readPostToSubmissionIndex();
+            const prevValue = Object.prototype.hasOwnProperty.call(index, postID) ? index[postID] : null;
+            if (prevValue === submissionID) {
+                return;
+            }
+            index[postID] = submissionID;
+            await this.savePostToSubmissionIndex(index);
+        });
     }
 
     public async deleteSubmissionIDForPostID(postID: Snowflake) {
-        const index = await this.getPostToSubmissionIndex();
-        if (Object.prototype.hasOwnProperty.call(index, postID)) {
-            delete index[postID];
-            await this.savePostToSubmissionIndex(index);
-        }
+        await this.postIndexLock.runExclusive(async () => {
+            const index = await this.readPostToSubmissionIndex();
+            if (Object.prototype.hasOwnProperty.call(index, postID)) {
+                delete index[postID];
+                await this.savePostToSubmissionIndex(index);
+            }
+        });
     }
 
     public getArchiveChannelIds(): Snowflake[] {

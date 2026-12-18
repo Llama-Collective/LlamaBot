@@ -92,6 +92,11 @@ export class GuildHolder {
      * @param bot The bot instance associated with this guild holder.
      * @param guild The guild this holder is managing.
      */
+    /** The guild config's load. */
+    private readonly loaded: Promise<void>;
+    /** The whole initialization (see initialize). */
+    private readonly initialized: Promise<void>;
+
     constructor(bot: Bot, guild: Guild, globalDiscordServersDictionary: DiscordServersDictionary) {
         this.bot = bot;
         this.guild = guild;
@@ -107,26 +112,67 @@ export class GuildHolder {
         this.userSubscriptionManager = new UserSubscriptionManager(safeJoinPath(this.getGuildFolder(), 'subscriptions.json'));
         this.privateFactBase = new PrivateFactBase(safeJoinPath(this.getGuildFolder(), 'facts'));
         this.aliasManager = new AliasManager(safeJoinPath(this.getGuildFolder(), 'aliases.json'));
-        this.config.loadConfig().then(async () => {
+        this.loaded = this.config.loadConfig().then(() => {
             // Set guild name and ID in the config
             this.config.setConfig(GuildConfigs.GUILD_NAME, guild.name);
             this.config.setConfig(GuildConfigs.GUILD_ID, guild.id);
-
-            try {
-                await this.repositoryManager.init()
-            } catch (e) {
-                console.error('Error initializing repository manager:', e);
-            }
-
-            await this.repositoryManager.rebuildIndexesAndEmbeddings();
-            await this.updatePostChannelsCache();
-            await this.checkAllUsersForHelperRole();
-
-
-            console.log(`GuildHolder initialized for guild: ${guild.name} (${guild.id})`);
-            this.ready = true;
-
         });
+        this.initialized = this.initialize();
+    }
+
+    /**
+     * Brings the guild up after its config has loaded. Saving starts once the repository is set up; each later step
+     * is guarded, so one failing (an index rebuild, a Discord fetch) no longer leaves the guild never saving.
+     */
+    private async initialize(): Promise<void> {
+        await this.loaded;
+        try {
+            await this.repositoryManager.init()
+        } catch (e) {
+            console.error('Error initializing repository manager:', e);
+        }
+        this.ready = true;
+        for (const [name, step] of [
+            ['rebuild indexes and embeddings', () => this.repositoryManager.rebuildIndexesAndEmbeddings()],
+            ['update post channels cache', () => this.updatePostChannelsCache()],
+            ['check users for helper role', () => this.checkAllUsersForHelperRole()],
+        ] as const) {
+            try {
+                await step();
+            } catch (e) {
+                console.error(`Error during guild initialization (${name}) for ${this.guild.name} (${this.guild.id}):`, e);
+            }
+        }
+        console.log(`GuildHolder initialized for guild: ${this.guild.name} (${this.guild.id})`);
+    }
+
+    /** Resolves once the guild's config has loaded: before that, settings read as defaults. */
+    public whenLoaded(): Promise<void> {
+        return this.loaded;
+    }
+
+    /** Resolves once initialization has finished (successfully or not). */
+    public whenInitialized(): Promise<void> {
+        return this.initialized;
+    }
+
+    /**
+     * Writes everything pending to disk: the guild config, cached submissions and the repository's state. Called on
+     * shutdown and when the guild stops being served.
+     */
+    public async flush(): Promise<void> {
+        await this.loaded;
+        for (const [name, step] of [
+            ['config', () => this.config.saveConfig()],
+            ['submissions', () => this.submissions.saveSubmissions()],
+            ['repository', () => this.repositoryManager.save()],
+        ] as const) {
+            try {
+                await step();
+            } catch (e) {
+                console.error(`Error flushing ${name} for guild ${this.guild.id}:`, e);
+            }
+        }
     }
 
     /**
@@ -722,12 +768,12 @@ export class GuildHolder {
             const submissionId = thread.id;
             try {
                 const submission = await this.submissions.getSubmission(submissionId);
-                if (submission && submission.canJunk() && submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) !== SubmissionStatus.ACCEPTED) {
+                if (submission && submission.canDiscard() && submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) !== SubmissionStatus.ACCEPTED) {
                     const folder = submission.getFolderPath();
+                    // Forget it first, so no save recreates the folder after it is deleted.
+                    this.submissions.forgetSubmission(submissionId);
                     // Delete the submission folder recursively
                     await fs.rm(folder, { recursive: true, force: true });
-                    // Remove the submission from the submissions manager
-                    await this.submissions.removeSubmission(submissionId);
                 }
             } catch (e) {
                 console.error('Error handling submission thread deletion:', e);
@@ -767,16 +813,15 @@ export class GuildHolder {
 
     public async handleSubmissionMessage(message: Message): Promise<boolean> {
         const submissionId = message.channel.id
-        let submission = await this.submissions.getSubmission(submissionId)
-        if (!submission) {
-            submission = await this.submissions.makeSubmission(submissionId)
-            submission.init().catch(e => {
+        const { submission, created } = await this.submissions.getOrMakeSubmission(submissionId)
+        if (created) {
+            submission.run(() => submission.init()).catch(e => {
                 console.error('Error initializing submission:', e)
             })
             return false;
-        } else {
-            return await submission.handleMessage(message)
         }
+        // Thread messages have no reply deadline: each waits for earlier work on the submission to finish.
+        return await submission.run(() => submission.handleMessage(message))
     }
 
     public async handleThanksMessage(message: Message, referencedMessage?: Message | null) {
@@ -1036,11 +1081,20 @@ export class GuildHolder {
         if (!this.ready) {
             return;
         }
-        await this.config.saveConfig();
-        await this.submissions.purgeOldSubmissions();
-        await this.submissions.saveSubmissions();
-        await this.repositoryManager.save();
-        await this.antiSpamSystem.tick();
+        // Each step on its own, so one failing (and logging) does not stop the others from running every second.
+        for (const [name, step] of [
+            ['save config', () => this.config.saveConfig()],
+            ['purge old submissions', () => this.submissions.purgeOldSubmissions()],
+            ['save submissions', () => this.submissions.saveSubmissions()],
+            ['save repository', () => this.repositoryManager.save()],
+            ['anti-spam tick', () => this.antiSpamSystem.tick()],
+        ] as const) {
+            try {
+                await step();
+            } catch (e) {
+                console.error(`Error in guild loop (${name}) for ${this.guild.id}:`, e);
+            }
+        }
 
         // const now = Date.now();
         // if (now - this.lastDayLoop >= 24 * 60 * 60 * 1000) { // Every 24 hours
@@ -1536,59 +1590,68 @@ export class GuildHolder {
         });
     }
 
+    /**
+     * Runs after an entry left the archive. Must be called without the repository lock held: it takes the lock to
+     * remove the references to the entry, and commits and pushes that change.
+     */
     public async onPostDelete(entryData: ArchiveEntryData) {
         this.dictionaryManager.invalidateArchiveIndex();
         await this.updateDesignerRoles(entryData.id, entryData.authors, []).catch(e => {
             console.error(`Error removing designers for entry ${entryData.id}:`, e);
         });
 
+        await this.repositoryManager.withRepoLock(async () => {
+            await this.repositoryManager.iterateAllEntries(async (entry: ArchiveEntry) => {
+                if (entry.getData().id === entryData.id) {
+                    return;
+                }
 
-        await this.repositoryManager.iterateAllEntries(async (entry: ArchiveEntry) => {
-            if (entry.getData().id === entryData.id) {
-                return;
-            }
+                // check references
+                const otherData = entry.getData();
+                const references = otherData.references;
+                const authorReferences = otherData.author_references;
 
-            // check references
-            const otherData = entry.getData();
-            const references = otherData.references;
-            const authorReferences = otherData.author_references;
+                const newReferences = references.filter(r => !(r.type === ReferenceType.ARCHIVED_POST && r.id === entryData.id));
+                const newAuthorReferences = authorReferences.filter(r => !(r.type === ReferenceType.ARCHIVED_POST && r.id === entryData.id));
+                const updated = newReferences.length !== references.length || newAuthorReferences.length !== authorReferences.length;
+                otherData.references = newReferences;
+                otherData.author_references = newAuthorReferences;
 
-            const newReferences = references.filter(r => !(r.type === ReferenceType.ARCHIVED_POST && r.id === entryData.id));
-            const newAuthorReferences = authorReferences.filter(r => !(r.type === ReferenceType.ARCHIVED_POST && r.id === entryData.id));
-            const updated = newReferences.length !== references.length || newAuthorReferences.length !== authorReferences.length;
-            otherData.references = newReferences;
-            otherData.author_references = newAuthorReferences;
+                if (updated && otherData.post) {
+                    await this.repositoryManager.addOrUpdateEntryFromData(otherData, otherData.post.forumId, {}, async () => {
+                        // do nothing
+                    }).catch(e => {
+                        console.error("Error updating entry for URL update:", e);
+                    });
+                }
+            }).catch(e => {
+                console.error("Error iterating all entries:", e);
+            });
 
-            if (updated && otherData.post) {
-                await this.repositoryManager.addOrUpdateEntryFromData(otherData, otherData.post.forumId, {}, async () => {
-                    // do nothing
-                }).catch(e => {
-                    console.error("Error updating entry for URL update:", e);
-                });
-            }
-        }).catch(e => {
-            console.error("Error iterating all entries:", e);
-        });
+            // update definitions (referencedBy holds entry codes)
+            await this.getDictionaryManager().iterateEntries(async (definition) => {
 
-        // update definitions
-        await this.getDictionaryManager().iterateEntries(async (definition) => {
+                const newReferences = definition.references.filter(r => !(r.type === ReferenceType.ARCHIVED_POST && r.id === entryData.id));
+                let updated = newReferences.length !== definition.references.length;
+                const newReferencedBy = definition.referencedBy.filter(code => code !== entryData.code);
+                if (newReferencedBy.length !== definition.referencedBy.length) {
+                    updated = true;
+                }
 
-            const newReferences = definition.references.filter(r => !(r.type === ReferenceType.ARCHIVED_POST && r.id === entryData.id));
-            let updated = newReferences.length !== definition.references.length;
-            const newReferencedBy = definition.referencedBy.filter(r => r !== entryData.id);
-            if (newReferencedBy.length !== definition.referencedBy.length) {
-                updated = true;
-            }
+                definition.references = newReferences;
+                definition.referencedBy = newReferencedBy;
 
-            definition.references = newReferences;
-            definition.referencedBy = newReferencedBy;
+                if (updated) {
+                    await this.getDictionaryManager().saveEntry(definition);
+                    await this.getDictionaryManager().updateStatusMessage(definition).catch(e => {
+                        console.error("Error updating definition status message:", e);
+                    });
+                }
+            }).catch(e => {
+                console.error("Error removing references from definitions:", e);
+            });
 
-            if (updated) {
-                await this.getDictionaryManager().saveEntry(definition);
-                await this.getDictionaryManager().updateStatusMessage(definition).catch(e => {
-                    console.error("Error updating definition status message:", e);
-                });
-            }
+            await this.repositoryManager.commitAndPush(`Removed references to ${entryData.name} (${entryData.code})`);
         });
     }
 

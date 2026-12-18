@@ -32,6 +32,7 @@ import { Tag } from "../submissions/Tag.js";
 import { PublishCommitMessage } from "../submissions/Publish.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
+import { errorMessage, githubAuthConfig, githubBasicCredentials, githubRemoteUrl, redactSecrets, sanitizeCommitMessage } from "./GitUtils.js";
 
 interface AddOrUpdateEntryOptions {
     forceNew?: boolean;
@@ -44,7 +45,10 @@ export class RepositoryManager {
     public folderPath: string;
     private git?: SimpleGit;
     private configManager: ConfigManager;
-    private lock: Lock = new Lock();
+    private lock: Lock = new Lock('repository lock');
+    /** The last failed push (redacted), until a push succeeds; every transaction retries while it is set. */
+    private lastPushError: { at: number, message: string } | null = null;
+    private lastLoggedPushError: string | null = null;
     private ignoreUpdatesFrom: Snowflake[] = [];
     private guildHolder: GuildHolder;
     private dictionaryManager: DictionaryManager;
@@ -80,11 +84,12 @@ export class RepositoryManager {
     }
 
     public async configChanged() {
-        await this.lock.acquire();
-        await this.configManager.saveConfig();
-        await this.commit('Updated repository configuration', [this.getConfigFilePath()]).catch(() => { });
-        await this.push().catch(() => { });
-        await this.lock.release();
+        await this.withRepoLock(async () => {
+            await this.configManager.saveConfig();
+            await this.commitAndPush('Updated repository configuration', this.getConfigFilePath()).catch((e) => {
+                console.error("Error committing repository configuration:", errorMessage(e));
+            });
+        });
     }
 
     loadChannelReferencesFromFile(): Promise<ArchiveChannelReference[]> {
@@ -97,71 +102,105 @@ export class RepositoryManager {
     }
 
     async init() {
-        await this.lock.acquire();
-        // try to access the folder, create it if it doesn't exist
-        if (!await fs.access(this.folderPath).then(() => true).catch(() => false)) {
-            await fs.mkdir(this.folderPath, { recursive: true });
-        }
-        this.git = simpleGit(this.folderPath)
-            .init()
-            .addConfig('user.name', 'llamabot-archiver[bot]')
-            .addConfig('user.email', '217070326+llamabot-archiver[bot]@users.noreply.github.com')
-            .addConfig('pull.rebase', 'false')
+        await this.withRepoLock(async () => {
+            // try to access the folder, create it if it doesn't exist
+            if (!await fs.access(this.folderPath).then(() => true).catch(() => false)) {
+                await fs.mkdir(this.folderPath, { recursive: true });
+            }
+            const git = simpleGit(this.folderPath)
+                .init()
+                .addConfig('user.name', 'llamabot-archiver[bot]')
+                .addConfig('user.email', '217070326+llamabot-archiver[bot]@users.noreply.github.com')
+                .addConfig('pull.rebase', 'false')
 
-        await this.git;
+            this.git = git;
+            await git;
 
-        // check if gitignore exists, create it if it doesn't
-        const gitignorePath = safeJoinPath(this.folderPath, '.gitignore');
-        if (!await fs.access(gitignorePath).then(() => true).catch(() =>
-            false)) {
-            await writeFileAtomic(gitignorePath, '.DS_Store\n');
-            await this.git.add('.gitignore');
-            await this.commit('Initial commit: add .gitignore');
-        }
+            // check if gitignore exists, create it if it doesn't
+            const gitignorePath = safeJoinPath(this.folderPath, '.gitignore');
+            if (!await fs.access(gitignorePath).then(() => true).catch(() =>
+                false)) {
+                await writeFileAtomic(gitignorePath, '.DS_Store\n');
+                await git.add('.gitignore');
+                await this.commit('Initial commit: add .gitignore');
+            }
 
-        // check if gitattributes exists, create it if it doesn't
-        const gitattributesPath = safeJoinPath(this.folderPath, '.gitattributes');
-        if (!await fs.access(gitattributesPath).then(() => true).catch(() =>
-            false)) {
-            const lfsExtensions = this.configManager.getConfig(RepositoryConfigs.LFS_EXTENSIONS);
-            const lfsLines = lfsExtensions.map(ext => `*.${ext} filter=lfs diff=lfs merge=lfs -text`);
-            await writeFileAtomic(gitattributesPath, lfsLines.join('\n') + '\n');
-            await this.git.add('.gitattributes');
-            await this.commit('Initial commit: add .gitattributes for LFS');
-        }
+            // check if gitattributes exists, create it if it doesn't
+            const gitattributesPath = safeJoinPath(this.folderPath, '.gitattributes');
+            if (!await fs.access(gitattributesPath).then(() => true).catch(() =>
+                false)) {
+                const lfsExtensions = this.configManager.getConfig(RepositoryConfigs.LFS_EXTENSIONS);
+                const lfsLines = lfsExtensions.map(ext => `*.${ext} filter=lfs diff=lfs merge=lfs -text`);
+                await writeFileAtomic(gitattributesPath, lfsLines.join('\n') + '\n');
+                await git.add('.gitattributes');
+                await this.commit('Initial commit: add .gitattributes for LFS');
+            }
 
-        // Load the config manager
-        await this.configManager.loadConfig();
+            // Load the config manager
+            await this.configManager.loadConfig();
 
-        // set branch name
-        this.branchName = await this.fetchBranchName().catch(() => 'main');
+            // set branch name
+            this.branchName = await this.fetchBranchName().catch(() => 'main');
 
-        try {
-            await this.push();
-        } catch (e: any) {
-            console.error("Error pushing to remote:", e.message);
-        }
+            // Also rewrites an origin left with a token in its URL by earlier versions to the token-free URL.
+            await this.pushRecorded();
 
-        await this.dictionaryManager.init();
-        // await this.dictionaryManager.migrateLegacyStorageAndUpdateGit();
-
-        await this.lock.release();
+            await this.dictionaryManager.init();
+            // await this.dictionaryManager.migrateLegacyStorageAndUpdateGit();
+        });
 
         await this.indexManager.getPostToSubmissionIndex();
     }
 
+    /** Stages paths. Requires the repository lock; the enclosing transaction commits them. Errors are ignored. */
     public async add(paths: string | string[]) {
+        this.assertLockHeld('RepositoryManager.add');
         if (!this.git) {
             return;
         }
         await this.git.add(paths).catch(() => { });
     }
 
+    /** Stages the removal of paths. Requires the repository lock; the enclosing transaction commits. Errors are ignored. */
     public async rm(paths: string | string[]) {
+        this.assertLockHeld('RepositoryManager.rm');
         if (!this.git) {
             return;
         }
         await this.git.rm(paths).catch(() => { });
+    }
+
+    /**
+     * Runs `work` holding the repository lock, which is released however `work` ends. The lock is not reentrant:
+     * `work` must not call withRepoLock (or a method that takes the lock) again; it calls the methods documented as
+     * requiring the lock instead.
+     */
+    public withRepoLock<T>(work: () => Promise<T>): Promise<T> {
+        return this.lock.runExclusive(work);
+    }
+
+    /** Throws unless the calling code runs inside withRepoLock. */
+    public assertLockHeld(operation: string): void {
+        this.lock.assertHeld(operation);
+    }
+
+    /**
+     * The repository transaction step: stages `paths` (if given), commits everything staged with `message` (no
+     * commit if nothing is staged), then pushes if a commit was made or an earlier push failed. Every operation ends
+     * with it, so nothing it staged waits for an unrelated later commit. Requires the repository lock. A commit
+     * failure is thrown; a push failure is recorded (getLastPushError), not thrown, and retried by the next call.
+     * Returns whether a commit was made.
+     */
+    public async commitAndPush(message: string, paths?: string | string[]): Promise<boolean> {
+        this.assertLockHeld('RepositoryManager.commitAndPush');
+        if (paths !== undefined) {
+            await this.add(paths);
+        }
+        const committed = await this.commitStaged(message);
+        if (committed || this.lastPushError) {
+            await this.pushRecorded();
+        }
+        return committed;
     }
 
     addToIgnoreUpdatesFrom(id: Snowflake) {
@@ -200,7 +239,9 @@ export class RepositoryManager {
         return getClosestWithIndex(index, embeddings, embedding, numNeighbors);
     }
 
+    /** Rebuilds persistent.idx and the embeddings and stages them. Requires the repository lock. */
     public async buildPersistentIndexAndEmbeddings() {
+        this.assertLockHeld('RepositoryManager.buildPersistentIndexAndEmbeddings');
         const authors = new Map<string, number>();
         const tags = new Map<string, number>();
         const categories = new Map<string, number>();
@@ -220,7 +261,7 @@ export class RepositoryManager {
 
         for (const channelRef of channelReferences) {
             const channelPath = safeJoinPath(this.folderPath, channelRef.path);
-            const archiveChannel = await ArchiveChannel.fromFolder(channelPath);
+            const archiveChannel = await ArchiveChannel.requireFromFolder(channelPath);
             const entryRefs = archiveChannel.getData().entries;
 
 
@@ -436,7 +477,12 @@ export class RepositoryManager {
         return this.ignoreUpdatesFrom.includes(id);
     }
 
-    async updateRemote() {
+    /**
+     * Points origin at the configured GitHub repository's token-free URL (rewriting an origin that still has a token
+     * in it), and returns the repository's owner. Requires the repository lock. Credentials are given per push only.
+     */
+    async updateRemote(): Promise<{ owner: string, project: string }> {
+        this.assertLockHeld('RepositoryManager.updateRemote');
         if (!this.git) {
             throw new Error("Git not initialized");
         }
@@ -451,23 +497,29 @@ export class RepositoryManager {
             throw new Error("Invalid GitHub repository URL");
         }
 
-        const token = await this.guildHolder.getBot().getGithubInstallationToken(owner);
-
-
+        const url = githubRemoteUrl(owner, project);
         const remotes = await this.git.getRemotes(true);
         const origin = remotes.find(r => r.name === 'origin');
-        if (origin) {
-            await this.git.removeRemote('origin');
+        if (!origin) {
+            await this.git.addRemote('origin', url);
+        } else if (origin.refs.fetch !== url || origin.refs.push !== url) {
+            await this.git.remote(['set-url', 'origin', url]);
+            // A push URL set apart from the URL (none is set by this bot) would keep its own credentials.
+            const pushUrls = await this.git.raw(['config', '--get-all', 'remote.origin.pushurl']).catch(() => '');
+            if (pushUrls.trim().length > 0) {
+                await this.git.raw(['config', '--unset-all', 'remote.origin.pushurl']);
+            }
         }
-
-        await this.git.addRemote('origin', `https://x-access-token:${token}@github.com/${owner}/${project}.git`);
+        return { owner, project };
     }
 
     public async getChannelReferences() {
         return this.channelsCache.get();
     }
 
+    /** Writes channels.json and stages it. Requires the repository lock. */
     public async setChannelReferences(references: ArchiveChannelReference[]) {
+        this.assertLockHeld('RepositoryManager.setChannelReferences');
         const channelsPath = this.getChannelsFilePath();
         await writeFileAtomic(channelsPath, JSON.stringify(references, null, 2));
         this.channelsCache.set(references);
@@ -475,12 +527,11 @@ export class RepositoryManager {
     }
 
     async setupArchives(channels: ForumChannel[]) {
-        if (!this.git) {
+        const git = this.git;
+        if (!git) {
             throw new Error("Git not initialized");
         }
-        await this.lock.acquire();
-
-        try {
+        await this.withRepoLock(async () => {
 
             this.dictionaryManager.invalidateArchiveIndex();
 
@@ -494,7 +545,6 @@ export class RepositoryManager {
                 await channel.fetch();
                 const { code, description } = getCodeAndDescriptionFromTopic(channel.topic || '');
                 if (!code) {
-                    this.lock.release();
                     throw new Error(`Channel ${channel.name} (${channel.id}) does not have a valid code in the topic.`);
                 }
 
@@ -543,7 +593,7 @@ export class RepositoryManager {
                     // recursive
                     await fs.rm(filePath, { recursive: true, force: true });
                 }
-                await this.git.rm(['-r', channelPath]);
+                await git.rm(['-r', channelPath]);
                 await this.commit(`Removed channel ${channel.name} (${channel.code})`);
             }
 
@@ -559,7 +609,7 @@ export class RepositoryManager {
 
 
                 // Commit the new channel
-                await this.git.add(channelPath);
+                await git.add(channelPath);
                 await this.commit(`Added channel ${channel.name} (${channel.code})`);
             }
 
@@ -584,7 +634,7 @@ export class RepositoryManager {
                             throw new Error(`Cannot rename channel folder from ${oldChannel.path} to ${channel.path}: destination already exists`);
                         }
                     }
-                    await this.git.mv(oldPath, newPath);
+                    await git.mv(oldPath, newPath);
                 }
 
                 // check each post. Iterate through the files in the new path
@@ -626,7 +676,7 @@ export class RepositoryManager {
                     const newFolderPath = safeJoinPath(newPath, newEntryRef.path);
                     // Rename
                     if (oldFolderPath !== newFolderPath) {
-                        await this.git.mv(oldFolderPath, newFolderPath);
+                        await git.mv(oldFolderPath, newFolderPath);
                     }
 
                     // Load entry
@@ -661,14 +711,14 @@ export class RepositoryManager {
                             if (oldAttachmentPath !== newAttachmentPath) {
                                 const fullOldPath = safeJoinPath(newFolderPath, oldAttachmentPath);
                                 const fullNewPath = safeJoinPath(newFolderPath, newAttachmentPath);
-                                await this.git.mv(fullOldPath, fullNewPath);
+                                await git.mv(fullOldPath, fullNewPath);
                                 attachment.path = newAttachmentPath;
                             }
                         }
                     }
 
                     // Save the entry
-                    await this.git.add(entry.getDataPath());
+                    await git.add(entry.getDataPath());
                     await entry.savePrivate();
                     newEntries.push(newEntryRef);
                     //await this.git.add(await this.updateEntryReadme(entry));
@@ -711,7 +761,7 @@ export class RepositoryManager {
                 } else {
                     msg = `Updated channel ${oldChannel.name} (${channel.code})`;
                 }
-                await this.git.add(newPath);
+                await git.add(newPath);
                 await this.commit(msg);
             }
 
@@ -735,7 +785,7 @@ export class RepositoryManager {
                 }
                 if (changed) {
                     await archiveChannel.savePrivate();
-                    await this.git.add(archiveChannel.getDataPath());
+                    await git.add(archiveChannel.getDataPath());
                 }
             }
 
@@ -765,33 +815,24 @@ export class RepositoryManager {
             await this.dictionaryManager.rebuildIndexAndEmbeddings();
 
             // Add config if it doesn't exist
-            await this.git.add(this.getConfigFilePath());
-            await this.commit('Updated repository configuration');
-            try {
-                await this.push().catch(() => { });
-            } catch (e: any) {
-                console.error("Error pushing to remote:", e.message);
-            }
-            await this.lock.release();
-        } catch (e) {
-            this.lock.release();
-            throw e;
-        }
+            await git.add(this.getConfigFilePath());
+            await this.commitAndPush('Updated repository configuration');
+        });
     }
 
     public async rebuildIndexesAndEmbeddings() {
-        await this.lock.acquire();
-        await this.buildPersistentIndexAndEmbeddings().catch(() => { });
-        await this.dictionaryManager.rebuildIndexAndEmbeddings().catch(() => { });
-        await this.commit('Rebuilt persistent index and embeddings').catch(() => { });
-        await this.push().catch(() => { });
-        await this.lock.release();
+        await this.withRepoLock(async () => {
+            await this.buildPersistentIndexAndEmbeddings().catch(() => { });
+            await this.dictionaryManager.rebuildIndexAndEmbeddings().catch(() => { });
+            await this.commitAndPush('Rebuilt persistent index and embeddings').catch((e) => {
+                console.error("Error committing rebuilt indexes:", errorMessage(e));
+            });
+        });
     }
 
     public async restoreTags(): Promise<void> {
 
-        await this.lock.acquire();
-        try {
+        await this.withRepoLock(async () => {
             const globalTags = this.getConfigManager().getConfig(RepositoryConfigs.GLOBAL_TAGS);
             const archiveChannels = await this.guildHolder.getGuild().channels.fetch();
             const archiveCategories = this.guildHolder.getConfigManager().getConfig(GuildConfigs.ARCHIVE_CATEGORY_IDS);
@@ -946,14 +987,17 @@ export class RepositoryManager {
                             const wasArchived = thread.archived;
 
                             this.addToIgnoreUpdatesFrom(entryData.id);
-                            if (wasArchived) {
-                                await thread.setArchived(false);
+                            try {
+                                if (wasArchived) {
+                                    await thread.setArchived(false);
+                                }
+                                await thread.setAppliedTags(newIds);
+                                if (wasArchived) {
+                                    await thread.setArchived(true);
+                                }
+                            } finally {
+                                this.removeFromIgnoreUpdatesFrom(entryData.id);
                             }
-                            await thread.setAppliedTags(newIds);
-                            if (wasArchived) {
-                                await thread.setArchived(true);
-                            }
-                            this.removeFromIgnoreUpdatesFrom(entryData.id);
                         }
                     }
 
@@ -981,18 +1025,15 @@ export class RepositoryManager {
             if (changedEntryPaths.length > 0) {
                 await this.buildPersistentIndexAndEmbeddings().catch(() => { });
                 await this.dictionaryManager.rebuildIndexAndEmbeddings().catch(() => { });
-                await this.commit('Synced archive tags after global tag restore', changedEntryPaths).catch(() => { });
-                await this.push().catch(() => { });
+                await this.commitAndPush('Synced archive tags after global tag restore').catch((e) => {
+                    console.error("Error committing restored tags:", errorMessage(e));
+                });
             }
-        } finally {
-            await this.lock.release();
-        }
+        });
     }
 
     public async deleteTag(name: string): Promise<void> {
-        await this.lock.acquire();
-
-        try {
+        await this.withRepoLock(async () => {
             const archiveChannels = await this.guildHolder.getGuild().channels.fetch();
             const archiveCategories = this.guildHolder.getConfigManager().getConfig(GuildConfigs.ARCHIVE_CATEGORY_IDS);
             const forumChannels = Array.from(
@@ -1013,9 +1054,7 @@ export class RepositoryManager {
                 await forum.setAvailableTags(newAvailableTags);
             }
 
-        } finally {
-            await this.lock.release();
-        }
+        });
 
     }
     /**
@@ -1028,8 +1067,7 @@ export class RepositoryManager {
         newGlobalTags: GlobalTag[],
         options?: { renamedFromMap?: Map<string, string>, deleteRemovedTagNames?: Iterable<string> }
     ): Promise<void> {
-        await this.lock.acquire();
-        try {
+        await this.withRepoLock(async () => {
 
             const oldGlobalTags = this.getConfigManager().getConfig(RepositoryConfigs.GLOBAL_TAGS);
 
@@ -1182,11 +1220,10 @@ export class RepositoryManager {
             await this.configManager.saveConfig();
             await this.add(this.getConfigFilePath());
             await this.buildPersistentIndexAndEmbeddings().catch(() => { });
-            await this.commit('Adjusted global tags').catch(() => { });
-            await this.push().catch(() => { });
-        } finally {
-            await this.lock.release();
-        }
+            await this.commitAndPush('Adjusted global tags').catch((e) => {
+                console.error("Error committing global tag changes:", errorMessage(e));
+            });
+        });
     }
 
     async findEntryBySubmissionId(submissionId: string): Promise<null | {
@@ -1199,7 +1236,7 @@ export class RepositoryManager {
         const channelReferences = await this.getChannelReferences();
         for (const channelRef of channelReferences) {
             const channelPath = safeJoinPath(this.folderPath, channelRef.path);
-            const archiveChannel = await ArchiveChannel.fromFolder(channelPath);
+            const archiveChannel = await ArchiveChannel.requireFromFolder(channelPath);
             const entries = archiveChannel.getData().entries;
             const entryIndex = entries.findIndex(e => e.id === submissionId);
             if (entryIndex !== -1) {
@@ -1242,7 +1279,7 @@ export class RepositoryManager {
         }
 
         const channelPath = safeJoinPath(this.folderPath, channelRef.path);
-        const archiveChannel = await ArchiveChannel.fromFolder(channelPath);
+        const archiveChannel = await ArchiveChannel.requireFromFolder(channelPath);
         const entries = archiveChannel.getData().entries;
         const entryIndex = entries.findIndex(e => e.code === submissionCode);
         if (entryIndex !== -1) {
@@ -1290,13 +1327,11 @@ export class RepositoryManager {
             throw new Error("Archive channel reference not found");
         }
 
-        // acquire lock
-        await this.lock.acquire();
-        let submissionChannel: GuildTextBasedChannel | null = null;
-        let entryData: ArchiveEntryData | null = null;
-        try {
+        return this.withRepoLock(async () => {
+            let submissionChannel: GuildTextBasedChannel | null = null;
+            let entryData: ArchiveEntryData | null = null;
             const channelPath = safeJoinPath(this.folderPath, archiveChannelRef.path);
-            const archiveChannelData = await ArchiveChannel.fromFolder(channelPath);
+            const archiveChannelData = await ArchiveChannel.requireFromFolder(channelPath);
 
 
             // Find old entry if it exists
@@ -1493,18 +1528,9 @@ export class RepositoryManager {
                 }
             }
 
-            await this.commit(commitMessage);
-            try {
-                await this.push();
-            } catch (e: any) {
-                console.error("Error pushing to remote:", e.message);
-            }
-            this.lock.release();
+            await this.commitAndPush(commitMessage);
             return result;
-        } catch (e: any) {
-            await this.lock.release();
-            throw e;
-        }
+        });
     }
 
     async fetchBranchName(): Promise<string> {
@@ -1515,12 +1541,36 @@ export class RepositoryManager {
         return branchSummary.current;
     }
 
+    /**
+     * Writes an entry, updates its Discord post and stages the changes (and cross-reference rewrites in other
+     * entries). Requires the repository lock; the caller's transaction commits. Updates from the entry's own Discord
+     * events are ignored while it runs, however it ends.
+     */
     async addOrUpdateEntryFromData(
         newEntryData: ArchiveEntryData,
         archiveChannelId: Snowflake,
         options: AddOrUpdateEntryOptions,
         moveAttachments: (entryData: ArchiveEntryData, imageFolder: string, attachmentFolder: string) => Promise<void>,
         statusCallback: (status: string) => Promise<void> | void = () => { }
+    ): Promise<{ oldEntryData?: ArchiveEntryData, newEntryData: ArchiveEntryData }> {
+        this.assertLockHeld('RepositoryManager.addOrUpdateEntryFromData');
+        const entryId = newEntryData.id;
+        this.addToIgnoreUpdatesFrom(entryId);
+        try {
+            return await this.addOrUpdateEntryFromDataLocked(newEntryData, archiveChannelId, options, moveAttachments, statusCallback);
+        } catch (e) {
+            // On success the entry stops being ignored once its files are staged, before the cross-reference updates.
+            this.removeFromIgnoreUpdatesFrom(entryId);
+            throw e;
+        }
+    }
+
+    private async addOrUpdateEntryFromDataLocked(
+        newEntryData: ArchiveEntryData,
+        archiveChannelId: Snowflake,
+        options: AddOrUpdateEntryOptions,
+        moveAttachments: (entryData: ArchiveEntryData, imageFolder: string, attachmentFolder: string) => Promise<void>,
+        statusCallback: (status: string) => Promise<void> | void
     ): Promise<{ oldEntryData?: ArchiveEntryData, newEntryData: ArchiveEntryData }> {
         const guildHolder = this.guildHolder;
         const {
@@ -1543,8 +1593,6 @@ export class RepositoryManager {
                 console.error("Status callback failed:", e);
             }
         };
-
-        this.addToIgnoreUpdatesFrom(newEntryData.id);
 
         if (!archiveChannelId) {
             throw new Error("Submission does not have an archive channel set");
@@ -1569,7 +1617,7 @@ export class RepositoryManager {
         }
 
         const channelPath = safeJoinPath(this.folderPath, archiveChannelRef.path);
-        const archiveChannel = await ArchiveChannel.fromFolder(channelPath);
+        const archiveChannel = await ArchiveChannel.requireFromFolder(channelPath);
 
         const existing = await this.findEntryBySubmissionId(newEntryData.id);
         const isSameChannel = existing && existing.channelRef.id === archiveChannelId;
@@ -1977,48 +2025,51 @@ export class RepositoryManager {
                     name: 'LlamaBot Archiver'
                 });
 
+                try {
+                    for (const comment of comments) {
+                        const author = (await reclassifyAuthors(this.guildHolder, [comment.sender]))[0];
+                        comment.sender = author;
 
+                        const files: AttachmentBuilder[] = [];
+                        if (comment.attachments.length > 0) {
+                            for (const attachment of comment.attachments) {
+                                if (!attachment.canDownload || !attachment.path || attachment.contentType === 'discord') {
+                                    continue; // Skip attachments that cannot be downloaded or have no path
+                                }
 
-                for (const comment of comments) {
-                    const author = (await reclassifyAuthors(this.guildHolder, [comment.sender]))[0];
-                    comment.sender = author;
+                                // check if the attachment exists in textAttachments
+                                if (attachment.source === AttachmentSource.URLInMessage) {
+                                    continue; // Skip attachments that are already in the text
+                                }
 
-                    const files: AttachmentBuilder[] = [];
-                    if (comment.attachments.length > 0) {
-                        for (const attachment of comment.attachments) {
-                            if (!attachment.canDownload || !attachment.path || attachment.contentType === 'discord') {
-                                continue; // Skip attachments that cannot be downloaded or have no path
-                            }
-
-                            // check if the attachment exists in textAttachments
-                            if (attachment.source === AttachmentSource.URLInMessage) {
-                                continue; // Skip attachments that are already in the text
-                            }
-
-                            const attachmentPath = safeJoinPath(entryFolderPath, attachment.path);
-                            if (await fs.access(attachmentPath).then(() => true).catch(() => false)) {
-                                const file = new AttachmentBuilder(attachmentPath);
-                                file.setName(attachment.name);
-                                file.setDescription(attachment.description || '');
-                                files.push(file);
+                                const attachmentPath = safeJoinPath(entryFolderPath, attachment.path);
+                                if (await fs.access(attachmentPath).then(() => true).catch(() => false)) {
+                                    const file = new AttachmentBuilder(attachmentPath);
+                                    file.setName(attachment.name);
+                                    file.setDescription(attachment.description || '');
+                                    files.push(file);
+                                }
                             }
                         }
-                    }
 
-                    const commentMessage = await threadWebhook.send({
-                        content: truncateStringWithEllipsis(comment.content, 2000),
-                        username: getAuthorName(author) || 'Unknown Author',
-                        avatarURL: getAuthorIconURL(author),
-                        files: files,
-                        threadId: thread.id,
-                        flags: [MessageFlags.SuppressNotifications]
+                        const commentMessage = await threadWebhook.send({
+                            content: truncateStringWithEllipsis(comment.content, 2000),
+                            username: getAuthorName(author) || 'Unknown Author',
+                            avatarURL: getAuthorIconURL(author),
+                            files: files,
+                            threadId: thread.id,
+                            flags: [MessageFlags.SuppressNotifications]
+                        });
+                        comment.id = commentMessage.id;
+                    }
+                    // Save comments back to the file
+                    await writeFileAtomic(commentsFile, JSON.stringify(comments, null, 2));
+                    await this.git.add(commentsFile);
+                } finally {
+                    await threadWebhook.delete().catch((e) => {
+                        console.error("Failed to delete comment webhook:", e);
                     });
-                    comment.id = commentMessage.id;
                 }
-                // Save comments back to the file
-                await writeFileAtomic(commentsFile, JSON.stringify(comments, null, 2));
-                await this.git.add(commentsFile);
-                await threadWebhook.delete();
             }
 
         }
@@ -2148,85 +2199,85 @@ export class RepositoryManager {
     }
 
     async retractSubmission(submission: Submission, reason: string): Promise<ArchiveEntryData> {
-        if (!this.git) {
+        const git = this.git;
+        if (!git) {
             throw new Error("Git not initialized");
         }
-        await this.lock.acquire();
-        this.addToIgnoreUpdatesFrom(submission.getId());
-        try {
-            // Find archived entry in all channels
-            const found = await this.findEntryBySubmissionId(submission.getId());
-            if (!found) {
-                throw new Error(`Submission ${submission.getId()} not found in any archive channel`);
-            }
-            const { channel: foundChannel, entry: foundEntry, entryIndex: foundEntryIndex } = found;
-            const entryData = foundEntry.getData();
-            const entryPath = foundEntry.getFolderPath();
+        const entryData = await this.withRepoLock(async () => {
+            this.addToIgnoreUpdatesFrom(submission.getId());
+            try {
+                // Find archived entry in all channels
+                const found = await this.findEntryBySubmissionId(submission.getId());
+                if (!found) {
+                    throw new Error(`Submission ${submission.getId()} not found in any archive channel`);
+                }
+                const { channel: foundChannel, entry: foundEntry, entryIndex: foundEntryIndex } = found;
+                const entryData = foundEntry.getData();
+                const entryPath = foundEntry.getFolderPath();
 
-            // Remove all files inside the entry folder
-            const files = [];
-            const stack = [entryPath];
-            while (stack.length > 0) {
-                const currentPath = stack.pop();
-                if (!currentPath) continue;
-                const entries = await fs.readdir(currentPath, { withFileTypes: true });
-                for (const entry of entries) {
-                    if (entry.name === '.DS_Store') {
-                        // delete .DS_Store files
-                        await fs.unlink(safeJoinPath(currentPath, entry.name));
-                        continue; // Skip .DS_Store files
-                    }
-                    const fullPath = safeJoinPath(currentPath, entry.name);
-                    if (entry.isDirectory()) {
-                        stack.push(fullPath);
-                    } else {
-                        files.push(fullPath);
+                // Remove all files inside the entry folder
+                const files = [];
+                const stack = [entryPath];
+                while (stack.length > 0) {
+                    const currentPath = stack.pop();
+                    if (!currentPath) continue;
+                    const entries = await fs.readdir(currentPath, { withFileTypes: true });
+                    for (const entry of entries) {
+                        if (entry.name === '.DS_Store') {
+                            // delete .DS_Store files
+                            await fs.unlink(safeJoinPath(currentPath, entry.name));
+                            continue; // Skip .DS_Store files
+                        }
+                        const fullPath = safeJoinPath(currentPath, entry.name);
+                        if (entry.isDirectory()) {
+                            stack.push(fullPath);
+                        } else {
+                            files.push(fullPath);
+                        }
                     }
                 }
+
+                await git.rm(files);
+
+                // delete folder
+                await fs.rm(entryPath, { recursive: true, force: true });
+
+                foundChannel.getData().entries.splice(foundEntryIndex, 1);
+                await foundChannel.savePrivate();
+                await git.add(foundChannel.getDataPath());
+
+                await this.buildPersistentIndexAndEmbeddings();
+
+                // Commit the removal
+                await this.commitStaged(`Retracted entry ${entryData.name} (${entryData.code}) from channel ${foundChannel.getData().name} (${foundChannel.getData().code})\nReason: ${reason || 'No reason provided'}`);
+
+                // Now post to discord
+                await this.removeDiscordPost(entryData, submission, reason);
+
+                // Remove post
+                this.updateSubmissionFromEntryData(submission, entryData, true);
+
+                await submission.save();
+                await this.pushRecorded();
+
+                await this.indexManager.deleteSubmissionIDForPostID(entryData.post?.threadId || '');
+
+                return entryData;
+            } finally {
+                this.removeFromIgnoreUpdatesFrom(submission.getId());
             }
+        });
 
-            await this.git.rm(files);
+        // Takes the repository lock itself, so it starts once this transaction has released it.
+        this.startPostDelete(entryData);
+        return entryData;
+    }
 
-            // delete folder
-            await fs.rm(entryPath, { recursive: true, force: true });
-
-            foundChannel.getData().entries.splice(foundEntryIndex, 1);
-            await foundChannel.savePrivate();
-            await this.git.add(foundChannel.getDataPath());
-
-            await this.buildPersistentIndexAndEmbeddings();
-
-            // Commit the removal
-            await this.commit(`Retracted entry ${entryData.name} (${entryData.code}) from channel ${foundChannel.getData().name} (${foundChannel.getData().code})\nReason: ${reason || 'No reason provided'}`);
-
-            // Now post to discord
-            await this.removeDiscordPost(entryData, submission, reason);
-
-            // Remove post
-            this.updateSubmissionFromEntryData(submission, entryData, true);
-
-            await submission.save();
-            try {
-                await this.push();
-            } catch (e: any) {
-                console.error("Error pushing to remote:", e.message);
-            }
-
-            await this.indexManager.deleteSubmissionIDForPostID(entryData.post?.threadId || '');
-            this.removeFromIgnoreUpdatesFrom(submission.getId());
-
-            this.guildHolder.onPostDelete(found.entry.getData()).catch(e => {
-                console.error("Error handling post delete:", e);
-            });
-
-            this.lock.release();
-
-            return entryData;
-        } catch (e) {
-            this.removeFromIgnoreUpdatesFrom(submission.getId());
-            this.lock.release();
-            throw e;
-        }
+    /** Starts GuildHolder.onPostDelete (designer roles, references to the entry) without waiting for it. */
+    private startPostDelete(entryData: ArchiveEntryData): void {
+        this.guildHolder.onPostDelete(entryData).catch(e => {
+            console.error("Error handling post delete:", e);
+        });
     }
 
     async removeDiscordPost(entryData: ArchiveEntryData, submission: Submission, reason?: string): Promise<void> {
@@ -2251,39 +2302,83 @@ export class RepositoryManager {
 
 
     public sanitizeGit(message: string): string {
-        const fallback = "Updated archive data";
-
-        // simple-git forwards this directly to git, so strip shell/meta control chars
-        const sanitized = (typeof message === "string" ? message : "")
-            .replace(/[\u0000-\u001F\u007F]/g, " ")
-            .replace(/[\\`$|&;<>]/g, "")
-            .replace(/["']/g, "")
-            .replace(/\s+/g, " ")
-            .trim()
-            .slice(0, 500);
-
-        const withoutLeadingDashes = sanitized.replace(/^-+/, "").trim();
-        return withoutLeadingDashes.length > 0 ? withoutLeadingDashes : fallback;
+        return sanitizeCommitMessage(message);
     }
 
-    public async commit(message: string, files?: string | string[]) {
+    /**
+     * Commits everything staged with `message` (nothing happens if nothing is staged). Requires the repository lock.
+     * Prefer commitAndPush, which also pushes; this is for a transaction that makes several commits.
+     */
+    public async commit(message: string): Promise<void> {
+        await this.commitStaged(message);
+    }
+
+    /** Commits everything staged; returns whether a commit was made. Requires the repository lock. Throws on failure. */
+    private async commitStaged(message: string): Promise<boolean> {
+        this.assertLockHeld('RepositoryManager.commit');
         if (!this.git) {
-            return;
+            return false;
         }
-        await this.git.commit(this.sanitizeGit(message), files);
+        // simple-git resolves with an empty commit hash when there was nothing to commit.
+        const result = await this.git.commit(sanitizeCommitMessage(message));
+        return !!result.commit;
     }
 
-    public getLock(): Lock {
-        return this.lock;
+    /**
+     * Pushes the branch to origin. Requires the repository lock. A failure is recorded (getLastPushError) and
+     * thrown with credentials redacted; transactions use pushRecorded instead, which does not throw.
+     */
+    public async push(): Promise<void> {
+        this.assertLockHeld('RepositoryManager.push');
+        const failure = await this.tryPush();
+        if (failure) {
+            throw failure;
+        }
     }
 
-    public async push() {
+    /** Updates the remote to the token-free URL and pushes. Takes the repository lock. Throws a redacted error. */
+    public async updateRemoteAndPush(): Promise<void> {
+        await this.withRepoLock(() => this.push());
+    }
+
+    /** The last push failure (time and redacted message), or null if the last push succeeded. */
+    public getLastPushError(): { at: number, message: string } | null {
+        return this.lastPushError ? { ...this.lastPushError } : null;
+    }
+
+    /** Pushes; a failure is recorded, logged once per distinct message and not thrown. Requires the repository lock. */
+    private async pushRecorded(): Promise<boolean> {
+        this.assertLockHeld('RepositoryManager.push');
+        return (await this.tryPush()) === null;
+    }
+
+    private async tryPush(): Promise<Error | null> {
         if (!this.git) {
-            return;
+            return null;
         }
-        await this.updateRemote();
-        const branchName = this.branchName;
-        await this.git.push(['-u', 'origin', branchName]);
+        const secrets: string[] = [];
+        try {
+            const { owner } = await this.updateRemote();
+            const token = await this.guildHolder.getBot().getGithubInstallationToken(owner);
+            secrets.push(token, githubBasicCredentials(token));
+            // The token goes to this one command as an Authorization header, never into .git/config.
+            const pushGit = simpleGit({ baseDir: this.folderPath, config: [githubAuthConfig(token)] });
+            await pushGit.push(['-u', 'origin', this.branchName]);
+        } catch (e) {
+            const message = redactSecrets(errorMessage(e), secrets).trim() || 'Unknown push error';
+            this.lastPushError = { at: Date.now(), message };
+            if (this.lastLoggedPushError !== message) {
+                this.lastLoggedPushError = message;
+                console.error(`Error pushing archive repository ${this.folderPath} to remote:`, message);
+            }
+            return new Error(message);
+        }
+        if (this.lastPushError) {
+            console.log(`Pushed archive repository ${this.folderPath} to remote after an earlier failure`);
+        }
+        this.lastPushError = null;
+        this.lastLoggedPushError = null;
+        return null;
     }
 
     public getBranchName(): string {
@@ -2303,7 +2398,8 @@ export class RepositoryManager {
     public async handlePostOrUpdateMessage(message: Message) {
         const postId = message.channel.id;
 
-        if (!this.git) {
+        const git = this.git;
+        if (!git) {
             return;
         }
 
@@ -2314,157 +2410,154 @@ export class RepositoryManager {
         }
 
 
-        await this.lock.acquire();
-        try {
-
-            const found = await this.findEntryBySubmissionId(submissionId);
-            if (!found) {
-                throw new Error(`No entry found for submission ID ${submissionId}`);
-            }
-
-            const content = message.content;
-            const attachments = getAttachmentsFromMessage(message);
-
-            const entryPath = found.entry.getFolderPath();
-
-            const commentsFile = safeJoinPath(entryPath, 'comments.json');
-            let comments: ArchiveComment[] = [];
-
+        await this.withRepoLock(async () => {
             try {
-                comments = JSON.parse(await fs.readFile(commentsFile, 'utf-8')) as ArchiveComment[];
-            } catch (e: any) {
-                if (e.code !== 'ENOENT') {
-                    console.error("Error reading comments file:", e);
-                    this.lock.release();
+
+                const found = await this.findEntryBySubmissionId(submissionId);
+                if (!found) {
+                    throw new Error(`No entry found for submission ID ${submissionId}`);
+                }
+
+                const content = message.content;
+                const attachments = getAttachmentsFromMessage(message);
+
+                const entryPath = found.entry.getFolderPath();
+
+                const commentsFile = safeJoinPath(entryPath, 'comments.json');
+                let comments: ArchiveComment[] = [];
+
+                try {
+                    comments = JSON.parse(await fs.readFile(commentsFile, 'utf-8')) as ArchiveComment[];
+                } catch (e: any) {
+                    if (e.code !== 'ENOENT') {
+                        console.error("Error reading comments file:", e);
+                        return;
+                    }
+                    await writeFileAtomic(commentsFile, JSON.stringify([], null, 2));
+                }
+
+                // Check if the comment already exists
+                const existingCommentIndex = comments.findIndex(c => c.id === message.id);
+                const existingComment = existingCommentIndex !== -1 ? comments[existingCommentIndex] : null;
+
+                // Check if things have changed
+                if (existingComment && existingComment.content === content && !hasAttachmentNameChanged(existingComment.attachments, attachments)) {
+                    // No changes, nothing to do
                     return;
                 }
-                await writeFileAtomic(commentsFile, JSON.stringify([], null, 2));
-            }
 
-            // Check if the comment already exists
-            const existingCommentIndex = comments.findIndex(c => c.id === message.id);
-            const existingComment = existingCommentIndex !== -1 ? comments[existingCommentIndex] : null;
-
-            // Check if things have changed
-            if (existingComment && existingComment.content === content && !hasAttachmentNameChanged(existingComment.attachments, attachments)) {
-                // No changes, nothing to do
-                this.lock.release();
-                return;
-            }
-
-            const commentsAttachmentFolder = safeJoinPath(entryPath, 'comments_attachments');
-            if (existingComment && existingComment.attachments.length > 0) {
-                for (const attachment of existingComment.attachments) {
-                    const attachmentPath = safeJoinPath(commentsAttachmentFolder, getFileKey(attachment));
-                    if (attachment.canDownload && !attachments.some(a => a.id === attachment.id)) {
-                        await this.git.rm(attachmentPath);
+                const commentsAttachmentFolder = safeJoinPath(entryPath, 'comments_attachments');
+                if (existingComment && existingComment.attachments.length > 0) {
+                    for (const attachment of existingComment.attachments) {
+                        const attachmentPath = safeJoinPath(commentsAttachmentFolder, getFileKey(attachment));
+                        if (attachment.canDownload && !attachments.some(a => a.id === attachment.id)) {
+                            await git.rm(attachmentPath);
+                        }
                     }
                 }
-            }
 
-            if (attachments.length > 0) {
+                if (attachments.length > 0) {
+                    try {
+                        await fs.mkdir(commentsAttachmentFolder, { recursive: true });
+                        await processAttachments(attachments, commentsAttachmentFolder, this.guildHolder.getBot(), false);
+                        for (const attachment of attachments) {
+                            const attachmentPath = safeJoinPath(commentsAttachmentFolder, getFileKey(attachment));
+                            if (attachment.canDownload) {
+                                attachment.path = `comments_attachments/${getFileKey(attachment)}`;
+                                await git.add(attachmentPath);
+                            }
+                        }
+                    } catch (e: any) {
+                        console.error("Error processing attachments:", e);
+                    }
+
+                }
+
+                const newComment: ArchiveComment = {
+                    id: message.id,
+                    sender: {
+                        type: AuthorType.DiscordInGuild,
+                        id: message.author.id,
+                        username: message.author.username,
+                        displayName: message.member?.displayName || message.author.username,
+                        iconURL: message.author.displayAvatarURL()
+                    },
+                    content: content,
+                    attachments: attachments,
+                    timestamp: Date.now()
+                }
+
+                if (existingComment) {
+                    // Update existing comment
+                    comments[existingCommentIndex] = newComment;
+                } else {
+                    // Add new comment
+                    comments.push(newComment);
+                }
+
+                found.entry.getData().num_comments = comments.length;
+                await found.entry.savePrivate();
+                await git.add(found.entry.getDataPath());
+
+                await writeFileAtomic(commentsFile, JSON.stringify(comments, null, 2));
+                await git.add(commentsFile);
+                await git.add(await this.updateEntryReadme(found.entry));
+
+                if (existingComment) {
+                    await this.commitStaged(`Updated comment by ${message.member?.displayName} on ${found.entry.getData().code}`);
+                } else {
+                    await this.commitStaged(`Added ${message.member?.displayName}'s comment to ${found.entry.getData().code}`);
+                }
+
+                // check submission
                 try {
-                    await fs.mkdir(commentsAttachmentFolder, { recursive: true });
-                    await processAttachments(attachments, commentsAttachmentFolder, this.guildHolder.getBot(), false);
-                    for (const attachment of attachments) {
-                        const attachmentPath = safeJoinPath(commentsAttachmentFolder, getFileKey(attachment));
-                        if (attachment.canDownload) {
-                            attachment.path = `comments_attachments/${getFileKey(attachment)}`;
-                            await this.git.add(attachmentPath);
+                    const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
+                    if (submission) {
+                        // send message to the user
+                        const channel = await submission.getSubmissionChannel();
+                        if (channel) {
+
+
+
+                            const embed = new EmbedBuilder()
+                                .setTitle(`Comment ${existingComment ? 'Updated' : 'Added'}`)
+                                .setURL(message.url)
+                                .setColor(existingComment ? '#ffa500' : '#00ff00')
+                                .setAuthor({
+                                    name: getAuthorName(newComment.sender) || 'Unknown Author',
+                                    iconURL: getAuthorIconURL(newComment.sender),
+                                })
+                                .setDescription(newComment.content)
+                                .setTimestamp(newComment.timestamp ? new Date(newComment.timestamp) : undefined);
+                            if (newComment.attachments.length > 0) {
+                                embed.addFields({
+                                    name: 'Attachments',
+                                    value: truncateStringWithEllipsis(newComment.attachments.map(a => a.name).join(', '), 1024)
+                                });
+                            }
+                            await channel.send({
+                                flags: [MessageFlags.SuppressNotifications],
+                                embeds: [embed],
+                            }).catch((e) => {
+                                console.error("Error notifying submission of comment:", errorMessage(e));
+                            });
                         }
                     }
                 } catch (e: any) {
-                    console.error("Error processing attachments:", e);
+                    console.error("Error updating submission:", e.message);
                 }
 
+                await this.pushRecorded();
+            } catch (e) {
+                console.error("Error handling post message:", e);
             }
-
-            const newComment: ArchiveComment = {
-                id: message.id,
-                sender: {
-                    type: AuthorType.DiscordInGuild,
-                    id: message.author.id,
-                    username: message.author.username,
-                    displayName: message.member?.displayName || message.author.username,
-                    iconURL: message.author.displayAvatarURL()
-                },
-                content: content,
-                attachments: attachments,
-                timestamp: Date.now()
-            }
-
-            if (existingComment) {
-                // Update existing comment
-                comments[existingCommentIndex] = newComment;
-            } else {
-                // Add new comment
-                comments.push(newComment);
-            }
-
-            found.entry.getData().num_comments = comments.length;
-            await found.entry.savePrivate();
-            await this.git.add(found.entry.getDataPath());
-
-            await writeFileAtomic(commentsFile, JSON.stringify(comments, null, 2));
-            await this.git.add(commentsFile);
-            await this.git.add(await this.updateEntryReadme(found.entry));
-
-            if (existingComment) {
-                await this.commit(`Updated comment by ${message.member?.displayName} on ${found.entry.getData().code}`);
-            } else {
-                await this.commit(`Added ${message.member?.displayName}'s comment to ${found.entry.getData().code}`);
-            }
-
-            // check submission
-            try {
-                const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
-                if (submission) {
-                    // send message to the user
-                    const channel = await submission.getSubmissionChannel();
-                    if (channel) {
-
-
-
-                        const embed = new EmbedBuilder()
-                            .setTitle(`Comment ${existingComment ? 'Updated' : 'Added'}`)
-                            .setURL(message.url)
-                            .setColor(existingComment ? '#ffa500' : '#00ff00')
-                            .setAuthor({
-                                name: getAuthorName(newComment.sender) || 'Unknown Author',
-                                iconURL: getAuthorIconURL(newComment.sender),
-                            })
-                            .setDescription(newComment.content)
-                            .setTimestamp(newComment.timestamp ? new Date(newComment.timestamp) : undefined);
-                        if (newComment.attachments.length > 0) {
-                            embed.addFields({
-                                name: 'Attachments',
-                                value: truncateStringWithEllipsis(newComment.attachments.map(a => a.name).join(', '), 1024)
-                            });
-                        }
-                        channel.send({
-                            flags: [MessageFlags.SuppressNotifications],
-                            embeds: [embed],
-                        });
-                    }
-                }
-            } catch (e: any) {
-                console.error("Error updating submission:", e.message);
-            }
-
-            try {
-                await this.push();
-            } catch (e: any) {
-                console.error("Error pushing to remote:", e.message);
-            }
-        } catch (e) {
-            console.error("Error handling post message:", e);
-        }
-        this.lock.release();
+        });
     }
 
     public async handlePostMessageDelete(message: Message | PartialMessage) {
 
-        if (!this.git) {
+        const git = this.git;
+        if (!git) {
             throw new Error("Git not initialized");
         }
 
@@ -2474,130 +2567,129 @@ export class RepositoryManager {
             return;
         }
 
-        await this.lock.acquire();
-        try {
-            const found = await this.findEntryBySubmissionId(submissionId);
-            if (!found) {
-                return;
-            }
-
-            const entryPath = found.entry.getFolderPath();
-
-            const commentsFile = safeJoinPath(entryPath, 'comments.json');
-
-            let comments: ArchiveComment[] = [];
+        await this.withRepoLock(async () => {
             try {
-                comments = JSON.parse(await fs.readFile(commentsFile, 'utf-8')) as ArchiveComment[];
-            } catch (e) {
-            }
+                const found = await this.findEntryBySubmissionId(submissionId);
+                if (!found) {
+                    return;
+                }
 
-            const deletedCommentIndex = comments.findIndex(c => c.id === message.id);
-            if (deletedCommentIndex === -1) {
-                return;
-            }
+                const entryPath = found.entry.getFolderPath();
 
-            const deletedComment = comments[deletedCommentIndex];
+                const commentsFile = safeJoinPath(entryPath, 'comments.json');
+
+                let comments: ArchiveComment[] = [];
+                try {
+                    comments = JSON.parse(await fs.readFile(commentsFile, 'utf-8')) as ArchiveComment[];
+                } catch (e) {
+                }
+
+                const deletedCommentIndex = comments.findIndex(c => c.id === message.id);
+                if (deletedCommentIndex === -1) {
+                    return;
+                }
+
+                const deletedComment = comments[deletedCommentIndex];
 
 
-            if (deletedComment.attachments.length > 0) {
-                const commentsAttachmentFolder = safeJoinPath(entryPath, 'comments_attachments');
+                if (deletedComment.attachments.length > 0) {
+                    const commentsAttachmentFolder = safeJoinPath(entryPath, 'comments_attachments');
 
-                for (const attachment of deletedComment.attachments) {
-                    const attachmentPath = safeJoinPath(commentsAttachmentFolder, getFileKey(attachment));
-                    if (attachment.canDownload) {
+                    for (const attachment of deletedComment.attachments) {
+                        const attachmentPath = safeJoinPath(commentsAttachmentFolder, getFileKey(attachment));
+                        if (attachment.canDownload) {
+                            try {
+                                await git.rm(attachmentPath);
+                            } catch (e: any) {
+                            }
+                        }
+                    }
+                }
+                comments.splice(deletedCommentIndex, 1);
+
+                // check if there are any attachments left
+                const hasAnyAttachmentsLeft = comments.some(c => c.attachments.filter(a => a.canDownload).length > 0);
+                if (!hasAnyAttachmentsLeft) {
+                    // If no attachments left, delete the comments attachments folder
+                    const commentsAttachmentFolder = safeJoinPath(entryPath, 'comments_attachments');
+                    // check if folder exists
+                    if (await fs.access(commentsAttachmentFolder).then(() => true).catch(() => false)) {
+
+                        for (const file of await fs.readdir(commentsAttachmentFolder)) {
+                            const filePath = safeJoinPath(commentsAttachmentFolder, file);
+                            const stat = await fs.lstat(filePath);
+                            if (stat.isFile()) {
+                                await fs.unlink(filePath);
+                            }
+                        }
                         try {
-                            await this.git.rm(attachmentPath);
+                            await git.rm(commentsAttachmentFolder);
                         } catch (e: any) {
                         }
                     }
                 }
-            }
-            comments.splice(deletedCommentIndex, 1);
 
-            // check if there are any attachments left
-            const hasAnyAttachmentsLeft = comments.some(c => c.attachments.filter(a => a.canDownload).length > 0);
-            if (!hasAnyAttachmentsLeft) {
-                // If no attachments left, delete the comments attachments folder
-                const commentsAttachmentFolder = safeJoinPath(entryPath, 'comments_attachments');
-                // check if folder exists
-                if (await fs.access(commentsAttachmentFolder).then(() => true).catch(() => false)) {
-
-                    for (const file of await fs.readdir(commentsAttachmentFolder)) {
-                        const filePath = safeJoinPath(commentsAttachmentFolder, file);
-                        const stat = await fs.lstat(filePath);
-                        if (stat.isFile()) {
-                            await fs.unlink(filePath);
-                        }
-                    }
-                    try {
-                        await this.git.rm(commentsAttachmentFolder);
-                    } catch (e: any) {
-                    }
+                if (comments.length === 0) {
+                    // If no comments left, delete the comments file
+                    await git.rm(commentsFile);
+                } else {
+                    await writeFileAtomic(commentsFile, JSON.stringify(comments, null, 2));
+                    await git.add(commentsFile);
                 }
-            }
 
-            if (comments.length === 0) {
-                // If no comments left, delete the comments file
-                await this.git.rm(commentsFile);
-            } else {
-                await writeFileAtomic(commentsFile, JSON.stringify(comments, null, 2));
-                await this.git.add(commentsFile);
-            }
+                found.entry.getData().num_comments = comments.length;
+                await found.entry.savePrivate();
+                await git.add(found.entry.getDataPath());
 
-            found.entry.getData().num_comments = comments.length;
-            await found.entry.savePrivate();
-            await this.git.add(found.entry.getDataPath());
+                await git.add(await this.updateEntryReadme(found.entry));
+                await this.commitStaged(`Deleted ${getAuthorName(deletedComment.sender)}'s comment from ${found.entry.getData().code}`);
 
-            await this.git.add(await this.updateEntryReadme(found.entry));
-            await this.commit(`Deleted ${getAuthorName(deletedComment.sender)}'s comment from ${found.entry.getData().code}`);
-
-            // check submission
-            try {
-                const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
-                if (submission) {
-                    // send message to the user
-                    const channel = await submission.getSubmissionChannel();
-                    if (channel) {
-                        const embed = new EmbedBuilder()
-                            .setTitle(`Comment Deleted`)
-                            .setColor('#ff0000')
-                            .setAuthor({
-                                name: getAuthorName(deletedComment.sender) || 'Unknown Author',
-                                iconURL: getAuthorIconURL(deletedComment.sender),
-                            })
-                            .setDescription(deletedComment.content || "(No content)")
-                            .setTimestamp();
-                        if (deletedComment.attachments.length > 0) {
-                            embed.addFields({
-                                name: 'Attachments',
-                                value: truncateStringWithEllipsis(deletedComment.attachments.map(a => a.name).join(', '), 1024)
+                // check submission
+                try {
+                    const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
+                    if (submission) {
+                        // send message to the user
+                        const channel = await submission.getSubmissionChannel();
+                        if (channel) {
+                            const embed = new EmbedBuilder()
+                                .setTitle(`Comment Deleted`)
+                                .setColor('#ff0000')
+                                .setAuthor({
+                                    name: getAuthorName(deletedComment.sender) || 'Unknown Author',
+                                    iconURL: getAuthorIconURL(deletedComment.sender),
+                                })
+                                .setDescription(deletedComment.content || "(No content)")
+                                .setTimestamp();
+                            if (deletedComment.attachments.length > 0) {
+                                embed.addFields({
+                                    name: 'Attachments',
+                                    value: truncateStringWithEllipsis(deletedComment.attachments.map(a => a.name).join(', '), 1024)
+                                });
+                            }
+                            await channel.send({
+                                flags: [MessageFlags.SuppressNotifications],
+                                embeds: [embed]
+                            }).catch((e) => {
+                                console.error("Error notifying submission of comment deletion:", errorMessage(e));
                             });
                         }
-                        channel.send({
-                            flags: [MessageFlags.SuppressNotifications],
-                            embeds: [embed]
-                        });
                     }
+                } catch (e: any) {
+                    console.error("Error updating submission:", e.message);
                 }
-            } catch (e: any) {
-                console.error("Error updating submission:", e.message);
-            }
 
-            try {
-                await this.push();
-            } catch (e: any) {
-                console.error("Error pushing to remote:", e.message);
+                await this.pushRecorded();
+            } catch (e) {
+                console.error("Error handling post message:", e);
             }
-        } catch (e) {
-            console.error("Error handling post message:", e);
-        }
-        this.lock.release();
+        });
     }
 
     public async handlePostThreadDelete(thread: AnyThreadChannel) {
         const postId = thread.id;
 
-        if (!this.git) {
+        const git = this.git;
+        if (!git) {
             throw new Error("Git not initialized");
         }
 
@@ -2607,97 +2699,101 @@ export class RepositoryManager {
             return;
         }
 
-        await this.lock.acquire();
-        try {
+        const deletedEntry = await this.withRepoLock(async (): Promise<ArchiveEntryData | null> => {
+            let deletedEntry: ArchiveEntryData | null = null;
+            try {
 
-            const found = await this.findEntryBySubmissionId(submissionId);
-            if (!found) {
-                this.lock.release();
-                return;
-            }
+                const found = await this.findEntryBySubmissionId(submissionId);
+                if (!found) {
+                    return null;
+                }
 
-            const entryPath = found.entry.getFolderPath();
+                const entryPath = found.entry.getFolderPath();
 
-            // Remove all files inside the entry folder
-            const files = [];
-            const stack = [entryPath];
-            while (stack.length > 0) {
-                const currentPath = stack.pop();
-                if (!currentPath) continue;
-                const entries = await fs.readdir(currentPath, { withFileTypes: true });
-                for (const entry of entries) {
-                    if (entry.name === '.DS_Store') {
-                        // delete .DS_Store files
-                        await fs.unlink(safeJoinPath(currentPath, entry.name));
-                        continue; // Skip .DS_Store files
-                    }
-                    const fullPath = safeJoinPath(currentPath, entry.name);
-                    if (entry.isDirectory()) {
-                        stack.push(fullPath);
-                    } else {
-                        files.push(fullPath);
+                // Remove all files inside the entry folder
+                const files = [];
+                const stack = [entryPath];
+                while (stack.length > 0) {
+                    const currentPath = stack.pop();
+                    if (!currentPath) continue;
+                    const entries = await fs.readdir(currentPath, { withFileTypes: true });
+                    for (const entry of entries) {
+                        if (entry.name === '.DS_Store') {
+                            // delete .DS_Store files
+                            await fs.unlink(safeJoinPath(currentPath, entry.name));
+                            continue; // Skip .DS_Store files
+                        }
+                        const fullPath = safeJoinPath(currentPath, entry.name);
+                        if (entry.isDirectory()) {
+                            stack.push(fullPath);
+                        } else {
+                            files.push(fullPath);
+                        }
                     }
                 }
-            }
-            await this.git.rm(files);
-            // delete folder
-            await fs.rm(entryPath, { recursive: true, force: true });
+                await git.rm(files);
+                // delete folder
+                await fs.rm(entryPath, { recursive: true, force: true });
 
-            found.channel.getData().entries.splice(found.entryIndex, 1);
-            await found.channel.savePrivate();
-            await this.git.add(found.channel.getDataPath());
-            await this.indexManager.deleteSubmissionIDForPostID(postId);
+                found.channel.getData().entries.splice(found.entryIndex, 1);
+                await found.channel.savePrivate();
+                await git.add(found.channel.getDataPath());
+                await this.indexManager.deleteSubmissionIDForPostID(postId);
 
-            await this.buildPersistentIndexAndEmbeddings();
+                await this.buildPersistentIndexAndEmbeddings();
 
-            // Commit the removal
-            await this.commit(`Force deleted ${found.entry.getData().code} ${found.entry.getData().name} from channel ${found.channel.getData().name} (${found.channel.getData().code})`);
+                // Commit the removal
+                await this.commitStaged(`Force deleted ${found.entry.getData().code} ${found.entry.getData().name} from channel ${found.channel.getData().name} (${found.channel.getData().code})`);
+                deletedEntry = found.entry.getData();
 
-            // check submission
-            try {
-                const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
-                if (submission) {
-                    this.updateSubmissionFromEntryData(submission, found.entry.getData(), true);
-                    submission.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.RETRACTED);
-                    submission.getConfigManager().setConfig(SubmissionConfigs.RETRACTION_REASON, 'Thread deleted');
+                // check submission
+                try {
+                    const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
+                    if (submission) {
+                        this.updateSubmissionFromEntryData(submission, found.entry.getData(), true);
+                        submission.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.RETRACTED);
+                        submission.getConfigManager().setConfig(SubmissionConfigs.RETRACTION_REASON, 'Thread deleted');
 
-                    // send message to the user
-                    const channel = await submission.getSubmissionChannel();
-                    if (channel) {
-                        channel.send({
-                            content: `Notice: The published post has been forcibly retracted because the thread was deleted.`
-                        });
+                        // send message to the user
+                        const channel = await submission.getSubmissionChannel();
+                        if (channel) {
+                            await channel.send({
+                                content: `Notice: The published post has been forcibly retracted because the thread was deleted.`
+                            }).catch((e) => {
+                                console.error("Error notifying submission of forced retraction:", errorMessage(e));
+                            });
 
-                        await submission.save();
-                        await submission.statusUpdated();
+                            await submission.save();
+                            await submission.statusUpdated();
+                        }
                     }
+                    this.guildHolder.logRetraction(found.entry.getData(), 'Thread deleted').catch(e => {
+                        console.error("Error logging retraction:", e);
+                    });
+                } catch (e: any) {
+                    console.error("Error updating submission config:", e.message);
                 }
-                this.guildHolder.logRetraction(found.entry.getData(), 'Thread deleted').catch(e => {
-                    console.error("Error logging retraction:", e);
-                });
-                this.guildHolder.onPostDelete(found.entry.getData()).catch(e => {
-                    console.error("Error handling post delete:", e);
-                });
-            } catch (e: any) {
-                console.error("Error updating submission config:", e.message);
-            }
 
-            try {
-                await this.push();
-            } catch (e: any) {
-                console.error("Error pushing to remote:", e.message);
+                await this.pushRecorded();
+            } catch (e) {
+                console.error("Error handling post thread delete:", e);
             }
-        } catch (e) {
-            console.error("Error handling post thread delete:", e);
+            return deletedEntry;
+        });
+
+        if (deletedEntry) {
+            // Takes the repository lock itself, so it starts once this handler has released it.
+            this.startPostDelete(deletedEntry);
         }
-        this.lock.release();
     }
 
     public async handlePostThreadUpdate(_oldThread: AnyThreadChannel, thread: AnyThreadChannel) {
-        if (!thread.parent || thread.parent.type !== ChannelType.GuildForum) {
+        const parent = thread.parent;
+        if (!parent || parent.type !== ChannelType.GuildForum) {
             return; // No parent, nothing to do
         }
-        if (!this.git) {
+        const git = this.git;
+        if (!git) {
             throw new Error("Git not initialized");
         }
 
@@ -2707,128 +2803,122 @@ export class RepositoryManager {
             return;
         }
 
-        await this.lock.acquire();
-        try {
-
-
-            const found = await this.findEntryBySubmissionId(submissionId);
-            if (!found) {
-                return;
-            }
-
-            // get tags from the thread
-            const availableTags = thread.parent.availableTags;
-            const newTags = []
-            for (const tag of thread.appliedTags) {
-                const availableTag = availableTags.find(t => t.id === tag);
-                if (availableTag) {
-                    newTags.push(availableTag);
-                }
-            }
-
-            const entryData = found.entry.getData();
-            const oldData = deepClone(entryData);
-
-            const addedTags = [];
-            const removedTags = []
-            const modifiedTags = [];
-
-            for (const tag of newTags) {
-                const existingTag = entryData.tags.find(t => t.id === tag.id);
-                if (existingTag) {
-                    if (existingTag.name !== tag.name) {
-                        modifiedTags.push(tag);
-                    }
-                } else {
-                    addedTags.push(tag);
-                }
-            }
-
-            for (const tag of entryData.tags) {
-                const existingTag = newTags.find(t => t.id === tag.id);
-                if (!existingTag) {
-                    removedTags.push(tag);
-                }
-            }
-
-            if (addedTags.length === 0 && removedTags.length === 0 && modifiedTags.length === 0) {
-                // No tags changed, nothing to do
-                this.lock.release();
-                return;
-            }
-
-            entryData.tags = newTags.map(tag => ({
-                id: tag.id,
-                name: tag.name
-            }));
-
-            await found.channel.savePrivate();
-            await this.git.add(found.channel.getDataPath());
-            await found.entry.savePrivate();
-            await this.git.add(found.entry.getDataPath());
-            await this.git.add(await this.updateEntryReadme(found.entry));
-            // check submission
+        await this.withRepoLock(async () => {
             try {
-                const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
-                if (submission) {
-                    submission.getConfigManager().setConfig(SubmissionConfigs.TAGS, entryData.tags);
 
-                    // send message to the user
-                    const channel = await submission.getSubmissionChannel();
-                    if (channel) {
 
-                        let message = ``;
-                        if (addedTags.length > 0) {
-                            if (addedTags.length === 1) {
-                                message += `Added tag **${addedTags[0].name}**`;
-                            } else {
-                                message += `Added tags **${addedTags.map(t => t.name).join(', ')}**`;
-                            }
-                        }
+                const found = await this.findEntryBySubmissionId(submissionId);
+                if (!found) {
+                    return;
+                }
 
-                        if (removedTags.length > 0) {
-                            if (message.length > 0) {
-                                message += `, `;
-                            }
-                            if (removedTags.length === 1) {
-                                message += `Removed tag **${removedTags[0].name}**`;
-                            } else {
-                                message += `Removed tags **${removedTags.map(t => t.name).join(', ')}**`;
-                            }
-                        }
-
-                        if (addedTags.length > 0 || removedTags.length > 0) {
-                            await channel.send({
-                                content: message + (removedTags.length > 0 ? ' from the post.' : ' to the post.'),
-                            });
-                            await submission.save();
-                            await submission.statusUpdated();
-
-                            await this.buildPersistentIndexAndEmbeddings();
-                        }
+                // get tags from the thread
+                const availableTags = parent.availableTags;
+                const newTags = []
+                for (const tag of thread.appliedTags) {
+                    const availableTag = availableTags.find(t => t.id === tag);
+                    if (availableTag) {
+                        newTags.push(availableTag);
                     }
                 }
-                // this.guildHolder.logUpdate(oldEntryData, entryData).catch(e => {
-                //     console.error("Error logging tag change:", e);
-                // });
-            } catch (e: any) {
-                console.error("Error updating submission config:", e.message);
-            }
 
-            await this.commit(`Updated tags for ${entryData.code} because thread was updated`);
-            try {
-                await this.push();
-            } catch (e: any) {
-                console.error("Error pushing to remote:", e.message);
-            }
+                const entryData = found.entry.getData();
+                const oldData = deepClone(entryData);
 
-            this.guildHolder.onPostUpdate(oldData, entryData).catch(e => {
-                console.error("Error handling post update:", e);
-            });
-        } catch (e) {
-            console.error("Error handling post thread update:", e);
-        }
-        this.lock.release();
+                const addedTags = [];
+                const removedTags = []
+                const modifiedTags = [];
+
+                for (const tag of newTags) {
+                    const existingTag = entryData.tags.find(t => t.id === tag.id);
+                    if (existingTag) {
+                        if (existingTag.name !== tag.name) {
+                            modifiedTags.push(tag);
+                        }
+                    } else {
+                        addedTags.push(tag);
+                    }
+                }
+
+                for (const tag of entryData.tags) {
+                    const existingTag = newTags.find(t => t.id === tag.id);
+                    if (!existingTag) {
+                        removedTags.push(tag);
+                    }
+                }
+
+                if (addedTags.length === 0 && removedTags.length === 0 && modifiedTags.length === 0) {
+                    // No tags changed, nothing to do
+                    return;
+                }
+
+                entryData.tags = newTags.map(tag => ({
+                    id: tag.id,
+                    name: tag.name
+                }));
+
+                await found.channel.savePrivate();
+                await git.add(found.channel.getDataPath());
+                await found.entry.savePrivate();
+                await git.add(found.entry.getDataPath());
+                await git.add(await this.updateEntryReadme(found.entry));
+                // check submission
+                try {
+                    const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
+                    if (submission) {
+                        submission.getConfigManager().setConfig(SubmissionConfigs.TAGS, entryData.tags);
+
+                        // send message to the user
+                        const channel = await submission.getSubmissionChannel();
+                        if (channel) {
+
+                            let message = ``;
+                            if (addedTags.length > 0) {
+                                if (addedTags.length === 1) {
+                                    message += `Added tag **${addedTags[0].name}**`;
+                                } else {
+                                    message += `Added tags **${addedTags.map(t => t.name).join(', ')}**`;
+                                }
+                            }
+
+                            if (removedTags.length > 0) {
+                                if (message.length > 0) {
+                                    message += `, `;
+                                }
+                                if (removedTags.length === 1) {
+                                    message += `Removed tag **${removedTags[0].name}**`;
+                                } else {
+                                    message += `Removed tags **${removedTags.map(t => t.name).join(', ')}**`;
+                                }
+                            }
+
+                            if (addedTags.length > 0 || removedTags.length > 0) {
+                                await channel.send({
+                                    content: message + (removedTags.length > 0 ? ' from the post.' : ' to the post.'),
+                                });
+                                await submission.save();
+                                await submission.statusUpdated();
+
+                                await this.buildPersistentIndexAndEmbeddings();
+                            }
+                        }
+                    }
+                    // this.guildHolder.logUpdate(oldEntryData, entryData).catch(e => {
+                    //     console.error("Error logging tag change:", e);
+                    // });
+                } catch (e: any) {
+                    console.error("Error updating submission config:", e.message);
+                }
+
+                await this.commitAndPush(`Updated tags for ${entryData.code} because thread was updated`);
+
+                this.guildHolder.onPostUpdate(oldData, entryData).catch(e => {
+                    console.error("Error handling post update:", e);
+                });
+            } catch (e) {
+                console.error("Error handling post thread update:", e);
+            }
+        });
     }
 
     public async getEntriesByAuthor(author: Author, endorsers: boolean = false): Promise<ArchiveEntryData[]> {
@@ -2836,7 +2926,7 @@ export class RepositoryManager {
         const channelRefs = await this.getChannelReferences();
         for (const channelRef of channelRefs) {
             const channelPath = safeJoinPath(this.folderPath, channelRef.path);
-            const archiveChannel = await ArchiveChannel.fromFolder(channelPath);
+            const archiveChannel = await ArchiveChannel.requireFromFolder(channelPath);
             for (const entryRef of archiveChannel.getData().entries) {
                 const entryPath = safeJoinPath(channelPath, entryRef.path);
                 const entry = await ArchiveEntry.fromFolder(entryPath);
@@ -2883,7 +2973,7 @@ export class RepositoryManager {
         const channelRefs = await this.getChannelReferences();
         for (const channelRef of channelRefs) {
             const channelPath = safeJoinPath(this.folderPath, channelRef.path);
-            const archiveChannel = await ArchiveChannel.fromFolder(channelPath);
+            const archiveChannel = await ArchiveChannel.requireFromFolder(channelPath);
             numPosts += archiveChannel.getData().entries.length;
         }
 
@@ -2902,7 +2992,7 @@ export class RepositoryManager {
         const channelRefs = await this.getChannelReferences();
         for (const channelRef of channelRefs) {
             const channelPath = safeJoinPath(this.folderPath, channelRef.path);
-            const archiveChannel = await ArchiveChannel.fromFolder(channelPath);
+            const archiveChannel = await ArchiveChannel.requireFromFolder(channelPath);
             for (const entryRef of archiveChannel.getData().entries) {
                 const entryPath = safeJoinPath(channelPath, entryRef.path);
                 const entry = await ArchiveEntry.fromFolder(entryPath);
@@ -2951,7 +3041,7 @@ export class RepositoryManager {
     }
 
     public isReady(): boolean {
-        return this.git !== null;
+        return this.git !== undefined;
     }
 
     public getGuildHolder(): GuildHolder {

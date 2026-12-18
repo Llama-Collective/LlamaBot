@@ -492,13 +492,11 @@ export class DebugCommand implements Command {
         }
 
         const repositoryManager = guildHolder.getRepositoryManager();
-        await repositoryManager.getLock().acquire();
-
         const results: string[] = [];
         let created = 0;
         let skipped = 0;
 
-        try {
+        await repositoryManager.withRepoLock(async () => {
             for (let i = 0; i < payload.length; i++) {
                 const rawEntry = payload[i];
                 if (!rawEntry || typeof rawEntry !== 'object') {
@@ -595,9 +593,7 @@ export class DebugCommand implements Command {
                     });
                 }
             }
-        } finally {
-            repositoryManager.getLock().release();
-        }
+        });
 
         if (results.length === 0) {
             results.push('No entries were imported.');
@@ -819,147 +815,150 @@ export class DebugCommand implements Command {
         let errors = 0;
         let anyRepositoryChange = false;
 
-        await repositoryManager.getLock().acquire();
-        try {
-            await repositoryManager.iterateAllEntries(async (entry) => {
-                scannedPosts++;
-                const entryData = entry.getData();
-                let entryChanged = false;
+        const failed = await repositoryManager.withRepoLock(async () => {
+            try {
+                await repositoryManager.iterateAllEntries(async (entry) => {
+                    scannedPosts++;
+                    const entryData = entry.getData();
+                    let entryChanged = false;
 
-                for (const attachment of entryData.images) {
-                    scannedPostAttachments++;
-                    if (!attachment.path) {
-                        continue;
+                    for (const attachment of entryData.images) {
+                        scannedPostAttachments++;
+                        if (!attachment.path) {
+                            continue;
+                        }
+
+                        const attachmentPath = safeJoinPath(entry.getFolderPath(), attachment.path);
+                        const hash = await this.hashAttachmentFile(attachmentPath);
+                        if (!hash) {
+                            missingFiles++;
+                            continue;
+                        }
+
+                        if (attachment.hash !== hash) {
+                            attachment.hash = hash;
+                            entryChanged = true;
+                            updatedPostAttachments++;
+                        }
                     }
 
-                    const attachmentPath = safeJoinPath(entry.getFolderPath(), attachment.path);
-                    const hash = await this.hashAttachmentFile(attachmentPath);
-                    if (!hash) {
-                        missingFiles++;
-                        continue;
+                    for (const attachment of entryData.attachments) {
+                        scannedPostAttachments++;
+                        if (!attachment.path) {
+                            continue;
+                        }
+
+                        const attachmentPath = safeJoinPath(entry.getFolderPath(), attachment.path);
+                        // git lfs is being used, check if file is a pointer file
+                        const fileStats = await fs.stat(attachmentPath).catch(() => null);
+                        if (fileStats && fileStats.size < 200) {
+                            missingFiles++;
+                            continue;
+                        }
+
+                        const hash = await this.hashAttachmentFile(attachmentPath);
+                        if (!hash) {
+                            missingFiles++;
+                            continue;
+                        }
+
+                        if (attachment.hash !== hash) {
+                            attachment.hash = hash;
+                            entryChanged = true;
+                            updatedPostAttachments++;
+                        }
                     }
 
-                    if (attachment.hash !== hash) {
-                        attachment.hash = hash;
-                        entryChanged = true;
-                        updatedPostAttachments++;
+                    if (entryChanged) {
+                        await entry.savePrivate();
+                        await repositoryManager.add(entry.getDataPath());
+                        updatedPosts++;
+                        anyRepositoryChange = true;
                     }
-                }
-
-                for (const attachment of entryData.attachments) {
-                    scannedPostAttachments++;
-                    if (!attachment.path) {
-                        continue;
-                    }
-
-                    const attachmentPath = safeJoinPath(entry.getFolderPath(), attachment.path);
-                    // git lfs is being used, check if file is a pointer file
-                    const fileStats = await fs.stat(attachmentPath).catch(() => null);
-                    if (fileStats && fileStats.size < 200) {
-                        missingFiles++;
-                        continue;
-                    }
-
-                    const hash = await this.hashAttachmentFile(attachmentPath);
-                    if (!hash) {
-                        missingFiles++;
-                        continue;
-                    }
-
-                    if (attachment.hash !== hash) {
-                        attachment.hash = hash;
-                        entryChanged = true;
-                        updatedPostAttachments++;
-                    }
-                }
-
-                if (entryChanged) {
-                    await entry.savePrivate();
-                    await repositoryManager.add(entry.getDataPath());
-                    updatedPosts++;
-                    anyRepositoryChange = true;
-                }
-            });
-
-            const submissionIds = await submissionsManager.getSubmissionsList();
-            for (const submissionId of submissionIds) {
-                scannedSubmissions++;
-                const submission = await submissionsManager.getSubmission(submissionId);
-                if (!submission) {
-                    errors++;
-                    continue;
-                }
-
-                const attachments = submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) || [];
-                let submissionChanged = false;
-                const attachmentsFolder = submission.getAttachmentFolder();
-                const imagesFolder = submission.getProcessedImagesFolder();
-
-                for (const attachment of attachments) {
-                    scannedSubmissionAttachments++;
-                    if (!attachment.path) {
-                        continue;
-                    }
-
-                    const attachmentPath = safeJoinPath(attachmentsFolder, attachment.path);
-                    const hash = await this.hashAttachmentFile(attachmentPath);
-                    if (!hash) {
-                        missingFiles++;
-                        continue;
-                    }
-
-                    if (attachment.hash !== hash) {
-                        attachment.hash = hash;
-                        submissionChanged = true;
-                        updatedSubmissionAttachments++;
-                    }
-                }
-
-
-                const images = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) || [];
-                for (const image of images) {
-                    scannedSubmissionAttachments++;
-                    if (!image.path) {
-                        continue;
-                    }
-
-                    const attachmentPath = safeJoinPath(imagesFolder, image.path);
-                    const hash = await this.hashAttachmentFile(attachmentPath);
-                    if (!hash) {
-                        missingFiles++;
-                        continue;
-                    }
-
-                    if (image.hash !== hash) {
-                        image.hash = hash;
-                        submissionChanged = true;
-                        updatedSubmissionAttachments++;
-                    }
-                }
-
-
-                if (submissionChanged) {
-                    submission.getConfigManager().setConfig(SubmissionConfigs.ATTACHMENTS, attachments);
-                    submission.getConfigManager().setConfig(SubmissionConfigs.IMAGES, images);
-                    await submission.save();
-                    updatedSubmissions++;
-                }
-            }
-
-            if (anyRepositoryChange) {
-                await repositoryManager.commit(`Backfill attachment hashes for archived posts (${updatedPosts} updated post${updatedPosts === 1 ? '' : 's'})`);
-                await repositoryManager.push().catch((e: any) => {
-                    errors++;
-                    console.error('Failed to push attachhashes commit:', e);
                 });
+
+                const submissionIds = await submissionsManager.getSubmissionsList();
+                for (const submissionId of submissionIds) {
+                    scannedSubmissions++;
+                    const submission = await submissionsManager.getSubmission(submissionId);
+                    if (!submission) {
+                        errors++;
+                        continue;
+                    }
+
+                    const attachments = submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) || [];
+                    let submissionChanged = false;
+                    const attachmentsFolder = submission.getAttachmentFolder();
+                    const imagesFolder = submission.getProcessedImagesFolder();
+
+                    for (const attachment of attachments) {
+                        scannedSubmissionAttachments++;
+                        if (!attachment.path) {
+                            continue;
+                        }
+
+                        const attachmentPath = safeJoinPath(attachmentsFolder, attachment.path);
+                        const hash = await this.hashAttachmentFile(attachmentPath);
+                        if (!hash) {
+                            missingFiles++;
+                            continue;
+                        }
+
+                        if (attachment.hash !== hash) {
+                            attachment.hash = hash;
+                            submissionChanged = true;
+                            updatedSubmissionAttachments++;
+                        }
+                    }
+
+
+                    const images = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) || [];
+                    for (const image of images) {
+                        scannedSubmissionAttachments++;
+                        if (!image.path) {
+                            continue;
+                        }
+
+                        const attachmentPath = safeJoinPath(imagesFolder, image.path);
+                        const hash = await this.hashAttachmentFile(attachmentPath);
+                        if (!hash) {
+                            missingFiles++;
+                            continue;
+                        }
+
+                        if (image.hash !== hash) {
+                            image.hash = hash;
+                            submissionChanged = true;
+                            updatedSubmissionAttachments++;
+                        }
+                    }
+
+
+                    if (submissionChanged) {
+                        submission.getConfigManager().setConfig(SubmissionConfigs.ATTACHMENTS, attachments);
+                        submission.getConfigManager().setConfig(SubmissionConfigs.IMAGES, images);
+                        await submission.save();
+                        updatedSubmissions++;
+                    }
+                }
+
+                if (anyRepositoryChange) {
+                    await repositoryManager.commit(`Backfill attachment hashes for archived posts (${updatedPosts} updated post${updatedPosts === 1 ? '' : 's'})`);
+                    await repositoryManager.push().catch((e: any) => {
+                        errors++;
+                        console.error('Failed to push attachhashes commit:', e);
+                    });
+                }
+                return false;
+            } catch (error: any) {
+                errors++;
+                console.error('Error while attaching hashes:', error);
+                await interaction.editReply({ content: `attachHashes failed: ${error?.message || 'Unknown error'}` });
+                return true;
             }
-        } catch (error: any) {
-            errors++;
-            console.error('Error while attaching hashes:', error);
-            await interaction.editReply({ content: `attachHashes failed: ${error?.message || 'Unknown error'}` });
+        });
+        if (failed) {
             return;
-        } finally {
-            repositoryManager.getLock().release();
         }
 
         await interaction.editReply({
@@ -1486,8 +1485,7 @@ export class DebugCommand implements Command {
             }
 
             const repositoryManager = guildHolder.getRepositoryManager();
-            await repositoryManager.getLock().acquire();
-            try {
+            await repositoryManager.withRepoLock(async () => {
                 const archiveOnlyUpdates: {
                     data: ArchiveEntryData;
                     forumId: Snowflake;
@@ -1577,9 +1575,7 @@ export class DebugCommand implements Command {
                         console.error('Error pushing swapuser archive-only changes:', e.message || e);
                     });
                 }
-            } finally {
-                repositoryManager.getLock().release();
-            }
+            });
         } catch (error: any) {
             errors++;
             console.error('Error swapping users:', error);

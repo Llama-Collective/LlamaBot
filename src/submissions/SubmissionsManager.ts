@@ -7,6 +7,7 @@ import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 export class SubmissionsManager {
     private submissions: Map<Snowflake, Submission>;
     private submissionPromises: Map<Snowflake, Promise<void>>;
+    private makingPromises = new Map<Snowflake, Promise<Submission>>();
     private storagePath: string;
     private guildHolder: GuildHolder;
 
@@ -23,13 +24,38 @@ export class SubmissionsManager {
      * @returns 
      */
     async makeSubmission(id: Snowflake) {
-        const folderPath = safeJoinPath(this.storagePath, id)
-        await fs.mkdir(folderPath, { recursive: true })
+        return (await this.getOrMakeSubmission(id)).submission
+    }
 
-        const submission = new Submission(this.guildHolder, id, folderPath)
-        this.submissions.set(id, submission)
+    /**
+     * The submission with this ID, creating it if it does not exist yet. Two calls at once (two first messages in a
+     * new thread) get the same submission, and only one reports created, so it is initialized once.
+     */
+    async getOrMakeSubmission(id: Snowflake): Promise<{ submission: Submission, created: boolean }> {
+        const existing = await this.getSubmission(id)
+        if (existing) return { submission: existing, created: false }
+        const making = this.makingPromises.get(id)
+        if (making) return { submission: await making, created: false }
 
-        return submission
+        const promise = (async () => {
+            const folderPath = safeJoinPath(this.storagePath, id)
+            await fs.mkdir(folderPath, { recursive: true })
+            const submission = new Submission(this.guildHolder, id, folderPath)
+            this.submissions.set(id, submission)
+            return submission
+        })()
+        this.makingPromises.set(id, promise)
+        try {
+            return { submission: await promise, created: true }
+        } finally {
+            this.makingPromises.delete(id)
+        }
+    }
+
+    /** Drops a submission whose thread was deleted, so nothing writes its folder back. */
+    forgetSubmission(id: Snowflake) {
+        this.submissions.get(id)?.discard()
+        this.submissions.delete(id)
     }
 
 

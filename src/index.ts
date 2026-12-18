@@ -292,7 +292,12 @@ async function bootstrap() {
 		if (shuttingDown) return;
 		shuttingDown = true;
 		console.log(`Shutting down (${reason})...`);
-		bot.client.destroy();
+		// Write every guild's pending config and submissions before disconnecting (at most 20 s, then exit anyway).
+		await Promise.race([
+			bot.flushAll().catch(error => console.error('Error flushing guilds on shutdown:', error)),
+			new Promise(resolve => setTimeout(resolve, 20_000)),
+		]);
+		await bot.client.destroy();
 		await apiServer.stop();
 		await pythonServer?.stop();
 		process.exit(code);

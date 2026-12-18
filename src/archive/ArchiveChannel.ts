@@ -80,12 +80,24 @@ export class ArchiveChannel {
         return channel;
     }
 
-    public static async fromFolder(folder: string): Promise<ArchiveChannel> {
+    /** Loads the channel in `folder`, or null if its data.json is missing or unreadable (as ArchiveEntry.fromFolder). */
+    public static async fromFolder(folder: string): Promise<ArchiveChannel | null> {
+        const safeFolder = safeWorkspacePath(folder);
+        const dataPath = safeJoinPath(safeFolder, 'data.json');
+        try {
+            const data: ArchiveChannelData = JSON.parse(await fs.readFile(dataPath, 'utf-8'));
+            return new ArchiveChannel(data, safeFolder);
+        } catch (error) {
+            return null;
+        }
+    }
+
+    /** Loads the channel in `folder`; throws if its data.json is missing or unreadable. */
+    public static async requireFromFolder(folder: string): Promise<ArchiveChannel> {
         const safeFolder = safeWorkspacePath(folder);
         const dataPath = safeJoinPath(safeFolder, 'data.json');
         const data: ArchiveChannelData = JSON.parse(await fs.readFile(dataPath, 'utf-8'));
-        const entry = new ArchiveChannel(data, safeFolder);
-        return entry;
+        return new ArchiveChannel(data, safeFolder);
     }
 
 }

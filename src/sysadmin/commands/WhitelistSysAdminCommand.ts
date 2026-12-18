@@ -50,6 +50,11 @@ export class WhitelistSysAdminCommand implements SysAdminCommand {
 
             const added = await context.guildWhitelistManager.addGuild(guildId);
             const nonWhitelistedGuilds = await this.enforceWhitelistForAllGuilds(context);
+            // A guild the bot is already in starts being served now, rather than at the next restart.
+            const joined = context.client.guilds.cache.get(guildId);
+            if (joined) {
+                await context.setupGuild(joined);
+            }
             await message.reply(
                 `${added ? `Added ${this.getGuildLabel(context, guildId)} to the whitelist.` : `${guildId} is already in the whitelist.`}` +
                 this.getWhitelistMismatchSummary(nonWhitelistedGuilds),
@@ -122,8 +127,9 @@ export class WhitelistSysAdminCommand implements SysAdminCommand {
                 continue;
             }
 
-            context.guilds.delete(guild.id);
-            context.dayTaskTimestamps.delete(guild.id);
+            if (context.guilds.has(guild.id)) {
+                await context.removeGuild(guild.id);
+            }
             nonWhitelistedGuilds.push(`${guild.name} (${guild.id})`);
             console.log(`Guild ${guild.name} (${guild.id}) is not whitelisted. No leave action taken (leave disabled).`);
         }

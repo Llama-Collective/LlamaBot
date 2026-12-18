@@ -7,6 +7,7 @@ import { ArchiveEntryReference } from "./ArchiveChannel.js";
 import { ArchiveChannelReference } from "./RepositoryConfigs.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
+import { errorMessage } from "./GitUtils.js";
 
 export type DiscordServerEntry = {
     id: Snowflake,
@@ -77,10 +78,15 @@ export class DiscordServersDictionary {
         return this.fallbackDictionary?.getByID(id);
     }
 
+    /**
+     * Rewrites the server names and invite links in references of archive entries and definitions. Requires the
+     * repository lock; the enclosing transaction commits.
+     */
     async updateReferences() {
         if (!this.repositoryManager) {
             return;
         }
+        this.repositoryManager.assertLockHeld('DiscordServersDictionary.updateReferences');
         const servers = await this.getCachedServersWithFallback();
         const idToServer = new Map<Snowflake, DiscordServerEntry>();
         for (const server of servers) {
@@ -155,7 +161,35 @@ export class DiscordServersDictionary {
         });
     }
 
+    /**
+     * Adds or edits a server. For a repository's dictionary the read-modify-write, the reference updates (for a new
+     * server) and the commit run in one repository transaction.
+     */
     async addOrEditServer(id: Snowflake, name: string, joinURL: string) {
+        const repositoryManager = this.repositoryManager;
+        if (!repositoryManager) {
+            await this.writeServer(id, name, joinURL);
+            return;
+        }
+
+        await repositoryManager.withRepoLock(async () => {
+            const existed = await this.writeServer(id, name, joinURL);
+            await repositoryManager.add(this.getConfigPath()).catch((e) => {
+                console.error("Error adding Discord servers dictionary to repository:", e);
+            });
+            if (!existed) {
+                await this.updateReferences().catch((e) => {
+                    console.error("Error updating Discord server references after adding new server:", e);
+                });
+            }
+            await repositoryManager.commitAndPush(`${existed ? 'Updated' : 'Added'} Discord server ${name}`).catch((e) => {
+                console.error("Error committing Discord servers dictionary:", errorMessage(e));
+            });
+        });
+    }
+
+    /** Writes the server into discords.json; returns whether it was there already. */
+    private async writeServer(id: Snowflake, name: string, joinURL: string): Promise<boolean> {
         const servers = await this.getCachedServers();
         const existing = servers.find(s => s.id === id);
         if (existing) {
@@ -168,56 +202,45 @@ export class DiscordServersDictionary {
                 joinURL
             });
         }
-        const entryPath = this.getConfigPath();
-        await writeFileAtomic(entryPath, JSON.stringify(servers, null, 2));
-
-        if (!this.repositoryManager) {
-            return;
-        }
-
-        const lock = this.repositoryManager.getLock();
-        await lock.acquire();
-        try {
-            await this.repositoryManager.add(entryPath).catch((e) => {
-                console.error("Error adding Discord servers dictionary to repository:", e);
-            });
-            if (!existing) {
-                await this.updateReferences().catch((e) => {
-                    console.error("Error updating Discord server references after adding new server:", e);
-                });
-            }
-        } finally {
-            lock.release();
-        }
+        await writeFileAtomic(this.getConfigPath(), JSON.stringify(servers, null, 2));
+        return !!existing;
     }
 
+    /** Removes a server; for a repository's dictionary in one transaction with the reference updates and the commit. */
     async removeServer(id: Snowflake): Promise<boolean> {
-        const servers = await this.getCachedServers();
-        const index = servers.findIndex(s => s.id === id);
-        if (index === -1) {
-            return false;
-        }
-        servers.splice(index, 1);
-        const entryPath = this.getConfigPath();
-        await writeFileAtomic(entryPath, JSON.stringify(servers, null, 2));
-
-        if (!this.repositoryManager) {
-            return true;
+        const repositoryManager = this.repositoryManager;
+        if (!repositoryManager) {
+            return (await this.deleteServer(id)) !== null;
         }
 
-        const lock = this.repositoryManager.getLock();
-        await lock.acquire();
-        try {
-            await this.repositoryManager.add(entryPath).catch((e) => {
+        return repositoryManager.withRepoLock(async () => {
+            const removed = await this.deleteServer(id);
+            if (!removed) {
+                return false;
+            }
+            await repositoryManager.add(this.getConfigPath()).catch((e) => {
                 console.error("Error adding Discord servers dictionary to repository:", e);
             });
             await this.updateReferences().catch((e) => {
                 console.error("Error updating Discord server references after removing server:", e);
             });
-        } finally {
-            lock.release();
+            await repositoryManager.commitAndPush(`Removed Discord server ${removed.name}`).catch((e) => {
+                console.error("Error committing Discord servers dictionary:", errorMessage(e));
+            });
+            return true;
+        });
+    }
+
+    /** Removes the server from discords.json; returns it, or null if it was not there. */
+    private async deleteServer(id: Snowflake): Promise<DiscordServerEntry | null> {
+        const servers = await this.getCachedServers();
+        const index = servers.findIndex(s => s.id === id);
+        if (index === -1) {
+            return null;
         }
-        return true;
+        const [removed] = servers.splice(index, 1);
+        await writeFileAtomic(this.getConfigPath(), JSON.stringify(servers, null, 2));
+        return removed;
     }
 
 }

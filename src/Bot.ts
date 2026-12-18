@@ -1,4 +1,4 @@
-import { AutocompleteInteraction, ChatInputCommandInteraction, Client, ContextMenuCommandInteraction, Events, GatewayIntentBits, Partials } from "discord.js";
+import { AutocompleteInteraction, ChatInputCommandInteraction, Client, ContextMenuCommandInteraction, Events, GatewayIntentBits, Guild, Interaction, Partials, Snowflake } from "discord.js";
 import { GuildHolder } from "./GuildHolder.js";
 import { LLMQueue } from "./llm/LLMQueue.js";
 import fs from "fs/promises";
@@ -42,6 +42,8 @@ export class Bot {
      * A map of guild IDs to GuildHolder instances, which manage the state and interactions for each guild.
      */
     guilds: Map<string, GuildHolder>;
+    /** The bot's secrets, once start() has read them. */
+    private secrets?: Secrets;
 
     /**
       * The discord.js Client instance used to interact with the Discord API.
@@ -140,6 +142,8 @@ export class Bot {
             guilds: this.guilds,
             dayTaskTimestamps: this.dayTaskTimestamps,
             guildWhitelistManager: this.guildWhitelistManager,
+            setupGuild: guild => this.setupGuild(guild, 24 * 60 * 60 * 1000),
+            removeGuild: guildId => this.removeGuild(guildId),
         });
     }
 
@@ -162,8 +166,9 @@ export class Bot {
         this.menus = getItemsFromArray(getMenus());
         this.modals = getItemsFromArray(getModals());
 
-        this.setupListeners(secrets)
-        this.client.login(secrets.token)
+        this.secrets = secrets
+        this.setupListeners()
+        const loggedIn = this.client.login(secrets.token)
 
 
         this.githubClient = new App({
@@ -190,23 +195,17 @@ export class Bot {
 
                 const guilds = await Promise.all((await this.client.guilds.fetch()).map((guild) => guild.fetch()));
                 for (const [i, guild] of guilds.entries()) {
-                    if (!this.guildWhitelistManager.isGuildAllowed(guild.id)) {
-                        console.log(`Guild ${guild.name} (${guild.id}) is not whitelisted. Skipping setup (leave disabled).`);
-                        continue;
-                    }
-
-                    const holder = new GuildHolder(this, guild, this.globalDiscordServersDictionary);
-                    this.guilds.set(guild.id, holder);
-                    const now = Date.now();
-                    this.dayTaskTimestamps.set(guild.id, 24 * 60 * 60 * 1000 + now + i * 60 * 60 * 1000); // staggered by 1 hour
-                    deployCommands(this.commands, holder, secrets);
-                }
-
-                for (const guildHolder of this.guilds.values()) {
-                    await guildHolder.dayTasks();
+                    await this.setupGuild(guild, 24 * 60 * 60 * 1000 + i * 60 * 60 * 1000); // day tasks staggered by 1 hour
                 }
 
                 this.loop()
+
+                // Startup day tasks run once each guild has initialized, in the background, so saving starts at once.
+                for (const guildHolder of this.guilds.values()) {
+                    guildHolder.whenInitialized()
+                        .then(() => guildHolder.dayTasks())
+                        .catch(error => console.error(`Error running startup day tasks for guild ${guildHolder.getGuildId()}:`, error));
+                }
 
                 console.log('Bot is ready')
                 resolve(this)
@@ -216,28 +215,23 @@ export class Bot {
                 console.error('Error starting bot:', err)
                 reject(err)
             })
+            loggedIn.catch((err) => {
+                console.error('Error logging in:', err)
+                reject(err)
+            })
         })
     }
 
-    setupListeners(secrets: Secrets) {
+    setupListeners() {
         this.client.on(Events.GuildCreate, async (guild) => {
             console.log(`Joined guild: ${guild.name} (${guild.id})`)
 
-            if (!this.guildWhitelistManager.isGuildAllowed(guild.id)) {
-                console.log(`Guild ${guild.name} (${guild.id}) is not whitelisted. Skipping setup (leave disabled).`);
-                return;
-            }
-
-            const holder = this.guilds.get(guild.id) ?? new GuildHolder(this, guild, this.globalDiscordServersDictionary);
-            this.guilds.set(guild.id, holder);
-            this.dayTaskTimestamps.set(guild.id, Date.now() + 24 * 60 * 60 * 1000);
-            deployCommands(this.commands, holder, secrets)
+            await this.setupGuild(guild, 24 * 60 * 60 * 1000);
         })
 
         this.client.on(Events.GuildDelete, (guild) => {
             console.log(`Left guild: ${guild.name} (${guild.id})`)
-            this.guilds.delete(guild.id)
-            this.dayTaskTimestamps.delete(guild.id);
+            void this.removeGuild(guild.id);
         })
 
 
@@ -352,11 +346,13 @@ export class Bot {
                 if (!command) return
 
                 try {
-                    if (interaction.isContextMenuCommand()) {
-                        await (command as ContextMenuCommand).execute(guildHolder, interaction as ContextMenuCommandInteraction)
-                    } else {
-                        await (command as Command).execute(guildHolder, interaction as ChatInputCommandInteraction)
-                    }
+                    await this.inSubmissionThread(guildHolder, interaction, async () => {
+                        if (interaction.isContextMenuCommand()) {
+                            await (command as ContextMenuCommand).execute(guildHolder, interaction as ContextMenuCommandInteraction)
+                        } else {
+                            await (command as Command).execute(guildHolder, interaction as ChatInputCommandInteraction)
+                        }
+                    })
                 } catch (error) {
                     console.error(error)
                     return replyEphemeral(interaction, 'An error occurred while executing the command.').catch(err => console.error('Failed to send ephemeral reply:', err));
@@ -367,7 +363,7 @@ export class Bot {
                 if (!button) return
 
                 try {
-                    await button.execute(guildHolder, interaction, ...customId.slice(1))
+                    await this.inSubmissionThread(guildHolder, interaction, () => button.execute(guildHolder, interaction, ...customId.slice(1)))
                 } catch (error) {
                     console.error(error)
                     return replyEphemeral(interaction, 'An error occurred while executing the button.').catch(err => console.error('Failed to send ephemeral reply:', err));
@@ -378,7 +374,7 @@ export class Bot {
                 if (!menu) return
 
                 try {
-                    await menu.execute(guildHolder, interaction, ...customId.slice(1))
+                    await this.inSubmissionThread(guildHolder, interaction, () => menu.execute(guildHolder, interaction, ...customId.slice(1)))
                 } catch (error) {
                     console.error(error)
                     return replyEphemeral(interaction, 'An error occurred while executing the menu.').catch(err => console.error('Failed to send ephemeral reply:', err));
@@ -389,7 +385,7 @@ export class Bot {
                 if (!modal) return
 
                 try {
-                    await modal.execute(guildHolder, interaction, ...customId.slice(1))
+                    await this.inSubmissionThread(guildHolder, interaction, () => modal.execute(guildHolder, interaction, ...customId.slice(1)))
                 } catch (error) {
                     console.error(error)
                     return replyEphemeral(interaction, 'An error occurred while executing the modal.').catch(err => console.error('Failed to send ephemeral reply:', err));
@@ -496,14 +492,75 @@ export class Bot {
         })
     }
 
+    /**
+     * Starts serving a whitelisted guild: its holder is registered once its config has loaded (so no event sees
+     * default settings), and its commands are deployed. Does nothing for a guild already served or not whitelisted.
+     */
+    public async setupGuild(guild: Guild, firstDayTaskIn: number): Promise<void> {
+        if (!this.guildWhitelistManager.isGuildAllowed(guild.id)) {
+            console.log(`Guild ${guild.name} (${guild.id}) is not whitelisted. Skipping setup (leave disabled).`);
+            return;
+        }
+        if (this.guilds.has(guild.id) || !this.secrets) {
+            return;
+        }
+        const holder = new GuildHolder(this, guild, this.globalDiscordServersDictionary);
+        await holder.whenLoaded();
+        this.guilds.set(guild.id, holder);
+        this.dayTaskTimestamps.set(guild.id, Date.now() + firstDayTaskIn);
+        deployCommands(this.commands, holder, this.secrets).catch(error => {
+            console.error(`Error deploying commands for guild ${guild.name} (${guild.id}):`, error);
+        });
+    }
+
+    /** Stops serving a guild, first writing everything it has pending to disk. */
+    public async removeGuild(guildId: Snowflake): Promise<void> {
+        const holder = this.guilds.get(guildId);
+        this.guilds.delete(guildId);
+        this.dayTaskTimestamps.delete(guildId);
+        await holder?.flush();
+    }
+
+    /**
+     * Runs an interaction's handler as work on the submission whose thread it is in, if any (Submission.run): it
+     * waits at most 1.5 s for earlier work on that submission, leaving time to answer within Discord's 3 s.
+     */
+    private async inSubmissionThread<T>(guildHolder: GuildHolder, interaction: Interaction, handler: () => Promise<T>): Promise<T> {
+        const channel = interaction.channel;
+        if (channel?.isThread() && channel.parentId === guildHolder.getSubmissionsChannelId()) {
+            const submission = await guildHolder.getSubmissionsManager().getSubmission(channel.id);
+            if (submission) return submission.run(handler, 1500);
+        }
+        return handler();
+    }
+
+    /** Writes every served guild's pending state to disk (on shutdown). */
+    public async flushAll(): Promise<void> {
+        await Promise.all(Array.from(this.guilds.values(), holder => holder.flush()));
+    }
+
     async loop() {
         if (!this.ready) {
             console.error('Bot is not ready')
             return
         }
+        try {
+            await this.loopOnce();
+        } catch (error) {
+            console.error('Error in bot loop:', error);
+        } finally {
+            setTimeout(() => this.loop(), 1000)
+        }
+    }
 
+    /** One pass of the 1 s loop. Each guild runs on its own, so one failing never stops the others from saving. */
+    private async loopOnce() {
         for (const guildHolder of this.guilds.values()) {
-            await guildHolder.loop()
+            try {
+                await guildHolder.loop()
+            } catch (error) {
+                console.error(`Error in loop for guild ${guildHolder.getGuildId()}:`, error);
+            }
         }
 
         const now = Date.now();
@@ -517,9 +574,7 @@ export class Bot {
                     console.error(`Error running day tasks for guild ${guildId}:`, error);
                 }
             }
-        } 
-
-        setTimeout(() => this.loop(), 1000)
+        }
     }
 
     public getTempDataStore(): TempDataStore {
