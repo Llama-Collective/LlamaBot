@@ -83,8 +83,12 @@ function line(message: Message, authors: ReadonlySet<string>): string {
     return `${message.id} | ${message.author.id} ${message.author.displayName} (${role})${reply}: ${message.content.replace(/\s+/g, " ").slice(0, 800)}${files}`;
 }
 
-/** Reads what is new since the last batch and updates the list. Runs outside the work queue; writes inside it. */
-export async function runFeedbackBatch(submission: Submission): Promise<void> {
+/**
+ * Reads what is new since the last batch and updates the list. Runs outside the work queue; writes inside it.
+ * `readBotMessages` is for the staging scenario only, whose messages are all the bot's own; the bot's messages are
+ * otherwise never read as feedback.
+ */
+export async function runFeedbackBatch(submission: Submission, readBotMessages = false): Promise<void> {
     const holder = submission.getGuildHolder();
     if (!isFeatureOn(holder, "submissionAgent")) return;
     const thread = await submission.getSubmissionChannel(true).catch(() => null);
@@ -95,7 +99,7 @@ export async function runFeedbackBatch(submission: Submission): Promise<void> {
     const fetched = await thread.messages.fetch({ after, limit: BATCH_MESSAGES }).catch(() => null);
     if (!fetched) return;
     const all = [...fetched.values()].sort((a, b) => a.createdTimestamp - b.createdTimestamp);
-    const messages = all.filter(message => !message.author.bot && !message.system);
+    const messages = all.filter(message => !message.system && (readBotMessages ? message.content.length > 0 && !message.content.startsWith("-# ") : !message.author.bot));
     const last = all[all.length - 1]?.id;
 
     const authorIds = [...new Set([

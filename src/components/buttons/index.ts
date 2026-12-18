@@ -3,6 +3,7 @@ import { GuideAcceptButton, GuideEditButton, GuideRejectButton } from "../../gui
 import { candidateButtons } from "../../candidates/CandidateComponents.js";
 import { PendingActionButton, PendingListButton } from "../../agent/PendingView.js";
 import { FeedbackActionButton, FeedbackListButton } from "../../agent/FeedbackView.js";
+import { PreReviewButton } from "../../agent/PreReviewView.js";
 import { AiEditDecisionButton } from "../../agent/AiEdit.js";
 import { TestWithCreaButton } from "./TestWithCreaButton.js";
 import { PanelDiffButton } from "./PanelDiffButton.js";
@@ -90,6 +91,7 @@ export function getButtons() {
         new PendingActionButton(),
         new FeedbackListButton(),
         new FeedbackActionButton(),
+        new PreReviewButton(),
         new AiEditDecisionButton(),
     ];
     return Buttons;
