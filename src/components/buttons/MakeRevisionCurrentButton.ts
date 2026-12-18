@@ -26,7 +26,7 @@ export class MakeRevisionCurrentButton implements Button {
 
         await interaction.deferReply();
 
-        const revision = await submission.getRevisionsManager().getRevisionById(interaction.message.id)
+        const revision = await submission.getRevisionsManager().getRevisionForMessage(interaction.message.id)
         if (!revision) {
             interaction.editReply('Revision not found')
             return
@@ -44,7 +44,7 @@ export class MakeRevisionCurrentButton implements Button {
             return;
         }
 
-        const message = await channel.messages.fetch(revision.id);
+        const message = await channel.messages.fetch(revision.messageIds[revision.messageIds.length - 1] ?? revision.id);
         await interaction.editReply({
             content: `<@${interaction.user.id}> changed current revision to ${message.url}`
         });

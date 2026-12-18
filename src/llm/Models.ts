@@ -19,6 +19,8 @@ export const MODEL_ROLES = {
     chatFast: { defaultModel: "gpt-6.1-terra", env: "LLAMABOT_MODEL_CHAT_FAST" },
     /** Works out whom a thank-you message thanks. */
     thanks: { defaultModel: "gpt-6-luna", env: "LLAMABOT_MODEL_THANKS" },
+    /** LlamaBot's submission agent and the guide agent (plan §16.7): proposals, summaries, labels, drafts. */
+    agent: { defaultModel: "gpt-6.1-terra", env: "LLAMABOT_MODEL_AGENT" },
 } as const;
 
 export type ModelRole = keyof typeof MODEL_ROLES;
@@ -40,6 +42,7 @@ function complete(ids: Partial<Record<ModelRole, string>>): ModelIds {
         chatComplex: pick("chatComplex"),
         chatFast: pick("chatFast"),
         thanks: pick("thanks"),
+        agent: pick("agent"),
     };
 }
 

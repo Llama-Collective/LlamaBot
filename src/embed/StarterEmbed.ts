@@ -10,17 +10,23 @@ import { SetAuthorsButton } from "../components/buttons/SetAuthorsButton.js";
 import { getAuthorsString } from "../utils/Util.js";
 import { PublishButton } from "../components/buttons/PublishButton.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import { draftsInPlace } from "../submissions/RevisionPosting.js";
+import { renderPanelSections } from "../submissions/PanelSections.js";
+import "../submissions/panelSectionList.js";
 
 export class StarterEmbed {
     private embed: EmbedBuilder;
     private row: ActionRowBuilder<ButtonBuilder>;
     /** A second row for testing in Crea: a row holds at most five buttons, and the first can be full. */
     private testRow: ActionRowBuilder<ButtonBuilder> | null;
+    /** The rows of the panel's own actions (plan §16.7), between the steps and testing. */
+    private panelRows: ActionRowBuilder<ButtonBuilder>[];
 
-    constructor(embed: EmbedBuilder, row: ActionRowBuilder<ButtonBuilder>, testRow: ActionRowBuilder<ButtonBuilder> | null = null) {
+    constructor(embed: EmbedBuilder, row: ActionRowBuilder<ButtonBuilder>, testRow: ActionRowBuilder<ButtonBuilder> | null = null, panelRows: ActionRowBuilder<ButtonBuilder>[] = []) {
         this.embed = embed;
         this.row = row;
         this.testRow = testRow;
+        this.panelRows = panelRows;
     }
 
     public getEmbed(): EmbedBuilder {
@@ -33,7 +39,7 @@ export class StarterEmbed {
 
     /** Every button row of the panel, in order. */
     public getRows(): ActionRowBuilder<ButtonBuilder>[] {
-        return this.testRow ? [this.row, this.testRow] : [this.row];
+        return [this.row, ...this.panelRows, ...(this.testRow ? [this.testRow] : [])];
     }
 
     public static async create(submission: Submission): Promise<StarterEmbed> {
@@ -138,20 +144,28 @@ export class StarterEmbed {
             description += `:test_tube: Tested in Crea by ${creaRecord.people} ${creaRecord.people === 1 ? 'person' : 'people'} · ${creaRecord.conversations} conversation${creaRecord.conversations === 1 ? '' : 's'}\n`
         }
 
+        // The bot's own features (plan §16.7): a line for what happens next, their lines and their buttons.
+        const extras = await renderPanelSections(submission);
+        if (extras.headline) description = `**${extras.headline}**\n\n${description}`;
+        if (extras.lines.length > 0) description += `\n${extras.lines.join('\n')}\n`;
+
         description += `\nLast updated: <t:${Math.floor(Date.now() / 1000)}:F>`
 
         // Link to the latest version of the submission
         const currentRevision = submission.getRevisionsManager().getCurrentRevision();
         if (currentRevision) {
             try {
-                const message = await submissionChannel.messages.fetch(currentRevision.id);
+                // The draft's first message: a draft edited in place keeps its messages, so its id is not the revision's.
+                const currentData = draftsInPlace(submission) ? await submission.getRevisionsManager().getRevisionById(currentRevision.id) : null;
+                const message = await submissionChannel.messages.fetch(currentData?.messageIds[0] ?? currentRevision.id);
                 description += `\n\n[View latest submission draft](${message.url})`
             } catch (e: any) {
                 //console.error(`Failed to fetch the latest submission draft: ${currentRevision.id} ${e.message}`);
             }
         }
 
-        embed.setDescription(description)
+        // An embed's text holds at most 4,096 characters.
+        embed.setDescription(description.length > 4096 ? `${description.slice(0, 4093)}…` : description)
 
 
         // Post
@@ -182,7 +196,13 @@ export class StarterEmbed {
         if (creaRecord !== null && creaRecord.people > 0) testButtons.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Tests").setURL(recordLink(creaRecord.id)));
         const testRow = testButtons.length > 0 ? new ActionRowBuilder<ButtonBuilder>().addComponents(testButtons) : null;
 
-        return new StarterEmbed(embed, row, testRow);
+        // Discord allows five rows of five: the steps, at most three of panel actions, and testing.
+        const panelRows: ActionRowBuilder<ButtonBuilder>[] = [];
+        for (let i = 0; i < extras.buttons.length && panelRows.length < 3; i += 5) {
+            panelRows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(extras.buttons.slice(i, i + 5)));
+        }
+
+        return new StarterEmbed(embed, row, testRow, panelRows);
     }
 
 }

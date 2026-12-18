@@ -55,6 +55,8 @@ export class GuildHolder {
      * The configuration for the guild.
      */
     private config: ConfigManager;
+    /** State of the bot's own features (src/features/BotState.ts), in bot_state.json. */
+    private botState: ConfigManager;
 
     /**
      * The submissions for this guild.
@@ -108,6 +110,7 @@ export class GuildHolder {
         this.antiNukeManager = new AntiNukeManager(this);
         this.antiSpamSystem = new AntiSpamSystem(this);
         this.config = new ConfigManager(safeJoinPath(this.getGuildFolder(), 'config.json'));
+        this.botState = new ConfigManager(safeJoinPath(this.getGuildFolder(), 'bot_state.json'));
         this.submissions = new SubmissionsManager(this, safeJoinPath(this.getGuildFolder(), 'submissions'));
         this.repositoryManager = new RepositoryManager(this, safeJoinPath(this.getGuildFolder(), 'archive'), this.globalDiscordServersDictionary);
         this.dictionaryManager = this.repositoryManager.getDictionaryManager();
@@ -141,7 +144,7 @@ export class GuildHolder {
         });
         this.lifecycle = new GuildLifecycle(this, { antiSpam: this.antiSpamSystem, thanks: this.thanks });
 
-        this.loaded = this.config.loadConfig().then(() => {
+        this.loaded = Promise.all([this.config.loadConfig(), this.botState.loadConfig()]).then(() => {
             // Set guild name and ID in the config
             this.config.setConfig(GuildConfigs.GUILD_NAME, guild.name);
             this.config.setConfig(GuildConfigs.GUILD_ID, guild.id);
@@ -224,6 +227,11 @@ export class GuildHolder {
 
     public getAntiSpamSystem(): AntiSpamSystem {
         return this.antiSpamSystem;
+    }
+
+    /** State of the bot's own features (notice counts, AI spending, the board): see src/features/BotState.ts. */
+    public getBotState(): ConfigManager {
+        return this.botState;
     }
 
     public getConfigManager(): ConfigManager {

@@ -3,7 +3,7 @@ import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { Revision, RevisionType } from "../../submissions/Revision.js";
 import { canEditSubmission, replyEphemeral, splitIntoChunks } from "../../utils/Util.js";
-import { RevisionEmbed } from "../../embed/RevisionEmbed.js";
+import { postRevision } from "../../submissions/RevisionPosting.js";
 import { markdownMatchSchema, schemaToMarkdownTemplate } from "../../utils/MarkdownUtils.js";
 import { FixErrorsButton } from "../buttons/FixErrorsButton.js";
 import { tagReferencesInSubmissionRecords } from "../../utils/ReferenceUtils.js";
@@ -125,14 +125,7 @@ export class EditRevisionModal implements Modal {
             return [];
         })
 
-        const messages = await RevisionEmbed.sendRevisionMessages(interaction.channel, submission, newRevisionData, isCurrent);
-      
-        newRevisionData.id = messages[messages.length - 1].id; // Use the last message ID as the revision ID
-        newRevisionData.messageIds = messages.map(m => m.id);
-        await submission.getRevisionsManager().createRevision(newRevisionData);
-        if (isCurrent) {
-            await submission.getRevisionsManager().setCurrentRevision(newRevisionData.id, false);
-        }
+        await postRevision(submission, newRevisionData, { by: interaction.user.id, source: "manual" }, isCurrent);
         submission.statusUpdated();
     }
 }

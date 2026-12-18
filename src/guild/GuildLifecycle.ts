@@ -51,6 +51,7 @@ export class GuildLifecycle {
         await loaded;
         await runGuardedSteps([
             ['config', () => this.guildHolder.getConfigManager().saveConfig()],
+            ['bot state', () => this.guildHolder.getBotState().saveConfig()],
             ['submissions', () => this.guildHolder.getSubmissionsManager().saveSubmissions()],
             ['repository', () => this.guildHolder.getRepositoryManager().save()],
         ], (name, e) => {
@@ -68,6 +69,7 @@ export class GuildLifecycle {
         // Each step on its own, so one failing (and logging) does not stop the others from running every second.
         await runGuardedSteps([
             ['save config', () => this.guildHolder.getConfigManager().saveConfig()],
+            ['save bot state', () => this.guildHolder.getBotState().saveConfig()],
             ['purge old submissions', () => this.guildHolder.getSubmissionsManager().purgeOldSubmissions()],
             ['save submissions', () => this.guildHolder.getSubmissionsManager().saveSubmissions()],
             ['save repository', () => this.guildHolder.getRepositoryManager().save()],

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { MODEL_ROLES, MODEL_ROLE_NAMES, Models, defaultModelIds, resolveModelIds } from "./Models.js";
 
-const TODAY = { extraction: "gpt-6-luna", chatComplex: "gpt-6.1-sol", chatFast: "gpt-6.1-terra", thanks: "gpt-6-luna" };
+const TODAY = { extraction: "gpt-6-luna", chatComplex: "gpt-6.1-sol", chatFast: "gpt-6.1-terra", thanks: "gpt-6-luna", agent: "gpt-6.1-terra" };
 
 function collect(): { warn: (message: string) => void; warnings: string[] } {
     const warnings: string[] = [];
@@ -25,7 +25,7 @@ test("secrets.json models override the defaults; the environment overrides both"
         { LLAMABOT_MODEL_THANKS: "gpt-z", LLAMABOT_MODEL_EXTRACTION: "gpt-w", UNRELATED: "1" },
         warn,
     );
-    assert.deepEqual(ids, { extraction: "gpt-w", chatComplex: "gpt-6.1-sol", chatFast: "gpt-x", thanks: "gpt-z" });
+    assert.deepEqual(ids, { extraction: "gpt-w", chatComplex: "gpt-6.1-sol", chatFast: "gpt-x", thanks: "gpt-z", agent: "gpt-6.1-terra" });
     assert.deepEqual(warnings, []);
 });
 

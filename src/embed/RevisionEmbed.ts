@@ -65,6 +65,12 @@ export class RevisionEmbed {
         }
     }
 
+    /** The draft's embeds (one per message) and the button row on its last message. */
+    public static async render(submission: Submission, revision: Revision, isCurrent = false): Promise<{ embeds: EmbedBuilder[]; row: ActionRowBuilder }> {
+        const embed = await RevisionEmbed.create(submission, revision, isCurrent);
+        return { embeds: embed.getEmbeds(), row: embed.getRow() };
+    }
+
     private static async create(submission: Submission, revision: Revision, isCurrent = false): Promise<RevisionEmbed> {
         // const submissionData = submission.submissionData
 

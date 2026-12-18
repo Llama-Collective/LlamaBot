@@ -4,7 +4,7 @@ import { ChannelType } from "discord.js";
 import { ConfigManager } from "./ConfigManager.js";
 import { GuildConfigs } from "./GuildConfigs.js";
 import {
-    CONFIG_SETTINGS, SETTINGS, type SettingContext, creaFeatureSettingFor, describeSettings, findConfigSetting, parseBoolean,
+    CONFIG_SETTINGS, SETTINGS, type SettingContext, featureSettingFor, describeSettings, findConfigSetting, parseBoolean,
     parseChannelReference, parseEnum, parseEnumList, parseInteger, parseRoleReference, parseText, setConfigChoices,
     unknownConfigProblem,
 } from "./Settings.js";
@@ -176,7 +176,7 @@ test("a Crea feature adds or removes only its name, keeps unknown names, redeplo
     const config = store();
     config.setConfig(GuildConfigs.CREA_FEATURES, ["somethingOld"]);
     const { ctx, redeploys } = guild();
-    const feature = creaFeatureSettingFor("testWithCrea");
+    const feature = featureSettingFor("testWithCrea");
     const on = await feature.set("true", config, ctx);
     assert.deepEqual(on, { ok: true, reply: "Test submissions in Crea with the archive's shared testing budget: on. Enabled now: `testWithCrea`.", visibility: "private" });
     assert.deepEqual(config.getConfig(GuildConfigs.CREA_FEATURES), ["somethingOld", "testWithCrea"]);

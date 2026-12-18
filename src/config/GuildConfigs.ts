@@ -140,4 +140,31 @@ export const GuildConfigs = {
      * that list are ignored.
      */
     CREA_FEATURES: new Config<string[]>("creaFeatures", []),
+
+    /**
+     * The bot's own features this archive has turned on (src/features/Features.ts, plan §16.7). Off by default; names
+     * not in that list are ignored.
+     */
+    BOT_FEATURES: new Config<string[]>("botFeatures", []),
+
+    /** The staff channel where the review board is kept (reviewBoard). */
+    REVIEW_BOARD_CHANNEL_ID: new Config<Snowflake>("reviewBoardChannel", ""),
+
+    /** The review board's message in that channel, edited in place. */
+    REVIEW_BOARD_MESSAGE_ID: new Config<Snowflake>("reviewBoardMessageId", ""),
+
+    /** Where the weekly staff digest is posted (reviewBoard); empty: only by DM to those who asked for it. */
+    DIGEST_CHANNEL_ID: new Config<Snowflake>("digestChannel", ""),
+
+    /** Members who get the weekly staff digest by DM. */
+    DIGEST_SUBSCRIBERS: new Config<Snowflake[]>("digestSubscribers", []),
+
+    /** The submission agent's monthly token cap for this archive (decision 80); past it the AI falls back to manual. */
+    AGENT_MONTHLY_TOKENS: new Config<number>("agentMonthlyTokens", 3_000_000),
+
+    /** An optional role whose members maintain the testing guides with the editors (decision 89). */
+    GUIDE_MAINTAINER_ROLE_ID: new Config<Snowflake>("guideMaintainerRole", ""),
+
+    /** Where the weekly guide digest is posted (testingGuides). */
+    GUIDE_DIGEST_CHANNEL_ID: new Config<Snowflake>("guideDigestChannel", ""),
 }

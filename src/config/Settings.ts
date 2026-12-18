@@ -1,7 +1,7 @@
 import { ChannelType, type Snowflake } from "discord.js";
 import type { Config } from "./ConfigManager.js";
 import { GuildConfigs } from "./GuildConfigs.js";
-import { CREA_FEATURES, enabledCreaFeatures, type CreaFeature } from "../crea/CreaFeatures.js";
+import { allFeatures, dependents, featureConfig, featureDescription, featureOn, isBotFeature, missingNeeds, type Feature } from "../features/Features.js";
 
 /**
  * Every per-archive setting an admin can change, listed once: where it is stored (its GuildConfigs key), its stable
@@ -257,27 +257,50 @@ function channelSetting(spec: Described & {
 }
 
 /**
- * One Crea feature flag (src/crea/CreaFeatures.ts): on when its name is in `creaFeatures`. Setting it adds or removes
- * only that name (other stored names, known or not, stay) and registers the guild's commands again. `/mwa setfeature`
- * is the command admins use; `/mwa setconfig` accepts the feature's name too.
+ * One feature flag (src/features/Features.ts): on when its name is in its list (`creaFeatures` for Crea's, `botFeatures`
+ * for the bot's). Setting it adds or removes only that name (other stored names, known or not, stay) and registers the
+ * guild's commands again. A feature is not turned on while a feature it needs is off, nor off while one that needs it
+ * is on. `/mwa setfeature` is the command admins use; `/mwa setconfig` accepts the feature's name too.
  */
-function creaFeatureSetting(feature: CreaFeature): ConfigSetting {
-    const config = GuildConfigs.CREA_FEATURES;
-    const isOn = (stored: readonly string[]): boolean => enabledCreaFeatures(stored).includes(feature);
+/** A role setting set by name with `/mwa setconfig` (a mention or an id; `clear` or `none` removes it). */
+function roleSetting(spec: Described & { readonly config: Config<Snowflake> }): ConfigSetting {
     return {
-        ...info({ name: feature, label: `Crea: ${feature}`, description: CREA_FEATURES[feature] }, config, "boolean", stored => onOff(isOn(stored))),
+        ...info(spec, spec.config, "role", roleText),
+        via: "setconfig",
+        offered: false,
+        async set(raw, store) {
+            const reference = parseRoleReference(raw);
+            if (reference === undefined) return { ok: false, problem: "Provide a valid role mention or ID for this config." };
+            store.setConfig(spec.config, reference);
+            return { ok: true, reply: reference ? `Set \`${spec.name}\` to <@&${reference}>.` : `Cleared \`${spec.name}\`.`, visibility: "public" };
+        },
+    };
+}
+
+function featureSetting(feature: Feature): ConfigSetting {
+    const config = featureConfig(feature);
+    return {
+        ...info({ name: feature, label: `${isBotFeature(feature) ? "Feature" : "Crea"}: ${feature}`, description: featureDescription(feature) }, config, "boolean", () => "off"),
+        currentText: store => onOff(featureOn(store, feature)),
         via: "setconfig",
         offered: false,
         async set(raw, store, context) {
             const enabled = parseBoolean(raw);
             if (enabled === undefined) return { ok: false, problem: BOOLEAN_PROBLEM };
+            if (enabled) {
+                const missing = missingNeeds(store, feature);
+                if (missing.length > 0) return { ok: false, problem: `Turn on ${missing.map(name => `\`${name}\``).join(", ")} first: \`${feature}\` needs it.` };
+            } else {
+                const needing = dependents(store, feature);
+                if (needing.length > 0) return { ok: false, problem: `Turn off ${needing.map(name => `\`${name}\``).join(", ")} first: it needs \`${feature}\`.` };
+            }
             const stored = store.getConfig(config);
             const next = enabled ? Array.from(new Set([...stored, feature])) : stored.filter(name => name !== feature);
             store.setConfig(config, next);
             context.redeployCommands();
-            const on = enabledCreaFeatures(next);
+            const on = allFeatures().filter(name => featureOn(store, name));
             const enabledNow = on.length ? on.map(name => `\`${name}\``).join(", ") : "none";
-            return { ok: true, reply: `${CREA_FEATURES[feature]}: ${enabled ? "on" : "off"}. Enabled now: ${enabledNow}.`, visibility: "private" };
+            return { ok: true, reply: `${featureDescription(feature)}: ${enabled ? "on" : "off"}. Enabled now: ${enabledNow}.`, visibility: "private" };
         },
     };
 }
@@ -341,7 +364,43 @@ export const SETTINGS: readonly Setting[] = [
         name: "acknowledgethanks", label: "Acknowledge thanks", offered: false, config: GuildConfigs.ACKNOWLEDGE_THANKS,
         description: "Post a message when someone receives a thank-you point (otherwise react with a heart)",
     }),
-    ...(Object.keys(CREA_FEATURES) as CreaFeature[]).map(creaFeatureSetting),
+    ...allFeatures().map(featureSetting),
+    channelSetting({
+        name: "reviewboardchannel", label: "Review board channel", offered: false, config: GuildConfigs.REVIEW_BOARD_CHANNEL_ID,
+        description: "The staff channel where the review board is kept (`reviewBoard`; `clear` removes it)",
+        channelTypes: [ChannelType.GuildText], clearable: true,
+        unreadable: "Provide a valid text channel mention or ID for this config.",
+        wrongType: "The review board channel must be a text channel.",
+        cleared: "Cleared the review board channel.",
+        confirm: id => `Set the review board channel to <#${id}>.`,
+    }),
+    channelSetting({
+        name: "digestchannel", label: "Staff digest channel", offered: false, config: GuildConfigs.DIGEST_CHANNEL_ID,
+        description: "Where the weekly staff digest is posted (`reviewBoard`; `clear`: by DM only)",
+        channelTypes: [ChannelType.GuildText], clearable: true,
+        unreadable: "Provide a valid text channel mention or ID for this config.",
+        wrongType: "The digest channel must be a text channel.",
+        cleared: "Cleared the digest channel.",
+        confirm: id => `Set the digest channel to <#${id}>.`,
+    }),
+    integerSetting({
+        name: "agentmonthlytokens", label: "AI monthly token cap", offered: false, config: GuildConfigs.AGENT_MONTHLY_TOKENS,
+        description: "Tokens the bot's AI may use for this archive each month; past it, everything falls back to manual",
+        bounds: { min: 0 }, problem: "Provide a non-negative integer for the monthly token cap.", shownAs: "agentMonthlyTokens",
+    }),
+    roleSetting({
+        name: "guidemaintainerrole", label: "Guide maintainer role", config: GuildConfigs.GUIDE_MAINTAINER_ROLE_ID,
+        description: "A role that maintains the testing guides with the editors (`clear` removes it)",
+    }),
+    channelSetting({
+        name: "guidedigestchannel", label: "Guide digest channel", offered: false, config: GuildConfigs.GUIDE_DIGEST_CHANNEL_ID,
+        description: "Where the weekly testing-guide digest is posted (`testingGuides`; `clear` removes it)",
+        channelTypes: [ChannelType.GuildText], clearable: true,
+        unreadable: "Provide a valid text channel mention or ID for this config.",
+        wrongType: "The guide digest channel must be a text channel.",
+        cleared: "Cleared the guide digest channel.",
+        confirm: id => `Set the guide digest channel to <#${id}>.`,
+    }),
     commandSetting({
         name: "submissions", label: "Submission forum", config: GuildConfigs.SUBMISSION_CHANNEL_ID, type: "channel", format: channelText,
         description: "The forum where designs are submitted", command: "/mwa setsubmissions",
@@ -417,10 +476,10 @@ export function findConfigSetting(name: string): ConfigSetting | undefined {
     return CONFIG_SETTINGS.find(setting => setting.name === name);
 }
 
-/** The setting behind a Crea feature flag (what `/mwa setfeature` sets). */
-export function creaFeatureSettingFor(feature: CreaFeature): ConfigSetting {
+/** The setting behind a feature flag (what `/mwa setfeature` sets). */
+export function featureSettingFor(feature: Feature): ConfigSetting {
     const setting = findConfigSetting(feature);
-    if (!setting) throw new Error(`No setting for Crea feature ${feature}`);
+    if (!setting) throw new Error(`No setting for feature ${feature}`);
     return setting;
 }
 
@@ -439,7 +498,7 @@ export function describeSettings(store: SettingsStore): string {
     const others = SETTINGS.filter(setting => setting.via === "command");
     return [
         "## Settings",
-        "Change these with `/mwa setconfig` (Crea features with `/mwa setfeature`):",
+        "Change these with `/mwa setconfig` (features with `/mwa setfeature`):",
         ...configured.map(line),
         "",
         "Set with their own commands:",

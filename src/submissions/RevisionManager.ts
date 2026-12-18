@@ -76,10 +76,16 @@ export class RevisionManager {
             return;
         }
 
-        await Promise.all(oldCurrentRevisions.map(async (revision) => {
+        // A draft edited in place (quietBot) shares its messages with the revision it replaced: those now show the new
+        // one and are not archived.
+        const newCurrent = oldCurrentRevisions.some(revision => revision.id === id) ? null : await this.getRevisionById(id);
+        const keep = new Set(newCurrent?.messageIds ?? []);
+        await Promise.all(oldCurrentRevisions.filter(revision => revision.id !== id).map(async (revision) => {
             const revisionData = await this.getRevisionById(revision.id);
             if (!revisionData) return;
-            const messages = await Promise.all(revisionData.messageIds.map(async (messageId) => {
+            const own = revisionData.messageIds.filter(messageId => !keep.has(messageId));
+            if (own.length === 0) return;
+            const messages = await Promise.all(own.map(async (messageId) => {
                 return await channel.messages.fetch(messageId);
             }));
             await RevisionEmbed.editRevisionMessages(messages, this.submission, revisionData, false);
@@ -99,6 +105,21 @@ export class RevisionManager {
 
             await RevisionEmbed.editRevisionMessages(messages, this.submission, revisionData, true);
         }
+    }
+
+    /**
+     * The revision a draft message shows: the current revision when the message is one of its draft's messages (drafts
+     * edited in place keep their messages across revisions), else the revision posted as that message (its id is the
+     * message's last id), else null.
+     */
+    public async getRevisionForMessage(messageId: Snowflake): Promise<Revision | null> {
+        const current = this.getCurrentRevision();
+        if (current) {
+            const data = await this.getRevisionById(current.id);
+            if (data && data.messageIds.includes(messageId)) return data;
+        }
+        if (!this.getRevisionsList().some(ref => ref.id === messageId)) return null;
+        return this.getRevisionById(messageId);
     }
 
     public isRevisionCurrent(id: Snowflake): boolean {

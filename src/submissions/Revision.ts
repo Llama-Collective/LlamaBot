@@ -1,6 +1,7 @@
 import { Snowflake } from "discord.js"
 import { StyleInfo, SubmissionRecords } from "../utils/MarkdownUtils.js";
 import { Reference } from "../utils/ReferenceUtils.js";
+import type { RevisionSource } from "./SubmissionState.js";
 
 export enum RevisionType {
     /**
@@ -30,6 +31,13 @@ export type Revision = {
     records: SubmissionRecords;
     styles: Record<string, StyleInfo>;
     references: Reference[];
+
+    /** Who made it (absent on revisions made before plan §16.7, and when the bot made it on its own). */
+    by?: Snowflake;
+    /** One line saying what changed (decision 65). */
+    summary?: string;
+    /** How it came to be. */
+    source?: RevisionSource;
 }
 
 export type TempRevisionData = {

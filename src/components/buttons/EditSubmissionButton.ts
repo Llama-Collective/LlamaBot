@@ -23,7 +23,7 @@ export class EditSubmissionButton implements Button {
         const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
         if (!submission) return;
 
-        const revision = await submission.getRevisionsManager().getRevisionById(interaction.message.id)
+        const revision = await submission.getRevisionsManager().getRevisionForMessage(interaction.message.id)
         if (!revision) {
             replyEphemeral(interaction, 'Revision not found')
             return

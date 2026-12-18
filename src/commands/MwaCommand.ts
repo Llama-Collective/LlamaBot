@@ -1,8 +1,8 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, MessageFlags, escapeMarkdown } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
-import { CREA_FEATURES, isCreaFeature, type CreaFeature } from "../crea/CreaFeatures.js";
-import { type ConfigSetting, creaFeatureSettingFor, describeSettings, findConfigSetting, setConfigChoices, unknownConfigProblem } from "../config/Settings.js";
+import { allFeatures, featureDescription, isFeature } from "../features/Features.js";
+import { type ConfigSetting, featureSettingFor, describeSettings, findConfigSetting, setConfigChoices, unknownConfigProblem } from "../config/Settings.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { getAuthorFromIdentifier, getAuthorsString, isAdmin, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
 import { getRepositoryKey } from "../utils/GithubUrls.js";
@@ -234,13 +234,13 @@ export class Mwa implements Command {
             .addSubcommand(subcommand =>
                 subcommand
                     .setName('setfeature')
-                    .setDescription('Turn a Crea integration feature on or off for this archive')
+                    .setDescription('Turn a feature on or off for this archive')
                     .addStringOption(option =>
                         option
                             .setName('feature')
                             .setDescription('Feature')
                             .setRequired(true)
-                            .addChoices(...(Object.entries(CREA_FEATURES) as [CreaFeature, string][]).map(([value, name]) => ({ name: name.slice(0, 100), value })))
+                            .addChoices(...allFeatures().map(value => ({ name: `${value}: ${featureDescription(value)}`.slice(0, 100), value })))
                     )
                     .addBooleanOption(option =>
                         option
@@ -342,11 +342,11 @@ export class Mwa implements Command {
     async setFeature(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
         const feature = interaction.options.getString('feature', true);
         const enabled = interaction.options.getBoolean('enabled', true);
-        if (!isCreaFeature(feature)) {
+        if (!isFeature(feature)) {
             await replyEphemeral(interaction, 'Unknown feature.');
             return;
         }
-        await this.applySetting(guildHolder, interaction, creaFeatureSettingFor(feature), enabled ? 'true' : 'false');
+        await this.applySetting(guildHolder, interaction, featureSettingFor(feature), enabled ? 'true' : 'false');
     }
 
     /** Sets a registry setting from an admin's text and answers as that setting says (refusals privately). */

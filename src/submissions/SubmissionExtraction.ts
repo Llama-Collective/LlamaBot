@@ -1,5 +1,5 @@
 import { suggestTestWithCrea } from "../crea/CreaSuggestion.js";
-import { RevisionEmbed } from "../embed/RevisionEmbed.js";
+import { postRevision } from "./RevisionPosting.js";
 import { LLMRequest } from "../llm/LLMRequest.js";
 import type { LLMResponse } from "../llm/LLMResponse.js";
 import type { LLMResponseFuture } from "../llm/LLMResponseFuture.js";
@@ -134,17 +134,10 @@ export class SubmissionExtraction {
             return [];
         });
 
-        const messages = await RevisionEmbed.sendRevisionMessages(channel, submission, revision, setCurrent);
-        revision.id = messages[messages.length - 1].id;
-        revision.messageIds = messages.map(m => m.id);
-
-        await submission.getRevisionsManager().createRevision(revision);
-        if (setCurrent) {
-            await submission.getRevisionsManager().setCurrentRevision(revision.id, false);
-        }
+        const posted = await postRevision(submission, revision, { by: null, source: "extraction" }, setCurrent);
 
         await submission.statusUpdated();
-        return revision;
+        return posted;
     }
 
     /** Posts the first draft once the settings are complete and the extraction has finished (or failed). */
@@ -189,13 +182,8 @@ export class SubmissionExtraction {
             if (!channel) {
                 throw new Error('Submission channel not found');
             }
-            const messages = await RevisionEmbed.sendRevisionMessages(channel, submission, initialRevision, true);
-
-            initialRevision.id = messages[messages.length - 1].id; // Set the last message ID as the revision ID
-            initialRevision.messageIds = messages.map(m => m.id); // Store all message IDs in the revision
-
-            await submission.getRevisionsManager().createRevision(initialRevision);
-            submission.getRevisionsManager().setCurrentRevision(initialRevision.id);
+            if (!channel.isSendable()) throw new Error('Cannot send messages in this submission channel.');
+            await postRevision(submission, initialRevision, { by: null, source: "extraction", summary: "first draft" }, true);
             firstDraft = true;
         } catch (error) {
             console.error('Error creating initial revision:', error);
