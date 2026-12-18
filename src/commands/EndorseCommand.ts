@@ -1,4 +1,5 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType } from "discord.js";
+import { changeReply } from "../notify/ChangeReplies.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { isDiscordAuthor, isEditor, isEndorser, isModerator, replyEphemeral } from "../utils/Util.js";
@@ -58,16 +59,16 @@ export class EndorseCommand implements Command {
             // User has already endorsed, remove endorsement
             endorsements.splice(index, 1);
             submission.getConfigManager().setConfig(SubmissionConfigs.ENDORSERS, endorsements);
-            interaction.reply({
+            interaction.reply(changeReply(guildHolder, {
                 content: `<@${interaction.user.id}> Has removed their endorsement.`,
-            });
+            }));
         } else {
             // User has not endorsed, add endorsement
             endorsements.push({ type: AuthorType.DiscordInGuild, id: interaction.user.id, username: interaction.user.username, displayName: interaction.member.displayName, iconURL: interaction.user.displayAvatarURL() });
             submission.getConfigManager().setConfig(SubmissionConfigs.ENDORSERS, endorsements);
-            interaction.reply({
+            interaction.reply(changeReply(guildHolder, {
                 content: `<@${interaction.user.id}> Has endorsed this submission.`,
-            });
+            }));
         }
 
         submission.statusUpdated();

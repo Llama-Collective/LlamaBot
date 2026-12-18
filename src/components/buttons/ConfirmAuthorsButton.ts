@@ -1,4 +1,5 @@
 import { ButtonBuilder, ButtonInteraction, ButtonStyle, MessageFlags } from "discord.js";
+import { changeReply } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { canEditSubmission, getAuthorsString, reclassifyAuthors, replyEphemeral } from "../../utils/Util.js";
@@ -44,16 +45,16 @@ export class ConfirmAuthorsButton implements Button {
         }
 
         if (str.length) {
-            await interaction.reply({
+            await interaction.reply(changeReply(guildHolder, {
                 content: `<@${interaction.user.id}> ${str.join(' and ')} to authors`,
                 flags: [MessageFlags.SuppressNotifications]
-            });
+            }));
             await submission.statusUpdated()
         } else {
-            await interaction.reply({
+            await interaction.reply(changeReply(guildHolder, {
                 content: `<@${interaction.user.id}> set zero authors`,
                 flags: [MessageFlags.SuppressNotifications]
-            });
+            }));
         }
         // const blacklist = guildHolder.getConfigManager().getConfig(GuildConfigs.BLACKLISTED_USERS);
         // const blacklistedAuthors = blacklist.filter(entry => {

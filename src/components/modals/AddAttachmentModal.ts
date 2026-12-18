@@ -1,4 +1,5 @@
 import { ActionRowBuilder, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
+import { changeReply } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { canEditSubmission, escapeDiscordString, formatSize, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
@@ -251,23 +252,23 @@ export class AddAttachmentModal implements Modal {
         const editDescriptionButton = new EditInfoMultipleButton().getBuilder(false);
         const row = new ActionRowBuilder().addComponents(editDescriptionButton);
 
-        await interaction.followUp({
+        await interaction.followUp(changeReply(guildHolder, {
             content: truncateStringWithEllipsis(message, 2000),
             flags: [MessageFlags.SuppressEmbeds],
             allowedMentions: { parse: [] },
             components: [row as any],
-        })
+        }))
 
         const sizeWarningThreshold = guildHolder.getConfigManager().getConfig(GuildConfigs.ATTACHMENT_SIZE_WARNING_THRESHOLD);
         if (attachmentObj.size && attachmentObj.size >= sizeWarningThreshold) {
             let warningMessage = `⚠️ **Warning:** The attachment you just added is quite large (over ${formatSize(sizeWarningThreshold)}):\n`;
             warningMessage += `- ${escapeDiscordString(attachmentObj.name)} (${formatSize(attachmentObj.size)})\n`;
             warningMessage += `\nLarge attachments may contribute to Github's rate limits. Consider optimizing them or using external hosting services for very large files (EG mediafire or YouTube).`;
-            await interaction.followUp({
+            await interaction.followUp(changeReply(guildHolder, {
                 content: warningMessage,
                 flags: [MessageFlags.SuppressEmbeds],
                 allowedMentions: { parse: [] },
-            });
+            }));
         }
         
         await submission.statusUpdated();

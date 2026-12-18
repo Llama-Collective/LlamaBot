@@ -1,4 +1,5 @@
 import { ButtonBuilder, ButtonInteraction, ButtonStyle } from "discord.js";
+import { changeDefer } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { canEditSubmission } from "../../utils/Util.js";
@@ -24,7 +25,7 @@ export class MakeRevisionCurrentButton implements Button {
         const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
         if (!submission) return;
 
-        await interaction.deferReply();
+        await interaction.deferReply(changeDefer(guildHolder));
 
         const revision = await submission.getRevisionsManager().getRevisionForMessage(interaction.message.id)
         if (!revision) {

@@ -10,6 +10,7 @@ import { iterateAllMessages } from "../utils/AttachmentUtils.js";
 import { safeJoinPath } from "../utils/SafePath.js";
 import { errorMessage } from "./GitUtils.js";
 import { Notifier } from "../notify/Notifier.js";
+import { routeNotice } from "../notify/NoticePolicy.js";
 
 export async function republishAllEntries(
     guildHolder: GuildHolder,
@@ -82,7 +83,7 @@ export async function republishAllEntries(
 
                 try {
                     await submission.statusUpdated();
-                    if (!silent) {
+                    if (!silent && routeNotice(guildHolder, 'status', submissionChannel.id) === 'post') { // quietBot: the panel shows it
                         await Notifier.send('status', submissionChannel, `Republished by bulk republish command, the post is now at ${result?.newEntryData?.post?.threadURL}`);
                     }
                 } catch (e: any) {

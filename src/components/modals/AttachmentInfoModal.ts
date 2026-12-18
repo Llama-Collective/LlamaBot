@@ -1,4 +1,5 @@
 import { ActionRowBuilder, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, Snowflake, TextInputBuilder, TextInputStyle } from "discord.js";
+import { postActivity } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { canEditSubmission, deepClone, escapeDiscordString, replyEphemeral, truncateFileName, truncateStringWithEllipsis } from "../../utils/Util.js";
@@ -12,7 +13,6 @@ import { changeAttachmentName, changeImageName, getAttachmentDescriptionForMenus
 import { EditInfoMultipleButton } from "../buttons/EditInfoMultipleButton.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds, type AttachmentInfoArgs } from "../CustomIds.js";
-import { Notifier } from "../../notify/Notifier.js";
 
 export class AttachmentInfoModal implements Modal {
     readonly customId = CustomIds.attachmentInfoModal;
@@ -210,7 +210,7 @@ export class AttachmentInfoModal implements Modal {
             }
 
             if (interaction.channel && interaction.channel.isSendable()) {
-                await Notifier.send('activity', interaction.channel, {
+                await postActivity(guildHolder, interaction, interaction.channel, {
                     content: truncateStringWithEllipsis(message.join('\n'), 2000),
                     flags: [MessageFlags.SuppressNotifications, MessageFlags.SuppressEmbeds],
                     allowedMentions: { parse: [] }

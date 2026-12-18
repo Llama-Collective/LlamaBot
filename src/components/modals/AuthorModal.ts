@@ -1,4 +1,5 @@
 import { LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
+import { postActivity } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { areAuthorsSame, canEditSubmission, getAuthorKey, getAuthorName, getAuthorsString, getDiscordAuthorsFromIDs, reclassifyAuthors, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
@@ -9,7 +10,6 @@ import { SetArchiveCategoryMenu } from "../menus/SetArchiveCategoryMenu.js";
 import { EditAuthorsButton } from "../buttons/EditAuthorsButton.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds } from "../CustomIds.js";
-import { Notifier } from "../../notify/Notifier.js";
 
 export class AuthorModal implements Modal {
     readonly customId = CustomIds.authorModal;
@@ -234,7 +234,7 @@ export class AuthorModal implements Modal {
                 changes.push(`Display on by line: ${existingAuthor.dontDisplay ? 'no' : 'yes'} -> ${newAuthor.dontDisplay ? 'no' : 'yes'}`);
             }
 
-            Notifier.send('activity', channel, {
+            postActivity(guildHolder, interaction, channel, {
                 content: truncateStringWithEllipsis(`<@${interaction.user.id}> edited author: ${getAuthorsString([newAuthor])}\nChanges:\n${changes.join('\n')}`, 2000),
                 flags: MessageFlags.SuppressNotifications,
                 allowedMentions: { parse: [] },
@@ -244,7 +244,7 @@ export class AuthorModal implements Modal {
                 await new EditAuthorsButton().sendAuthorEditButtons(submission, interaction);
             }
         } else {
-            Notifier.send('activity', channel, {
+            postActivity(guildHolder, interaction, channel, {
                 content: `<@${interaction.user.id}> added author: ${getAuthorsString([newAuthor])}${newAuthor.reason ? ` with reason: ${newAuthor.reason}` : ''}`,
                 flags: MessageFlags.SuppressNotifications,
                 allowedMentions: { parse: [] },

@@ -8,6 +8,7 @@ import { IgnoredUpdates } from "./IgnoredUpdates.js";
 import { IndexManager } from "./IndexManager.js";
 import { errorMessage } from "./GitUtils.js";
 import { Notifier } from "../notify/Notifier.js";
+import { routeNotice } from "../notify/NoticePolicy.js";
 import { AuthorType } from "../submissions/Author.js";
 import { getAttachmentsFromMessage, getFileKey, processAttachments } from "../utils/AttachmentUtils.js";
 import { getAuthorIconURL, getAuthorName, hasAttachmentNameChanged, truncateStringWithEllipsis } from "../utils/Util.js";
@@ -145,8 +146,8 @@ export class ArchiveCommentSync {
                 try {
                     const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
                     if (submission) {
-                        // send message to the user
-                        const channel = await submission.getSubmissionChannel();
+                        // send message to the user (quietBot: comments on the archived post are not noted in the thread)
+                        const channel = routeNotice(this.guildHolder, 'comments', submission.getId()) === 'post' ? await submission.getSubmissionChannel() : null;
                         if (channel) {
 
 
@@ -272,8 +273,8 @@ export class ArchiveCommentSync {
                 try {
                     const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
                     if (submission) {
-                        // send message to the user
-                        const channel = await submission.getSubmissionChannel();
+                        // send message to the user (quietBot: comments on the archived post are not noted in the thread)
+                        const channel = routeNotice(this.guildHolder, 'comments', submission.getId()) === 'post' ? await submission.getSubmissionChannel() : null;
                         if (channel) {
                             const embed = new EmbedBuilder()
                                 .setTitle(`Comment Deleted`)

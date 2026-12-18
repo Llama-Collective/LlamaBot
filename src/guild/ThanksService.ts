@@ -4,6 +4,7 @@ import { OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { Notifier } from "../notify/Notifier.js";
+import { routeNotice } from "../notify/NoticePolicy.js";
 import type { DiscordAuthor } from "../submissions/Author.js";
 import type { UserData } from "../support/UserData.js";
 import { areAuthorsSame } from "../utils/AuthorUtils.js";
@@ -77,7 +78,7 @@ export class ThanksService {
 
             // Check if the receiver is a bot
             if (originalMessage.author.bot || originalMessage.system) {
-                if (originalMessage.author.id === botId) {
+                if (originalMessage.author.id === botId && this.speaks(message)) {
                     await Notifier.reply('thanks', message, { embeds: [thankedTheBotEmbed()], flags: [MessageFlags.SuppressNotifications] });
                 }
                 return;
@@ -104,13 +105,13 @@ export class ThanksService {
                 .setTitle(`Good Job!`)
                 .setDescription(`Self-appreciation is great, but we won't give you a point for it. :heart:`)
                 .setFooter(THANKS_FOOTER);
-            await Notifier.reply('thanks', message, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+            if (this.speaks(message)) await Notifier.reply('thanks', message, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
             return;
         }
 
         const receiverMember = await this.guildHolder.getGuild().members.fetch(thanksReceiverID).catch(() => null);
         if (receiverMember?.user.bot) {
-            if (receiverMember.id === botId) {
+            if (receiverMember.id === botId && this.speaks(message)) {
                 await Notifier.reply('thanks', message, { embeds: [thankedTheBotEmbed()], flags: [MessageFlags.SuppressNotifications] });
             }
             return;
@@ -156,12 +157,17 @@ export class ThanksService {
 
         // Send a thank you message in the channel
         if (config.getConfig(GuildConfigs.ACKNOWLEDGE_THANKS)) {
-            const embed = new EmbedBuilder()
-                .setColor(0x00FF00) // Green color for thank you message
-                .setTitle(`Point Received!`)
-                .setDescription(`<@${thanksSenderID}> gave a point to <@${thanksReceiverID}>!`)
-                .setFooter(THANKS_FOOTER);
-            await Notifier.reply('thanks', message, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+            if (this.speaks(message)) {
+                const embed = new EmbedBuilder()
+                    .setColor(0x00FF00) // Green color for thank you message
+                    .setTitle(`Point Received!`)
+                    .setDescription(`<@${thanksSenderID}> gave a point to <@${thanksReceiverID}>!`)
+                    .setFooter(THANKS_FOOTER);
+                await Notifier.reply('thanks', message, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+            } else {
+                // quietBot: the point is counted and shown with the heart, as where acknowledgements are off.
+                await message.react('❤️').catch(() => { /* ignore */ });
+            }
             await this.checkHelper(userData).catch(e => {
                 console.error('Error checking helper status:', e);
             });
@@ -169,6 +175,14 @@ export class ThanksService {
             // send heart reaction
             await message.react('❤️').catch(() => { /* ignore */ });
         }
+    }
+
+    /**
+     * Whether the thanks system may reply in the message's channel: always, unless the archive turned quietBot on
+     * (§11.7: points are still counted; nothing is posted, and a point received gets the heart reaction only).
+     */
+    private speaks(message: Message): boolean {
+        return routeNotice(this.guildHolder, 'thanks', message.channelId) === 'post';
     }
 
     private async inferThanksRecipient(message: Message): Promise<{ userId: Snowflake | null, usernameHint?: string }> {

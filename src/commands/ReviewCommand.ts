@@ -1,0 +1,94 @@
+import { ChatInputCommandInteraction, InteractionContextType, SlashCommandBuilder, SlashCommandSubcommandBuilder } from "discord.js";
+import { isFeatureOn } from "../features/Features.js";
+import type { GuildHolder } from "../GuildHolder.js";
+import { answerEphemeral } from "../interaction/Reply.js";
+import { withSubmission } from "../interaction/SubmissionGuard.js";
+import { Command } from "../interface/Command.js";
+import { isAdmin, isEditor, isModerator } from "../permissions/Permissions.js";
+import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+
+/**
+ * `/review`: staff tools for reviewing submissions (plan §11.7, §11.3 I). Each subcommand is one entry in SUBCOMMANDS
+ * (its options and its handler), so adding one (`/review queue`, reviewBoard) is adding an entry. Registered only
+ * where quietBot or reviewBoard is on (decision 103).
+ */
+
+type ReviewSubcommand = {
+    readonly name: string;
+    /** Describes the subcommand and its options (the name is already set). */
+    build(sub: SlashCommandSubcommandBuilder): SlashCommandSubcommandBuilder;
+    run(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void>;
+};
+
+/** Editors, moderators and admins review; endorsers and authors do not quieten threads. */
+function isStaff(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): boolean {
+    return isEditor(interaction, guildHolder) || isModerator(interaction) || isAdmin(interaction);
+}
+
+/**
+ * `/review quiet on|off` in a submission thread (§11.7 "Quiet switches"): a quiet thread keeps only the panel and DMs;
+ * subscriber mentions, auto-lookup replies, the Crea suggestion and revision lines are dropped there too.
+ */
+const quiet: ReviewSubcommand = {
+    name: "quiet",
+    build: sub => sub
+        .setDescription("Quieten this submission thread: only the panel and direct messages remain")
+        .addStringOption(option => option.setName("mode").setDescription("On or off").setRequired(true)
+            .addChoices({ name: "on", value: "on" }, { name: "off", value: "off" })),
+    async run(guildHolder, interaction) {
+        if (!isFeatureOn(guildHolder, "quietBot")) {
+            await answerEphemeral(interaction, "This archive has not turned on the quiet bot, so a thread cannot be quietened.");
+            return;
+        }
+        if (!isStaff(guildHolder, interaction)) {
+            await answerEphemeral(interaction, "Only editors, moderators and admins can quieten a thread.");
+            return;
+        }
+        const submission = await withSubmission(guildHolder, interaction, null, { notFound: "Use this in a submission thread." });
+        if (!submission) return;
+        const on = interaction.options.getString("mode", true) === "on";
+        const config = submission.getConfigManager();
+        if (config.getConfig(SubmissionConfigs.QUIET) === on) {
+            await answerEphemeral(interaction, on ? "This thread is already quiet." : "This thread is not quiet.");
+            return;
+        }
+        config.setConfig(SubmissionConfigs.QUIET, on);
+        await submission.save();
+        await answerEphemeral(interaction, on
+            ? "This thread is now quiet: only the panel and direct messages remain."
+            : "This thread is no longer quiet.");
+    },
+};
+
+const SUBCOMMANDS: readonly ReviewSubcommand[] = [quiet];
+
+export class ReviewCommand implements Command {
+    getID(): string {
+        return "review";
+    }
+
+    isAvailable(guildHolder: GuildHolder): boolean {
+        return isFeatureOn(guildHolder, "quietBot") || isFeatureOn(guildHolder, "reviewBoard");
+    }
+
+    getBuilder(_guildHolder: GuildHolder): SlashCommandBuilder {
+        const builder = new SlashCommandBuilder()
+            .setName(this.getID())
+            .setDescription("Tools for reviewing submissions")
+            .setContexts(InteractionContextType.Guild);
+        for (const subcommand of SUBCOMMANDS) {
+            builder.addSubcommand(sub => subcommand.build(sub.setName(subcommand.name)));
+        }
+        return builder;
+    }
+
+    async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
+        const name = interaction.options.getSubcommand();
+        const subcommand = SUBCOMMANDS.find(entry => entry.name === name);
+        if (!subcommand) {
+            await answerEphemeral(interaction, "Unknown subcommand.");
+            return;
+        }
+        await subcommand.run(guildHolder, interaction);
+    }
+}

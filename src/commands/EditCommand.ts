@@ -1,4 +1,5 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, ActionRowBuilder } from "discord.js";
+import { changeReply } from "../notify/ChangeReplies.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { canEditSubmission, replyEphemeral } from "../utils/Util.js";
@@ -98,10 +99,10 @@ export class EditCommand implements Command {
                     return;
                 }
                 const publishButton = new PublishButton().getBuilder(submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.ACCEPTED);
-                await interaction.reply({
+                await interaction.reply(changeReply(guildHolder, {
                     content: `Congratulations! Your submission is now ready to be published! Click the button below to proceed.`,
                     components: [(new ActionRowBuilder().addComponents(publishButton)) as any]
-                });
+                }));
 
                 break;
             }

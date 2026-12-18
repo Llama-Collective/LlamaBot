@@ -1,4 +1,5 @@
 import { ActionRowBuilder, LabelBuilder, ModalBuilder, ModalSubmitInteraction, Snowflake, TextInputBuilder, TextInputStyle } from "discord.js";
+import { changeReply } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { Revision, RevisionType } from "../../submissions/Revision.js";
@@ -111,9 +112,9 @@ export class EditRevisionModal implements Modal {
 
         const isCurrent = true; // submission.getRevisionsManager().isRevisionCurrent(revision.id);
       
-        await interaction.reply({
+        await interaction.reply(changeReply(guildHolder, {
             content: `<@${interaction.user.id}> Manually edited the submission${isCurrent ? ' and set it as current' : ''}`
-        })
+        }))
 
         if (!interaction.channel?.isSendable()) {
             replyEphemeral(interaction, 'Cannot send messages in this channel');

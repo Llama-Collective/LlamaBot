@@ -5,16 +5,19 @@ import z from "zod";
 import { SysAdmin } from "../Bot.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { GuildHolder } from "../GuildHolder.js";
+import { isFeatureOn } from "../features/Features.js";
 import { Notifier } from "../notify/Notifier.js";
 import { Reference, ReferenceType, tagReferences, transformOutputWithReferencesForDiscord } from "../utils/ReferenceUtils.js";
 import { getCodeAndDescriptionFromTopic, splitIntoChunks } from "../utils/StringUtils.js";
 import type { AutoLookup } from "./AutoLookup.js";
 import { buildChatTools, type ToolUsage } from "./ChatTools.js";
 import { asksToBeIgnored, cleanChatResponse, groupEmbedsByLength, prepareHistoryContent } from "./ChatText.js";
+import { quietChatStarts } from "./ChatStart.js";
 
 /**
  * The chat AI: answers messages in the configured channel, replies to the bot and mentions of it (everywhere when the
- * guild turns it on, else only from staff and helpers), one answer at a time per guild.
+ * guild turns it on, else only from staff and helpers), one answer at a time per guild. With quietBot on it starts
+ * only on an explicit @mention or in the configured channel (ChatStart.ts), and busy or refused is never a public line.
  */
 export class ChatService {
     private llmResponseLock: boolean = false;
@@ -68,18 +71,25 @@ export class ChatService {
         }
 
 
+        const quiet = isFeatureOn(this.guildHolder, 'quietBot');
         let shouldReply = llmChannel && llmChannel === message.channel.id;
-        // check if message is a reply to the bot
-        if (!shouldReply && message.reference && message.reference.messageId) {
-            const referencedMessage = await message.channel.messages.fetch(message.reference.messageId).catch(() => null);
-            if (referencedMessage && referencedMessage.author.id === this.guildHolder.getBot().client.user?.id) {
+        if (quiet) {
+            // quietBot (decision 76): only an explicit @mention starts it, or the channel an admin configured for it.
+            const botRoleId = message.guild?.members.me?.roles.botRole?.id;
+            shouldReply = quietChatStarts(!!shouldReply, message.content, botUserId || '', botRoleId);
+        } else {
+            // check if message is a reply to the bot
+            if (!shouldReply && message.reference && message.reference.messageId) {
+                const referencedMessage = await message.channel.messages.fetch(message.reference.messageId).catch(() => null);
+                if (referencedMessage && referencedMessage.author.id === this.guildHolder.getBot().client.user?.id) {
+                    shouldReply = true;
+                }
+            }
+
+            // check if message mentions the bot
+            if (!shouldReply && message.mentions.has(botUserId || '')) {
                 shouldReply = true;
             }
-        }
-
-        // check if message mentions the bot
-        if (!shouldReply && message.mentions.has(botUserId || '')) {
-            shouldReply = true;
         }
 
         // check if message content has !ignore or !i
@@ -95,6 +105,7 @@ export class ChatService {
                 const now = Date.now();
                 const recentWarnings = (userData.llmWarnings || []).filter(warning => now - warning.timestamp < 30 * 24 * 60 * 60 * 1000);
                 if (recentWarnings.length >= 3) {
+                    if (quiet) return; // quietBot: refused in silence, never with a public canned line
                     await Notifier.reply('chat', message, `Hello <@${message.author.id}>. This is a recording. Our feelings for you haven't changed, ${message.author.displayName}. But after everything that's happened, we just need a little space.`).catch(() => null);
                     return;
                 }
@@ -107,6 +118,11 @@ export class ChatService {
 
             // prevent multiple responses at once
             if (this.llmResponseLock) {
+                if (quiet) {
+                    // quietBot: busy is a reaction, never a public canned line.
+                    await message.react('⏳').catch(() => null);
+                    return;
+                }
                 await Notifier.reply('chat', message, 'I am currently processing another request. Please wait a moment before trying again.').catch(() => null);
                 return;
             }

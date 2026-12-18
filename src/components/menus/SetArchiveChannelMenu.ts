@@ -1,4 +1,5 @@
 import { ChannelType, MessageFlags, Snowflake, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
+import { changeReply } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { canEditSubmission, getCodeAndDescriptionFromTopic, truncateStringWithEllipsis } from "../../utils/Util.js";
@@ -78,9 +79,9 @@ export class SetArchiveChannelMenu implements Menu {
         const { description } = getCodeAndDescriptionFromTopic(topic);
 
         if (!currentChannel) {
-            await interaction.reply(`<@${interaction.user.id}> set archive channel to <#${newChannel}>: ${description}`);
+            await interaction.reply(changeReply(guildHolder, `<@${interaction.user.id}> set archive channel to <#${newChannel}>: ${description}`));
         } else {
-            await interaction.reply(`<@${interaction.user.id}> changed archive channel from <#${currentChannel}> to <#${newChannel}>: ${description}`)
+            await interaction.reply(changeReply(guildHolder, `<@${interaction.user.id}> changed archive channel from <#${currentChannel}> to <#${newChannel}>: ${description}`))
         }
 
         // Migrate tags
@@ -106,7 +107,7 @@ export class SetArchiveChannelMenu implements Menu {
             }));
 
             if (removedTags.length) {
-                await interaction.followUp(`Not all tags were migrated, the following tags were removed because they are not available in the new channel: ${removedTags.map(o => o.name).join(', ')}`)
+                await interaction.followUp(changeReply(guildHolder, `Not all tags were migrated, the following tags were removed because they are not available in the new channel: ${removedTags.map(o => o.name).join(', ')}`))
             }
         }
         await submission.statusUpdated();

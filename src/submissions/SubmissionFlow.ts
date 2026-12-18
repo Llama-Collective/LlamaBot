@@ -1,6 +1,9 @@
 import { ActionRowBuilder, ButtonBuilder, escapeMarkdown } from "discord.js";
 import { PublishButton } from "../components/buttons/PublishButton.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
+import { isFeatureOn } from "../features/Features.js";
+import { clearActionLine, currentActionState, tellOwnerOfStatus } from "../notify/DirectNotice.js";
+import { routeNotice } from "../notify/NoticePolicy.js";
 import { Notifier } from "../notify/Notifier.js";
 import { reclassifyAuthors } from "../utils/AuthorLookup.js";
 import type { Submission } from "./Submission.js";
@@ -110,9 +113,12 @@ export async function statusUpdated(submission: Submission) {
             // If the submission is publishable but needs endorsement, we notify the owner
             config.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.NEED_ENDORSEMENT);
             if (status === SubmissionStatus.NEW) {
-                await Notifier.send('status', channel, {
-                    content: `<@${channel.ownerId}> Your submission now requires endorsement before it can be published. Please wait for the endorsers to review it. Do not ping them directly, they will review it when they have time.`,
-                });
+                // quietBot: nobody is told; the panel and the review board carry it.
+                if (routeNotice(guildHolder, 'status', channel.id) === 'post') {
+                    await Notifier.send('status', channel, {
+                        content: `<@${channel.ownerId}> Your submission now requires endorsement before it can be published. Please wait for the endorsers to review it. Do not ping them directly, they will review it when they have time.`,
+                    });
+                }
                 if (areEndorsersRequired(submission)) {
                     sendNotificationsToSubscribers(submission, channel).catch((e) => {
                         console.error('Error sending notifications to subscribers:', e);
@@ -123,17 +129,25 @@ export async function statusUpdated(submission: Submission) {
             config.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.WAITING);
 
             if (config.getConfig(SubmissionConfigs.ON_HOLD)) {
-                await Notifier.send('status', channel, {
-                    content: `<@${channel.ownerId}> Your submission is now ready to be published, but it is currently on hold. Editors must release the hold before it can be published. The reason for the hold is: ${escapeMarkdown(config.getConfig(SubmissionConfigs.HOLD_REASON)) || 'No reason provided.'}`,
-                    allowedMentions: { parse: [], users: channel.ownerId ? [channel.ownerId] : [] },
-                });
+                // quietBot: the owner was told when the hold was placed; the panel shows it.
+                if (routeNotice(guildHolder, 'status', channel.id) === 'post') {
+                    await Notifier.send('status', channel, {
+                        content: `<@${channel.ownerId}> Your submission is now ready to be published, but it is currently on hold. Editors must release the hold before it can be published. The reason for the hold is: ${escapeMarkdown(config.getConfig(SubmissionConfigs.HOLD_REASON)) || 'No reason provided.'}`,
+                        allowedMentions: { parse: [], users: channel.ownerId ? [channel.ownerId] : [] },
+                    });
+                }
             } else {
-                const publishButton = new PublishButton().getBuilder(false);
+                if (routeNotice(guildHolder, 'status', channel.id) === 'post') {
+                    const publishButton = new PublishButton().getBuilder(false);
 
-                await Notifier.send('status', channel, {
-                    content: `<@${channel.ownerId}> Congratulations! Your submission is now ready to be published! Click the button below to proceed.`,
-                    components: [new ActionRowBuilder<ButtonBuilder>().addComponents(publishButton)]
-                });
+                    await Notifier.send('status', channel, {
+                        content: `<@${channel.ownerId}> Congratulations! Your submission is now ready to be published! Click the button below to proceed.`,
+                        components: [new ActionRowBuilder<ButtonBuilder>().addComponents(publishButton)]
+                    });
+                } else {
+                    // quietBot: the panel shows it (redrawn below) and only the owner, who must press Publish, is told.
+                    await tellOwnerOfStatus(submission, 'ready');
+                }
 
                 if (!areEndorsersRequired(submission)) {
                     sendNotificationsToSubscribers(submission, channel).catch((e) => {
@@ -142,6 +156,13 @@ export async function statusUpdated(submission: Submission) {
                 }
             }
         }
+
+        if (isFeatureOn(guildHolder, 'quietBot') && config.getConfig(SubmissionConfigs.STATUS) !== status) {
+            // quietBot: the panel is the only place the status shows, so it is redrawn once the status has moved on.
+            await renderPanel(submission, message);
+        }
+        // A line naming someone whose DMs are closed goes once the state it was about has moved on (none: nothing).
+        await clearActionLine(submission, currentActionState(submission));
 
         await updateTags(submission); // Update tags based on the current status
 

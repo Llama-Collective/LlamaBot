@@ -1,4 +1,5 @@
 import { ActionRowBuilder, ButtonInteraction, EmbedBuilder, Interaction, MessageFlags, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
+import { changeReply, changesArePrivate } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { canEditSubmission, escapeDiscordString, formatSize, reorderToPreserveOldOrder, replyEphemeral, replyReplace, splitIntoChunks, truncateFileName, truncateStringWithEllipsis } from "../../utils/Util.js";
@@ -199,15 +200,25 @@ export class SetAttachmentsMenu implements Menu {
 
         await this.sendAttachmentsMenuAndButton(submission, interaction, true);
 
-        await interaction.followUp({
+        const holder = submission.getGuildHolder();
+        await interaction.followUp(changeReply(holder, {
             content: split[0],
             flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications],
             allowedMentions: { parse: [] },
             components: split.length === 1 ? rows : []
-        });
+        }));
 
 
         for (let i = 1; i < split.length; i++) {
+            if (changesArePrivate(holder)) {
+                // quietBot: the rest of the list goes to the person who set it, like its first part.
+                await interaction.followUp(changeReply(holder, {
+                    content: split[i],
+                    flags: [MessageFlags.SuppressEmbeds],
+                    components: i === split.length - 1 ? rows : []
+                }));
+                continue;
+            }
             if (!interaction.channel || !interaction.channel.isSendable()) continue;
             await Notifier.send('activity', interaction.channel, {
                 content: split[i],
@@ -225,11 +236,11 @@ export class SetAttachmentsMenu implements Menu {
                 warningMessage += `- ${escapeDiscordString(att.name)} (${formatSize(att.size || 0)})\n`;
             });
             warningMessage += `\nLarge attachments may contribute to Github's rate limits. Consider optimizing them or using external hosting services for very large files (EG mediafire or YouTube).`;
-            await interaction.followUp({
+            await interaction.followUp(changeReply(holder, {
                 content: warningMessage,
                 flags: [MessageFlags.SuppressEmbeds],
                 allowedMentions: { parse: [] },
-            });
+            }));
         }
 
         await submission.statusUpdated();

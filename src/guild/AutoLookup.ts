@@ -2,6 +2,8 @@ import { EmbedBuilder, Message, MessageFlags } from "discord.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { Notifier } from "../notify/Notifier.js";
+import { routeNotice } from "../notify/NoticePolicy.js";
+import { isChannelQuiet } from "../notify/ThreadQuiet.js";
 import { getAuthorsString } from "../utils/AuthorUtils.js";
 import { getDiscordLinksInText, getDiscordServersFromReferences, getIndexEntryFromDiscordLinkReference, getPostCodesInText, populateDiscordServerInfoInReferences, transformOutputWithReferencesForDiscord } from "../utils/ReferenceUtils.js";
 import { truncateStringWithEllipsis } from "../utils/StringUtils.js";
@@ -191,7 +193,8 @@ export class AutoLookup {
 
         const embeds = await this.getReferenceEmbedsFromMessage(message.content, autoLookupEnabled, autoJoinEnabled);
 
-        if (embeds.length > 0) {
+        // Kept in a quiet archive (decision 75); dropped in a thread an editor quietened (§11.7).
+        if (embeds.length > 0 && routeNotice(this.guildHolder, 'autolookup', message.channelId, await isChannelQuiet(this.guildHolder, message.channelId)) === 'post') {
             await Notifier.reply('autolookup', message, {
                 embeds: embeds,
                 flags: [

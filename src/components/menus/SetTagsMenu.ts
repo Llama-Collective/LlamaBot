@@ -1,4 +1,5 @@
 import { ActionRowBuilder, ForumChannel, Interaction, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
+import { changeReply } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { canEditSubmission, canSetPrivilegedTags, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
@@ -120,7 +121,7 @@ export class SetTagsMenu implements Menu {
         }
 
         if (str.length) {
-            await interaction.reply(`<@${interaction.user.id}> ${str.join(' and ')} to tags`)
+            await interaction.reply(changeReply(guildHolder, `<@${interaction.user.id}> ${str.join(' and ')} to tags`))
             await submission.statusUpdated()
         }
 

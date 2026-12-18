@@ -3,6 +3,7 @@ import { RevisionEmbed } from "../embed/RevisionEmbed.js";
 import { isFeatureOn } from "../features/Features.js";
 import { Notifier } from "../notify/Notifier.js";
 import { routeNotice } from "../notify/NoticePolicy.js";
+import { isThreadQuiet } from "../notify/ThreadQuiet.js";
 import type { SubmissionRecord, SubmissionRecords } from "../utils/MarkdownUtils.js";
 import type { Revision } from "./Revision.js";
 import type { Submission } from "./Submission.js";
@@ -130,7 +131,7 @@ async function writeRevisionLine(submission: Submission, revision: Revision, by:
             return;
         }
     }
-    if (routeNotice(submission.getGuildHolder(), "revision", channel.id) !== "post") return;
+    if (routeNotice(submission.getGuildHolder(), "revision", channel.id, isThreadQuiet(submission)) !== "post") return;
     const sent = await Notifier.send("revision", channel, { content: text, allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications] });
     config.setConfig(SubmissionConfigs.REVISION_LINE, { messageId: sent.id, by, revisionIds: [revision.id], at: now, text });
 }

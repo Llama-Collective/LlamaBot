@@ -10,6 +10,7 @@ import { clearEndorsements, holdSubmission, isPublished, lockSubmission, rejectS
 import { buildArchiveIndex, closeArchivePosts, closeSubmissionThreads, resolveSubmissionForum } from "../guild/ArchiveMaintenance.js";
 import { Notifier } from "../notify/Notifier.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
+import { changeDefer, changeReply } from "../notify/ChangeReplies.js";
 
 /** A user-provided reason as it is shown in a public reply: markdown escaped, or a placeholder when empty. */
 function formatReason(reason: string): string {
@@ -196,9 +197,9 @@ export class EditorPowersCommand implements Command {
                     replyEphemeral(interaction, 'No endorsements to clear.');
                     return;
                 }
-                await interaction.reply({
+                await interaction.reply(changeReply(guildHolder, {
                     content: `<@${interaction.user.id}> has cleared all endorsements from this submission.`,
-                });
+                }));
                 break;
             case 'lock': {
                 const reason = interaction.options.getString('reason') || '';
@@ -206,10 +207,10 @@ export class EditorPowersCommand implements Command {
                     replyEphemeral(interaction, 'Submission is already locked.');
                     return;
                 }
-                await interaction.reply({
+                await interaction.reply(changeReply(guildHolder, {
                     content: `<@${interaction.user.id}> has locked this submission. Republishing is not allowed. Reason: ${formatReason(reason)}`,
                     allowedMentions: onlyInvoker(interaction),
-                });
+                }));
                 break;
             }
             case 'unlock':
@@ -217,9 +218,9 @@ export class EditorPowersCommand implements Command {
                     replyEphemeral(interaction, 'Submission is not locked.');
                     return;
                 }
-                await interaction.reply({
+                await interaction.reply(changeReply(guildHolder, {
                     content: `<@${interaction.user.id}> has unlocked this submission. Republishing is allowed.`,
-                });
+                }));
                 break;
             case 'hold': {
                 const reason = interaction.options.getString('reason') || '';
@@ -227,10 +228,10 @@ export class EditorPowersCommand implements Command {
                     replyEphemeral(interaction, 'Submission is already on hold.');
                     return;
                 }
-                await interaction.reply({
+                await interaction.reply(changeReply(guildHolder, {
                     content: `<@${interaction.user.id}> has put this submission on hold. It will not be published until the hold is released. Reason: ${formatReason(reason)}`,
                     allowedMentions: onlyInvoker(interaction),
-                });
+                }));
                 break;
             }
             case 'unhold':
@@ -238,9 +239,9 @@ export class EditorPowersCommand implements Command {
                     replyEphemeral(interaction, 'Submission is not on hold.');
                     return;
                 }
-                await interaction.reply({
+                await interaction.reply(changeReply(guildHolder, {
                     content: `<@${interaction.user.id}> has released the hold on this submission. It can now be published when ready.`,
-                });
+                }));
                 break;
             case 'retract': {
                 if (!isPublished(submission)) {
@@ -249,7 +250,7 @@ export class EditorPowersCommand implements Command {
                 }
                 const reason = interaction.options.getString('reason') || '';
 
-                interaction.deferReply();
+                interaction.deferReply(changeDefer(guildHolder));
 
                 try {
                     await retractSubmission(submission, reason);
@@ -273,10 +274,10 @@ export class EditorPowersCommand implements Command {
                     replyEphemeral(interaction, 'Submission is already archived, cannot reject.');
                     return;
                 }
-                await interaction.reply({
+                await interaction.reply(changeReply(guildHolder, {
                     content: `<@${interaction.user.id}> has rejected this submission. It cannot be archived in the future without a new post. Reason: ${formatReason(reason)}`,
                     allowedMentions: onlyInvoker(interaction),
-                });
+                }));
                 break;
             }
             case 'publish':

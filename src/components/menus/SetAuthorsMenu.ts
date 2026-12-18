@@ -1,4 +1,5 @@
 import { ActionRowBuilder, Interaction, MessageFlags, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, UserSelectMenuBuilder, UserSelectMenuInteraction } from "discord.js";
+import { postActivity } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { areAuthorsSame, canEditSubmission, getAuthorName, getAuthorsString, getDiscordAuthorsFromIDs, reclassifyAuthors, replyEphemeral, replyReplace, truncateStringWithEllipsis } from "../../utils/Util.js";
@@ -11,7 +12,6 @@ import { AddAuthorButton } from "../buttons/AddAuthorButton.js";
 import { EditAuthorsButton } from "../buttons/EditAuthorsButton.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds } from "../CustomIds.js";
-import { Notifier } from "../../notify/Notifier.js";
 
 export class SetAuthorsMenu implements Menu {
     readonly customId = CustomIds.setAuthorsMenu;
@@ -134,13 +134,13 @@ export class SetAuthorsMenu implements Menu {
 
         if (interaction.channel && interaction.channel.isSendable()) {
             if (str.length) {
-                await Notifier.send('activity', interaction.channel, {
+                await postActivity(guildHolder, interaction, interaction.channel, {
                     content: `<@${interaction.user.id}> ${str.join(' and ')} to authors`,
                     flags: [MessageFlags.SuppressNotifications]
                 });
                 await submission.statusUpdated()
             } else {
-                await Notifier.send('activity', interaction.channel, {
+                await postActivity(guildHolder, interaction, interaction.channel, {
                     content: `<@${interaction.user.id}> did not change authors`,
                     flags: [MessageFlags.SuppressNotifications]
                 });
@@ -221,7 +221,7 @@ export class SetAuthorsMenu implements Menu {
 
         if (interaction.channel && interaction.channel.isSendable()) {
             if (str.length) {
-                await Notifier.send('activity', interaction.channel, {
+                await postActivity(guildHolder, interaction, interaction.channel, {
                     content: `<@${interaction.user.id}> ${str.join(' and ')} to authors`,
                     flags: [MessageFlags.SuppressNotifications]
                 });

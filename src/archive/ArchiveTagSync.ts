@@ -13,6 +13,7 @@ import { IgnoredUpdates } from "./IgnoredUpdates.js";
 import { IndexManager } from "./IndexManager.js";
 import { errorMessage } from "./GitUtils.js";
 import { Notifier } from "../notify/Notifier.js";
+import { routeNotice } from "../notify/NoticePolicy.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { Tag } from "../submissions/Tag.js";
 import { deepClone } from "../utils/Util.js";
@@ -530,9 +531,12 @@ export class ArchiveTagSync {
                             }
 
                             if (addedTags.length > 0 || removedTags.length > 0) {
-                                await Notifier.send('status', channel, {
-                                    content: message + (removedTags.length > 0 ? ' from the post.' : ' to the post.'),
-                                });
+                                // quietBot: the panel shows the tags; nothing is posted.
+                                if (routeNotice(this.guildHolder, 'status', channel.id) === 'post') {
+                                    await Notifier.send('status', channel, {
+                                        content: message + (removedTags.length > 0 ? ' from the post.' : ' to the post.'),
+                                    });
+                                }
                                 await submission.save();
                                 await submission.statusUpdated();
 

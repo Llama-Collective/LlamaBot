@@ -10,6 +10,8 @@ import { IgnoredUpdates } from "./IgnoredUpdates.js";
 import { IndexManager } from "./IndexManager.js";
 import { errorMessage } from "./GitUtils.js";
 import { Notifier } from "../notify/Notifier.js";
+import { routeNotice } from "../notify/NoticePolicy.js";
+import { tellOwnerOfStatus } from "../notify/DirectNotice.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
@@ -119,14 +121,18 @@ export class EntryRemoval {
                         // send message to the user
                         const channel = await submission.getSubmissionChannel();
                         if (channel) {
-                            await Notifier.send('status', channel, {
-                                content: `Notice: The published post has been forcibly retracted because the thread was deleted.`
-                            }).catch((e) => {
-                                console.error("Error notifying submission of forced retraction:", errorMessage(e));
-                            });
+                            // quietBot: the panel shows the retraction and the owner is told by DM (below).
+                            if (routeNotice(this.guildHolder, 'status', channel.id) === 'post') {
+                                await Notifier.send('status', channel, {
+                                    content: `Notice: The published post has been forcibly retracted because the thread was deleted.`
+                                }).catch((e) => {
+                                    console.error("Error notifying submission of forced retraction:", errorMessage(e));
+                                });
+                            }
 
                             await submission.save();
                             await submission.statusUpdated();
+                            await tellOwnerOfStatus(submission, 'retracted');
                         }
                     }
                     this.guildHolder.logRetraction(found.entry.getData(), 'Thread deleted').catch(e => {
