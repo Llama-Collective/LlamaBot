@@ -9,6 +9,7 @@ import { ArchiveChannelReference } from "./RepositoryConfigs.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { TemporaryCache } from "./TemporaryCache.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 const INDEX_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -69,7 +70,7 @@ export class IndexManager {
     public async getPostToSubmissionIndex(): Promise<Record<string, Snowflake>> {
         const filePath = this.getPostToSubmissionIndexPath();
         if (!await fs.access(filePath).then(() => true).catch(() => false)) {
-            await fs.writeFile(filePath, JSON.stringify({}, null, 2), 'utf-8');
+            await writeFileAtomic(filePath, JSON.stringify({}, null, 2));
             return {};
         } else {
             const content = await fs.readFile(filePath, 'utf-8');
@@ -84,7 +85,7 @@ export class IndexManager {
 
     public async savePostToSubmissionIndex(index: Record<string, Snowflake>) {
         const filePath = this.getPostToSubmissionIndexPath();
-        await fs.writeFile(filePath, JSON.stringify(index, null, 2), 'utf-8');
+        await writeFileAtomic(filePath, JSON.stringify(index, null, 2));
     }
 
     public async getSubmissionIDByPostID(postID: Snowflake): Promise<Snowflake | null> {

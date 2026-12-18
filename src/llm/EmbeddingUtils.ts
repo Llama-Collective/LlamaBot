@@ -1,7 +1,10 @@
+import fs from "fs/promises";
+import path from "path";
 import got from "got";
 import HNSW from "hnswlib-node";
 
-const URL = 'http://localhost:8000/embed'
+/** The bot's own embedding server, at the address index.ts starts it on (staging runs its own on another port). */
+const URL = `http://${process.env.PYTHON_SERVER_HOST || '127.0.0.1'}:${process.env.PYTHON_SERVER_PORT || '8000'}/embed`;
 const NUM_DIMENSIONS = 256;
 
 export type EmbeddingsEntry = {
@@ -73,7 +76,15 @@ export async function makeHNSWIndex(embeddings: Int8Array[], savePath: string): 
         index.addPoint(Array.from(embedding), idx);
     });
 
-    await index.writeIndex(savePath);
+    // Written beside the target and renamed over it, so a reader never loads a half-written index.
+    const temporary = path.join(path.dirname(savePath), `.${path.basename(savePath)}.tmp-${process.pid}-${Date.now()}`);
+    try {
+        await index.writeIndex(temporary);
+        await fs.rename(temporary, savePath);
+    } catch (error) {
+        await fs.rm(temporary, { force: true });
+        throw error;
+    }
     return index;
 }
 

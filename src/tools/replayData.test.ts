@@ -11,6 +11,7 @@ async function layout(files: Record<string, string>): Promise<string> {
         await fs.mkdir(path.dirname(path.join(root, relative)), { recursive: true });
         await fs.writeFile(path.join(root, relative), text);
     }
+    process.chdir(root); // ConfigManager confines paths to the working directory, as the bot runs.
     return root;
 }
 
@@ -21,8 +22,9 @@ test('files written by ConfigManager replay cleanly', async () => {
         'config/123/submissions/456/revisions/789.json': '{"id":"789"}',
         'config/123/archive/config.json': JSON.stringify({ postStyle: {} }, null, 2),
     });
-    const { counts, findings } = await replay(root);
+    const { counts, findings, unknownKeys } = await replay(root);
     assert.deepEqual(findings, []);
+    assert.deepEqual([...unknownKeys], [['guild-config: blacklistedUsers', 1]]);
     assert.deepEqual(counts, { 'guild-config': 1, submission: 1, revision: 1, 'repository-config': 1, 'other-json': 0 });
 });
 
@@ -32,5 +34,11 @@ test('unparsable files and files that would be rewritten are reported', async ()
         'config/123/submissions/456/submission.json': '{ broken',
     });
     const problems = (await replay(root)).findings.map(finding => [finding.kind, finding.problem.split(' ')[0]]);
-    assert.deepEqual(problems.sort(), [['guild-config', 'would'], ['submission', 'does']]);
+    assert.deepEqual(problems.sort(), [['guild-config', 'ConfigManager'], ['guild-config', 'would'], ['submission', 'does']]);
+});
+
+test('values of the wrong shape are reported', async () => {
+    const root = await layout({ 'config/123/submissions/456/submission.json': JSON.stringify({ status: 'lost', tags: 'x' }, null, 2) });
+    const problems = (await replay(root)).findings.map(finding => finding.problem).sort();
+    assert.deepEqual(problems, ['value of status is not accepted by its Config', 'value of tags is not accepted by its Config']);
 });

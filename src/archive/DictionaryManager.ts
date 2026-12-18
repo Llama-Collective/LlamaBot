@@ -15,6 +15,7 @@ import { type HierarchicalNSW } from 'hnswlib-node';
 import { TemporaryCache } from "./TemporaryCache.js";
 import { runDictionaryStorageMigration } from "./DictionaryStorageMigration.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 export enum DictionaryEntryStatus {
     PENDING = "PENDING",
@@ -132,7 +133,7 @@ export class DictionaryManager {
         if (existing === content) {
             return false;
         }
-        await fs.writeFile(entryPath, content, 'utf-8');
+        await writeFileAtomic(entryPath, content);
         return true;
     }
 
@@ -220,7 +221,7 @@ export class DictionaryManager {
                 };
             })
         };
-        await fs.writeFile(configPath, JSON.stringify(configData, null, 2), 'utf-8');
+        await writeFileAtomic(configPath, JSON.stringify(configData, null, 2));
         await this.repositoryManager.add(configPath);
 
         const embeddings = await this.getEmbeddings();
@@ -287,7 +288,7 @@ export class DictionaryManager {
 
         if (toRefreshEmbeddings.size > 0 || embeddingsToDelete.length > 0) {
             const newEmbeddings = Array.from(embeddingsMap.values());
-            await fs.writeFile(this.getDictionaryEmbeddingPath(), JSON.stringify(newEmbeddings, null, 2), 'utf-8');
+            await writeFileAtomic(this.getDictionaryEmbeddingPath(), JSON.stringify(newEmbeddings, null, 2));
             await this.repositoryManager.add(this.getDictionaryEmbeddingPath());
             await makeHNSWIndex(newEmbeddings.map(e => base64ToInt8Array(e.embedding)), this.getHNSWIndexPath());
             this.hnswIndexCache.clear();

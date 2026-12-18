@@ -1,6 +1,7 @@
 import { Snowflake } from 'discord.js';
 import fs from 'fs/promises';
 import { safeWorkspacePath } from '../utils/SafePath.js';
+import { writeFileAtomic } from '../utils/AtomicFile.js';
 export type UserSubscriptions = Record<Snowflake, Snowflake[]>;
 
 export class UserSubscriptionManager {
@@ -20,7 +21,7 @@ export class UserSubscriptionManager {
 
     async saveSubscriptions(subscriptions: UserSubscriptions): Promise<void> {
         try {
-            await fs.writeFile(this.filePath, JSON.stringify(subscriptions, null, 2), 'utf-8');
+            await writeFileAtomic(this.filePath, JSON.stringify(subscriptions, null, 2));
         } catch (err) {
             console.error('Failed to save subscriptions:', err);
         }

@@ -6,6 +6,7 @@ import { ArchiveEntry } from "./ArchiveEntry.js";
 import { ArchiveEntryReference } from "./ArchiveChannel.js";
 import { ArchiveChannelReference } from "./RepositoryConfigs.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 export type DiscordServerEntry = {
     id: Snowflake,
@@ -168,7 +169,7 @@ export class DiscordServersDictionary {
             });
         }
         const entryPath = this.getConfigPath();
-        await fs.writeFile(entryPath, JSON.stringify(servers, null, 2), 'utf-8');
+        await writeFileAtomic(entryPath, JSON.stringify(servers, null, 2));
 
         if (!this.repositoryManager) {
             return;
@@ -198,7 +199,7 @@ export class DiscordServersDictionary {
         }
         servers.splice(index, 1);
         const entryPath = this.getConfigPath();
-        await fs.writeFile(entryPath, JSON.stringify(servers, null, 2), 'utf-8');
+        await writeFileAtomic(entryPath, JSON.stringify(servers, null, 2));
 
         if (!this.repositoryManager) {
             return true;

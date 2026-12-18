@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "crypto";
 import fs from "fs/promises";
-import path from "path";
 import { safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 const MIN_LAST_USED_UPDATE_INTERVAL_MS = 30_000;
 
@@ -45,29 +45,47 @@ export type RevokeAPITokenStatus = "revoked" | "already_revoked" | "not_found";
 export class APITokenManager {
 	private loaded = false;
 	private tokens: APITokenRecord[] = [];
+	/** Why the token file could not be read, when it could not: no token is then valid and nothing is saved. */
+	private unreadable: string | null = null;
 
 	constructor(private readonly filePath: string) {
 		this.filePath = safeWorkspacePath(filePath);
 	}
 
 	public async load(): Promise<void> {
-		try {
-			const raw = await fs.readFile(this.filePath, "utf-8");
-			const parsed = JSON.parse(raw) as APITokensFile | APITokenRecord[];
-			const tokenCandidates = Array.isArray(parsed) ? parsed : parsed.tokens;
-			if (!Array.isArray(tokenCandidates)) {
-				this.tokens = [];
-				this.loaded = true;
-				return;
-			}
-			this.tokens = tokenCandidates
-				.map(candidate => this.normalizeTokenRecord(candidate))
-				.filter((token): token is APITokenRecord => token !== null);
-		} catch {
-			this.tokens = [];
-		}
-
+		this.tokens = [];
+		this.unreadable = null;
 		this.loaded = true;
+		let raw: string;
+		try {
+			raw = await fs.readFile(this.filePath, "utf-8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") this.failClosed(`cannot be read: ${(error as Error).message}`);
+			return;
+		}
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(raw);
+		} catch (error) {
+			this.failClosed(`is not valid JSON: ${(error as Error).message}`);
+			return;
+		}
+		const tokenCandidates = Array.isArray(parsed) ? parsed
+			: typeof parsed === "object" && parsed !== null ? (parsed as Partial<APITokensFile>).tokens
+			: undefined;
+		if (!Array.isArray(tokenCandidates)) {
+			this.failClosed("holds no token list");
+			return;
+		}
+		this.tokens = tokenCandidates
+			.map(candidate => this.normalizeTokenRecord(candidate))
+			.filter((token): token is APITokenRecord => token !== null);
+	}
+
+	private failClosed(reason: string): void {
+		this.tokens = [];
+		this.unreadable = reason;
+		console.error(`API token file ${this.filePath} ${reason}. No API token is valid until it is repaired and the bot restarted; it will not be saved over.`);
 	}
 
 	public async createToken(
@@ -140,7 +158,7 @@ export class APITokenManager {
 		if (token.scopeType === "global") {
 			return true;
 		}
-		return token.serverId === serverId;
+		return !!token.serverId && token.serverId === serverId;
 	}
 
 	public async markTokenUsed(tokenId: string): Promise<void> {
@@ -223,9 +241,11 @@ export class APITokenManager {
 			return null;
 		}
 
-		const isServerScoped = record.scopeType === "server" && typeof record.serverId === "string" && record.serverId.length > 0;
+		// A record that says it is server-scoped stays server-scoped. One without a usable server id matches no
+		// server, rather than becoming global. Records with no scope at all predate scopes and were global.
+		const isServerScoped = record.scopeType === "server";
 		const scopeType: "global" | "server" = isServerScoped ? "server" : "global";
-		const serverId = isServerScoped ? record.serverId as string : null;
+		const serverId = isServerScoped ? (typeof record.serverId === "string" ? record.serverId : "") : null;
 		const serverName = isServerScoped && typeof record.serverName === "string" ? record.serverName : null;
 		const usageCount = typeof record.usageCount === "number" && Number.isFinite(record.usageCount) && record.usageCount >= 0
 			? Math.floor(record.usageCount)
@@ -249,9 +269,10 @@ export class APITokenManager {
 	}
 
 	private async save(): Promise<void> {
-		const dir = path.dirname(this.filePath);
-		await fs.mkdir(dir, { recursive: true });
+		if (this.unreadable !== null) {
+			throw new Error(`The API token file ${this.unreadable}; repair it and restart before changing tokens.`);
+		}
 		const payload: APITokensFile = { tokens: this.tokens };
-		await fs.writeFile(this.filePath, JSON.stringify(payload, null, 2), "utf-8");
+		await writeFileAtomic(this.filePath, JSON.stringify(payload, null, 2));
 	}
 }

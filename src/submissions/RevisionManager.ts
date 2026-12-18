@@ -5,6 +5,7 @@ import { Revision, RevisionReference } from "./Revision.js";
 import fs from "fs/promises";
 import { RevisionEmbed } from "../embed/RevisionEmbed.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 export class RevisionManager {
     submission: Submission;
@@ -42,7 +43,7 @@ export class RevisionManager {
         }
 
         // Write the revision to the file
-        await fs.writeFile(filePath, JSON.stringify(revision, null, 2), 'utf-8');
+        await writeFileAtomic(filePath, JSON.stringify(revision, null, 2));
 
         const revisionsList = this.getRevisionsList();
         const reference: RevisionReference = {
@@ -63,7 +64,7 @@ export class RevisionManager {
             await fs.mkdir(this.revisionsFolder, { recursive: true });
         }
         // Write the revision to the file
-        await fs.writeFile(filePath, JSON.stringify(revision, null, 2), 'utf-8');
+        await writeFileAtomic(filePath, JSON.stringify(revision, null, 2));
     }
 
     public async setCurrentRevision(id: Snowflake, updateCurrent: boolean = true) {

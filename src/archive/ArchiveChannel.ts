@@ -2,6 +2,7 @@ import { Snowflake } from "discord.js";
 import fs from "fs/promises";
 import { ArchiveChannelReference } from "./RepositoryConfigs.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 export type ArchiveEntryReference = {
     id: Snowflake;
@@ -57,7 +58,7 @@ export class ArchiveChannel {
             }))
         };
 
-        return fs.writeFile(dataPath, JSON.stringify(dataCleaned, null, 2), 'utf-8');
+        return writeFileAtomic(dataPath, JSON.stringify(dataCleaned, null, 2));
     }
 
     public async load(): Promise<void> {

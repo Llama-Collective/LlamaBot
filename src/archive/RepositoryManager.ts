@@ -31,6 +31,7 @@ import { GlobalTag } from "./RepositoryConfigs.js";
 import { Tag } from "../submissions/Tag.js";
 import { PublishCommitMessage } from "../submissions/Publish.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 interface AddOrUpdateEntryOptions {
     forceNew?: boolean;
@@ -113,7 +114,7 @@ export class RepositoryManager {
         const gitignorePath = safeJoinPath(this.folderPath, '.gitignore');
         if (!await fs.access(gitignorePath).then(() => true).catch(() =>
             false)) {
-            await fs.writeFile(gitignorePath, '.DS_Store\n', 'utf-8');
+            await writeFileAtomic(gitignorePath, '.DS_Store\n');
             await this.git.add('.gitignore');
             await this.commit('Initial commit: add .gitignore');
         }
@@ -124,7 +125,7 @@ export class RepositoryManager {
             false)) {
             const lfsExtensions = this.configManager.getConfig(RepositoryConfigs.LFS_EXTENSIONS);
             const lfsLines = lfsExtensions.map(ext => `*.${ext} filter=lfs diff=lfs merge=lfs -text`);
-            await fs.writeFile(gitattributesPath, lfsLines.join('\n') + '\n', 'utf-8');
+            await writeFileAtomic(gitattributesPath, lfsLines.join('\n') + '\n');
             await this.git.add('.gitattributes');
             await this.commit('Initial commit: add .gitattributes for LFS');
         }
@@ -310,7 +311,7 @@ export class RepositoryManager {
         const serialized = serializePersistentIndex(persistentIndex);
 
         const indexPath = this.getPersistentIndexPath();
-        await fs.writeFile(indexPath, Buffer.from(serialized));
+        await writeFileAtomic(indexPath, Buffer.from(serialized));
 
         await this.git?.add(indexPath);
 
@@ -375,7 +376,7 @@ export class RepositoryManager {
 
         if (toRefreshEmbeddings.size > 0 || embeddingsToDelete.length > 0) {
             const newEmbeddings = Array.from(embeddingsMap.values());
-            await fs.writeFile(this.getEmbeddingPath(), JSON.stringify(newEmbeddings, null, 2), 'utf-8');
+            await writeFileAtomic(this.getEmbeddingPath(), JSON.stringify(newEmbeddings, null, 2));
             await this.git?.add(this.getEmbeddingPath());
 
             await makeHNSWIndex(newEmbeddings.map(e => base64ToInt8Array(e.embedding)), this.getHNSWIndexPath());
@@ -468,7 +469,7 @@ export class RepositoryManager {
 
     public async setChannelReferences(references: ArchiveChannelReference[]) {
         const channelsPath = this.getChannelsFilePath();
-        await fs.writeFile(channelsPath, JSON.stringify(references, null, 2), 'utf-8');
+        await writeFileAtomic(channelsPath, JSON.stringify(references, null, 2));
         this.channelsCache.set(references);
         await this.git?.add(channelsPath);
     }
@@ -755,7 +756,7 @@ export class RepositoryManager {
 
             // if config file path doesnt exist, create it  
             if (!await fs.access(this.getConfigFilePath()).then(() => true).catch(() => false)) {
-                await fs.writeFile(this.getConfigFilePath(), JSON.stringify({}, null, 2), 'utf-8');
+                await writeFileAtomic(this.getConfigFilePath(), JSON.stringify({}, null, 2));
             }
             await this.save();
 
@@ -1462,7 +1463,7 @@ export class RepositoryManager {
                     attachment.path = `attachments/${newKey}`;
 
                     if (!attachment.canDownload) {
-                        await fs.writeFile(destPath, attachment.url || '', 'utf-8');
+                        await writeFileAtomic(destPath, attachment.url || '');
                     } else {
                         await fs.copyFile(sourcePath, destPath);
                     }
@@ -2015,7 +2016,7 @@ export class RepositoryManager {
                     comment.id = commentMessage.id;
                 }
                 // Save comments back to the file
-                await fs.writeFile(commentsFile, JSON.stringify(comments, null, 2), 'utf-8');
+                await writeFileAtomic(commentsFile, JSON.stringify(comments, null, 2));
                 await this.git.add(commentsFile);
                 await threadWebhook.delete();
             }
@@ -2337,7 +2338,7 @@ export class RepositoryManager {
                     this.lock.release();
                     return;
                 }
-                await fs.writeFile(commentsFile, JSON.stringify([], null, 2), 'utf-8');
+                await writeFileAtomic(commentsFile, JSON.stringify([], null, 2));
             }
 
             // Check if the comment already exists
@@ -2404,7 +2405,7 @@ export class RepositoryManager {
             await found.entry.savePrivate();
             await this.git.add(found.entry.getDataPath());
 
-            await fs.writeFile(commentsFile, JSON.stringify(comments, null, 2), 'utf-8');
+            await writeFileAtomic(commentsFile, JSON.stringify(comments, null, 2));
             await this.git.add(commentsFile);
             await this.git.add(await this.updateEntryReadme(found.entry));
 
@@ -2539,7 +2540,7 @@ export class RepositoryManager {
                 // If no comments left, delete the comments file
                 await this.git.rm(commentsFile);
             } else {
-                await fs.writeFile(commentsFile, JSON.stringify(comments, null, 2), 'utf-8');
+                await writeFileAtomic(commentsFile, JSON.stringify(comments, null, 2));
                 await this.git.add(commentsFile);
             }
 
@@ -2872,7 +2873,7 @@ export class RepositoryManager {
         const readmeContent = makeEntryReadMe(entryData, comments, this.guildHolder.getSchemaStyles());
 
         // Write the README file
-        await fs.writeFile(readmePath, readmeContent, 'utf-8');
+        await writeFileAtomic(readmePath, readmeContent);
         return readmePath
     }
 

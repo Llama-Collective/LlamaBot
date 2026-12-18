@@ -4,6 +4,7 @@ import { TemporaryCache } from "./TemporaryCache.js";
 import { HierarchicalNSW } from "hnswlib-node";
 import { Snowflake } from "discord.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 export type QAFactSheet = {
     question: string;
@@ -103,8 +104,8 @@ export class PrivateFactBase {
         }
 
         if (factsForEmbedding.length === 0) {
-            await fs.writeFile(this.getEmbeddingsPath(), JSON.stringify([], null, 2), 'utf-8').catch(() => null);
-            await fs.writeFile(safeJoinPath(this.folderPath, 'embeddings_lookup.json'), JSON.stringify([], null, 2), 'utf-8').catch(() => null);
+            await writeFileAtomic(this.getEmbeddingsPath(), JSON.stringify([], null, 2)).catch(() => null);
+            await writeFileAtomic(safeJoinPath(this.folderPath, 'embeddings_lookup.json'), JSON.stringify([], null, 2)).catch(() => null);
             await fs.unlink(this.getEmbeddingsIndexPath()).catch(() => null);
             this.hnswIndexCache.clear();
             return;
@@ -147,10 +148,10 @@ export class PrivateFactBase {
             }
         }
 
-        await fs.writeFile(this.getEmbeddingsPath(), JSON.stringify(orderedEmbeddings, null, 2), 'utf-8');
+        await writeFileAtomic(this.getEmbeddingsPath(), JSON.stringify(orderedEmbeddings, null, 2));
 
         if (orderedEmbeddings.length === 0) {
-            await fs.writeFile(safeJoinPath(this.folderPath, 'embeddings_lookup.json'), JSON.stringify([], null, 2), 'utf-8');
+            await writeFileAtomic(safeJoinPath(this.folderPath, 'embeddings_lookup.json'), JSON.stringify([], null, 2));
             await fs.unlink(this.getEmbeddingsIndexPath()).catch(() => null);
             this.hnswIndexCache.clear();
             return;
@@ -158,7 +159,7 @@ export class PrivateFactBase {
 
         const embeddingVectors: Int8Array[] = orderedEmbeddings.map(entry => base64ToInt8Array(entry.embedding));
         const lookupFile = orderedEmbeddings.map(entry => entry.identifier);
-        await fs.writeFile(safeJoinPath(this.folderPath, 'embeddings_lookup.json'), JSON.stringify(lookupFile, null, 2), 'utf-8');
+        await writeFileAtomic(safeJoinPath(this.folderPath, 'embeddings_lookup.json'), JSON.stringify(lookupFile, null, 2));
         await makeHNSWIndex(embeddingVectors, this.getEmbeddingsIndexPath());
         this.hnswIndexCache.clear();
     }
@@ -248,7 +249,7 @@ export class PrivateFactBase {
         data[index] = entry;
 
         // write updated entry
-        await fs.writeFile(path, JSON.stringify(entry, null, 2), 'utf-8');
+        await writeFileAtomic(path, JSON.stringify(entry, null, 2));
 
         // update embeddings
         const embeddings = await this.getEmbeddings();
@@ -267,7 +268,7 @@ export class PrivateFactBase {
 
         // save embeddings
         const embeddingsPath = this.getEmbeddingsPath();
-        await fs.writeFile(embeddingsPath, JSON.stringify(embeddings, null, 2), 'utf-8');
+        await writeFileAtomic(embeddingsPath, JSON.stringify(embeddings, null, 2));
 
         // rebuild index
         await this.buildEmbeddingsIndex();

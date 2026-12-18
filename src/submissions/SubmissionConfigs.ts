@@ -1,5 +1,5 @@
 import { Snowflake } from "discord.js";
-import { Config } from "../config/ConfigManager.js";
+import { Config, isArrayOrNull, isObjectOrNull, isOneOf } from "../config/ConfigManager.js";
 import { Image } from "./Image.js";
 import { SubmissionStatus } from "./SubmissionStatus.js";
 import { Tag } from "./Tag.js";
@@ -18,7 +18,7 @@ export const SubmissionConfigs = {
     /**
      * Authors of the submission
      */
-    AUTHORS: new Config<Author[] | null>("authors", null),
+    AUTHORS: new Config<Author[] | null>("authors", null, isArrayOrNull),
 
   
     AUTHORS_REFERENCES: new Config<Reference[]>("authors_references", []),
@@ -26,7 +26,7 @@ export const SubmissionConfigs = {
     /**
      * Submission status
      */
-    STATUS: new Config("status", SubmissionStatus.NEW),
+    STATUS: new Config("status", SubmissionStatus.NEW, isOneOf(Object.values(SubmissionStatus))),
 
     /**
      * Prevents republishing the submission
@@ -76,17 +76,17 @@ export const SubmissionConfigs = {
     /**
      * Tags associated with the submission.
      */
-    TAGS: new Config<Tag[] | null>("tags", null),
+    TAGS: new Config<Tag[] | null>("tags", null, isArrayOrNull),
 
     /**
      * Submission images
      */
-    IMAGES: new Config<Image[] | null>("images", null),
+    IMAGES: new Config<Image[] | null>("images", null, isArrayOrNull),
 
     /**
      * Submission attachments
      */
-    ATTACHMENTS: new Config<Attachment[] | null>("attachments", null),
+    ATTACHMENTS: new Config<Attachment[] | null>("attachments", null, isArrayOrNull),
 
     /**
      * Submission revisions
@@ -106,7 +106,7 @@ export const SubmissionConfigs = {
     /**
      * Post
      */
-    POST: new Config<DiscordPostReference | null>("post",null),
+    POST: new Config<DiscordPostReference | null>("post", null, isObjectOrNull),
 
     /**
      * Reserved code

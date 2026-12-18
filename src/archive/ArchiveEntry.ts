@@ -7,6 +7,7 @@ import fs from "fs/promises";
 import { StyleInfo, SubmissionRecords } from "../utils/MarkdownUtils.js";
 import { Reference } from "../utils/ReferenceUtils.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 export type DiscordPostReference = {
     forumId: Snowflake;
@@ -97,7 +98,7 @@ export class ArchiveEntry {
             num_comments: this.data.num_comments
         };
 
-        return fs.writeFile(dataPath, JSON.stringify(dataCleaned, null, 2), 'utf-8');
+        return writeFileAtomic(dataPath, JSON.stringify(dataCleaned, null, 2));
     }
 
     public async load(): Promise<void> {
