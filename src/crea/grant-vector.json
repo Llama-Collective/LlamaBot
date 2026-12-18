@@ -1,0 +1,17 @@
+{
+  "note": "TEST ONLY: a fixed Ed25519 key, payload and token shared by Crea (server/grants) and LlamaBot (src/crea) so the signer and the verifier cannot drift. Never configure this key for a real archive.",
+  "d": "4sjsowwaBqYfqdYHqAbq_Mob5_8A2L_E5vnxEN7TS5M",
+  "x": "hDhuoS4jkPlzOT08jRXOuedRm5pxGIuloLLTOUjKxVU",
+  "payload": {
+    "archive": "1468691604553597062",
+    "submission": "1510067715539341312",
+    "revision": "1510067715539341999",
+    "user": "239078039831445504",
+    "name": "Test Person",
+    "role": "author",
+    "iat": 1797580800,
+    "exp": 1797581400,
+    "jti": "AAECAwQFBgcICQoLDA0ODw"
+  },
+  "token": "v1.eyJhcmNoaXZlIjoiMTQ2ODY5MTYwNDU1MzU5NzA2MiIsInN1Ym1pc3Npb24iOiIxNTEwMDY3NzE1NTM5MzQxMzEyIiwicmV2aXNpb24iOiIxNTEwMDY3NzE1NTM5MzQxOTk5IiwidXNlciI6IjIzOTA3ODAzOTgzMTQ0NTUwNCIsIm5hbWUiOiJUZXN0IFBlcnNvbiIsInJvbGUiOiJhdXRob3IiLCJpYXQiOjE3OTc1ODA4MDAsImV4cCI6MTc5NzU4MTQwMCwianRpIjoiQUFFQ0F3UUZCZ2NJQ1FvTERBME9EdyJ9.o4I7gPQKnsP6mHmT7_a1C32S4XR6YAfKr4bfuavdn9h5Y9utvid1EaaeWnhT2JsqrpkMHjzpCA2JhtC8NBU_Bg"
+}

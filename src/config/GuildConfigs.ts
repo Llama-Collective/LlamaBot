@@ -134,4 +134,10 @@ export const GuildConfigs = {
     EDITOR_ROTATION_INDEX: new Config<number>("editorRotationIndex", 0),
 
     SELF_ENDORSEMENT_DISALLOWED: new Config<boolean>("selfEndorsementDisallowed", false),
+
+    /**
+     * Crea integration features this archive has turned on (src/crea/CreaFeatures.ts). Off by default; names not in
+     * that list are ignored.
+     */
+    CREA_FEATURES: new Config<string[]>("creaFeatures", []),
 }

@@ -2,6 +2,7 @@ import fs from "fs/promises";
 import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, ForumChannel, GuildForumTag, SortOrderType, Snowflake, MessageFlags, escapeMarkdown } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
+import { CREA_FEATURES, enabledCreaFeatures, isCreaFeature, type CreaFeature } from "../crea/CreaFeatures.js";
 import { areAuthorsSame, getAuthorFromIdentifier, getAuthorsString, getCodeAndDescriptionFromTopic, getGithubOwnerAndProject, isAdmin, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { SetArchiveCategoriesMenu } from "../components/menus/SetArchiveCategoriesMenu.js";
@@ -244,6 +245,24 @@ export class Mwa implements Command {
             )
             .addSubcommand(subcommand =>
                 subcommand
+                    .setName('setfeature')
+                    .setDescription('Turn a Crea integration feature on or off for this archive')
+                    .addStringOption(option =>
+                        option
+                            .setName('feature')
+                            .setDescription('Feature')
+                            .setRequired(true)
+                            .addChoices(...(Object.entries(CREA_FEATURES) as [CreaFeature, string][]).map(([value, name]) => ({ name: name.slice(0, 100), value })))
+                    )
+                    .addBooleanOption(option =>
+                        option
+                            .setName('enabled')
+                            .setDescription('On or off')
+                            .setRequired(true)
+                    )
+            )
+            .addSubcommand(subcommand =>
+                subcommand
                     .setName('setconfig')
                     .setDescription('Set a guild config value')
                     .addStringOption(option =>
@@ -318,6 +337,8 @@ export class Mwa implements Command {
             this.refreshDesignerRoles(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setwebsite') {
             this.setWebsite(guildHolder, interaction);
+        } else if (interaction.options.getSubcommand() === 'setfeature') {
+            await this.setFeature(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setconfig') {
             this.setConfig(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'alias') {
@@ -326,6 +347,22 @@ export class Mwa implements Command {
             await replyEphemeral(interaction, 'Invalid subcommand. Use a valid `/mwa` setup command.');
             return;
         }
+    }
+
+    /** Turns one Crea feature flag on or off (decision 103: every feature starts off). The reply is private. */
+    async setFeature(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
+        const feature = interaction.options.getString('feature', true);
+        const enabled = interaction.options.getBoolean('enabled', true);
+        if (!isCreaFeature(feature)) {
+            await replyEphemeral(interaction, 'Unknown feature.');
+            return;
+        }
+        const config = guildHolder.getConfigManager();
+        const stored = config.getConfig(GuildConfigs.CREA_FEATURES);
+        const next = enabled ? Array.from(new Set([...stored, feature])) : stored.filter(name => name !== feature);
+        config.setConfig(GuildConfigs.CREA_FEATURES, next);
+        const on = enabledCreaFeatures(next);
+        await replyEphemeral(interaction, `${CREA_FEATURES[feature]}: ${enabled ? 'on' : 'off'}. Enabled now: ${on.length ? on.map(name => `\`${name}\``).join(', ') : 'none'}.`);
     }
 
     async setWebsite(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
