@@ -6,6 +6,10 @@ import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { PublishAddSummaryModal } from "../modals/PublishAddSummaryModal.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds } from "../CustomIds.js";
+import { isFeatureOn } from "../../features/Features.js";
+import { announcementOpenRow, openDraftedAnnouncement } from "../../announce/AnnouncementButton.js";
+import { draftAnnouncement, freshDraft } from "../../announce/AnnouncementDraft.js";
+import { MessageFlags } from "discord.js";
 
 export class PublishButton implements Button {
     readonly customId = CustomIds.publishButton;
@@ -27,6 +31,20 @@ export class PublishButton implements Button {
 
         if (!submission.isPublishable()) {
             replyEphemeral(interaction, 'Submission is not publishable yet!');
+            return;
+        }
+
+        // AI-drafted announcements (plan §11.8): every publish, new or not, goes through the modal pre-filled with the
+        // draft, so the person publishing reads it first. A fresh draft opens at once; otherwise it is drafted now.
+        if (isFeatureOn(guildHolder, "aiAnnouncements")) {
+            const draft = await freshDraft(submission).catch(() => null);
+            if (draft) {
+                await openDraftedAnnouncement(interaction, draft);
+                return;
+            }
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+            await draftAnnouncement(submission).catch(error => console.error("Failed to draft the announcement:", error));
+            await interaction.editReply({ content: "The announcement is drafted. Read it, change it if you like, and publish.", components: [announcementOpenRow()] });
             return;
         }
 

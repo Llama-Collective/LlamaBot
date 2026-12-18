@@ -1,4 +1,6 @@
-import { LabelBuilder, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
+import { LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
+import type { AnnouncementDraft } from "../../submissions/SubmissionState.js";
+import { isFeatureOn } from "../../features/Features.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { canPublishSubmission, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
@@ -14,7 +16,12 @@ export class PublishAddSummaryModal implements Modal {
         return this.customId.id;
     }
 
-    getBuilder(): ModalBuilder {
+    /**
+     * The modal; with a draft (aiAnnouncements, plan §11.8) its fields are pre-filled with the AI's announcement for the
+     * person to read and change, and a choice says whether it goes to the updates channel or only to the git history
+     * (decision 82: trivial changes go to git only, unless the person publishing says otherwise).
+     */
+    getBuilder(draft?: AnnouncementDraft): ModalBuilder {
 
         const modal = new ModalBuilder()
             .setCustomId(this.customId.write())
@@ -26,6 +33,7 @@ export class PublishAddSummaryModal implements Modal {
             .setMaxLength(200)
             .setStyle(TextInputStyle.Short)
             .setRequired(false);
+        if (draft?.title) titleInput.setValue(draft.title.slice(0, 200));
 
         const titleLabel = new LabelBuilder()
             .setLabel('Commit Message:')
@@ -37,6 +45,7 @@ export class PublishAddSummaryModal implements Modal {
             .setMaxLength(1000)
             .setStyle(TextInputStyle.Paragraph)
             .setRequired(false);
+        if (draft?.body) descriptionInput.setValue(draft.body.slice(0, 1000));
 
         const descriptionLabel = new LabelBuilder()
             .setLabel('Detailed Changelog (optional):')
@@ -46,6 +55,19 @@ export class PublishAddSummaryModal implements Modal {
             titleLabel,
             descriptionLabel
         );
+
+        if (draft) {
+            const trivial = draft.size === "trivial";
+            const where = new StringSelectMenuBuilder()
+                .setCustomId('whereInput')
+                .setMinValues(1)
+                .setMaxValues(1)
+                .addOptions(
+                    new StringSelectMenuOptionBuilder().setLabel('Announce in the updates channel').setValue('announce').setDefault(!trivial),
+                    new StringSelectMenuOptionBuilder().setLabel('Git history only (a trivial change)').setValue('git').setDefault(trivial),
+                );
+            modal.addLabelComponents(new LabelBuilder().setLabel('Where it goes').setStringSelectMenuComponent(where));
+        }
 
         return modal
     }
@@ -67,25 +89,36 @@ export class PublishAddSummaryModal implements Modal {
             message: title.length > 0 ? title : undefined,
             detailedDescription: detail.length > 0 ? detail : undefined,
         };
+        // Git history only: published without the updates-channel post (aiAnnouncements, decision 82).
+        let silent = false;
+        try {
+            silent = isFeatureOn(guildHolder, "aiAnnouncements") && interaction.fields.getStringSelectValues('whereInput')[0] === 'git';
+        } catch {
+            silent = false; // the modal had no choice (no draft)
+        }
+        // A quiet archive keeps publishing's progress and result to the person publishing (§11.2 rule 3).
+        const quiet = isFeatureOn(guildHolder, "quietBot");
 
-
-        const msg = await interaction.reply({
+        const msg = quiet ? null : await interaction.reply({
             content: `<@${interaction.user.id}> initiated publishing!`,
         });
+        if (quiet) await interaction.reply({ content: 'Publishing…', flags: MessageFlags.Ephemeral });
 
         try {
-            await submission.publish(false, false, false, publishMessage, async (status: string) => {
-                await msg.edit({ content: `<@${interaction.user.id}> initiated publishing!\nStatus: ${status}` });
+            await submission.publish(silent, false, false, publishMessage, async (status: string) => {
+                if (msg) await msg.edit({ content: `<@${interaction.user.id}> initiated publishing!\nStatus: ${status}` });
+                else await interaction.editReply({ content: `Publishing…\nStatus: ${status}` });
             });
         } catch (e: any) {
             console.error(e);
             await interaction.followUp({
                 content: `Failed to publish submission because of error: ${e.message}`,
+                ...(quiet ? { flags: MessageFlags.Ephemeral } : {}),
             });
             return;
         }
 
-        await msg.delete().catch(() => { });
+        if (msg) await msg.delete().catch(() => { });
 
         const url = submission.getConfigManager().getConfig(SubmissionConfigs.POST)?.threadURL;
         const isLocked = submission.getConfigManager().getConfig(SubmissionConfigs.IS_LOCKED);
@@ -103,6 +136,7 @@ export class PublishAddSummaryModal implements Modal {
         
         await interaction.followUp({
             content: truncateStringWithEllipsis(message + lockNote + commitMessage + detailedMessage, 2000),
+            ...(quiet ? { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } } : {}),
         });
 
     }

@@ -9,6 +9,11 @@ import { getChanges } from "../utils/EntryChanges.js";
 import { countCharactersInRecord, getEffectiveStyle } from "../utils/MarkdownUtils.js";
 import { escapeDiscordString, truncateStringWithEllipsis } from "../utils/StringUtils.js";
 import { getPostThumbnailURL } from "./PostThumbnail.js";
+import { isFeatureOn } from "../features/Features.js";
+import { BotStateConfigs } from "../features/BotState.js";
+
+/** Publishes of one entry within this window are one announcement (decision 82). */
+export const ANNOUNCEMENT_MERGE_MS = 30 * 60 * 1000;
 
 /** The archive's log channel (/mwa setupdates): an embed for each entry added, changed or retracted. */
 export class ArchiveLog {
@@ -138,6 +143,31 @@ export class ArchiveLog {
         }
 
         embed.setTimestamp();
+
+        // Publishes of one entry within the window become one announcement, edited in place (aiAnnouncements, decision 82).
+        if (isFeatureOn(this.guildHolder, "aiAnnouncements")) {
+            const state = this.guildHolder.getBotState();
+            const log = state.getConfig(BotStateConfigs.ANNOUNCEMENT_LOG);
+            const previous = log[newEntryData.id];
+            const now = Date.now();
+            if (previous && previous.channelId === logChannel.id && now - previous.at < ANNOUNCEMENT_MERGE_MS) {
+                const message = await logChannel.messages.fetch(previous.messageId).catch(() => null);
+                if (message) {
+                    const description = embed.data.description ?? '';
+                    const earlier = previous.title && previous.title !== embed.data.title ? `\n\n*Earlier in this update:* ${previous.title}` : '';
+                    embed.setDescription(truncateStringWithEllipsis(description + earlier, 4000));
+                    await message.edit({ embeds: [embed] });
+                    log[newEntryData.id] = { ...previous, at: now, title: embed.data.title ?? previous.title };
+                    state.setConfig(BotStateConfigs.ANNOUNCEMENT_LOG, log);
+                    return;
+                }
+            }
+            const sent = await Notifier.send('archive-log', logChannel, { embeds: [embed] });
+            log[newEntryData.id] = { channelId: logChannel.id, messageId: sent.id, at: now, title: embed.data.title ?? '' };
+            for (const [id, entry] of Object.entries(log)) if (now - entry.at > ANNOUNCEMENT_MERGE_MS) delete log[id];
+            state.setConfig(BotStateConfigs.ANNOUNCEMENT_LOG, log);
+            return;
+        }
 
         await Notifier.send('archive-log', logChannel, {
             embeds: [embed],
