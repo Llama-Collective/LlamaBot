@@ -20,4 +20,6 @@ import "../submissions/sections/PendingSection.js";
 import "../submissions/sections/FeedbackSection.js";
 import "../submissions/sections/PreReviewSection.js";
 import "../announce/AnnouncementHooks.js";
+import "../review/BoardMessage.js";
+import "../review/SuggestionKinds.js";
 export {};

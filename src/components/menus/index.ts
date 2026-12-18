@@ -1,4 +1,5 @@
 import { SetArchiveCategoriesMenu } from "./SetArchiveCategoriesMenu.js";
+import { BoardSuggestionMenu } from "../../review/BoardMessage.js";
 import { SetArchiveCategoryMenu } from "./SetArchiveCategoryMenu.js";
 import { SetArchiveChannelMenu } from "./SetArchiveChannelMenu.js";
 import { SetAttachmentsMenu } from "./SetAttachmentsMenu.js";
@@ -18,6 +19,7 @@ import { LlamaBotMenuSelect } from "../../commands/LlamaBotMenuCommand.js";
 export function getMenus() {
     const Menus = [
         new SetArchiveCategoriesMenu(),
+        new BoardSuggestionMenu(),
         new SetEndorseRolesMenu(),
         new SetEditorRolesMenu(),
         new SetHelperRoleMenu(),

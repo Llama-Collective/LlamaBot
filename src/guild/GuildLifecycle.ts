@@ -1,3 +1,5 @@
+import { refreshBoardIfDue } from "../review/BoardMessage.js";
+import { staffDigestIfDue } from "../review/StaffDigest.js";
 import { guideAgentIfDue } from "../guides/GuideAgent.js";
 import { retagEverythingTask, updateMetadataTask } from "../archive/Tasks.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -75,6 +77,8 @@ export class GuildLifecycle {
             ['save submissions', () => this.guildHolder.getSubmissionsManager().saveSubmissions()],
             ['save repository', () => this.guildHolder.getRepositoryManager().save()],
             ['anti-spam tick', () => this.services.antiSpam.tick()],
+            // The staff review board, where reviewBoard is on: redrawn in the background when due.
+            ['review board', async () => refreshBoardIfDue(this.guildHolder)],
         ], (name, e) => {
             console.error(`Error in guild loop (${name}) for ${this.guildHolder.getGuildId()}:`, e);
         });
@@ -87,6 +91,11 @@ export class GuildLifecycle {
         // The guide agent's weekly run, where testingGuides is on (plan §5.4).
         await guideAgentIfDue(this.guildHolder).catch(e => {
             console.error('Error running the guide agent:', e);
+        });
+
+        // The weekly staff digest, where reviewBoard is on.
+        await staffDigestIfDue(this.guildHolder).catch(e => {
+            console.error('Error sending the staff digest:', e);
         });
 
         await updateMetadataTask(this.guildHolder).catch(e => {

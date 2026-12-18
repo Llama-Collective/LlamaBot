@@ -19,6 +19,9 @@ import { postRevision } from '../submissions/RevisionPosting.js';
 import { runMessageHooks } from '../submissions/SubmissionHooks.js';
 import { captureMessage } from '../candidates/CandidateCapture.js';
 import { tellPerson } from '../notify/DirectNotice.js';
+import { runFeedbackBatch } from '../agent/FeedbackList.js';
+import { runPreReview } from '../agent/PreReview.js';
+import { VERSION_QUESTION_ID } from '../agent/PreReviewRules.js';
 import { RevisionType } from '../submissions/Revision.js';
 import { draftAnnouncement } from '../announce/AnnouncementDraft.js';
 import { checkDraft } from '../announce/AnnouncementCheck.js';
@@ -51,7 +54,7 @@ async function main(): Promise<void> {
         const sconfig = submission.getConfigManager();
         const checklist = await waitFor('the checklist proposal', async () => (sconfig.getConfig(SubmissionConfigs.PENDING_CHANGES) ?? []).find(change => change.kind === 'checklist'), 120_000);
         check('(model) the agent proposed the checklist for the thread owner', !!checklist && checklist.forUser === thread.ownerId, checklist ? `${checklist.summary}: ${Object.keys(checklist.reasons).join(', ')}` : 'none');
-        const quiet = (await botMessages(thread, botId)).filter(message => message.id !== thread.id && message.id !== sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID));
+        const quiet = (await botMessages(thread, botId)).filter(message => !message.system && message.id !== thread.id && message.id !== sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID));
         check('a new submission in a quiet archive gets no welcome messages', quiet.length === 0, quiet.map(message => JSON.stringify({ type: message.type, content: message.content.slice(0, 60), embeds: message.embeds.map(embed => (embed.title ?? embed.description ?? '').slice(0, 60)), files: [...message.attachments.values()].map(file => file.name), components: message.components.length, flags: message.flags.bitfield })).join(' | '));
         await fillSubmission(holder, thread, submission);
         const firstRef = submission.getRevisionsManager().getCurrentRevision();
@@ -98,10 +101,25 @@ async function main(): Promise<void> {
         const after = (await botMessages(thread, botId)).length;
         check('capturing posted nothing (only the scenario\'s own message is new)', after === before + 1, `${before} → ${after}`);
 
+        // L6: the feedback list from a batch of the thread, and the pre-review of the current draft.
+        const asked = await thread.send({ content: 'Question for the reviewers: should this sorter also handle unstackable items like tools, or is that out of scope for this channel?' });
+        await runFeedbackBatch(submission, true);
+        const listed = (sconfig.getConfig(SubmissionConfigs.FEEDBACK) ?? []).find(item => item.messageId === asked.id);
+        check('(model) the batch put the question on the feedback list for the reviewers', !!listed && listed.kind === 'question' && listed.addressedTo === 'reviewers', listed ? listed.text : 'none');
+        check('(model) the batch labelled the message', !!sconfig.getConfig(SubmissionConfigs.MESSAGE_LABELS)[asked.id], JSON.stringify(sconfig.getConfig(SubmissionConfigs.MESSAGE_LABELS)[asked.id] ?? null));
+        check('the batch moved its mark past what it read', sconfig.getConfig(SubmissionConfigs.LABELLED_UNTIL) !== '' && BigInt(sconfig.getConfig(SubmissionConfigs.LABELLED_UNTIL)) >= BigInt(asked.id));
+        await runPreReview(submission);
+        const review = sconfig.getConfig(SubmissionConfigs.AGENT);
+        check('(model) the current draft was pre-reviewed', review?.reviewedRevisionId === submission.getRevisionsManager().getCurrentRevision()?.id && Array.isArray(review?.review), (review?.review ?? []).join(' | ').slice(0, 200));
+        const versions = (sconfig.getConfig(SubmissionConfigs.FEEDBACK) ?? []).find(item => item.id === VERSION_QUESTION_ID);
+        const versionSections = Object.keys(holder.getSchema().properties ?? {}).filter(name => name === 'versions' || name === 'compatibility');
+        if (versionSections.length > 0) check('(model) the authors were asked which versions they tested (the post says 1.21+)', !!versions, versions?.text ?? 'none');
+        else check('no version question where the schema has no version section', !versions, versions?.text ?? '');
+
         // L3: the panel shows whose turn it is and its actions.
         const panel = await thread.messages.fetch({ message: sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID)!, force: true });
         const ids = panel.components.flatMap(row => 'components' in row ? row.components.map(component => ('customId' in component ? component.customId : null) ?? '') : []);
-        check('the panel has Edit post, View post, History and Since you looked', ['p-edit', 'p-view', 'p-history', 'p-since'].every(id => ids.some(customId => customId === id || customId.startsWith(`${id}|`))), ids.join(' '));
+        check('the panel has Edit post, View post, History, Since you looked, Feedback, Pre-review and Rename', ['p-edit', 'p-view', 'p-history', 'p-since', 'fb-list', 'pr-show', 'rename-button'].every(id => ids.some(customId => customId === id || customId.startsWith(`${id}|`))), ids.join(' '));
         const description = panel.embeds[0]?.description ?? '';
         check('the panel says what happens next and lists the posted file', description.startsWith('**') && /sorter\\?_v2\.litematic/.test(description), description.split('\n')[0]);
 

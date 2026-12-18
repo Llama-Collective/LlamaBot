@@ -4,6 +4,7 @@ import { candidateButtons } from "../../candidates/CandidateComponents.js";
 import { PendingActionButton, PendingListButton } from "../../agent/PendingView.js";
 import { FeedbackActionButton, FeedbackListButton } from "../../agent/FeedbackView.js";
 import { PreReviewButton } from "../../agent/PreReviewView.js";
+import { BoardDecisionButton } from "../../review/BoardMessage.js";
 import { AiEditDecisionButton } from "../../agent/AiEdit.js";
 import { TestWithCreaButton } from "./TestWithCreaButton.js";
 import { PanelDiffButton } from "./PanelDiffButton.js";
@@ -92,6 +93,7 @@ export function getButtons() {
         new FeedbackListButton(),
         new FeedbackActionButton(),
         new PreReviewButton(),
+        new BoardDecisionButton(),
         new AiEditDecisionButton(),
     ];
     return Buttons;

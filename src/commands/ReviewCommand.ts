@@ -1,10 +1,14 @@
-import { ChatInputCommandInteraction, InteractionContextType, SlashCommandBuilder, SlashCommandSubcommandBuilder } from "discord.js";
+import { ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, SlashCommandBuilder, SlashCommandSubcommandBuilder } from "discord.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
 import { Command } from "../interface/Command.js";
-import { isAdmin, isEditor, isModerator } from "../permissions/Permissions.js";
+import { isAdmin, isEditor, isEndorser, isModerator } from "../permissions/Permissions.js";
+import { GuildConfigs } from "../config/GuildConfigs.js";
+import { renderBoardSections } from "../review/BoardSections.js";
+import { collectRows } from "../review/BoardRows.js";
+import { boardText, type BoardFilter } from "../review/ReviewBoard.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 
 /**
@@ -60,7 +64,62 @@ const quiet: ReviewSubcommand = {
     },
 };
 
-const SUBCOMMANDS: readonly ReviewSubcommand[] = [quiet];
+/**
+ * `/review queue` (decision 74): the review board for the person asking, privately, with its filters: everything, what
+ * they took part in ("mine": endorsed, assigned, gave feedback or looked), or what nobody has reviewed yet.
+ */
+const queue: ReviewSubcommand = {
+    name: "queue",
+    build: sub => sub
+        .setDescription("What waits on reviewers and editors, oldest first")
+        .addStringOption(option => option.setName("filter").setDescription("Which submissions").setRequired(false)
+            .addChoices({ name: "all", value: "all" }, { name: "mine", value: "mine" }, { name: "never reviewed", value: "never" })),
+    async run(guildHolder, interaction) {
+        if (!isFeatureOn(guildHolder, "reviewBoard")) {
+            await answerEphemeral(interaction, "This archive has not turned on the review board.");
+            return;
+        }
+        if (!isStaff(guildHolder, interaction) && !isEndorser(interaction, guildHolder)) {
+            await answerEphemeral(interaction, "The review queue is for endorsers, editors, moderators and admins.");
+            return;
+        }
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const filter = (interaction.options.getString("filter") ?? "all") as BoardFilter;
+        const now = Date.now();
+        const { rows } = await collectRows(guildHolder, now);
+        const text = boardText(rows, filter, interaction.user.id, now, filter === "all" ? await renderBoardSections(guildHolder, now) : []);
+        const title = filter === "mine" ? "Review queue: yours" : filter === "never" ? "Review queue: never reviewed" : "Review queue";
+        await interaction.editReply({ embeds: [new EmbedBuilder().setTitle(title).setDescription(text)], allowedMentions: { parse: [] } });
+    },
+};
+
+/** `/review digest on|off`: the weekly DM listing what waits on you (§11.6.2 "reminders without noise"). */
+const digest: ReviewSubcommand = {
+    name: "digest",
+    build: sub => sub
+        .setDescription("Get a weekly DM of the submissions waiting on you")
+        .addStringOption(option => option.setName("mode").setDescription("On or off").setRequired(true)
+            .addChoices({ name: "on", value: "on" }, { name: "off", value: "off" })),
+    async run(guildHolder, interaction) {
+        if (!isFeatureOn(guildHolder, "reviewBoard")) {
+            await answerEphemeral(interaction, "This archive has not turned on the review board.");
+            return;
+        }
+        if (!isStaff(guildHolder, interaction) && !isEndorser(interaction, guildHolder)) {
+            await answerEphemeral(interaction, "The weekly digest is for endorsers, editors, moderators and admins.");
+            return;
+        }
+        const on = interaction.options.getString("mode", true) === "on";
+        const config = guildHolder.getConfigManager();
+        const subscribers = config.getConfig(GuildConfigs.DIGEST_SUBSCRIBERS).filter(id => id !== interaction.user.id);
+        config.setConfig(GuildConfigs.DIGEST_SUBSCRIBERS, on ? [...subscribers, interaction.user.id] : subscribers);
+        await answerEphemeral(interaction, on
+            ? "You will get a weekly DM of the submissions waiting on you. Keep DMs from this server open to receive it."
+            : "You will no longer get the weekly digest.");
+    },
+};
+
+const SUBCOMMANDS: readonly ReviewSubcommand[] = [quiet, queue, digest];
 
 export class ReviewCommand implements Command {
     getID(): string {

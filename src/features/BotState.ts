@@ -38,7 +38,11 @@ export const BotStateConfigs = {
     NOTICE_COUNTS: new Config<NoticeCounts | null>("notice_counts", null, isObjectOrNull),
     AI_SPEND: new Config<AiSpend | null>("ai_spend", null, isObjectOrNull),
     ANNOUNCEMENT_LOG: new Config<AnnouncementLog>("announcement_log", {}),
+    /** The review board's weekly digest: the ISO week it was last sent for (§11.9 I). */
+    REVIEW_STATE: new Config<ReviewState | null>("review_state", null, isObjectOrNull),
 };
+
+export type ReviewState = { digestWeek?: string };
 
 /** "2026-W51" for the ISO week the time falls in. */
 export function isoWeek(time: number): string {
