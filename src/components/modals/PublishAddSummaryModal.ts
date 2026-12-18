@@ -4,16 +4,20 @@ import { Modal } from "../../interface/Modal.js";
 import { canPublishSubmission, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { PublishCommitMessage } from "../../submissions/Publish.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class PublishAddSummaryModal implements Modal {
+    readonly customId = CustomIds.publishAddSummaryModal;
+
     getID(): string {
-        return "publish-add-summary-mdl";
+        return this.customId.id;
     }
 
     getBuilder(): ModalBuilder {
 
         const modal = new ModalBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setTitle('Changelog Summary');
 
         const titleInput = new TextInputBuilder()
@@ -48,24 +52,8 @@ export class PublishAddSummaryModal implements Modal {
 
     async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction): Promise<void> {
 
-        const submissionId = interaction.channelId
-        if (!submissionId) {
-            replyEphemeral(interaction, 'Submission ID not found')
-            return
-        }
-
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (
-            !canPublishSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, canPublishSubmission);
+        if (!submission) return;
 
         if (!submission.isPublishable()) {
             replyEphemeral(interaction, 'Submission is not publishable yet!');

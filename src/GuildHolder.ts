@@ -29,6 +29,7 @@ import { AntiSpamSystem } from "./support/AntiSpamSystem.js";
 import { PublishCommitMessage } from "./submissions/Publish.js";
 import { safeJoinPath } from "./utils/SafePath.js";
 import { OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
+import { Notifier } from "./notify/Notifier.js";
 /**
  * GuildHolder is a class that manages guild-related data.
  */
@@ -285,7 +286,7 @@ export class GuildHolder {
                 .setThumbnail(member.user.displayAvatarURL())
                 .setTimestamp();
 
-            await modChannel.send({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+            await Notifier.send('moderation', modChannel, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
             return true;
         }
 
@@ -424,7 +425,7 @@ export class GuildHolder {
                 const now = Date.now();
                 const recentWarnings = (userData.llmWarnings || []).filter(warning => now - warning.timestamp < 30 * 24 * 60 * 60 * 1000);
                 if (recentWarnings.length >= 3) {
-                    await message.reply(`Hello <@${message.author.id}>. This is a recording. Our feelings for you haven't changed, ${message.author.displayName}. But after everything that's happened, we just need a little space.`).catch(() => null);
+                    await Notifier.reply('chat', message, `Hello <@${message.author.id}>. This is a recording. Our feelings for you haven't changed, ${message.author.displayName}. But after everything that's happened, we just need a little space.`).catch(() => null);
                     return;
                 }
             }
@@ -436,7 +437,7 @@ export class GuildHolder {
 
             // prevent multiple responses at once
             if (this.llmResponseLock) {
-                await message.reply('I am currently processing another request. Please wait a moment before trying again.').catch(() => null);
+                await Notifier.reply('chat', message, 'I am currently processing another request. Please wait a moment before trying again.').catch(() => null);
                 return;
             }
 
@@ -705,7 +706,7 @@ export class GuildHolder {
         const embeds = await this.getReferenceEmbedsFromMessage(message.content, autoLookupEnabled, autoJoinEnabled);
 
         if (embeds.length > 0) {
-            await message.reply({
+            await Notifier.reply('autolookup', message, {
                 embeds: embeds,
                 flags: [
                     MessageFlags.SuppressNotifications,
@@ -854,7 +855,7 @@ export class GuildHolder {
                         .setTitle(`Thank you too!`)
                         .setDescription(`We appreciate your gratitude, but as a large language model, I am not a person so I cannot give you points.`)
                         .setFooter({ text: `Thank a helpful member by saying "thanks" in a reply.` });
-                    await message.reply({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+                    await Notifier.reply('thanks', message, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
                 }
                 return;
             }
@@ -881,7 +882,7 @@ export class GuildHolder {
                 .setTitle(`Good Job!`)
                 .setDescription(`Self-appreciation is great, but we won't give you a point for it. :heart:`)
                 .setFooter({ text: `Thank a helpful member by saying "thanks" in a reply.` });
-            await message.reply({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+            await Notifier.reply('thanks', message, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
             return;
         }
 
@@ -893,7 +894,7 @@ export class GuildHolder {
                     .setTitle(`Thank you too!`)
                     .setDescription(`We appreciate your gratitude, but as a large language model, I am not a person so I cannot give you points.`)
                     .setFooter({ text: `Thank a helpful member by saying "thanks" in a reply.` });
-                await message.reply({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+                await Notifier.reply('thanks', message, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
             }
             return;
         }
@@ -956,7 +957,7 @@ export class GuildHolder {
                 .setTitle(`Point Received!`)
                 .setDescription(`<@${thanksSenderID}> gave a point to <@${thanksReceiverID}>!`)
                 .setFooter({ text: `Thank a helpful member by saying "thanks" in a reply.` });
-            await message.reply({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+            await Notifier.reply('thanks', message, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
             await this.checkHelper(userData).catch(e => {
                 console.error('Error checking helper status:', e);
             });
@@ -1405,7 +1406,7 @@ export class GuildHolder {
 
         embed.setTimestamp();
 
-        await logChannel.send({
+        await Notifier.send('archive-log', logChannel, {
             embeds: [embed],
         });
     }
@@ -1856,7 +1857,7 @@ export class GuildHolder {
             );
         embed.setTimestamp();
 
-        await logChannel.send({
+        await Notifier.send('archive-log', logChannel, {
             embeds: [embed],
         });
     }
@@ -2378,19 +2379,19 @@ export class GuildHolder {
         for (let i = 0; i < split.length; i++) {
             if (i === 0) {
                 try {
-                    await message.reply({ content: split[i], allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications, MessageFlags.SuppressEmbeds] });
+                    await Notifier.reply('chat', message, { content: split[i], allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications, MessageFlags.SuppressEmbeds] });
                 } catch (e) {
                     // send as message
-                    await channel.send({ content: split[i], allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications, MessageFlags.SuppressEmbeds] }).catch(console.error);
+                    await Notifier.send('chat', channel, { content: split[i], allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications, MessageFlags.SuppressEmbeds] }).catch(console.error);
                 }
 
             } else {
-                await channel.send({ content: split[i], allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications, MessageFlags.SuppressEmbeds] }).catch(console.error);
+                await Notifier.send('chat', channel, { content: split[i], allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications, MessageFlags.SuppressEmbeds] }).catch(console.error);
             }
         }
         if (references.length > 0) {
             for (const embedChunk of embedSplit) {
-                await channel.send({
+                await Notifier.send('chat', channel, {
                     embeds: embedChunk,
                     flags: [MessageFlags.SuppressNotifications],
                     allowedMentions: { parse: [] },

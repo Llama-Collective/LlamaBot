@@ -16,6 +16,7 @@ import { GlobalTag, RepositoryConfigs } from "../archive/RepositoryConfigs.js";
 import { GlobalTagSelectMenu } from "../components/menus/GlobalTagSelectMenu.js";
 import { GlobalTagModal } from "../components/modals/GlobalTagModal.js";
 import { safeJoinPath } from "../utils/SafePath.js";
+import { Notifier } from "../notify/Notifier.js";
 
 /**
  * The repository a GitHub URL names, as lowercase "owner/repository" (GitHub names are case-insensitive), or null if
@@ -945,7 +946,7 @@ export class Mwa implements Command {
             await guildHolder.getRepositoryManager().setupArchives(channels)
         } catch (error) {
             console.error('Error setting up archives:', error);
-            await interaction.channel.send('An error occurred while setting up archives. Please check the console for details.');
+            await Notifier.send('command-output', interaction.channel, 'An error occurred while setting up archives. Please check the console for details.');
             return;
         }
 

@@ -4,6 +4,7 @@ import { Command } from "../interface/Command.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { escapeDiscordString, isAdmin, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
 import { NotABotButton } from "../components/buttons/NotABotButton.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export class AntiSpamCommand implements Command {
     getID(): string {
@@ -190,7 +191,7 @@ export class AntiSpamCommand implements Command {
             .setDescription(`To prevent spam, attachments are not allowed until you verify that you're not a bot. To enable attachments, please click the "I am not a bot" button below.`);
         const row = new ActionRowBuilder()
             .addComponents(await new NotABotButton().getBuilder(chosenUser ? chosenUser.id : interaction.user.id));
-        await interaction.channel.send({ embeds: [embed], components: [row as any], flags: [MessageFlags.SuppressNotifications] });
+        await Notifier.send('moderation', interaction.channel, { embeds: [embed], components: [row as any], flags: [MessageFlags.SuppressNotifications] });
     }
 
     private async toggleAltDetection(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
@@ -254,7 +255,7 @@ export class AntiSpamCommand implements Command {
         }
 
         for (let i = 0; i < chunks.length; i++) {
-            await interaction.channel.send({ content: chunks[i], flags: [MessageFlags.SuppressNotifications], allowedMentions: { users: [] } });
+            await Notifier.send('command-output', interaction.channel, { content: chunks[i], flags: [MessageFlags.SuppressNotifications], allowedMentions: { users: [] } });
         }
 
         await interaction.editReply(`Scan complete: **${flagged.length}** potential alt account${flagged.length !== 1 ? 's' : ''} found out of ${total} members with account age at join less than ${thresholdDays} day${thresholdDays !== 1 ? 's' : ''}.`);

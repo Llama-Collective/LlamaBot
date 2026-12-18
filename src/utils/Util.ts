@@ -2,17 +2,14 @@ import { Command } from '../interface/Command.js'
 import { Button } from '../interface/Button.js'
 import { Menu } from '../interface/Menu.js'
 import { Modal } from '../interface/Modal.js'
-import { Secrets, SysAdmin } from '../Bot.js'
-import { ActionRowBuilder, Interaction, Message, MessageFlags, PermissionFlagsBits, REST, Routes, Snowflake } from 'discord.js'
+import { Secrets } from '../Bot.js'
+import { ActionRowBuilder, Interaction, Message, MessageFlags, REST, Routes, Snowflake } from 'discord.js'
 import { GuildHolder } from '../GuildHolder.js'
 import { Attachment, BaseAttachment } from '../submissions/Attachment.js'
 import { Image } from '../submissions/Image.js'
 import Path from 'path'
 import { AllAuthorPropertiesAccessor, Author, AuthorType, DiscordAuthor } from '../submissions/Author.js'
 import { ArchiveEntryData } from '../archive/ArchiveEntry.js'
-import { GuildConfigs } from '../config/GuildConfigs.js'
-import { Submission } from '../submissions/Submission.js'
-import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js'
 import { Tag } from '../submissions/Tag.js'
 import { SubmissionRecord } from './MarkdownUtils.js'
 import { ContextMenuCommand } from '../interface/ContextMenuCommand.js'
@@ -464,170 +461,8 @@ export function formatSize(sizeInBytes: number): string {
     }
 }
 
-/**
- * Checks if the interaction has admin permissions.
- */
-export function isAdmin(interaction: Interaction): boolean {
-    if (interaction.user.id === SysAdmin) {
-        return true
-    }
-    if (!interaction.member || !interaction.inGuild()) {
-        return false
-    }
-    if (interaction.memberPermissions.has(PermissionFlagsBits.Administrator)) {
-        return true
-    }
-    return false
-}
-
-/**
- * Checks if the interaction has moderator permissions.
- */
-export function isModerator(interaction: Interaction): boolean {
-    if (interaction.user.id === SysAdmin) {
-        return true
-    }
-    if (!interaction.member || !interaction.inGuild()) {
-        return false
-    }
-    if (interaction.memberPermissions.has(PermissionFlagsBits.ManageMessages)) {
-        return true
-    }
-    return false
-}
-
-/**
- * Check if the interaction is from the owner of the thread.
- */
-export function isAuthor(interaction: Interaction, submission: Submission): boolean {
-    if (!interaction.member || !interaction.inGuild() || !interaction.channel) {
-        return false
-    }
-
-    if (!interaction.channel.isThread()) {
-        return false
-    }
-
-    if (interaction.channel.ownerId === interaction.member.user.id) {
-        return true
-    }
-
-    // Check if the interaction is from the author of the submission
-    const authors = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS);
-    if (authors && authors.length > 0) {
-        for (const author of authors) {
-            if (author.type === AuthorType.Unknown) continue; // Skip unknown authors
-            if (author.dontDisplay) continue; // Skip authors that don't want to be displayed
-            if (author.id === interaction.member.user.id) {
-                return true;
-            }
-        }
-    }
-
-    return false
-}
-
-/**
- * Check if the interaction has an endorser role.
- */
-export function isEndorser(interaction: Interaction, guildHolder: GuildHolder): boolean {
-    if (interaction.user.id === SysAdmin) {
-        return true
-    }
-    if (!interaction.member || !interaction.inCachedGuild()) {
-        return false
-    }
-    const member = interaction.member;
-    const endorseRoleIds = guildHolder.getConfigManager().getConfig(GuildConfigs.ENDORSE_ROLE_IDS);
-    if (!endorseRoleIds || endorseRoleIds.length === 0) {
-        return false;
-    }
-    for (const roleId of endorseRoleIds) {
-        if (member.roles.cache.has(roleId)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/**
- * Check if the interaction has an editor role.
- */
-export function isEditor(interaction: Interaction, guildHolder: GuildHolder): boolean {
-    if (interaction.user.id === SysAdmin) {
-        return true
-    }
-    if (!interaction.member || !interaction.inCachedGuild()) {
-        return false
-    }
-    const member = interaction.member;
-    const editorRoleIds = guildHolder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROLE_IDS);
-    if (!editorRoleIds || editorRoleIds.length === 0) {
-        return false;
-    }
-    for (const roleId of editorRoleIds) {
-        if (member.roles.cache.has(roleId)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-
-export function canEditSubmission(interaction: Interaction, submission: Submission): boolean {
-    if (!interaction.inCachedGuild() || !interaction.member) {
-        return false;
-    }
-
-    if (isAdmin(interaction) || isModerator(interaction) || isEditor(interaction, submission.getGuildHolder()) || isEndorser(interaction, submission.getGuildHolder())) {
-        return true;
-    }
-
-
-    if (isAuthor(interaction, submission)) {
-        return true;
-    }
-
-    return false;
-}
-
-export function canPublishSubmission(interaction: Interaction, submission: Submission): boolean {
-    if (!interaction.inCachedGuild() || !interaction.member) {
-        return false;
-    }
-
-    if (isAdmin(interaction) || isModerator(interaction) || isEditor(interaction, submission.getGuildHolder())) {
-        return true;
-    }
-
-    if (isAuthor(interaction, submission) && isEndorser(interaction, submission.getGuildHolder())) {
-        return true;
-    }
-
-    const config = submission.getConfigManager();
-
-    if (config.getConfig(SubmissionConfigs.ON_HOLD) || config.getConfig(SubmissionConfigs.IS_LOCKED)) {
-        return false;
-    }
-
-    if (isAuthor(interaction, submission)) {
-        return true;
-    }
-
-    return false;
-}
-
-export function canSetPrivilegedTags(interaction: Interaction, submission: Submission): boolean {
-    if (!interaction.inCachedGuild() || !interaction.member) {
-        return false;
-    }
-
-    if (isAdmin(interaction) || isModerator(interaction) || isEditor(interaction, submission.getGuildHolder())) {
-        return true;
-    }
-
-    return false
-}
+// Moved to permissions/Permissions.ts; re-exported so existing imports keep working.
+export { isAdmin, isModerator, isAuthor, isEndorser, isEditor, canEditSubmission, canPublishSubmission, canSetPrivilegedTags } from '../permissions/Permissions.js'
 
 export async function getDiscordAuthorsFromIDs(guildHolder: GuildHolder, ids: Snowflake[]): Promise<DiscordAuthor[]> {
     const authors: DiscordAuthor[] = [];

@@ -10,16 +10,21 @@ import { SetAttachmentsMenu } from "../menus/SetAttachmentsMenu.js";
 import { SetImagesMenu } from "../menus/SetImagesMenu.js";
 import { changeAttachmentName, changeImageName, getAttachmentDescriptionForMenus, getFileExtension, getFileNameWithoutExtension, isAttachmentImage } from "../../utils/AttachmentUtils.js";
 import { EditInfoMultipleButton } from "../buttons/EditInfoMultipleButton.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds, type AttachmentInfoArgs } from "../CustomIds.js";
+import { Notifier } from "../../notify/Notifier.js";
 
 export class AttachmentInfoModal implements Modal {
+    readonly customId = CustomIds.attachmentInfoModal;
+
     getID(): string {
-        return "att-info-mdl";
+        return this.customId.id;
     }
 
     getBuilder(ordinal: number, attachmentName: string, attachmentDescription: string, isImage: boolean, id: Snowflake, taskID: string): ModalBuilder {
 
         const modal = new ModalBuilder()
-            .setCustomId(this.getID() + '|' + (isImage ? 'i' : 'a') + '|' + id + '|' + taskID)
+            .setCustomId(this.customId.write({ isImage, attachmentId: id, taskId: taskID }))
             .setTitle(truncateStringWithEllipsis(`Info for ${attachmentName}`, 45))
 
         const nameInput = new TextInputBuilder()
@@ -67,28 +72,11 @@ export class AttachmentInfoModal implements Modal {
         return modal
     }
 
-    async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, type: string, id: Snowflake, taskID: string): Promise<void> {
+    async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, { isImage, attachmentId: id, taskId: taskID }: AttachmentInfoArgs): Promise<void> {
 
-        const submissionId = interaction.channelId
-        if (!submissionId) {
-            replyEphemeral(interaction, 'Submission ID not found')
-            return
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
-
-        const isImage = type === 'i';
         const processing = isImage ? submission.imagesProcessing : submission.attachmentsProcessing;
         if (processing) {
             replyEphemeral(interaction, `${isImage ? 'Images' : 'Attachments'} are currently being processed. Please wait until they are done.`);
@@ -222,7 +210,7 @@ export class AttachmentInfoModal implements Modal {
             }
 
             if (interaction.channel && interaction.channel.isSendable()) {
-                await interaction.channel.send({
+                await Notifier.send('activity', interaction.channel, {
                     content: truncateStringWithEllipsis(message.join('\n'), 2000),
                     flags: [MessageFlags.SuppressNotifications, MessageFlags.SuppressEmbeds],
                     allowedMentions: { parse: [] }

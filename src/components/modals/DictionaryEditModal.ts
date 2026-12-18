@@ -5,15 +5,18 @@ import { DictionaryEntry, DictionaryEntryStatus } from "../../archive/Dictionary
 import { isEditor, isModerator, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
 import { GuildConfigs } from "../../config/GuildConfigs.js";
 import { tagReferences, transformOutputWithReferencesForDiscord } from "../../utils/ReferenceUtils.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class DictionaryEditModal implements Modal {
+    readonly customId = CustomIds.dictionaryEditModal;
+
     getID(): string {
-        return "dictionaryeditmodal";
+        return this.customId.id;
     }
 
     async getBuilder(entry: DictionaryEntry): Promise<ModalBuilder> {
         const modal = new ModalBuilder()
-            .setCustomId(`${this.getID()}|${entry.id}`)
+            .setCustomId(this.customId.write(entry.id))
             .setTitle('Edit Dictionary Entry');
 
         const termsInput = new TextInputBuilder()

@@ -6,10 +6,14 @@ import { GuildConfigs } from "../../config/GuildConfigs.js";
 import { SetArchiveChannelMenu } from "./SetArchiveChannelMenu.js";
 import { Submission } from "../../submissions/Submission.js";
 import { BackToCategoryButton } from "../buttons/BackToCategoryButton.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class SetArchiveCategoryMenu implements Menu {
+    readonly customId = CustomIds.setArchiveCategoryMenu;
+
     getID(): string {
-        return "set-archive-category-menu";
+        return this.customId.id;
     }
 
     async getBuilder(guildHolder: GuildHolder): Promise<StringSelectMenuBuilder> {
@@ -36,7 +40,7 @@ export class SetArchiveCategoryMenu implements Menu {
         categoryChannels.sort((a, b) => a.position - b.position);
 
         return new StringSelectMenuBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setMinValues(1)
             .setMaxValues(1)
             .setPlaceholder('Select archive category')
@@ -66,19 +70,8 @@ export class SetArchiveCategoryMenu implements Menu {
     }
 
     async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction): Promise<void> {
-        const submissionId = interaction.channelId
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return;
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         const newCategory = interaction.values[0]
         const row = new ActionRowBuilder()

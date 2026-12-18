@@ -3,18 +3,20 @@ import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { isAdmin, replyEphemeral } from "../../utils/Util.js";
 import { GlobalTagModal } from "../modals/GlobalTagModal.js";
+import { CustomIds, type GlobalTagSelectArgs } from "../CustomIds.js";
 
 export class GlobalTagSelectMenu implements Menu {
+    readonly customId = CustomIds.globalTagSelectMenu;
+
     getID(): string {
-        return "global-tag-select";
+        return this.customId.id;
     }
 
     async getBuilder(guildHolder: GuildHolder, action: 'edit' | 'remove', deleteTag: boolean = true): Promise<StringSelectMenuBuilder> {
         guildHolder.beginGlobalTagQueue();
         const tags = guildHolder.getGlobalTagSnapshot();
-        const deleteSuffix = action === 'remove' ? `|${deleteTag ? 'delete' : 'keep'}` : '';
         return new StringSelectMenuBuilder()
-            .setCustomId(`${this.getID()}|${action}${deleteSuffix}`)
+            .setCustomId(this.customId.write({ action, deleteTag }))
             .setMinValues(1)
             .setMaxValues(1)
             .setPlaceholder('Select a global tag')
@@ -35,7 +37,7 @@ export class GlobalTagSelectMenu implements Menu {
             }));
     }
 
-    async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction, action: string, deleteMode?: string): Promise<void> {
+    async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction, { action, deleteTag }: GlobalTagSelectArgs): Promise<void> {
         if (!isAdmin(interaction)) {
             replyEphemeral(interaction, 'You do not have permission to manage global tags.');
             return;
@@ -51,7 +53,6 @@ export class GlobalTagSelectMenu implements Menu {
         }
 
         if (action === 'remove') {
-            const deleteTag = deleteMode !== 'keep'; // default to deleting for legacy custom IDs
             const removedTag = tags[tagIndex];
             try {
                 guildHolder.queueGlobalTagRemove(removedTag.name, deleteTag);

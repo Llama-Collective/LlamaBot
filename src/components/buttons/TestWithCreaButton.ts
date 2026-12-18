@@ -8,6 +8,8 @@ import { GuildConfigs } from "../../config/GuildConfigs.js";
 import { enabledCreaFeatures } from "../../crea/CreaFeatures.js";
 import { signGrant } from "../../crea/CreaGrant.js";
 import { creaRole, grantLink, sendThreadSnapshot } from "../../crea/CreaClient.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 /**
  * "Test with Crea" (plans/CREA_LLAMABOT_DEVICE_TESTING_2026-12-17.md §16.3): a private link that opens this
@@ -15,13 +17,15 @@ import { creaRole, grantLink, sendThreadSnapshot } from "../../crea/CreaClient.j
  * involved (authors, endorsers, staff: decision 3) get one. The thread as of now follows in the background.
  */
 export class TestWithCreaButton implements Button {
+    readonly customId = CustomIds.testWithCreaButton;
+
     getID(): string {
-        return "test-with-crea-button";
+        return this.customId.id;
     }
 
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setLabel("Test with Crea")
             .setStyle(ButtonStyle.Secondary);
     }
@@ -33,11 +37,8 @@ export class TestWithCreaButton implements Button {
     }
 
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
-        if (!submission) {
-            await replyEphemeral(interaction, "Submission not found");
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, null);
+        if (!submission) return;
         const key = guildHolder.getBot().getCreaGrantKey();
         if (!TestWithCreaButton.shown(guildHolder) || key === null) {
             await replyEphemeral(interaction, "Testing in Crea is not turned on for this archive.");

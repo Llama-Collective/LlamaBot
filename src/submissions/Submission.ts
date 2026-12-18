@@ -25,6 +25,7 @@ import { PublishCommitMessage } from "./Publish.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { TemporaryCache } from "../archive/TemporaryCache.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export class Submission {
     private guildHolder: GuildHolder;
@@ -103,7 +104,7 @@ export class Submission {
             if (!channel) {
                 return;
             }
-            const message = await channel.send({ embeds: [starterEmbed.getEmbed()], components: starterEmbed.getRows() as any[] })
+            const message = await Notifier.send('panel', channel, { embeds: [starterEmbed.getEmbed()], components: starterEmbed.getRows() as any[] })
             message.pin()
             this.config.setConfig(SubmissionConfigs.STATUS_MESSAGE_ID, message.id);
 
@@ -488,7 +489,7 @@ export class Submission {
             const nextEditor = await this.guildHolder.getNextEditorForRotation();
             if (nextEditor) {
                 const message = `An editor has been automatically assigned to this submission: <@${nextEditor.id}>.`;
-                await channel.send({ content: message });
+                await Notifier.send('assignment', channel, { content: message });
             }
         }
 
@@ -506,7 +507,7 @@ export class Submission {
         if (ids.length > 0) {
             const message = splitIntoChunks(`Notifying ${ids.length} members subscribed to <#${archiveChannelId}>: ${ids.map(m => `<@${m}>`).join(' ')}`, 2000);
             for (const msg of message) {
-                await channel.send({ content: msg });
+                await Notifier.send('subscribers', channel, { content: msg });
             }
         }
     }
@@ -555,7 +556,7 @@ export class Submission {
                 if (status === SubmissionStatus.NEW || status === SubmissionStatus.WAITING) {
                     this.config.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.NEED_ENDORSEMENT);
                     if (status === SubmissionStatus.NEW) {
-                        await channel.send({
+                        await Notifier.send('status', channel, {
                             content: `<@${channel.ownerId}> Your submission now requires endorsement before it can be published. Please wait for the endorsers to review it. Do not ping them directly, they will review it when they have time.`,
                         });
                         if (this.areEndorsersRequired()) {
@@ -570,14 +571,14 @@ export class Submission {
                     this.config.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.WAITING);
 
                     if (this.getConfigManager().getConfig(SubmissionConfigs.ON_HOLD)) {
-                        await channel.send({
+                        await Notifier.send('status', channel, {
                             content: `<@${channel.ownerId}> Your submission is now ready to be published, but it is currently on hold. Editors must release the hold before it can be published. The reason for the hold is: ${escapeMarkdown(this.getConfigManager().getConfig(SubmissionConfigs.HOLD_REASON)) || 'No reason provided.'}`,
                             allowedMentions: { parse: [], users: channel.ownerId ? [channel.ownerId] : [] },
                         });
                     } else {
                         const publishButton = new PublishButton().getBuilder(false);
 
-                        await channel.send({
+                        await Notifier.send('status', channel, {
                             content: `<@${channel.ownerId}> Congratulations! Your submission is now ready to be published! Click the button below to proceed.`,
                             components: [(new ActionRowBuilder().addComponents(publishButton)) as any]
                         });
@@ -707,11 +708,11 @@ export class Submission {
 
         if (this.llmReviseResponse && this.llmReviseResponse.getStatus() === LLMResponseStatus.InProgress) {
             console.log('LLM revise promise already in progress')
-            message.reply('Revision already in progress, please wait')
+            Notifier.reply('revision', message, 'Revision already in progress, please wait')
             return true;
         }
 
-        const wmsg = await message.reply('Processing revision, please wait');
+        const wmsg = await Notifier.reply('revision', message, 'Processing revision, please wait');
 
         // send typing indicator
         const channel = message.channel;
@@ -727,7 +728,7 @@ export class Submission {
             await wmsg.delete()
         } catch (error) {
             console.error('Error using LLM:', error)
-            await message.reply('Error using LLM, please check the logs')
+            await Notifier.reply('revision', message, 'Error using LLM, please check the logs')
             this.llmReviseResponse = undefined;
             return true;
         }
@@ -747,7 +748,7 @@ export class Submission {
             references: []
         }
 
-        await message.reply({
+        await Notifier.reply('revision', message, {
             content: `<@${message.author.id}> I've edited the submission${isCurrent ? ' and set it as current' : ''}`
         })
 

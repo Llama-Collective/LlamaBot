@@ -6,6 +6,7 @@ import { enabledCreaFeatures } from "../crea/CreaFeatures.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { signMessage } from "../crea/CreaGrant.js";
 import { canManageCrea, sendToCrea } from "../crea/CreaClient.js";
+import { withSubmission } from "../interaction/SubmissionGuard.js";
 
 /**
  * Staff controls for testing in Crea (decision 50): a submission's pool (raise or lower it, freeze it) and blocking a
@@ -54,11 +55,8 @@ export class CreaCommand implements Command {
             message = signMessage({ archive, kind: sub, user: user.id, by }, key);
             done = sub === "block" ? `<@${user.id}> can no longer test in Crea with this archive's budget.` : `<@${user.id}> can test in Crea again.`;
         } else {
-            const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
-            if (!submission) {
-                await replyEphemeral(interaction, "Use this in a submission thread.");
-                return;
-            }
+            const submission = await withSubmission(guildHolder, interaction, null, { notFound: "Use this in a submission thread." });
+            if (!submission) return;
             const amount = sub === "pool" ? interaction.options.getNumber("credits", true) : 0;
             message = signMessage({ archive, kind: "pool", submission: submission.getId(), action: sub === "pool" ? "adjust" : sub, amount, by }, key);
             done = sub === "pool" ? `This submission's testing pool is now adjusted by ${amount} credits.` : sub === "freeze" ? "Testing spending on this submission is frozen." : "Testing spending on this submission is allowed again.";

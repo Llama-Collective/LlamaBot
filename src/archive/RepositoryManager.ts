@@ -33,6 +33,7 @@ import { PublishCommitMessage } from "../submissions/Publish.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
 import { errorMessage, githubAuthConfig, githubBasicCredentials, githubRemoteUrl, redactSecrets, sanitizeCommitMessage } from "./GitUtils.js";
+import { Notifier } from "../notify/Notifier.js";
 
 interface AddOrUpdateEntryOptions {
     forceNew?: boolean;
@@ -1763,7 +1764,7 @@ export class RepositoryManager {
                 await uploadChannel.setArchived(false);
             }
 
-            uploadMessage = await uploadChannel.send({
+            uploadMessage = await Notifier.send('publish', uploadChannel, {
                 content: attachmentUpload.content,
                 files: attachmentUpload.files,
             });
@@ -1858,7 +1859,7 @@ export class RepositoryManager {
             newEntryData.post.threadId = '';
             newEntryData.post.threadURL = '';
             newEntryData.post.continuingMessageIds = [];
-            thread = await archiveChannelDiscord.threads.create({
+            thread = await Notifier.forumPost('publish', archiveChannelDiscord, {
                 message: {
                     content: `Pending...`,
                     flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications]
@@ -1983,7 +1984,7 @@ export class RepositoryManager {
 
         // Create new messages if needed
         for (let i = continuingMessageIds.length; i < messageChunks.length - 1; i++) {
-            const message = await thread.send({
+            const message = await Notifier.send('publish', thread, {
                 content: 'Pending...',
                 flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications],
             });
@@ -2052,7 +2053,7 @@ export class RepositoryManager {
                             }
                         }
 
-                        const commentMessage = await threadWebhook.send({
+                        const commentMessage = await Notifier.webhook('publish', threadWebhook, {
                             content: truncateStringWithEllipsis(comment.content, 2000),
                             username: getAuthorName(author) || 'Unknown Author',
                             avatarURL: getAuthorIconURL(author),
@@ -2535,7 +2536,7 @@ export class RepositoryManager {
                                     value: truncateStringWithEllipsis(newComment.attachments.map(a => a.name).join(', '), 1024)
                                 });
                             }
-                            await channel.send({
+                            await Notifier.send('comments', channel, {
                                 flags: [MessageFlags.SuppressNotifications],
                                 embeds: [embed],
                             }).catch((e) => {
@@ -2666,7 +2667,7 @@ export class RepositoryManager {
                                     value: truncateStringWithEllipsis(deletedComment.attachments.map(a => a.name).join(', '), 1024)
                                 });
                             }
-                            await channel.send({
+                            await Notifier.send('comments', channel, {
                                 flags: [MessageFlags.SuppressNotifications],
                                 embeds: [embed]
                             }).catch((e) => {
@@ -2757,7 +2758,7 @@ export class RepositoryManager {
                         // send message to the user
                         const channel = await submission.getSubmissionChannel();
                         if (channel) {
-                            await channel.send({
+                            await Notifier.send('status', channel, {
                                 content: `Notice: The published post has been forcibly retracted because the thread was deleted.`
                             }).catch((e) => {
                                 console.error("Error notifying submission of forced retraction:", errorMessage(e));
@@ -2893,7 +2894,7 @@ export class RepositoryManager {
                             }
 
                             if (addedTags.length > 0 || removedTags.length > 0) {
-                                await channel.send({
+                                await Notifier.send('status', channel, {
                                     content: message + (removedTags.length > 0 ? ' from the post.' : ' to the post.'),
                                 });
                                 await submission.save();

@@ -2,6 +2,7 @@ import { Channel, EmbedBuilder, Message, MessageFlags } from "discord.js";
 import { splitIntoChunks } from "../utils/Util.js";
 import { schemaToMarkdownTemplate } from "../utils/MarkdownUtils.js";
 import { GuildHolder } from "../GuildHolder.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export class TemplateEmbed {
     private embeds: EmbedBuilder[];
@@ -21,7 +22,7 @@ export class TemplateEmbed {
         const embeds = embed.getEmbeds();
         const messages: Message[] = [];
         for (let i = 0; i < embeds.length; i++) {
-            const message = await channel.send({
+            const message = await Notifier.send('command-output', channel, {
                 embeds: [embeds[i]],
                 flags: [MessageFlags.SuppressNotifications]
             });

@@ -7,6 +7,7 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { getAuthorsString, splitIntoChunks } from "../utils/Util.js";
 import { postToMarkdown } from "../utils/MarkdownUtils.js";
 import { transformOutputWithReferencesForDiscord } from "../utils/ReferenceUtils.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export class RevisionEmbed {
     private embeds: EmbedBuilder[];
@@ -34,7 +35,7 @@ export class RevisionEmbed {
         const row = embed.getRow();
         const messages: Message[] = [];
         for (let i = 0; i < embeds.length; i++) {
-            const message = await channel.send({
+            const message = await Notifier.send('revision', channel, {
                 embeds: [embeds[i]],
                 components: i === embeds.length - 1 ? [row as any] : [],
                 flags: [MessageFlags.SuppressNotifications]

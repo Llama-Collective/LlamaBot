@@ -5,6 +5,7 @@ import { getAuthorsString, isAdmin, replyEphemeral, splitIntoChunks, truncateStr
 import { transformOutputWithReferencesForDiscord } from "../utils/ReferenceUtils.js";
 import { base64ToInt8Array, computeSimilarities, generateQueryEmbeddings } from "../llm/EmbeddingUtils.js";
 import { EditFactButton } from "../components/buttons/EditFactButton.js";
+import { Notifier } from "../notify/Notifier.js";
 
 type DatabaseChoice = "all" | "dictionary" | "repository" | "channel" | "factbase";
 
@@ -328,7 +329,7 @@ export class AskCommand implements Command {
         // each embed gets its own message if more than 1
         for (let i = 0; i < embedsAndComponents.length; i++) {
             const { embed, components } = embedsAndComponents[i];
-            await interaction.channel.send({
+            await Notifier.send('command-output', interaction.channel, {
                 embeds: [embed],
                 components: components,
                 flags: [MessageFlags.SuppressNotifications],

@@ -3,6 +3,7 @@ import { Role } from "discord.js";
 import { AnyThreadChannel } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export class AntiNukeManager {
 
@@ -104,7 +105,7 @@ export class AntiNukeManager {
                     )
                     .setColor('Red')
                     .setTimestamp();
-                logChannel.send({ embeds: [embed] }).catch(() => null);
+                Notifier.send('moderation', logChannel, { embeds: [embed] }).catch(() => null);
             }
         } else if (entry.action === AuditLogEvent.MemberBanAdd || entry.action === AuditLogEvent.MemberKick) {
             this.restrictedActionLog.push(Date.now());
@@ -132,7 +133,7 @@ export class AntiNukeManager {
                             )
                             .setColor('Red')
                             .setTimestamp();
-                        logChannel.send({ embeds: [embed] }).catch(() => null);
+                        Notifier.send('moderation', logChannel, { embeds: [embed] }).catch(() => null);
                     }
                 }
             }

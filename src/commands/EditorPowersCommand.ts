@@ -8,6 +8,8 @@ import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { SetTemplateModal } from "../components/modals/SetTemplateModal.js";
 import { retagEverythingTask } from "../archive/Tasks.js";
 import { PublishCommitMessage } from "../submissions/Publish.js";
+import { Notifier } from "../notify/Notifier.js";
+import { withSubmission } from "../interaction/SubmissionGuard.js";
 
 /** A user-provided reason as it is shown in a public reply: markdown escaped, or a placeholder when empty. */
 function formatReason(reason: string): string {
@@ -185,12 +187,8 @@ export class EditorPowersCommand implements Command {
             return;
         }
 
-        const channelId = interaction.channelId;
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'You can only use this command in a submission channel.');
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, null, { notFound: "You can only use this command in a submission channel." });
+        if (!submission) return;
 
         switch (subcommand) {
             case 'clearendorsements':
@@ -508,7 +506,7 @@ export class EditorPowersCommand implements Command {
         await interaction.editReply({ content: 'Index created! Please check the channel for the index.' });
         // send chunks
         for (const chunk of chunks) {
-            await interaction.channel.send(chunk);
+            await Notifier.send('command-output', interaction.channel, chunk);
         }
     }
 }

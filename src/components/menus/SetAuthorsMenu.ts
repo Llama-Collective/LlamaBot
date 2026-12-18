@@ -9,10 +9,15 @@ import { SetArchiveCategoryMenu } from "./SetArchiveCategoryMenu.js";
 import { ConfirmAuthorsButton } from "../buttons/ConfirmAuthorsButton.js";
 import { AddAuthorButton } from "../buttons/AddAuthorButton.js";
 import { EditAuthorsButton } from "../buttons/EditAuthorsButton.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
+import { Notifier } from "../../notify/Notifier.js";
 
 export class SetAuthorsMenu implements Menu {
+    readonly customId = CustomIds.setAuthorsMenu;
+
     getID(): string {
-        return "set-authors-menu";
+        return this.customId.id;
     }
 
     public static isAuthorExtra(author: Author): boolean {
@@ -32,7 +37,7 @@ export class SetAuthorsMenu implements Menu {
             });
             const userSize = extraAuthors.length;
             return new StringSelectMenuBuilder()
-                .setCustomId(this.getID() + "|e")
+                .setCustomId(this.customId.write(true))
                 .setMinValues(0)
                 .setMaxValues(Math.min(userSize, 25))
                 .setPlaceholder('Select authors')
@@ -50,7 +55,7 @@ export class SetAuthorsMenu implements Menu {
             // get list of users
             const userSize = Math.max(guildHolder.getGuild().members.cache.size, discordAuthors.length);
             return new UserSelectMenuBuilder()
-                .setCustomId(this.getID() + "|d")
+                .setCustomId(this.customId.write(false))
                 .setMinValues(0)
                 .setMaxValues(Math.min(userSize, 25))
                 .setPlaceholder('Select authors')
@@ -58,8 +63,7 @@ export class SetAuthorsMenu implements Menu {
         }
     }
 
-    async execute(guildHolder: GuildHolder, interaction: UserSelectMenuInteraction, extra: string): Promise<void> {
-        const isExtra = extra === 'e';
+    async execute(guildHolder: GuildHolder, interaction: UserSelectMenuInteraction, isExtra: boolean): Promise<void> {
         if (isExtra) {
             return this.executeExtra(guildHolder, interaction);
         } else {
@@ -68,17 +72,8 @@ export class SetAuthorsMenu implements Menu {
     }
 
     async executeDiscord(guildHolder: GuildHolder, interaction: UserSelectMenuInteraction): Promise<void> {
-        const submissionId = interaction.channelId
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (!canEditSubmission(interaction, submission)) {
-            replyEphemeral(interaction, 'You do not have permission to use this menu!');
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission, { denied: "You do not have permission to use this menu!" });
+        if (!submission) return;
 
         await interaction.deferUpdate();
 
@@ -139,13 +134,13 @@ export class SetAuthorsMenu implements Menu {
 
         if (interaction.channel && interaction.channel.isSendable()) {
             if (str.length) {
-                await interaction.channel.send({
+                await Notifier.send('activity', interaction.channel, {
                     content: `<@${interaction.user.id}> ${str.join(' and ')} to authors`,
                     flags: [MessageFlags.SuppressNotifications]
                 });
                 await submission.statusUpdated()
             } else {
-                await interaction.channel.send({
+                await Notifier.send('activity', interaction.channel, {
                     content: `<@${interaction.user.id}> did not change authors`,
                     flags: [MessageFlags.SuppressNotifications]
                 });
@@ -162,17 +157,8 @@ export class SetAuthorsMenu implements Menu {
 
 
     async executeExtra(guildHolder: GuildHolder, interaction: UserSelectMenuInteraction): Promise<void> {
-        const submissionId = interaction.channelId
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (!canEditSubmission(interaction, submission)) {
-            replyEphemeral(interaction, 'You do not have permission to use this menu!');
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission, { denied: "You do not have permission to use this menu!" });
+        if (!submission) return;
 
         const isFirstTime = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) === null;
         const currentAuthors = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) || [];
@@ -235,7 +221,7 @@ export class SetAuthorsMenu implements Menu {
 
         if (interaction.channel && interaction.channel.isSendable()) {
             if (str.length) {
-                await interaction.channel.send({
+                await Notifier.send('activity', interaction.channel, {
                     content: `<@${interaction.user.id}> ${str.join(' and ')} to authors`,
                     flags: [MessageFlags.SuppressNotifications]
                 });

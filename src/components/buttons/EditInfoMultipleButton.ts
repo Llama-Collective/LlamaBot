@@ -6,34 +6,27 @@ import { BaseAttachment } from "../../submissions/Attachment.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { SetDescriptionButton } from "./SetDescriptionButton.js";
 import { Submission } from "../../submissions/Submission.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class EditInfoMultipleButton implements Button {
+    readonly customId = CustomIds.editInfoMultipleButton;
+
     getID(): string {
-        return "edit-info-multiple-button";
+        return this.customId.id;
     }
 
     getBuilder(isImage: boolean): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.getID() + '|' + (isImage ? 'i' : 'a'))
+            .setCustomId(this.customId.write(isImage))
             .setLabel('Edit Info')
             .setStyle(ButtonStyle.Secondary);
     }
 
-    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, type: string): Promise<void> {
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found');
-            return;
-        }
+    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, isImage: boolean): Promise<void> {
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
-
-        const isImage = type === 'i';
         const processing = isImage ? submission.imagesProcessing : submission.attachmentsProcessing;
 
         if (processing) {

@@ -24,6 +24,7 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { createHash } from "crypto";
 import { safeJoinPath } from "../utils/SafePath.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export class DebugCommand implements Command {
     getID(): string {
@@ -361,7 +362,7 @@ export class DebugCommand implements Command {
 
 
         const setStatus = async (status: string) => {
-            await feedback.send(status);
+            await Notifier.send('command-output', feedback, status);
         };
 
         try {
@@ -399,7 +400,7 @@ export class DebugCommand implements Command {
 
 
         const setStatus = async (status: string) => {
-            await feedback.send(status);
+            await Notifier.send('command-output', feedback, status);
         };
 
         try {
@@ -538,7 +539,7 @@ export class DebugCommand implements Command {
                 const threadName = truncateStringWithEllipsis(terms.join(', '), 100);
 
                 try {
-                    const thread = await dictionaryChannel.threads.create({
+                    const thread = await Notifier.forumPost('command-output', dictionaryChannel, {
                         name: threadName,
                         message: {
                             content: definition,

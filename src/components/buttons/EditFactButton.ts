@@ -3,15 +3,18 @@ import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { isAdmin, isEditor, isModerator, replyEphemeral } from "../../utils/Util.js";
 import { FactEditModal } from "../modals/FactEditModal.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class EditFactButton implements Button {
+    readonly customId = CustomIds.editFactButton;
+
     getID(): string {
-        return "fact-edit-button";
+        return this.customId.id;
     }
 
     getBuilder(factId: string): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(`${this.getID()}|${factId}`)
+            .setCustomId(this.customId.write(factId))
             .setLabel('Edit Entry')
             .setStyle(ButtonStyle.Primary);
     }

@@ -15,15 +15,19 @@ import { SkipDescriptionButton } from "../buttons/SkipDescriptionButton.js";
 import { EditInfoMultipleButton } from "../buttons/EditInfoMultipleButton.js";
 import { safeJoinPath } from "../../utils/SafePath.js";
 import { Image } from "../../submissions/Image.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class SetImagesMenu implements Menu {
+    readonly customId = CustomIds.setImagesMenu;
+
     getID(): string {
-        return "set-images-menu";
+        return this.customId.id;
     }
 
     getBuilder(imageAttachments: BaseAttachment[], currentImages: BaseAttachment[]): StringSelectMenuBuilder {
         return new StringSelectMenuBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setMinValues(0)
             .setMaxValues(Math.min(5, imageAttachments.length))
             .setPlaceholder('Select images')
@@ -76,19 +80,8 @@ export class SetImagesMenu implements Menu {
 
     async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction): Promise<void> {
 
-        const submissionId = interaction.channelId
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
 
         if (submission.imagesProcessing) {

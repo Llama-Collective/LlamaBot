@@ -5,17 +5,20 @@ import { isAdmin, replyEphemeral } from "../../utils/Util.js";
 import { GlobalTag } from "../../archive/RepositoryConfigs.js";
 import { findTagNameConflict, getArchiveForumChannels } from "../../utils/GlobalTagUtils.js";
 import { parseColorModOption, parseColorWebOption, parseEmojiOption } from "../../utils/TagValidation.js";
+import { CustomIds, type GlobalTagModalArgs } from "../CustomIds.js";
 
 type Mode = 'add' | 'edit';
 
 export class GlobalTagModal implements Modal {
+    readonly customId = CustomIds.globalTagModal;
+
     getID(): string {
-        return "global-tag-modal";
+        return this.customId.id;
     }
 
     getBuilder(mode: Mode, tag?: GlobalTag): ModalBuilder {
         const modal = new ModalBuilder()
-            .setCustomId(`${this.getID()}|${mode}${mode === 'edit' && tag ? `|${tag.name}` : ''}`)
+            .setCustomId(this.customId.write({ mode, originalName: mode === 'edit' && tag ? tag.name : undefined }))
             .setTitle(mode === 'add' ? 'Add Global Tag' : `Edit Tag: ${tag?.name ?? ''}`);
 
         const nameInput = new TextInputBuilder()
@@ -84,7 +87,7 @@ export class GlobalTagModal implements Modal {
         return modal;
     }
 
-    async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, mode?: string, originalName?: string): Promise<void> {
+    async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, { mode, originalName }: GlobalTagModalArgs): Promise<void> {
         if (!isAdmin(interaction)) {
             replyEphemeral(interaction, 'You do not have permission to manage global tags.');
             return;

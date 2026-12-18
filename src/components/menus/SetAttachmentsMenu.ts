@@ -13,15 +13,20 @@ import { SetDescriptionButton } from "../buttons/SetDescriptionButton.js";
 import { SkipDescriptionButton } from "../buttons/SkipDescriptionButton.js";
 import { EditInfoMultipleButton } from "../buttons/EditInfoMultipleButton.js";
 import { GuildConfigs } from "../../config/GuildConfigs.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
+import { Notifier } from "../../notify/Notifier.js";
 
 export class SetAttachmentsMenu implements Menu {
+    readonly customId = CustomIds.setAttachmentsMenu;
+
     getID(): string {
-        return "set-attachments-menu";
+        return this.customId.id;
     }
 
     getBuilder(fileAttachments: Attachment[], currentFiles: Attachment[]): StringSelectMenuBuilder {
         return new StringSelectMenuBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setMinValues(0)
             .setMaxValues(Math.min(10, fileAttachments.length))
             .setPlaceholder('Select files')
@@ -73,19 +78,8 @@ export class SetAttachmentsMenu implements Menu {
     }
 
     async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction): Promise<void> {
-        const submissionId = interaction.channelId
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         if (submission.attachmentsProcessing) {
             replyEphemeral(interaction, 'Attachments are currently being processed. Please wait until they are done.');
@@ -215,7 +209,7 @@ export class SetAttachmentsMenu implements Menu {
 
         for (let i = 1; i < split.length; i++) {
             if (!interaction.channel || !interaction.channel.isSendable()) continue;
-            await interaction.channel.send({
+            await Notifier.send('activity', interaction.channel, {
                 content: split[i],
                 flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications],
                 allowedMentions: { parse: [] },

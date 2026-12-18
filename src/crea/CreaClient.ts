@@ -4,11 +4,8 @@
  * Crea (thread snapshots, staff actions) is a signed message sent in the background with a few retries.
  */
 import type { KeyObject } from "crypto";
-import { ChannelType, type AnyThreadChannel, type Interaction, type Message } from "discord.js";
-import type { GuildHolder } from "../GuildHolder.js";
-import type { Submission } from "../submissions/Submission.js";
-import { isAdmin, isEditor, isEndorser, isAuthor, isModerator } from "../utils/Util.js";
-import { signMessage, type GrantRole } from "./CreaGrant.js";
+import { ChannelType, type AnyThreadChannel, type Message } from "discord.js";
+import { signMessage } from "./CreaGrant.js";
 
 /** Where people open Crea: the beta key gets them past the gate (as "View in Crea" links do); the grant rides in the fragment, which never reaches a server. */
 export const CREA_APP_URL = process.env.CREA_APP_URL || "https://crea.llamamc.org/";
@@ -19,24 +16,8 @@ export const CREA_API_URL = (process.env.CREA_API_URL || "https://capi.llamamc.o
 const MAX_THREAD_MESSAGES = 2000;
 const MAX_THREAD_BYTES = 3 * 1024 * 1024;
 
-/**
- * Who the person is to this submission, by the bot's existing checks (decision 3): admin > moderator > editor >
- * endorser > author. Anyone else may not test it with the shared budget.
- */
-export function creaRole(interaction: Interaction, submission: Submission): GrantRole | null {
-    const guildHolder = submission.getGuildHolder();
-    if (isAdmin(interaction)) return "admin";
-    if (isModerator(interaction)) return "moderator";
-    if (isEditor(interaction, guildHolder)) return "editor";
-    if (isEndorser(interaction, guildHolder)) return "endorser";
-    if (isAuthor(interaction, submission)) return "author";
-    return null;
-}
-
-/** Who may manage pools and block people from Discord (decision 50): editors, guild admins, the bot's sysadmin. */
-export function canManageCrea(interaction: Interaction, guildHolder: GuildHolder): boolean {
-    return isAdmin(interaction) || isEditor(interaction, guildHolder);
-}
+// The Crea role decision moved to permissions/Permissions.ts with the bot's other checks.
+export { creaRole, canManageCrea } from "../permissions/Permissions.js";
 
 export function grantLink(token: string): string {
     const url = new URL(CREA_APP_URL);

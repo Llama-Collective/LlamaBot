@@ -7,15 +7,20 @@ import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { SetAuthorsMenu } from "../menus/SetAuthorsMenu.js";
 import { SetArchiveCategoryMenu } from "../menus/SetArchiveCategoryMenu.js";
 import { EditAuthorsButton } from "../buttons/EditAuthorsButton.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
+import { Notifier } from "../../notify/Notifier.js";
 
 export class AuthorModal implements Modal {
+    readonly customId = CustomIds.authorModal;
+
     getID(): string {
-        return "author-modal";
+        return this.customId.id;
     }
 
     getBuilder(authorNumber: number, author?: Author): ModalBuilder {
         const modal = new ModalBuilder()
-            .setCustomId(this.getID() + '|' + (author ? getAuthorKey(author).substring(0, 50) : '')) // In case something goes wrong with the author name, we don't want it to exceed Discord's limits
+            .setCustomId(this.customId.write(author ? getAuthorKey(author).substring(0, 50) : '')) // In case something goes wrong with the author name, we don't want it to exceed Discord's limits
             .setTitle(truncateStringWithEllipsis(author ? `Edit Author: ${getAuthorName(author)}` : `Add Author`, 80))
 
         const authorAllFields = author as (AllAuthorPropertiesAccessor | undefined);
@@ -99,24 +104,8 @@ export class AuthorModal implements Modal {
     }
 
     async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, key: string): Promise<void> {
-        const submissionId = interaction.channelId
-        if (!submissionId) {
-            replyEphemeral(interaction, 'Submission ID not found')
-            return
-        }
-
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         const isFirstTime = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) === null;
         let authors = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) ?? await submission.getPotentialAuthorsFromMessageContent() ?? [];
@@ -245,7 +234,7 @@ export class AuthorModal implements Modal {
                 changes.push(`Display on by line: ${existingAuthor.dontDisplay ? 'no' : 'yes'} -> ${newAuthor.dontDisplay ? 'no' : 'yes'}`);
             }
 
-            channel.send({
+            Notifier.send('activity', channel, {
                 content: truncateStringWithEllipsis(`<@${interaction.user.id}> edited author: ${getAuthorsString([newAuthor])}\nChanges:\n${changes.join('\n')}`, 2000),
                 flags: MessageFlags.SuppressNotifications,
                 allowedMentions: { parse: [] },
@@ -255,7 +244,7 @@ export class AuthorModal implements Modal {
                 await new EditAuthorsButton().sendAuthorEditButtons(submission, interaction);
             }
         } else {
-            channel.send({
+            Notifier.send('activity', channel, {
                 content: `<@${interaction.user.id}> added author: ${getAuthorsString([newAuthor])}${newAuthor.reason ? ` with reason: ${newAuthor.reason}` : ''}`,
                 flags: MessageFlags.SuppressNotifications,
                 allowedMentions: { parse: [] },

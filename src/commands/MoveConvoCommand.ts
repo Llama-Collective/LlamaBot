@@ -5,6 +5,7 @@ import { replyEphemeral, splitIntoChunks } from "../utils/Util.js";
 import { getMoveConvoData, saveMoveConvoData } from "../support/MoveConvoTool.js";
 import { MoveConvoConfirmButton } from "../components/buttons/MoveConvoConfirmButton.js";
 import { MoveConvoCancelButton } from "../components/buttons/MoveConvoCancelButton.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export class MoveConvoCommand implements Command {
     getID(): string {
@@ -154,7 +155,7 @@ export class MoveConvoCommand implements Command {
         const failedList = [];
 
         // send notice to destination channel
-        const msg = await destinationChannel.send(`Moving ${messagesToMove.length} messages from ${currentChannel.url} to ${destinationChannel.url}.`).catch(() => { });
+        const msg = await Notifier.send('move-convo', destinationChannel, `Moving ${messagesToMove.length} messages from ${currentChannel.url} to ${destinationChannel.url}.`).catch(() => { });
         if (msg) movedMessageIds.push(msg.id);
 
         for (const msg of messagesToMove) {
@@ -169,7 +170,7 @@ export class MoveConvoCommand implements Command {
             for (let i = 0; i === 0 || i < contentSplit.length; i++) {
                 const part = contentSplit[i] || "";
                 const isLast = i === Math.max(contentSplit.length - 1, 0);
-                const sent = await webhook.send({
+                const sent = await Notifier.webhook('move-convo', webhook, {
                     content: part,
                     username: author.displayName || author.username,
                     avatarURL: author.displayAvatarURL(),
@@ -207,7 +208,7 @@ export class MoveConvoCommand implements Command {
             const failedText = `Warning: Failed to move the following messages:\n` + failedList.map(url => `- ${url}`).join('\n');
             const failedChunks = splitIntoChunks(failedText, 2000);
             for (const chunk of failedChunks) {
-                const message = await currentChannel.send({
+                const message = await Notifier.send('move-convo', currentChannel, {
                     content: chunk,
                     flags: [MessageFlags.SuppressNotifications]
                 }).catch(() => {
@@ -217,12 +218,12 @@ export class MoveConvoCommand implements Command {
             }
         }
 
-        await currentChannel.send(`Copied ${movedMessageIds.length} messages from ${currentChannel.url} to ${destinationChannel.url}`).catch(() => { });
+        await Notifier.send('move-convo', currentChannel, `Copied ${movedMessageIds.length} messages from ${currentChannel.url} to ${destinationChannel.url}`).catch(() => { });
         
         const confirmButton = (new MoveConvoCancelButton()).getBuilder();
         const cancelButton = (new MoveConvoConfirmButton()).getBuilder();
         const rows = [new ActionRowBuilder().addComponents(cancelButton, confirmButton) as any];
-        const confirmMessage = await currentChannel.send({
+        const confirmMessage = await Notifier.send('move-convo', currentChannel, {
             content: `Please confirm that the messages have been copied successfully. If so, click "Confirm" to delete the original messages. If there were issues, click "Undo" to delete the copied messages in ${destinationChannel}.`,
             flags: [MessageFlags.SuppressNotifications],
             components: rows

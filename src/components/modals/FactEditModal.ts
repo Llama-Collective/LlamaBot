@@ -3,15 +3,18 @@ import { Modal } from "../../interface/Modal.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { isAdmin, isEditor, isModerator, replyEphemeral } from "../../utils/Util.js";
 import { QAFactSheet } from "../../archive/PrivateFactBase.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class FactEditModal implements Modal {
+    readonly customId = CustomIds.factEditModal;
+
     getID(): string {
-        return "facteditmodal";
+        return this.customId.id;
     }
 
     async getBuilder(identifier: string, entry: QAFactSheet): Promise<ModalBuilder> {
         const modal = new ModalBuilder()
-            .setCustomId(`${this.getID()}|${identifier}`)
+            .setCustomId(this.customId.write(identifier))
             .setTitle('Edit Fact Entry');
 
         const questionInput = new TextInputBuilder()

@@ -17,6 +17,7 @@ import { runDictionaryStorageMigration } from "./DictionaryStorageMigration.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
 import { errorMessage } from "./GitUtils.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export enum DictionaryEntryStatus {
     PENDING = "PENDING",
@@ -665,7 +666,7 @@ export class DictionaryManager {
             return null;
         }
         const embed = this.buildStatusEmbed(entry);
-        const message = await thread.send({ embeds: [embed], components: this.buildStatusComponents(entry), flags: [MessageFlags.SuppressNotifications] }).catch(() => null);
+        const message = await Notifier.send('panel', thread, { embeds: [embed], components: this.buildStatusComponents(entry), flags: [MessageFlags.SuppressNotifications] }).catch(() => null);
         if (message) {
             await message.pin().catch(() => { });
         }
@@ -830,7 +831,7 @@ export class DictionaryManager {
             lines.push(`**${dup.matches.join(', ')}** in ${dup.entry.threadURL}`);
         }
 
-        await targetThread.send({
+        await Notifier.send('dictionary', targetThread, {
             content: `Potentially duplicate dictionary terms detected:\n${lines.join('\n')}`,
             flags: [MessageFlags.SuppressNotifications],
         }).catch(() => { });

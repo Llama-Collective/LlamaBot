@@ -1,10 +1,11 @@
 import { ButtonBuilder, ButtonInteraction } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
+import type { CustomIdCodec } from "../components/CustomIds.js";
 
 /**
  * Button interface for defining discord.js button components.
  */
-export interface Button {
+export interface Button<T = any> {
 
     /**
      * Returns the custom ID for the button.
@@ -12,12 +13,17 @@ export interface Button {
     getID(): string;
 
     /**
+     * Writes and reads the button's custom id (components/CustomIds.ts). Interactions are dispatched through it.
+     */
+    readonly customId: CustomIdCodec<T>;
+
+    /**
      * Returns the button builder
      */
     getBuilder(...args: any[]): Promise<ButtonBuilder> | ButtonBuilder;
 
     /**
-     * Executes the button action.
+     * Executes the button action with the arguments its custom id carries.
      */
-    execute(guildHolder: GuildHolder, interaction: ButtonInteraction, ...args: string[]): Promise<void>;
+    execute(guildHolder: GuildHolder, interaction: ButtonInteraction, args: T): Promise<void>;
 }

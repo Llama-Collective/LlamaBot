@@ -5,9 +5,14 @@ import { canEditSubmission, canSetPrivilegedTags, replyEphemeral, truncateString
 import { Submission } from "../../submissions/Submission.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { SetImagesMenu } from "./SetImagesMenu.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
+import { acknowledgeSilently } from "../../interaction/Reply.js";
 export class SetTagsMenu implements Menu {
+    readonly customId = CustomIds.setTagsMenu;
+
     getID(): string {
-        return "set-tags-menu";
+        return this.customId.id;
     }
 
     async getBuilder(guildHolder: GuildHolder, isMod: boolean, submission: Submission): Promise<StringSelectMenuBuilder> { 
@@ -26,7 +31,7 @@ export class SetTagsMenu implements Menu {
             })
         }
         return new StringSelectMenuBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setMinValues(0)
             .setMaxValues(Math.min(tags.length, 5))
             .setPlaceholder('Select tags')
@@ -43,20 +48,9 @@ export class SetTagsMenu implements Menu {
             )
     }
 
-    async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction, ..._args: string[]): Promise<void> {
-        const submissionId = interaction.channelId
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found');
-            return;
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return
-        }
+    async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction): Promise<void> {
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         const archiveChannelId = submission.getConfigManager().getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
         const channel = await guildHolder.getGuild().channels.fetch(archiveChannelId) as ForumChannel | null;
@@ -133,6 +127,7 @@ export class SetTagsMenu implements Menu {
         if (tagsUnset) {
             await SetImagesMenu.sendImagesMenuAndButton(submission, interaction);
         }
+        await acknowledgeSilently(interaction); // when nothing changed and nothing was said
 
         submission.checkReview()
     }

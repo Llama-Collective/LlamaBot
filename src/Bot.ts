@@ -13,6 +13,8 @@ import { getButtons } from "./components/buttons/index.js";
 import { getCommands } from "./commands/index.js";
 import { getMenus } from "./components/menus/index.js";
 import { getModals } from "./components/modals/index.js";
+import { splitCustomId } from "./components/CustomIds.js";
+import { answerEphemeral } from "./interaction/Reply.js";
 import { TempDataStore } from "./utils/TempDataStore.js";
 import { App } from "octokit";
 import { ContextMenuCommand } from "./interface/ContextMenuCommand.js";
@@ -361,40 +363,55 @@ export class Bot {
                     })
                 } catch (error) {
                     console.error(error)
-                    return replyEphemeral(interaction, 'An error occurred while executing the command.').catch(err => console.error('Failed to send ephemeral reply:', err));
+                    return answerEphemeral(interaction, 'An error occurred while executing the command.');
                 }
             } else if (interaction.isButton()) {
-                const customId = interaction.customId.split('|')
-                const button = this.buttons.get(customId[0])
+                const { id, args } = splitCustomId(interaction.customId)
+                const button = this.buttons.get(id)
                 if (!button) return
+                const value = button.customId.read(args)
+                if (value === null) {
+                    console.warn(`Ignoring a button with a custom id this bot never wrote: ${interaction.customId}`)
+                    return
+                }
 
                 try {
-                    await this.inSubmissionThread(guildHolder, interaction, () => button.execute(guildHolder, interaction, ...customId.slice(1)))
+                    await this.inSubmissionThread(guildHolder, interaction, () => button.execute(guildHolder, interaction, value))
                 } catch (error) {
                     console.error(error)
-                    return replyEphemeral(interaction, 'An error occurred while executing the button.').catch(err => console.error('Failed to send ephemeral reply:', err));
+                    return answerEphemeral(interaction, 'An error occurred while executing the button.');
                 }
             } else if (interaction.isAnySelectMenu()) {
-                const customId = interaction.customId.split('|')
-                const menu = this.menus.get(customId[0])
+                const { id, args } = splitCustomId(interaction.customId)
+                const menu = this.menus.get(id)
                 if (!menu) return
+                const value = menu.customId.read(args)
+                if (value === null) {
+                    console.warn(`Ignoring a menu with a custom id this bot never wrote: ${interaction.customId}`)
+                    return
+                }
 
                 try {
-                    await this.inSubmissionThread(guildHolder, interaction, () => menu.execute(guildHolder, interaction, ...customId.slice(1)))
+                    await this.inSubmissionThread(guildHolder, interaction, () => menu.execute(guildHolder, interaction, value))
                 } catch (error) {
                     console.error(error)
-                    return replyEphemeral(interaction, 'An error occurred while executing the menu.').catch(err => console.error('Failed to send ephemeral reply:', err));
+                    return answerEphemeral(interaction, 'An error occurred while executing the menu.');
                 }
             } else if (interaction.isModalSubmit()) {
-                const customId = interaction.customId.split('|')
-                const modal = this.modals.get(customId[0])
+                const { id, args } = splitCustomId(interaction.customId)
+                const modal = this.modals.get(id)
                 if (!modal) return
+                const value = modal.customId.read(args)
+                if (value === null) {
+                    console.warn(`Ignoring a modal with a custom id this bot never wrote: ${interaction.customId}`)
+                    return
+                }
 
                 try {
-                    await this.inSubmissionThread(guildHolder, interaction, () => modal.execute(guildHolder, interaction, ...customId.slice(1)))
+                    await this.inSubmissionThread(guildHolder, interaction, () => modal.execute(guildHolder, interaction, value))
                 } catch (error) {
                     console.error(error)
-                    return replyEphemeral(interaction, 'An error occurred while executing the modal.').catch(err => console.error('Failed to send ephemeral reply:', err));
+                    return answerEphemeral(interaction, 'An error occurred while executing the modal.');
                 }
             } else {
                 return replyEphemeral(interaction, 'Unknown interaction type!')

@@ -3,14 +3,17 @@ import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { getMoveConvoData, removeMoveConvoData } from "../../support/MoveConvoTool.js";
 import { replyEphemeral } from "../../utils/Util.js";
+import { CustomIds } from "../CustomIds.js";
 export class MoveConvoCancelButton implements Button {
+    readonly customId = CustomIds.moveConvoCancelButton;
+
     getID(): string {
-        return "mv-cancel-button";
+        return this.customId.id;
     }
 
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setLabel('Undo')
             .setStyle(ButtonStyle.Danger);
     }

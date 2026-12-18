@@ -9,6 +9,7 @@ import { hasReferencesChanged, Reference, ReferenceType, tagReferences, tagRefer
 import { iterateAllMessages } from "../utils/AttachmentUtils.js";
 import { safeJoinPath } from "../utils/SafePath.js";
 import { errorMessage } from "./GitUtils.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export async function republishAllEntries(
     guildHolder: GuildHolder,
@@ -40,7 +41,7 @@ export async function republishAllEntries(
                 const entry = await ArchiveEntry.fromFolder(entryPath);
 
                 if (!entry) {
-                    await channel.send({ content: `Entry ${entryRef.code} could not be loaded, skipping.` });
+                    await Notifier.send('command-output', channel, { content: `Entry ${entryRef.code} could not be loaded, skipping.` });
                     continue; // Skip if entry cannot be loaded
                 }
                 const entryData = entry.getData();
@@ -56,7 +57,7 @@ export async function republishAllEntries(
 
                 let result;
                 if (!entryData.post) {
-                    await channel.send({ content: `Entry ${entryData.code} does not have a post, skipping.` });
+                    await Notifier.send('command-output', channel, { content: `Entry ${entryData.code} does not have a post, skipping.` });
                 } else {
                     try {
                         result = await repositoryManager.addOrUpdateEntryFromData(entryData, entryData.post.forumId, {
@@ -64,16 +65,16 @@ export async function republishAllEntries(
                             reprocessImages,
                             reanalyzeAttachments: reanalyze
                         }, async () => { });
-                        await channel.send({ content: `Entry ${entryData.code} republished: ${result.newEntryData.post?.threadURL}` });
+                        await Notifier.send('command-output', channel, { content: `Entry ${entryData.code} republished: ${result.newEntryData.post?.threadURL}` });
                     } catch (e: any) {
                         console.error(e);
-                        await channel.send({ content: `Error republishing entry ${entryData.code}: ${e.message}` });
+                        await Notifier.send('command-output', channel, { content: `Error republishing entry ${entryData.code}: ${e.message}` });
                     }
                 }
 
                 // Get submission
                 if (!submission || !submissionChannel) {
-                    await channel.send({ content: `Submission for entry ${entryData.code} not found, skipping.` });
+                    await Notifier.send('command-output', channel, { content: `Submission for entry ${entryData.code} not found, skipping.` });
                     continue;
                 }
 
@@ -82,10 +83,10 @@ export async function republishAllEntries(
                 try {
                     await submission.statusUpdated();
                     if (!silent) {
-                        await submissionChannel.send(`Republished by bulk republish command, the post is now at ${result?.newEntryData?.post?.threadURL}`);
+                        await Notifier.send('status', submissionChannel, `Republished by bulk republish command, the post is now at ${result?.newEntryData?.post?.threadURL}`);
                     }
                 } catch (e: any) {
-                    await channel.send({ content: `Error updating submission ${entryData.code} status: ${e.message}` });
+                    await Notifier.send('command-output', channel, { content: `Error updating submission ${entryData.code} status: ${e.message}` });
                 }
 
                 if (wasArchived) {
@@ -475,7 +476,7 @@ export async function importLRSChannelTask(
             const content = group.messages.map(m => m.content).join('\n');
             const splitContent = splitIntoChunks(content, 2000);
 
-            const newThreadMessage = await webhook.send({
+            const newThreadMessage = await Notifier.webhook('import', webhook, {
                 threadName: group.title,
                 appliedTags: [importTagId],
                 content: splitContent[0] || "(no content)",
@@ -494,7 +495,7 @@ export async function importLRSChannelTask(
 
             // send remaining content if any
             for (let i = 1; i < splitContent.length; i++) {
-                await webhook.send({
+                await Notifier.webhook('import', webhook, {
                     threadId: thread.id,
                     content: splitContent[i] || "(no content)",
                     flags: [MessageFlags.SuppressNotifications],
@@ -590,7 +591,7 @@ export async function importACAChannelTask(
 
             const contentSplit = splitIntoChunks(starterMessage.content, 2000);
 
-            const newThreadMessage = await webhook.send({
+            const newThreadMessage = await Notifier.webhook('import', webhook, {
                 threadName: threadName,
                 appliedTags: [importTagId],
                 content: contentSplit[0],
@@ -625,7 +626,7 @@ export async function importACAChannelTask(
 
             // send remaining content if any
             for (let i = 1; i < contentSplit.length; i++) {
-                await webhook.send({
+                await Notifier.webhook('import', webhook, {
                     threadId: newThread.id,
                     content: contentSplit[i],
                     flags: [MessageFlags.SuppressNotifications],
@@ -656,7 +657,7 @@ export async function importACAChannelTask(
                 const messageContentSplit = splitIntoChunks(message.content, 2000);
 
                 // send first part with attachments
-                await webhook.send({
+                await Notifier.webhook('import', webhook, {
                     threadId: newThread.id,
                     content: messageContentSplit[0] || "(no content)",
                     files: Array.from(messageAttachments.values()),
@@ -668,7 +669,7 @@ export async function importACAChannelTask(
 
                 // send remaining parts
                 for (let i = 1; i < messageContentSplit.length; i++) {
-                    await webhook.send({
+                    await Notifier.webhook('import', webhook, {
                         threadId: newThread.id,
                         content: messageContentSplit[i],
                         flags: [MessageFlags.SuppressNotifications],

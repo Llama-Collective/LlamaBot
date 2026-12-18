@@ -6,6 +6,7 @@ import { BanUserButton } from "../components/buttons/BanUserButton.js";
 import { LiftTimeoutButton } from "../components/buttons/LiftTimeoutButton.js";
 import { AttachmentsState, UserData } from "./UserData.js";
 import { replyEphemeral, truncateStringWithEllipsis } from "../utils/Util.js";
+import { Notifier } from "../notify/Notifier.js";
 
  
 const RENEW_WINDOW_MS = 15 * 24 * 60 * 60 * 1000; // 15 days - if user sends a message after verifying butbefore expiry and within this window, renew their verification without requiring them to click the button again.
@@ -190,7 +191,7 @@ export class AntiSpamSystem {
             .addComponents(new NotABotButton().getBuilder(message.author.id));
 
         try {
-            const warningMsg = await message.reply({ embeds: [embed], components: [row as any] });
+            const warningMsg = await Notifier.reply('moderation', message, { embeds: [embed], components: [row as any] });
             pendingUser.messageRefs.add(this.getMessageRef(warningMsg));
             pendingUser.warningURL = warningMsg.url;
 
@@ -236,7 +237,7 @@ export class AntiSpamSystem {
                 const guild = this.guildHolder.getGuild();
                 const channel = await guild.channels.fetch(pendingUser.channelId).catch(() => null);
                 if (channel?.isSendable()) {
-                    const followUpMessage = await channel.send({
+                    const followUpMessage = await Notifier.send('moderation', channel, {
                         content: `⚠️ <@${userId}>, you still have not verified that you're not a bot. **You have 2 minutes remaining before you are timed out.** Click the button in the ${pendingUser.warningURL ? `[original warning message](${pendingUser.warningURL})` : 'previous message'} to verify now!`,
                     });
 
@@ -385,8 +386,8 @@ export class AntiSpamSystem {
                     };
 
                     const modChannel = this.guildHolder.getConfigManager().getConfig(GuildConfigs.MOD_LOG_CHANNEL_ID);
-                    if (modChannel && msg.forward) {
-                        await msg.forward(modChannel).catch(() => null);
+                    if (modChannel) {
+                        await Notifier.forward('moderation', msg, modChannel).catch(() => null);
                     }
                 }
 
@@ -416,7 +417,7 @@ export class AntiSpamSystem {
 
             const modChannel = await guild.channels.fetch(this.guildHolder.getConfigManager().getConfig(GuildConfigs.MOD_LOG_CHANNEL_ID)).catch(() => null);
             if (modChannel && modChannel.isSendable()) {
-                await modChannel.send({ embeds: [embed], components: [actionRow as any], flags: [MessageFlags.SuppressNotifications] });
+                await Notifier.send('moderation', modChannel, { embeds: [embed], components: [actionRow as any], flags: [MessageFlags.SuppressNotifications] });
             }
             return;
         }
@@ -447,7 +448,7 @@ export class AntiSpamSystem {
 
         const modChannel = await guild.channels.fetch(this.guildHolder.getConfigManager().getConfig(GuildConfigs.MOD_LOG_CHANNEL_ID)).catch(() => null);
         if (modChannel && modChannel.isSendable()) {
-            await modChannel.send({ embeds: [embed], components: [actionRow as any], flags: [MessageFlags.SuppressNotifications] });
+            await Notifier.send('moderation', modChannel, { embeds: [embed], components: [actionRow as any], flags: [MessageFlags.SuppressNotifications] });
         }
     }
 
@@ -601,7 +602,7 @@ export class AntiSpamSystem {
                     .setDescription(`Unfortunately, <@${message.author.id}> is immune to honeypot timeouts because I cannot manage their role.`)
                     .setFooter({ text: `This is a honeypot channel to catch spammers.` });
                 if (message.channel.isSendable()) {
-                    await message.channel.send({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+                    await Notifier.send('moderation', message.channel, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
                 }
                 return true;
             }
@@ -617,7 +618,7 @@ export class AntiSpamSystem {
                     .setDescription(`Unfortunately, <@${message.author.id}> is immune to honeypot because I do not have permission to timeout them.`)
                     .setFooter({ text: `This is a honeypot channel to catch spammers.` });
                 if (message.channel.isSendable()) {
-                    await message.channel.send({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+                    await Notifier.send('moderation', message.channel, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
                 }
                 return true;
             }
@@ -643,7 +644,7 @@ export class AntiSpamSystem {
                 .setDescription(`Timed out <@${message.author.id}> for sending a message in the honeypot channel and deleted ${deletedMessages} of their messages in the past hour.`)
                 .setFooter({ text: `This is a honeypot channel to catch spammers.` });
             if (message.channel.isSendable()) {
-                await message.channel.send({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+                await Notifier.send('moderation', message.channel, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
             }
         } catch (e: any) {
             console.error(`Failed to timeout member ${message.author.id} in guild ${guild.name}:`, e);

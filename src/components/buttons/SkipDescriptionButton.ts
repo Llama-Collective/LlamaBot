@@ -7,36 +7,27 @@ import { SetDescriptionButton } from "./SetDescriptionButton.js";
 import { SetImagesMenu } from "../menus/SetImagesMenu.js";
 import { SetAttachmentsMenu } from "../menus/SetAttachmentsMenu.js";
 import { getAttachmentDescriptionForMenus, isAttachmentImage } from "../../utils/AttachmentUtils.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds, type SkipDescriptionArgs } from "../CustomIds.js";
 
 export class SkipDescriptionButton implements Button {
+    readonly customId = CustomIds.skipDescriptionButton;
+
     getID(): string {
-        return "skip-desc-btn";
+        return this.customId.id;
     }
 
     getBuilder(isImage: boolean, attachmentID: Snowflake, taskID: string, all: boolean): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.getID() + '|' + (isImage ? 'i' : 'a') + '|' + attachmentID + '|' + taskID + '|' + (all ? '1' : '0'))
+            .setCustomId(this.customId.write({ isImage, attachmentId: attachmentID, taskId: taskID, all }))
             .setLabel(all ? 'Skip All' : 'Skip Adding Info')
             .setStyle(all ? ButtonStyle.Danger : ButtonStyle.Secondary);
     }
 
-    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, type: string, attachmentID: Snowflake, taskID: string, all: string): Promise<void> {
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found');
-            return;
-        }
+    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, { isImage, attachmentId: attachmentID, taskId: taskID, all: isAll }: SkipDescriptionArgs): Promise<void> {
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return
-        }
-
-        const isImage = type === 'i';
-        const isAll = all === '1';
         const processing = isImage ? submission.imagesProcessing : submission.attachmentsProcessing;
 
         if (processing) {

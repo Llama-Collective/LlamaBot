@@ -11,15 +11,20 @@ import { SetImagesMenu } from "../menus/SetImagesMenu.js";
 import { EditInfoMultipleButton } from "../buttons/EditInfoMultipleButton.js";
 import { safeJoinPath } from "../../utils/SafePath.js";
 import { Image } from "../../submissions/Image.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
+import { Notifier } from "../../notify/Notifier.js";
 
 export class AddImageModal implements Modal {
+    readonly customId = CustomIds.addImageModal;
+
     getID(): string {
-        return "add-image-modal";
+        return this.customId.id;
     }
 
     getBuilder(ordinal: number): ModalBuilder {
         const modal = new ModalBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setTitle('Add Image')
 
         const uploadInput = new FileUploadBuilder()
@@ -64,24 +69,8 @@ export class AddImageModal implements Modal {
     }
 
     async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction): Promise<void> {
-        const submissionId = interaction.channelId
-        if (!submissionId) {
-            replyEphemeral(interaction, 'Submission ID not found')
-            return
-        }
-
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         if (submission.imagesProcessing) {
             replyEphemeral(interaction, 'Images are currently being processed. Please wait until they are done.');
@@ -149,7 +138,7 @@ export class AddImageModal implements Modal {
 
             const member = interaction.guild?.members.cache.get(interaction.user.id);
 
-            const message = await webhook.send({
+            const message = await Notifier.webhook('upload', webhook, {
                 username: member?.displayName || interaction.user.username,
                 avatarURL: member?.displayAvatarURL(),
                 content: description.length > 0 ? `Description: ${description}` : '',

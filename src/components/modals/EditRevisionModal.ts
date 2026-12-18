@@ -7,15 +7,19 @@ import { RevisionEmbed } from "../../embed/RevisionEmbed.js";
 import { markdownMatchSchema, schemaToMarkdownTemplate } from "../../utils/MarkdownUtils.js";
 import { FixErrorsButton } from "../buttons/FixErrorsButton.js";
 import { tagReferencesInSubmissionRecords } from "../../utils/ReferenceUtils.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class EditRevisionModal implements Modal {
+    readonly customId = CustomIds.editRevisionModal;
+
     getID(): string {
-        return "edit-revision-modal";
+        return this.customId.id;
     }
 
     getBuilder(guildHolder: GuildHolder, revision: Revision, storedID?: Snowflake): ModalBuilder {
         const modal = new ModalBuilder()
-            .setCustomId(this.getID() + '|' + revision.id)
+            .setCustomId(this.customId.write(revision.id))
             .setTitle('Edit Submission')
 
         const descriptionInput = new TextInputBuilder()
@@ -63,24 +67,8 @@ export class EditRevisionModal implements Modal {
     }
 
     async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, revisionId: Snowflake): Promise<void> {
-        const submissionId = interaction.channelId
-        if (!submissionId) {
-            replyEphemeral(interaction, 'Submission ID not found')
-            return
-        }
-
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         const revision = await submission.getRevisionsManager().getRevisionById(revisionId)
         if (!revision) {

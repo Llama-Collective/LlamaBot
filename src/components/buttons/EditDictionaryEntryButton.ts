@@ -5,15 +5,18 @@ import { isEditor, isModerator, replyEphemeral } from "../../utils/Util.js";
 import { DictionaryEditModal } from "../modals/DictionaryEditModal.js";
 import { GuildConfigs } from "../../config/GuildConfigs.js";
 import { DictionaryEntryStatus } from "../../archive/DictionaryManager.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class EditDictionaryEntryButton implements Button {
+    readonly customId = CustomIds.editDictionaryEntryButton;
+
     getID(): string {
-        return "dictionary-edit-button";
+        return this.customId.id;
     }
 
     getBuilder(entryId: string, isApproved: boolean): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(`${this.getID()}|${entryId}`)
+            .setCustomId(this.customId.write(entryId))
             .setLabel('Edit Entry')
             .setStyle(isApproved ? ButtonStyle.Secondary : ButtonStyle.Primary);
     }

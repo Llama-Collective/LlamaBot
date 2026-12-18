@@ -4,32 +4,26 @@ import { Button } from "../../interface/Button.js";
 import { canPublishSubmission, replyEphemeral } from "../../utils/Util.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { PublishAddSummaryModal } from "../modals/PublishAddSummaryModal.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class PublishButton implements Button {
+    readonly customId = CustomIds.publishButton;
+
     getID(): string {
-        return "publish-button";
+        return this.customId.id;
     }
 
     getBuilder(is_published: boolean): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setLabel(is_published ? 'Republish!' : 'Publish!')
             .setStyle(ButtonStyle.Success);
     }
 
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found');
-            return;
-        }
-
-        if (
-            !canPublishSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, canPublishSubmission);
+        if (!submission) return;
 
         if (!submission.isPublishable()) {
             replyEphemeral(interaction, 'Submission is not publishable yet!');

@@ -5,6 +5,7 @@ import { isDiscordAuthor, isEditor, isEndorser, isModerator, replyEphemeral } fr
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { AuthorType } from "../submissions/Author.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
+import { withSubmission } from "../interaction/SubmissionGuard.js";
 
 export class EndorseCommand implements Command {
     getID(): string {
@@ -35,12 +36,8 @@ export class EndorseCommand implements Command {
             return;
         }
 
-        const channelId = interaction.channelId;
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'You can only use this command in a submission channel.');
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, null, { notFound: "You can only use this command in a submission channel." });
+        if (!submission) return;
 
         // Check if self endorsement is disallowed
         const selfEndorsementDisallowed = guildHolder.getConfigManager().getConfig(GuildConfigs.SELF_ENDORSEMENT_DISALLOWED);

@@ -1,14 +1,19 @@
 import { ChannelType, MessageFlags, Snowflake, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
-import { canEditSubmission, getCodeAndDescriptionFromTopic, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
+import { canEditSubmission, getCodeAndDescriptionFromTopic, truncateStringWithEllipsis } from "../../utils/Util.js";
 import { Submission } from "../../submissions/Submission.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { SetTagsMenu } from "./SetTagsMenu.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
+import { acknowledgeSilently } from "../../interaction/Reply.js";
 
 export class SetArchiveChannelMenu implements Menu {
+    readonly customId = CustomIds.setArchiveChannelMenu;
+
     getID(): string {
-        return "set-archive-channel-menu";
+        return this.customId.id;
     }
 
     async getBuilder(guildHolder: GuildHolder, category: Snowflake, submission: Submission): Promise<StringSelectMenuBuilder> {
@@ -33,7 +38,7 @@ export class SetArchiveChannelMenu implements Menu {
 
         const currentArchiveChannel = submission.getConfigManager().getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
         return new StringSelectMenuBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setMinValues(1)
             .setMaxValues(1)
             .setPlaceholder('Select archive channel')
@@ -49,23 +54,13 @@ export class SetArchiveChannelMenu implements Menu {
     }
 
     async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction): Promise<void> {
-        const submissionId = interaction.channelId
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         const newChannel = interaction.values[0]
         const currentChannel = submission.getConfigManager().getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
         if (currentChannel === newChannel) {
+            await acknowledgeSilently(interaction); // nothing changed, nothing to say
             return
         }
         submission.getConfigManager().setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, newChannel);
