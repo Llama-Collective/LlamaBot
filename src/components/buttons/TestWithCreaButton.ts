@@ -63,7 +63,7 @@ export class TestWithCreaButton implements Button {
         const cutoff = Date.now();
         const { token, jti } = signGrant({ archive: guildHolder.getGuild().id, submission: submission.getId(), revision: revision.id, user: interaction.user.id, name, role }, key);
         await interaction.reply({
-            content: `**[Open this submission in Crea](${grantLink(token)})**\nThe link is yours alone and works once, within 15 minutes. Everything you do there is public, under your Discord name.`,
+            content: `**[Open this submission in Crea](${grantLink(token)})**\nThe link is yours alone and works for 15 minutes. Everything you do there is public, under your Discord name.`,
             flags: MessageFlags.Ephemeral,
         });
         const channel = await submission.getSubmissionChannel(true);
