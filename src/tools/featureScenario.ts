@@ -52,7 +52,7 @@ async function main(): Promise<void> {
         const checklist = await waitFor('the checklist proposal', async () => (sconfig.getConfig(SubmissionConfigs.PENDING_CHANGES) ?? []).find(change => change.kind === 'checklist'), 120_000);
         check('(model) the agent proposed the checklist for the thread owner', !!checklist && checklist.forUser === thread.ownerId, checklist ? `${checklist.summary}: ${Object.keys(checklist.reasons).join(', ')}` : 'none');
         const quiet = (await botMessages(thread, botId)).filter(message => message.id !== thread.id && message.id !== sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID));
-        check('a new submission in a quiet archive gets no welcome messages', quiet.length === 0, quiet.map(message => (message.content || message.embeds.map(embed => embed.title ?? embed.description ?? '').join('/')).slice(0, 60)).join(' | '));
+        check('a new submission in a quiet archive gets no welcome messages', quiet.length === 0, quiet.map(message => JSON.stringify({ type: message.type, content: message.content.slice(0, 60), embeds: message.embeds.map(embed => (embed.title ?? embed.description ?? '').slice(0, 60)), files: [...message.attachments.values()].map(file => file.name), components: message.components.length, flags: message.flags.bitfield })).join(' | '));
         await fillSubmission(holder, thread, submission);
         const firstRef = submission.getRevisionsManager().getCurrentRevision();
         const first = firstRef ? await submission.getRevisionsManager().getRevisionById(firstRef.id) : null;
@@ -99,11 +99,11 @@ async function main(): Promise<void> {
         check('capturing posted nothing (only the scenario\'s own message is new)', after === before + 1, `${before} → ${after}`);
 
         // L3: the panel shows whose turn it is and its actions.
-        const panel = await thread.messages.fetch(sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID));
+        const panel = await thread.messages.fetch({ message: sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID)!, force: true });
         const ids = panel.components.flatMap(row => 'components' in row ? row.components.map(component => ('customId' in component ? component.customId : null) ?? '') : []);
         check('the panel has Edit post, View post, History and Since you looked', ['p-edit', 'p-view', 'p-history', 'p-since'].every(id => ids.some(customId => customId === id || customId.startsWith(`${id}|`))), ids.join(' '));
         const description = panel.embeds[0]?.description ?? '';
-        check('the panel says what happens next and lists the posted file', description.startsWith('**') && description.includes('sorter_v2.litematic'), description.split('\n')[0]);
+        check('the panel says what happens next and lists the posted file', description.startsWith('**') && /sorter\\?_v2\.litematic/.test(description), description.split('\n')[0]);
 
         // L2: ready to publish posts no status message; the owner (the bot: its DM fails) gets one short line instead.
         await endorseAsBot(bot, holder, submission);

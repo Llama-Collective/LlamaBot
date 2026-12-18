@@ -1,3 +1,4 @@
+import { publishedAnnouncement } from "../../submissions/Publish.js";
 import { LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
 import type { AnnouncementDraft } from "../../submissions/SubmissionState.js";
 import { isFeatureOn } from "../../features/Features.js";
@@ -128,15 +129,11 @@ export class PublishAddSummaryModal implements Modal {
         //     content: `Submission published successfully! ${url}` + (isLocked ? `\nNote: The submission has been locked to prevent republishing. Please contact an editor/endorser if it needs to be republished.` : ''),
         // });
 
-        const message = `<@${interaction.user.id}> published the submission! ${url}`;
-        const lockNote = isLocked ? `\nNote: The submission has been locked to prevent republishing. Please contact an editor/endorser if it needs to be republished.` : '';
-
-        const commitMessage = publishMessage.message ? `\nSummary: ${publishMessage.message}` : '';
-        const detailedMessage = publishMessage.detailedDescription ? `\nDetails:\n${publishMessage.detailedDescription}` : '';
-        
+        // Every publish is announced in the submission's thread (statement 54), a quiet archive's and a git-only one
+        // included: only the progress above is kept to the person publishing.
         await interaction.followUp({
-            content: truncateStringWithEllipsis(message + lockNote + commitMessage + detailedMessage, 2000),
-            ...(quiet ? { flags: MessageFlags.Ephemeral, allowedMentions: { parse: [] } } : {}),
+            content: truncateStringWithEllipsis(publishedAnnouncement(interaction.user.id, silent, url, isLocked, publishMessage), 2000),
+            ...(quiet ? { allowedMentions: { parse: [] } } : {}),
         });
 
     }
