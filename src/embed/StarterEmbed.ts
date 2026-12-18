@@ -1,5 +1,6 @@
 import { TestWithCreaButton } from "../components/buttons/TestWithCreaButton.js";
-import { ActionRowBuilder, ButtonBuilder, EmbedBuilder } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from "discord.js";
+import { recordLink } from "../crea/CreaRecord.js";
 import { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { SetArchiveChannelButton } from "../components/buttons/SetArchiveChannelButton.js";
@@ -131,6 +132,12 @@ export class StarterEmbed {
             description += `:lock: The submission is currently locked from republishing. Reason: ${configs.getConfig(SubmissionConfigs.LOCK_REASON) || 'No reason provided.'}\n`
         }
 
+        // The Crea record's summary (M4): one line, updated in place when the bot reads the record again.
+        const creaRecord = TestWithCreaButton.shown(submission.getGuildHolder()) ? configs.getConfig(SubmissionConfigs.CREA_RECORD) : null;
+        if (creaRecord !== null && creaRecord.people > 0) {
+            description += `:test_tube: Tested in Crea by ${creaRecord.people} ${creaRecord.people === 1 ? 'person' : 'people'} · ${creaRecord.conversations} conversation${creaRecord.conversations === 1 ? '' : 's'}\n`
+        }
+
         description += `\nLast updated: <t:${Math.floor(Date.now() / 1000)}:F>`
 
         // Link to the latest version of the submission
@@ -168,10 +175,12 @@ export class StarterEmbed {
             row.addComponents(new PublishButton().getBuilder(status === SubmissionStatus.ACCEPTED));
         }
 
-        // Testing in Crea, once the archive turns it on (decision 103) and the submission has a draft to test.
-        const testRow = currentRevision && status !== SubmissionStatus.REJECTED && TestWithCreaButton.shown(submission.getGuildHolder())
-            ? new ActionRowBuilder<ButtonBuilder>().addComponents(new TestWithCreaButton().getBuilder())
-            : null;
+        // Testing in Crea, once the archive turns it on (decision 103) and the submission has a draft to test; the
+        // public record (M4) once anyone has tested it, readable even after a rejection (decision 53).
+        const testButtons: ButtonBuilder[] = [];
+        if (currentRevision && status !== SubmissionStatus.REJECTED && TestWithCreaButton.shown(submission.getGuildHolder())) testButtons.push(new TestWithCreaButton().getBuilder());
+        if (creaRecord !== null && creaRecord.people > 0) testButtons.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Tests").setURL(recordLink(creaRecord.id)));
+        const testRow = testButtons.length > 0 ? new ActionRowBuilder<ButtonBuilder>().addComponents(testButtons) : null;
 
         return new StarterEmbed(embed, row, testRow);
     }

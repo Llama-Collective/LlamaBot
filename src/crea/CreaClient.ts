@@ -27,7 +27,8 @@ export function grantLink(token: string): string {
 }
 
 /** Posts one signed message to Crea. Throws with Crea's answer when it refuses. */
-export async function sendToCrea(message: string, timeoutMs = 15_000): Promise<void> {
+/** Sends one signed message; answers Crea's JSON reply (`{ok: true}` for most kinds). */
+export async function sendToCrea(message: string, timeoutMs = 15_000): Promise<unknown> {
     const response = await fetch(`${CREA_API_URL}/grants/message`, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -39,6 +40,7 @@ export async function sendToCrea(message: string, timeoutMs = 15_000): Promise<v
         try { detail = ((await response.json()) as { error?: string }).error ?? ""; } catch { /* not JSON */ }
         throw new Error(`Crea answered ${response.status}${detail ? `: ${detail}` : ""}`);
     }
+    return response.json().catch(() => null);
 }
 
 /** Sends in the background, retrying a few times (a refusal other than a 5xx or 429 is final). Never throws. */

@@ -8,6 +8,7 @@ import { Attachment } from "./Attachment.js";
 import { Author, DiscordAuthor } from "./Author.js";
 import { DiscordPostReference } from "../archive/ArchiveEntry.js";
 import { Reference } from "../utils/ReferenceUtils.js";
+import type { CreaRecordState } from "../crea/CreaRecord.js";
 
 export const SubmissionConfigs = {
     /**
@@ -42,6 +43,12 @@ export const SubmissionConfigs = {
      * Is holded
      */
     ON_HOLD: new Config<boolean>("on_holded", false),
+
+    /**
+     * The submission's public testing record on Crea (M4): its unlisted id and the last summary read from Crea, or
+     * null before anyone tested it.
+     */
+    CREA_RECORD: new Config<CreaRecordState | null>("crea_record", null, isObjectOrNull),
 
     /**
      * Hold reason

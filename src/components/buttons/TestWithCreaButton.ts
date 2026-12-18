@@ -8,6 +8,7 @@ import { GuildConfigs } from "../../config/GuildConfigs.js";
 import { enabledCreaFeatures } from "../../crea/CreaFeatures.js";
 import { signGrant } from "../../crea/CreaGrant.js";
 import { creaRole, grantLink, sendThreadSnapshot } from "../../crea/CreaClient.js";
+import { refreshCreaRecordLater } from "../../crea/CreaRecord.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds } from "../CustomIds.js";
 
@@ -67,5 +68,7 @@ export class TestWithCreaButton implements Button {
         });
         const channel = await submission.getSubmissionChannel(true);
         if (channel) sendThreadSnapshot(channel, guildHolder.getGuild().id, submission.getId(), jti, cutoff, key);
+        // The panel's Tests button and summary follow what the person does there (M4), read back a few times.
+        refreshCreaRecordLater(guildHolder, submission.getId());
     }
 }
