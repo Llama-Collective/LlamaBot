@@ -3,7 +3,7 @@ import { EmbeddingsEntry, EmbeddingsSearchResult } from "../llm/EmbeddingUtils.j
 import { Snowflake } from "discord.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
-import { EmbeddingIndex } from "./EmbeddingIndex.js";
+import { EmbeddingIndex, type EmbeddingIndexOptions } from "./EmbeddingIndex.js";
 
 export type QAFactSheet = {
     question: string;
@@ -17,15 +17,26 @@ export class PrivateFactBase {
     private isEnabled: boolean = false;
     private index: EmbeddingIndex;
 
-    constructor(private folderPath: string) {
+    /** Settles once the folder has been read and its embeddings brought up to date. */
+    readonly ready: Promise<void>;
+
+    /** `index` replaces the embedder and vector store (tests); by default the Python server and hnswlib. */
+    constructor(private folderPath: string, index: Pick<EmbeddingIndexOptions, 'embedder' | 'store'> = {}) {
         this.folderPath = safeWorkspacePath(folderPath);
         this.index = new EmbeddingIndex({
             embeddingsPath: safeJoinPath(this.folderPath, 'embeddings.json'),
             indexPath: safeJoinPath(this.folderPath, 'hnsw.idx'),
             lookupPath: safeJoinPath(this.folderPath, 'embeddings_lookup.json'),
+            embedder: index.embedder,
+            store: index.store,
         });
 
-        this.init();
+        this.ready = this.init();
+    }
+
+    /** Drops the cached vector index and its timer. */
+    dispose(): void {
+        this.index.invalidate();
     }
 
     private async getJSONFileList(): Promise<string[]> {
@@ -181,8 +192,8 @@ export class PrivateFactBase {
         }
         data[index] = entry;
 
-        // write updated entry
-        await writeFileAtomic(path, JSON.stringify(entry, null, 2));
+        // Write the whole category back: the file is the array of every fact in it.
+        await writeFileAtomic(path, JSON.stringify(data, null, 2));
 
         // update embeddings
         const embeddings = await this.index.load();
