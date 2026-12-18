@@ -9,6 +9,7 @@ import { Author, DiscordAuthor } from "./Author.js";
 import { DiscordPostReference } from "../archive/ArchiveEntry.js";
 import { Reference } from "../utils/ReferenceUtils.js";
 import type { CreaRecordState } from "../crea/CreaRecord.js";
+import type { CreaPublishChoice } from "../crea/CreaPublish.js";
 
 export const SubmissionConfigs = {
     /**
@@ -49,6 +50,8 @@ export const SubmissionConfigs = {
      * null before anyone tested it.
      */
     CREA_RECORD: new Config<CreaRecordState | null>("crea_record", null, isObjectOrNull),
+    /** The editor's confirmation of the published Crea copy (M5.2): the timelines it leaves out, and who confirmed. */
+    CREA_PUBLISH: new Config<CreaPublishChoice | null>("crea_publish", null, isObjectOrNull),
 
     /**
      * Hold reason

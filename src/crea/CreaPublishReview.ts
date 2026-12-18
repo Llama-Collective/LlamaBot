@@ -1,0 +1,106 @@
+/**
+ * `/crea publish` (M5.2): an editor reviews what of a submission's Crea session the archive publishes. Crea drafts
+ * which timelines to leave out; the editor sees them as a pre-checked list, adjusts it and confirms, or publishes
+ * everything. The choice is kept on the submission and sent to Crea, which starts the copy and records the
+ * confirmation publicly. Everything here is ephemeral: nothing is posted in the thread (decision 31).
+ */
+import { randomBytes } from "node:crypto";
+import {
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType, MessageFlags, StringSelectMenuBuilder,
+    type ChatInputCommandInteraction, type MessageComponentInteraction,
+} from "discord.js";
+import type { GuildHolder } from "../GuildHolder.js";
+import type { Submission } from "../submissions/Submission.js";
+import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import { isAdmin, isEditor } from "../permissions/Permissions.js";
+import { CREA_TRANSPORT, draftPrune, listedTimelines, requestExport, timelineOption, type CreaPublishChoice, type CreaTransport, type PruneDraft, type PublishRole } from "./CreaPublish.js";
+import { copyCreaSessionLater, publishesToCrea } from "./CreaPublishing.js";
+
+/** How long the list waits for the editor. */
+const REVIEW_MS = 10 * 60_000;
+
+function publishRole(interaction: ChatInputCommandInteraction, guildHolder: GuildHolder): PublishRole | null {
+    if (isAdmin(interaction)) return "admin";
+    if (isEditor(interaction, guildHolder)) return "editor";
+    return null;
+}
+
+export async function reviewCreaPublish(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction, submission: Submission, transport: CreaTransport = CREA_TRANSPORT): Promise<void> {
+    const key = guildHolder.getBot().getCreaGrantKey();
+    if (!publishesToCrea(guildHolder) || key === null) {
+        await interaction.reply({ content: "Publishing Crea sessions is not turned on for this archive.", flags: MessageFlags.Ephemeral });
+        return;
+    }
+    const role = publishRole(interaction, guildHolder);
+    if (role === null) {
+        await interaction.reply({ content: "Only editors and admins choose what of a Crea session is published.", flags: MessageFlags.Ephemeral });
+        return;
+    }
+    const name = (interaction.inCachedGuild() ? interaction.member.displayName : null) || interaction.user.displayName || interaction.user.username;
+    const person = { by: interaction.user.id, name: name.slice(0, 64), role };
+    const target = { archive: guildHolder.getGuild().id, submission: submission.getId(), key };
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+
+    let draft: PruneDraft;
+    try {
+        const answer = await draftPrune(transport, target, person);
+        if (answer.state === "drafting") { await interaction.editReply("Crea is still drafting its suggestion. Run this again in a minute."); return; }
+        if (answer.state === "failed") { await interaction.editReply(`Crea could not draft a suggestion: ${answer.message}`); return; }
+        draft = answer.draft;
+    } catch (error) {
+        await interaction.editReply(`Crea did not answer: ${(error as Error)?.message ?? error}. Try again in a moment.`);
+        return;
+    }
+
+    const { shown, hidden } = listedTimelines(draft);
+    const nonce = randomBytes(6).toString("hex");
+    const ids = { select: `creaPublish~${nonce}~leave`, confirm: `creaPublish~${nonce}~confirm`, all: `creaPublish~${nonce}~all` };
+    const suggested = new Set(draft.leaveOut.map(row => row.branch));
+    let leaveOut = shown.filter(t => suggested.has(t.branch)).map(t => t.branch);
+    const menu = new StringSelectMenuBuilder().setCustomId(ids.select).setPlaceholder("Timelines to leave out")
+        .setMinValues(0).setMaxValues(shown.length)
+        .addOptions(shown.map(t => ({ value: String(t.branch), ...timelineOption(draft, t.branch), default: suggested.has(t.branch) })));
+    const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId(ids.confirm).setLabel("Confirm").setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId(ids.all).setLabel("Publish everything").setStyle(ButtonStyle.Secondary));
+    const lines = [
+        `**What to publish from this submission's Crea session.** ${draft.summary}`.trim(),
+        "The checked timelines are left out of the published copy (the session itself keeps them).",
+        hidden > 0 ? `${hidden} more timeline${hidden === 1 ? " is" : "s are"} kept and not listed.` : "",
+    ].filter(Boolean);
+    const reply = await interaction.editReply({
+        content: lines.join("\n"),
+        components: shown.length > 0 ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu), buttons] : [buttons],
+        allowedMentions: { parse: [] },
+    });
+
+    const collector = reply.createMessageComponentCollector({ time: REVIEW_MS, filter: (i: MessageComponentInteraction) => i.user.id === interaction.user.id && i.customId.startsWith(`creaPublish~${nonce}~`) });
+    collector.on("collect", async (component: MessageComponentInteraction) => {
+        if (component.componentType === ComponentType.StringSelect && component.isStringSelectMenu()) {
+            leaveOut = component.values.map(Number);
+            await component.deferUpdate();
+            return;
+        }
+        collector.stop("chosen");
+        const choice: CreaPublishChoice = { ...person, leaveOut: component.customId === ids.all ? [] : leaveOut, at: Date.now() };
+        submission.getConfigManager().setConfig(SubmissionConfigs.CREA_PUBLISH, choice);
+        await component.update({ content: "Confirmed. Crea is making the copy…", components: [] });
+        let outcome: string;
+        try {
+            const job = await requestExport(transport, target, choice);
+            outcome = job.state === "failed" ? `Crea refused the copy: ${job.message ?? ""}` : "Crea is making the copy";
+        } catch (error) {
+            outcome = `Crea did not answer (${(error as Error)?.message ?? error}); the copy is asked for again when the entry is published`;
+        }
+        const left = choice.leaveOut.length === 0 ? "every timeline is published" : `leaving out timeline${choice.leaveOut.length === 1 ? "" : "s"} ${choice.leaveOut.join(", ")}`;
+        const accepted = submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.ACCEPTED;
+        // An entry already published gets its copy now; otherwise it follows the publish.
+        if (accepted) copyCreaSessionLater(guildHolder, submission, transport);
+        await interaction.editReply({ content: `Confirmed: ${left}. ${outcome}; ${accepted ? "it is committed beside the published entry when ready." : "it is committed with the entry when it is published."}`, components: [] })
+            .catch(error => console.warn("Could not answer /crea publish:", error));
+    });
+    collector.on("end", (_collected, reason) => {
+        if (reason !== "chosen") void interaction.editReply({ content: "The review timed out; nothing was confirmed. Run `/crea publish` again.", components: [] }).catch(() => {});
+    });
+}

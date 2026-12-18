@@ -7,10 +7,11 @@ import { GuildConfigs } from "../config/GuildConfigs.js";
 import { signMessage } from "../crea/CreaGrant.js";
 import { canManageCrea, sendToCrea } from "../crea/CreaClient.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
+import { reviewCreaPublish } from "../crea/CreaPublishReview.js";
 
 /**
- * Staff controls for testing in Crea (decision 50): a submission's pool (raise or lower it, freeze it) and blocking a
- * person. Editors and guild admins only; Crea applies the signed request. Registered only where testWithCrea is on.
+ * Staff controls for testing in Crea (decision 50): a submission's pool (raise or lower it, freeze it), blocking a
+ * person, and choosing what of a submission's Crea session is published (`publish`, M5.2). Editors and guild admins only; Crea applies the signed request. Registered only where testWithCrea is on.
  */
 export class CreaCommand implements Command {
     getID(): string {
@@ -30,6 +31,7 @@ export class CreaCommand implements Command {
             .addNumberOption(option => option.setName("credits").setDescription("Credits added to the pool's limit (negative lowers it; replaces the last adjustment)").setRequired(true).setMinValue(-1_000_000).setMaxValue(1_000_000)));
         builder.addSubcommand(sub => sub.setName("freeze").setDescription("Stop testing spending on this submission"));
         builder.addSubcommand(sub => sub.setName("unfreeze").setDescription("Allow testing spending on this submission again"));
+        builder.addSubcommand(sub => sub.setName("publish").setDescription("Choose what of this submission's Crea session is published with its entry"));
         builder.addSubcommand(sub => sub.setName("block").setDescription("Stop someone testing in Crea with this archive's budget")
             .addUserOption(option => option.setName("user").setDescription("Who").setRequired(true)));
         builder.addSubcommand(sub => sub.setName("unblock").setDescription("Let someone test in Crea again")
@@ -49,6 +51,11 @@ export class CreaCommand implements Command {
         }
         const archive = guildHolder.getGuild().id, by = interaction.user.id;
         const sub = interaction.options.getSubcommand();
+        if (sub === "publish") {
+            const submission = await withSubmission(guildHolder, interaction, null, { notFound: "Use this in a submission thread." });
+            if (submission) await reviewCreaPublish(guildHolder, interaction, submission);
+            return;
+        }
         let message: string, done: string;
         if (sub === "block" || sub === "unblock") {
             const user = interaction.options.getUser("user", true);

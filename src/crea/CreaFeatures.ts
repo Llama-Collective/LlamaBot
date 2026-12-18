@@ -6,6 +6,8 @@
 export const CREA_FEATURES = {
     /** The "Test with Crea" button and the signed grants behind it (M2). */
     testWithCrea: "Test submissions in Crea with the archive's shared testing budget",
+    /** A published entry carries its submission's tested Crea session, pruned by an editor (M5). */
+    publishToCrea: "Publish each submission's tested Crea session with its archive entry",
 } as const;
 
 export type CreaFeature = keyof typeof CREA_FEATURES;

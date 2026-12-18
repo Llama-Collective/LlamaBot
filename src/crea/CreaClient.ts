@@ -43,6 +43,22 @@ export async function sendToCrea(message: string, timeoutMs = 15_000): Promise<u
     return response.json().catch(() => null);
 }
 
+/** Sends one signed message whose answer is a file (an export's zip): its bytes. Throws as `sendToCrea` does. */
+export async function fetchFileFromCrea(message: string, timeoutMs = 120_000): Promise<Buffer> {
+    const response = await fetch(`${CREA_API_URL}/grants/message`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message }),
+        signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) {
+        let detail = "";
+        try { detail = ((await response.json()) as { error?: string }).error ?? ""; } catch { /* not JSON */ }
+        throw new Error(`Crea answered ${response.status}${detail ? `: ${detail}` : ""}`);
+    }
+    return Buffer.from(await response.arrayBuffer());
+}
+
 /** Sends in the background, retrying a few times (a refusal other than a 5xx or 429 is final). Never throws. */
 export function sendToCreaLater(build: () => string, what: string): void {
     void (async () => {

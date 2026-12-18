@@ -2,6 +2,7 @@ import type { PublishCommitMessage } from "./Publish.js";
 import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { SubmissionStatus } from "./SubmissionStatus.js";
+import { copyCreaSessionLater } from "../crea/CreaPublishing.js";
 
 /** Publishing a submission to the archive and retracting it, one at a time. */
 export class SubmissionPublishing {
@@ -40,6 +41,8 @@ export class SubmissionPublishing {
             } finally {
                 await submission.statusUpdated();
             }
+            // The tested Crea session follows in its own commit, never holding up the publish (M5.4).
+            copyCreaSessionLater(guildHolder, submission);
         } finally {
             this.publishLock = false;
         }
