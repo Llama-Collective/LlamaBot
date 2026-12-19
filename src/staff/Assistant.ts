@@ -1,3 +1,4 @@
+import { reviewCreaPublish } from "../crea/CreaPublishReview.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, type ButtonInteraction, type GuildMember, type Message,
@@ -132,6 +133,11 @@ async function perform(holder: GuildHolder, interaction: ButtonInteraction, tick
         if (ticket.problem) return privateText(interaction, ticket.problem);
         if (!target) return archiveOperation(holder, interaction, task);
         let result: string | null;
+        if (task.action === "creaReview") {
+            ticket.expected = basis(target.submission);
+            ticket.targetId = target.channel.id;
+            return reviewCreaPublish(holder, interaction, target.submission, undefined, verify);
+        }
         if (!policy.change) {
             result = await targetView(target, task, member);
             job.checkpoint();

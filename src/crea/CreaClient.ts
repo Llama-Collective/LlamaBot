@@ -26,12 +26,12 @@ export function grantLink(token: string): string {
 
 /** Posts one signed message to Crea. Throws with Crea's answer when it refuses. */
 /** Sends one signed message; answers Crea's JSON reply (`{ok: true}` for most kinds). */
-export async function sendToCrea(message: string, timeoutMs = 15_000): Promise<unknown> {
+export async function sendToCrea(message: string, timeoutMs = 15_000, stop?: AbortSignal): Promise<unknown> {
     const response = await fetch(`${CREA_API_URL}/grants/message`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ message }),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
         let detail = "";
@@ -42,12 +42,12 @@ export async function sendToCrea(message: string, timeoutMs = 15_000): Promise<u
 }
 
 /** Sends one signed message whose answer is a file (an export's zip): its bytes. Throws as `sendToCrea` does. */
-export async function fetchFileFromCrea(message: string, timeoutMs = 120_000): Promise<Buffer> {
+export async function fetchFileFromCrea(message: string, timeoutMs = 120_000, stop?: AbortSignal): Promise<Buffer> {
     const response = await fetch(`${CREA_API_URL}/grants/message`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ message }),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: stop ? AbortSignal.any([stop, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
         let detail = "";

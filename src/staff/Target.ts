@@ -85,6 +85,23 @@ export async function targetView(target: Target, task: Task, member: GuildMember
     switch (task.action) {
         case "draft": return getSubmission(holder, id);
         case "discussion": return getThread(holder, id);
+        case "sources": {
+            const origin = config.getConfig(C.CONVERSATION);
+            if (!origin) return "This submission didn’t come from a conversation.";
+            const lines = [label, `${origin.messages.length} original messages · requested by <@${origin.requestedBy}> · page ${page}`];
+            const start = (page - 1) * 12;
+            const access = new Map<string, boolean>();
+            const evidence = new Set(origin.evidence);
+            for (const [i, messageId] of origin.messages.slice(start, start + 12).entries()) {
+                const source = origin.messageChannels?.[messageId] ?? origin.channelId;
+                if (!access.has(source)) access.set(source, await canRead(holder, member, source));
+                if (!access.get(source)) { lines.push("• Source unavailable"); continue; }
+                const link = `https://discord.com/channels/${holder.getGuildId()}/${source}/${messageId}`;
+                lines.push(`[Message ${start + i + 1}](<${link}>)${evidence.has(messageId) ? " · cited by draft" : ""}`);
+            }
+            if (origin.messages.length > start + 12) lines.push(`Use “sources page:${page + 1}” for the next page.`);
+            return lines.join("\n");
+        }
         case "testing": return getTestingRecord(holder, id);
         case "pending": {
             const pending = pendingFor(submission, member.id, true);

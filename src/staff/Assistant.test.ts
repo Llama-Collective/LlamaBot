@@ -243,3 +243,17 @@ test("a cross-channel publish posts exactly one receipt in the target. A multi-e
     assert.equal(f.state.retracted, 1);
     assert.equal(f.config.getConfig(C.RETRACTION_REASON), "Missing part");
 });
+
+test("the private source view checks every channel in a combined draft and identifies cited messages", async () => {
+    const f = fixture();
+    f.config.setConfig(C.CONVERSATION, {
+        requestedBy: actor, requestId: id(900), channelId: room, messageChannels: { [id(101)]: archivedPost, [id(102)]: id(111) },
+        messages: [id(100), id(101), id(102)], evidence: [id(101)], candidates: [], contributors: [], uploads: [],
+    });
+    const result = await f.click(await f.request(`sources ${tag}`));
+    assert.ok(result.content!.includes(`/${room}/${id(100)}`));
+    assert.ok(result.content!.includes(`/${archivedPost}/${id(101)}`));
+    assert.match(result.content!, /cited by draft/);
+    assert.match(result.content!, /Source unavailable/);
+    assert.ok(!result.content!.includes(id(111)));
+});

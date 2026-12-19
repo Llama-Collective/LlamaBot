@@ -12,7 +12,7 @@ const WRITES = /\b(?:delete|purge|wipe|retract|unpublish|publish|reject|clear|an
 
 export function looksLikeTool(text: string) {
     return !text || /^[/?]|^(?:help|tools|commands|what can you|who(?:'s| is) next)/i.test(text) ||
-        /\b(?:submissions?|reviews?|queue|brief|release|feedback|who is reviewing|mine|my work|waiting on me|define|lookup|getpost|post|find|discussions?|attachments|images|contact|freeze|unfreeze|mute|unmute|my plate|what(?:'s| is) next|assign\w*|unassign(?:ed)?|editors?|handoff|hand off|claim|workload|capacity|digest|endorse\w*|unendorse|hold|unhold|lock|unlock|quiet|unquiet|publish|unpublish|retract|reject|delete|purge|moderate|status|draft|checklist|feedback|suggestions?|guides?|charter|archive|health|broken links?|reports?|untested|retests?|tidy|cleanup|statistics|stats|settings|features|budget|search|define|look up|dnc|retry|crea|rotation|test record|rename|co-?author|files|pending changes)\b/i.test(text) ||
+        /\b(?:submissions?|reviews?|queue|brief|release|feedback|sources?|evidence|who is reviewing|mine|my work|waiting on me|define|lookup|getpost|post|find|discussions?|attachments|images|contact|freeze|unfreeze|mute|unmute|my plate|what(?:'s| is) next|assign\w*|unassign(?:ed)?|editors?|handoff|hand off|claim|workload|capacity|digest|endorse\w*|unendorse|hold|unhold|lock|unlock|quiet|unquiet|publish|unpublish|retract|reject|delete|purge|moderate|status|draft|checklist|feedback|suggestions?|guides?|charter|archive|health|broken links?|reports?|untested|retests?|tidy|cleanup|statistics|stats|settings|features|budget|search|define|look up|dnc|retry|crea|rotation|test record|rename|co-?author|files|pending changes)\b/i.test(text) ||
         /<#\d{17,20}>|discord\.com\/channels\/\d+/i.test(text);
 }
 
@@ -118,6 +118,7 @@ export function staffRequest(raw: string, guild: string): Task | null {
         .replace(/\s+/g, " ").trim().replace(/^(?:on|in|for|of) | (?:for|on|in|of|from|to)$/g, "").trim();
     if (/^(?:status|next steps?|what next|progress|what needs doing|ready to publish|what.s missing|checklist|details)$/.test(local)) return task("status");
     if (/^(?:current |latest |read )?(?:draft|text)$/.test(local)) return task("draft");
+    if (/^(?:original )?(?:source|sources|source links|evidence)$/.test(local)) return task("sources");
     if (/^(?:discussion|conversation|last messages|recent messages)$/.test(local)) return task("discussion");
     if (/^(?:selected )?(?:files|attachments|images)$/.test(local)) return task("files");
     if (/^(?:crea |testing |test )?(?:record|testing|test results|testing activity)$/.test(local)) return task("testing");
@@ -140,6 +141,7 @@ export function staffRequest(raw: string, guild: string): Task | null {
     if (/^(?:unendorse|remove my endorsement)$/.test(local)) return task("unendorse");
     if (/^(?:clearendorsements|clear endorsements)$/.test(local)) return task("clear");
     if (/^(?:retry draft|retry extraction|retry first draft|retry initial draft)$/.test(local)) return task("retry");
+    if (/^(?:crea publish|publish crea|crea publication|crea timelines|choose crea timelines)$/.test(local)) return task("creaReview");
     if (/^(?:crea )?(?:freeze|unfreeze)(?: (?:crea|testing|crea pool|pool|crea testing))?$/.test(local)) return task(local.includes("unfreeze") ? "unfreeze" : "freeze");
     const pool = local.match(/^(?:crea )?(?:adjust |set )?(?:testing )?pool (?:credits:\s*|by |to )?([+-]?\d+)(?: credits?)?$/);
     if (pool) return task("pool", { value: numeric(pool[1], -1000000, 1000000) });

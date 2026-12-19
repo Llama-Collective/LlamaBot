@@ -26,7 +26,7 @@ export const actions = {
     search: view("Search the archive"), post: view("Read a published post"), define: view("Look up a definition"),
     stats: view("Archive statistics"), dnc: setting("Change my contact preference"),
     status: read("Submission status and next steps"), draft: read("Read the current draft"),
-    discussion: read("Read the recent discussion"), files: read("View selected files"),
+    sources: read("Original conversation and draft evidence"), discussion: read("Read the recent discussion"), files: read("View selected files"),
     testing: read("Testing record and feedback"), feedback: read("Review open feedback", "submissionAgent"),
     pending: read("Review pending changes", "submissionAgent"), editor: read("Who is reviewing this?", "editorAssignments"),
     claim: write("Claim this review", "editorAssignments"), assign: write("Assign an editor", "editorAssignments"),
@@ -36,6 +36,7 @@ export const actions = {
     endorse: write("Add my endorsement"), unendorse: write("Remove my endorsement"), clear: write("Clear endorsements"),
     publish: write("Publish to the archive"), reject: write("Permanently reject the submission"),
     retract: write("Retract one published entry"), suggest: write("Prepare changes for approval", "submissionAgent"),
+    creaReview: read("Review Crea publication options", "publishToCrea"),
     retry: write("Retry the missing first draft"), freeze: write("Freeze Crea testing spending", "testWithCrea"),
     unfreeze: write("Resume Crea testing spending", "testWithCrea"), pool: write("Adjust Crea testing credits", "testWithCrea"),
 };

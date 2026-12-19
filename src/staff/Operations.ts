@@ -33,9 +33,10 @@ export function checkTask(holder: GuildHolder, member: GuildMember, task: Task) 
     if (!isFeatureOn(holder, "staffAssistant")) throw new RequestError("The staff assistant is turned off.");
     if (feature && !isFeatureOn(holder, feature)) throw new RequestError(`This archive has ${feature} turned off.`);
     if (restricted && !admin(member)) throw new RequestError("Only a server administrator can use this tool.");
+    if (action === "creaReview" && !isFeatureOn(holder, "testWithCrea")) throw new RequestError("Crea testing is turned off.");
     const editor = hasEditorRole(member, holder);
     if (["capacity", "limit", "claim"].includes(action) && !editor) throw new RequestError("This needs a configured editor role.");
-    if (["freeze", "unfreeze", "pool", "tidy"].includes(action) && !editor && !admin(member)) throw new RequestError("Only editors and admins can do that.");
+    if (["freeze", "unfreeze", "pool", "creaReview", "tidy"].includes(action) && !editor && !admin(member)) throw new RequestError("Only editors and admins can do that.");
     if (["proposals", "mineGuides", "guideLock", "guideUnlock"].includes(action) && !editor && !admin(member)) {
         const role = holder.getConfigManager().getConfig(GuildConfigs.GUIDE_MAINTAINER_ROLE_ID);
         if (!role || !member.roles.cache.has(role)) throw new RequestError("A guide maintainer or editor is required.");
@@ -104,7 +105,7 @@ export const HELP = [
     "**Archive** · search for hopper clocks · define BUD · get post IS014 · stats · health · refresh health · tidy · guide show IS · guide review · run guide agent",
     "**Work** · jobs · recent jobs · cancel my import · cancel J1234ABC. Open the private list to inspect a job or stop one you manage.",
     "**Imports** · Reply to the first message with “make a submission” or ask “import #legacy from the beginning”. Reply to the preview to group posts and approve drafts.",
-    "**Changes** · endorse · unendorse · publish · retract · freeze Crea · features · settings. Every action still checks your role and the archive’s features. No bulk retractions or message deletion here.",
+    "**Changes** · endorse · unendorse · publish · retract · freeze Crea · Crea publish · features · settings. Every action still checks your role and the archive’s features. No bulk retractions or message deletion here.",
 ].join("\n\n");
 
 export async function archiveOperation(holder: GuildHolder, interaction: ButtonInteraction, task: Task) {

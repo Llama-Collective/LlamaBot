@@ -138,3 +138,130 @@ test('the review list shows suggested leave-outs first, at most 25, each with it
     assert.equal(listed.hidden, 5);
     assert.equal(timelineOption(many, 7).label, 'Timeline 7');
 });
+
+test("stopping a Crea copy interrupts backoff immediately and never retries a user cancellation", async () => {
+    const { fakeGuild } = await import("../testing/FakeGuild.js");
+    const { Job, JobStopped } = await import("../staff/Jobs.js");
+    const { trackedTransport, CREA_TRANSPORT } = await import("./CreaPublish.js");
+    const holder = fakeGuild();
+    const active = new Job(holder, { kind: "Copy" });
+    const channel = scripted([job("running"), job("done")]);
+    let entered!: () => void;
+    const waiting = new Promise<void>(resolve => { entered = resolve; });
+    const transport = trackedTransport({
+        ...channel.transport,
+        sleep: async (ms, signal) => {
+            entered();
+            await CREA_TRANSPORT.sleep(ms, signal);
+        },
+    }, active);
+    const copy = copyToArchive(transport, target, choice, {} as CopyRepository, [300_000]);
+    await waiting;
+    active.stop();
+    await assert.rejects(copy, JobStopped);
+    assert.deepEqual(channel.sent.map(m => m.kind), ["export"]);
+    active.finish();
+});
+
+test("the background copy has a separate lifetime from publication and stops before the index or repository write", async () => {
+    const { fakeGuild } = await import("../testing/FakeGuild.js");
+    const { listJobs, withJob } = await import("../staff/Jobs.js");
+    const { GuildConfigs } = await import("../config/GuildConfigs.js");
+    const { SubmissionConfigs } = await import("../submissions/SubmissionConfigs.js");
+    const { SubmissionStatus } = await import("../submissions/SubmissionStatus.js");
+    const { copyCreaSessionLater } = await import("./CreaPublishing.js");
+    const holder = fakeGuild([], target.archive);
+    holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea", "publishToCrea"]);
+    const config = holder.getBotState();
+    config.setConfig(SubmissionConfigs.CREA_PUBLISH, choice);
+    config.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.ACCEPTED);
+    const submission = { getId: () => target.submission, getConfigManager: () => config };
+    let writes = 0;
+    Object.assign(holder, {
+        getGuild: () => ({ id: target.archive }), getBot: () => ({ getCreaGrantKey: () => key }),
+        getRepositoryManager: () => ({ withRepoLock: () => { writes++; } }),
+        getSubmissionsManager: () => ({ cachedSubmission: () => submission }),
+    });
+    const channel = scripted([job("done"), {}]);
+    let release!: () => void, entered!: () => void;
+    const waiting = new Promise<void>(resolve => { entered = resolve; });
+    const paused = new Promise<void>(resolve => { release = resolve; });
+    await withJob(holder, { kind: "Publish", atomic: true }, async () => {
+        copyCreaSessionLater(holder, submission as never, {
+            ...channel.transport, fetchFile: async (_message, signal) => {
+                entered();
+                await paused;
+                assert.ok(signal?.aborted);
+                return Buffer.from("uncommitted");
+            },
+        });
+    });
+    await waiting;
+    const jobs = listJobs(holder);
+    assert.equal(jobs.length, 1);
+    const copy = jobs[0];
+    assert.equal(copy.info.owner, editor.by);
+    assert.equal(copy.info.channel, target.submission);
+    assert.equal(copy.cancelMode, "now");
+    assert.match(copy.stage, /Downloading/);
+    copy.stop();
+    release();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(copy.status, "cancelled");
+    assert.equal(writes, 0);
+    assert.deepEqual(channel.sent.map(m => m.kind), ["export"]);
+});
+
+test("a Crea review opened privately can confirm once and cannot apply a changed selection or lost role", async () => {
+    const { fakeGuild } = await import("../testing/FakeGuild.js");
+    const { GuildConfigs } = await import("../config/GuildConfigs.js");
+    const { SubmissionConfigs } = await import("../submissions/SubmissionConfigs.js");
+    const { reviewCreaPublish } = await import("./CreaPublishReview.js");
+    for (const action of ["confirm", "stale", "lostRole"]) {
+        const holder = fakeGuild([], target.archive);
+        holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea", "publishToCrea"]);
+        holder.getConfigManager().setConfig(GuildConfigs.EDITOR_ROLE_IDS, ["editor"]);
+        Object.assign(holder, { getGuild: () => ({ id: target.archive }), getBot: () => ({ getCreaGrantKey: () => key }) });
+        const config = holder.getBotState();
+        const submission = { getId: () => target.submission, getConfigManager: () => config, save: async () => {} };
+        const { transport, sent } = scripted([ready, job("queued")]);
+        let handler!: (component: unknown) => Promise<void>;
+        let id = "", stopped = false, valid = true;
+        const replies: string[] = [];
+        const collector = {
+            on: (event: string, fn: typeof handler) => { if (event === "collect") handler = fn; },
+            stop: () => { stopped = true; },
+        };
+        const member = { roles: { cache: new Set(["editor"]) }, displayName: "Alice" };
+        const interaction = {
+            member, user: { id: "1500000000000000007" }, guildId: target.archive, memberPermissions: { has: () => false },
+            inGuild: () => true, inCachedGuild: () => true, deferred: true,
+            editReply: async (value: { content: string; components?: unknown[] }) => {
+                replies.push(value.content);
+                if (!id) id = JSON.stringify(value.components).match(/creaPublish~[a-f0-9]+~confirm/)?.[0] ?? "";
+                return { createMessageComponentCollector: () => collector };
+            },
+        };
+        await reviewCreaPublish(holder, interaction as never, submission as never, transport,
+            async () => { if (!valid) throw new Error("stale"); });
+        assert.ok(id);
+        assert.equal(config.getConfig(SubmissionConfigs.CREA_PUBLISH), null);
+        if (action === "lostRole") member.roles.cache.clear();
+        if (action === "stale") valid = false;
+        await handler({
+            ...interaction, customId: id, isButton: () => true, deferUpdate: async () => {},
+            update: interaction.editReply,
+        });
+        assert.equal(stopped, true);
+        await handler({ ...interaction, customId: id, isButton: () => true, deferUpdate: async () => {} });
+        if (action === "confirm") {
+            assert.deepEqual(config.getConfig(SubmissionConfigs.CREA_PUBLISH)?.leaveOut, [3]);
+            assert.equal(config.getConfig(SubmissionConfigs.CREA_PUBLISH)?.role, "editor");
+            assert.deepEqual(sent.map(item => item.kind), ["prune", "export"]);
+        } else {
+            assert.equal(config.getConfig(SubmissionConfigs.CREA_PUBLISH), null);
+            assert.deepEqual(sent.map(item => item.kind), ["prune"]);
+            assert.match(replies.at(-1)!, /[Nn]o timelines were confirmed/);
+        }
+    }
+});

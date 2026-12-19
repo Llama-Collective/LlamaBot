@@ -48,6 +48,7 @@ test("natural requests and command spelling select the same staff tools, without
         ["quiet this thread", { action: "quiet" }],
         ["publish silently", { action: "publish", silent: true }],
         ["freeze Crea", { action: "freeze" }],
+        [`/crea publish ${target}`, { action: "creaReview", target: tid }],
         [`/crea pool credits:10 ${target}`, { action: "pool", target: tid, value: 10 }],
         ["retry first draft", { action: "retry" }],
     ];

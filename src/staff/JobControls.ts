@@ -17,7 +17,9 @@ export function jobRequest(input: string): JobRequest | null {
     if (stop) return { action: "stop", id: stop[1].startsWith("j") ? stop[1].toUpperCase() : stop[1].endsWith("import") ? "import" : "mine" };
     const detail = text.match(/^(?:(?:show|check) )?(?:job |status (?:of )?(?:job )?|progress (?:of )?(?:job )?)#?(j[\da-f]{7})(?: status)?$/);
     if (detail) return { action: "status", id: detail[1].toUpperCase() };
-    if (/^(?:(?:show|list|check|see|tell)(?: me)? |what(?:'s| is| are)? )?(?:all |the )?(?:currently )?(?:my )?(?:(?:active|current|running|recent|pending|queued|ongoing) )?(?:jobs|tasks|imports)(?: (?:are |is )?(?:currently )?(?:running|active|in progress|pending|queued)(?: right now)?)?$/.test(text) ||
+    if (/^(?:do you have|are there|are you running|are you working on) (?:any )?(?:active |running |current )?(?:jobs|tasks|imports)(?: right now)?$/.test(text) ||
+        /^(?:what|which) (?:jobs|tasks|imports) (?:do you (?:have|have running)|are you (?:running|working on|doing))(?: right now)?$/.test(text) ||
+        /^(?:(?:show|list|check|see|tell)(?: me)? |what(?:'s| is| are)? )?(?:all |the )?(?:currently )?(?:my )?(?:(?:active|current|running|recent|pending|queued|ongoing) )?(?:jobs|tasks|imports)(?: (?:are |is )?(?:currently )?(?:running|active|in progress|pending|queued)(?: right now)?)?$/.test(text) ||
         /^(?:what(?:'s| is) (?:currently )?running|what are you (?:doing|working on))(?: right now)?$/.test(text)) {
         return { action: text.includes("recent") ? "recent" : /\bmy\b/.test(text) ? "mine" : "list" };
     }

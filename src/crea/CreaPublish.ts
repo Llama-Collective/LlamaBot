@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { JobStopped, type Job } from "../staff/Jobs.js";
 /**
  * Publishing a submission's tested Crea session with its archive entry (plans/CREA_LLAMABOT_DEVICE_TESTING_2026-12-17.md
  * §16.6, M5.2 and M5.4; the contract is Crea's server/grants/README.md, "Publishing").
@@ -64,17 +66,34 @@ export interface ExportJob {
 
 /** How the bot talks to Crea and waits; tests give their own. */
 export interface CreaTransport {
-    send(message: string): Promise<unknown>;
-    fetchFile(message: string): Promise<Buffer>;
-    sleep(ms: number): Promise<void>;
+    send(message: string, signal?: AbortSignal): Promise<unknown>;
+    fetchFile(message: string, signal?: AbortSignal): Promise<Buffer>;
+    sleep(ms: number, signal?: AbortSignal): Promise<void>;
 }
 
 export const CREA_TRANSPORT: CreaTransport = {
-    send: message => sendToCrea(message),
-    fetchFile: message => fetchFileFromCrea(message),
+    send: (message, signal) => sendToCrea(message, undefined, signal),
+    fetchFile: (message, signal) => fetchFileFromCrea(message, undefined, signal),
     // A waiting copy never keeps the bot's process alive.
-    sleep: ms => new Promise(resolve => setTimeout(resolve, ms).unref()),
+    sleep: (ms, signal) => delay(ms, undefined, { ref: false, signal }),
 };
+
+/** Stop this bot's wait and download. There is no remote cancellation in Crea's export protocol. */
+export function trackedTransport(transport: CreaTransport, job: Job): CreaTransport {
+    async function run<T>(operation: () => Promise<T>): Promise<T> {
+        job.checkpoint();
+        try { return await operation(); }
+        finally { job.checkpoint(); }
+    }
+    return {
+        send: message => run(() => transport.send(message, job.signal)),
+        sleep: ms => run(() => transport.sleep(ms, job.signal)),
+        fetchFile: message => {
+            job.progress("Downloading the Crea copy");
+            return run(() => transport.fetchFile(message, job.signal));
+        },
+    };
+}
 
 export interface PublishTarget {
     readonly archive: string;
@@ -184,6 +203,7 @@ export async function awaitExport(transport: CreaTransport, target: PublishTarge
         try {
             last = await requestExport(transport, target, choice);
         } catch (error) {
+            if (error instanceof JobStopped) throw error;
             // A refusal (4xx other than 429) is final: the choice or the submission no longer fits.
             const status = Number(/answered (\d+)/.exec(String((error as Error)?.message))?.[1] ?? 0);
             if (status !== 0 && status < 500 && status !== 429) throw error;
@@ -244,6 +264,7 @@ export async function copyToArchive(transport: CreaTransport, target: PublishTar
     try {
         job = await awaitExport(transport, target, choice, polls);
     } catch (error) {
+        if (error instanceof JobStopped) throw error;
         return `the Crea copy was not made: ${(error as Error)?.message ?? error}`;
     }
     if (job.state !== "done") return `the Crea copy was not made: ${job.message ?? `the export is still ${job.state}`}`;
