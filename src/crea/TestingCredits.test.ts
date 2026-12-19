@@ -67,6 +67,7 @@ test("restart restores only existing open test panels and refreshes the old cred
     const ids = [room, author, "150000000000000003", "150000000000000004"];
     cfg.setConfig(C.STATUS_MESSAGE_ID, "150000000000000009");
     cfg.setConfig(C.CREA_RECORD, saved);
+    cfg.setConfig(C.CREA_FINDINGS_SEEN, []);
     for (const id of ids) {
         const dir = path.join(folder, "submissions", id);
         await fs.mkdir(dir, { recursive: true });
@@ -240,3 +241,33 @@ for (const staff of [false, true]) {
         assert.equal(saves, 1, "the same avatar needs no second write");
     });
 }
+
+test("saved findings refresh immediately and announce once across repeated reads, including multiple findings", async t => {
+    const { holder, cfg, submission } = fixture();
+    cfg.setConfig(C.STATUS_MESSAGE_ID, "150000000000000009");
+    cfg.setConfig(C.CREA_FINDINGS_SEEN, []);
+    const sent: { content: string; nonce: string; allowedMentions: unknown }[] = [];
+    const thread = { archived: false, locked: false, isSendable: () => true, send: async (options: typeof sent[number]) => { sent.push(options); } };
+    Object.assign(submission, { run: (task: () => Promise<void>) => task(), save: async () => {}, getSubmissionChannel: async () => thread });
+    const at = Date.now();
+    const finding = { conversation: "conv_test", at, tried: "Toggled lever", observed: "Lit lamp", next: "Try again", revision: "150000000000000003", tester: "Alex" };
+    let latest: typeof finding[] = [];
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const data = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
+        return Response.json(data.kind === "balance" ? shared : { recordId: "AAAAAAAAAAAAAAAAAAAAAA", summary: { people: 1, conversations: 1, lastActivity: at, latest: latest[0], recent: latest } });
+    });
+    // Disable actual message edits while still exercising the announcement path.
+    Object.assign(thread, { messages: { fetch: async () => { throw new Error("fixture only"); } } });
+    await refreshCreaRecord(holder, room);
+    latest = [{ ...finding, at: at + 1, observed: "Lamp went dark" }, finding];
+    await refreshCreaRecord(holder, room, true);
+    assert.equal(sent.length, 2);
+    assert.ok(sent[0]?.content.includes("Lit lamp"));
+    assert.ok(sent[1]?.content.includes("Lamp went dark"));
+    assert.ok(sent[1]?.content.includes("c=conv_test"));
+    assert.notEqual(sent[0]?.nonce, sent[1]?.nonce);
+    assert.deepEqual(sent[0]?.allowedMentions, { parse: [] });
+    assert.equal(cfg.getConfig(C.CREA_FINDINGS_SEEN)?.length, 2);
+    await refreshCreaRecord(holder, room, true);
+    assert.equal(sent.length, 2);
+});

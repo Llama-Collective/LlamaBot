@@ -1,4 +1,9 @@
-import type { KeyObject } from "node:crypto";
+import { createHash, type KeyObject } from "node:crypto";
+import { escapeMarkdown, MessageFlags } from "discord.js";
+import { Notifier } from "../notify/Notifier.js";
+import { routeNotice } from "../notify/NoticePolicy.js";
+import { isThreadQuiet } from "../notify/ThreadQuiet.js";
+import { isOpenStatus } from "../submissions/SubmissionRules.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
@@ -24,7 +29,7 @@ export type CreaFinding = {
     readonly revision: string | null;
     readonly tester: string;
 };
-type Snapshot = CreaRecordState & { readonly latest?: CreaFinding };
+type Snapshot = CreaRecordState & { readonly latest?: CreaFinding; readonly recent?: readonly CreaFinding[] };
 const RECORD_ID = /^[A-Za-z0-9_-]{22}$/;
 const snowflake = /^\d{17,20}$/;
 const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
@@ -59,10 +64,10 @@ export function recordStateOf(answer: unknown): Snapshot | null {
     if (typeof answer !== "object" || answer === null) return null;
     const { recordId, summary } = answer as { recordId?: unknown; summary?: unknown };
     if (typeof recordId !== "string" || !RECORD_ID.test(recordId) || typeof summary !== "object" || summary === null) return null;
-    const { people, conversations, timelines, lastActivity, latest } = summary as Record<string, unknown>;
+    const { people, conversations, timelines, lastActivity, latest, recent } = summary as Record<string, unknown>;
     if (!count(people) || !count(conversations) || !(lastActivity === null || count(lastActivity))) return null;
     const check = people && conversations && finding(latest);
-    return { id: recordId, people, conversations, lastActivity, ...(count(timelines) ? { timelines } : {}), ...(check ? { latest: check } : {}) };
+    return { id: recordId, people, conversations, lastActivity, ...(count(timelines) ? { timelines } : {}), ...(check ? { latest: check } : {}), ...(people && conversations && Array.isArray(recent) ? { recent: recent.slice(0, 32).map(finding).filter((value): value is CreaFinding => !!value) } : {}) };
 }
 
 export function sameRecordState(a: Snapshot | null, b: Snapshot | null): boolean {
@@ -86,15 +91,15 @@ export function cachedFinding(submission: Submission, record: CreaRecordState): 
 }
 
 /** Coalesce clicks and timed reads. Keep the network request outside the submission work queue. */
-export function readCreaRecord(holder: GuildHolder, id: string): Promise<Snapshot | null> {
+export function readCreaRecord(holder: GuildHolder, id: string, force = false): Promise<Snapshot | null> {
     if (!snowflake.test(id) || !testingEnabled(holder)) return Promise.resolve(null);
     const key = holder.getBot().getCreaGrantKey();
     if (key?.asymmetricKeyType !== "ed25519") return Promise.resolve(null);
     const cache = caches.get(holder) ?? new Map<string, Entry>();
     caches.set(holder, cache);
     const existing = cache.get(id);
-    if (existing?.pending) return existing.pending;
-    if (existing && existing.until > Date.now()) return Promise.resolve(existing.value ?? null);
+    if (existing?.pending) return force ? existing.pending.then(() => readCreaRecord(holder, id, true)) : existing.pending;
+    if (!force && existing && existing.until > Date.now()) return Promise.resolve(existing.value ?? null);
     const entry: Entry = { until: 0, value: existing?.value };
     cache.delete(id);
     if (cache.size >= 256) cache.delete(cache.keys().next().value!);
@@ -110,22 +115,32 @@ export function readCreaRecord(holder: GuildHolder, id: string): Promise<Snapsho
 
 const refreshes = new WeakMap<GuildHolder, Map<string, Promise<void>>>();
 const displayed = new WeakMap<Submission, CreaFinding>();
-export function refreshCreaRecord(holder: GuildHolder, id: string): Promise<void> {
+export function refreshCreaRecord(holder: GuildHolder, id: string, force = false): Promise<void> {
     const running = refreshes.get(holder) ?? new Map<string, Promise<void>>();
     refreshes.set(holder, running);
     const current = running.get(id);
-    if (current) return current;
+    if (current) return force ? current.then(() => refreshCreaRecord(holder, id, true)) : current;
     const task = (async () => {
-        const snapshot = await readCreaRecord(holder, id);
-        if (!snapshot) return;
+        const snapshot = await readCreaRecord(holder, id, force);
+        if (!snapshot) {
+            if (force) throw new Error("Crea record temporarily unavailable");
+            return;
+        }
         const submission = await holder.getSubmissionsManager().getSubmission(id);
         if (!submission) return;
         void refreshTestingCredits(submission);
-        const { latest, ...summary } = snapshot;
+        const { latest, recent, ...summary } = snapshot;
         await submission.run(async () => {
             const configs = submission.getConfigManager();
-            const changed = !sameRecordState(configs.getConfig(SubmissionConfigs.CREA_RECORD), summary);
-            if (changed) {
+            const previous = configs.getConfig(SubmissionConfigs.CREA_RECORD);
+            const changed = !sameRecordState(previous, summary);
+            const openPanel = !!configs.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID) && isOpenStatus(configs.getConfig(SubmissionConfigs.STATUS));
+            const checks = recent ?? (latest ? [latest] : []);
+            const initialize = openPanel && configs.getConfig(SubmissionConfigs.CREA_FINDINGS_SEEN) === null;
+            if (initialize) {
+                configs.setConfig(SubmissionConfigs.CREA_FINDINGS_SEEN, checks.filter(check => previous?.id === summary.id && check.at <= (previous.lastActivity ?? 0)).map(check => findingId(summary, check)));
+            }
+            if (changed || initialize) {
                 configs.setConfig(SubmissionConfigs.CREA_RECORD, summary);
                 await submission.save();
             }
@@ -135,8 +150,14 @@ export function refreshCreaRecord(holder: GuildHolder, id: string): Promise<void
                 else displayed.delete(submission);
                 schedulePanelRedraw(submission);
             }
+            if (openPanel) {
+                await announceFindings(submission, summary, checks);
+            }
         });
-    })().catch(() => console.warn(`Could not update the Crea testing record for submission ${id}.`))
+    })().catch(error => {
+        if (force) throw error;
+        console.warn(`Could not update the Crea testing record for submission ${id}.`);
+    })
         .finally(() => running.delete(id));
     running.set(id, task);
     return task;
@@ -172,4 +193,66 @@ export function refreshCreaRecordLater(holder: GuildHolder, id: string): void {
         }, delay).unref();
         timers.add(timer);
     }
+}
+
+/** Only findings present in the shared saved record are public. Persist receipts to avoid repeat notices. */
+function findingId(summary: CreaRecordState, check: CreaFinding): string {
+    return createHash("sha256").update(`${summary.id}:${check.conversation}:${check.at}`).digest("hex").slice(0, 24);
+}
+
+async function announceFindings(submission: Submission, summary: CreaRecordState, findings: readonly CreaFinding[]): Promise<void> {
+    const config = submission.getConfigManager();
+    const seen = new Set(config.getConfig(SubmissionConfigs.CREA_FINDINGS_SEEN) ?? []);
+    const pending = findings.filter(check => !seen.has(findingId(summary, check)));
+    if (!pending.length) return;
+    const thread = await submission.getSubmissionChannel(true);
+    if (!thread || thread.locked) return;
+    for (const check of pending.sort((a, b) => a.at - b.at)) {
+        const id = findingId(summary, check);
+        if (seen.has(id)) continue;
+        if (routeNotice(submission.getGuildHolder(), "crea-finding", submission.getId(), isThreadQuiet(submission)) === "post") {
+            if (thread.archived) await thread.setArchived(false);
+            if (!thread.isSendable()) return;
+            const older = check.revision !== submission.getRevisionsManager().getCurrentRevision()?.id;
+            await Notifier.send("crea-finding", thread, {
+                content: `**Crea finding · ${escapeMarkdown(check.tester)}${older ? " · Earlier draft" : ""}**\n**Tried** ${escapeMarkdown(check.tried)}\n**Observed** ${escapeMarkdown(check.observed)}\n**Next check** ${escapeMarkdown(check.next)}\n[View evidence](<${recordLink(summary.id, check)}>)`,
+                allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications],
+                nonce: id, enforceNonce: true,
+            });
+        }
+        seen.add(id);
+        config.setConfig(SubmissionConfigs.CREA_FINDINGS_SEEN, [...seen].slice(-256));
+        await submission.save();
+    }
+}
+
+type ChangeWatch = { cursor: string; due: number; running: boolean };
+const watches = new WeakMap<GuildHolder, ChangeWatch>();
+
+/** One signed long poll per archive. Cursor loss recovers panels after server or bot restarts. */
+export function watchCreaRecordsIfDue(holder: GuildHolder): void {
+    if (!testingEnabled(holder)) return;
+    const key = holder.getBot().getCreaGrantKey();
+    if (key?.asymmetricKeyType !== "ed25519") return;
+    const state = watches.get(holder) ?? { cursor: "", due: 0, running: false };
+    watches.set(holder, state);
+    if (state.running || Date.now() < state.due) return;
+    state.running = true;
+    state.due = Date.now() + 5_000;
+    void (async () => {
+        const result = await sendToCrea(signMessage({ archive: holder.getGuildId(), kind: "recordChanges", cursor: state.cursor }, key), 35_000) as { cursor?: unknown; reset?: unknown; submissions?: unknown };
+        if (typeof result?.cursor !== "string" || !/^[A-Za-z0-9_-]{16}:\d{1,16}$/.test(result.cursor) || typeof result.reset !== "boolean" ||
+            !Array.isArray(result.submissions) || result.submissions.length > 512 || !result.submissions.every(id => typeof id === "string" && snowflake.test(id))) throw new Error("Invalid Crea change response");
+        if (!testingEnabled(holder)) return;
+        const { openSubmissions } = await import("../review/OpenSubmissions.js");
+        const ids = result.reset ? (await openSubmissions(holder)).map(entry => entry.id) : result.submissions;
+        for (const id of ids) {
+            const submission = await holder.getSubmissionsManager().getSubmission(id);
+            if (!submission || !isOpenStatus(submission.getConfigManager().getConfig(SubmissionConfigs.STATUS))) continue;
+            const config = submission.getConfigManager();
+            if (result.reset && !config.getConfig(SubmissionConfigs.CREA_RECORD) && !Object.keys(config.getConfig(SubmissionConfigs.CREA_AVATARS)).length) continue;
+            await refreshCreaRecord(holder, id, true);
+        }
+        state.cursor = result.cursor;
+    })().catch(() => { state.due = Date.now() + 30_000; }).finally(() => { state.running = false; });
 }

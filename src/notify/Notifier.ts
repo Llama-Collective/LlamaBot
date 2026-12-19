@@ -29,6 +29,7 @@ export type NoticeCategory =
     | "revision"
     /** The one-time suggestion, under a submission's first draft, to test it in Crea. */
     | "crea"
+    | "crea-finding"
     /** A public line in the thread saying what someone just changed through a button, menu or modal. */
     | "activity"
     /** A file someone uploaded through a modal, posted to the thread under their name by a webhook. */

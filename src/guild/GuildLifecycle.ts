@@ -1,5 +1,5 @@
 import { withJob } from "../staff/Jobs.js";
-import { restoreTestingPanels } from "../crea/CreaRecord.js";
+import { restoreTestingPanels, watchCreaRecordsIfDue } from "../crea/CreaRecord.js";
 import { refreshBoardIfDue } from "../review/BoardMessage.js";
 import { staffDigestIfDue } from "../review/StaffDigest.js";
 import { guideAgentIfDue } from "../guides/GuideAgent.js";
@@ -83,6 +83,7 @@ export class GuildLifecycle {
             ['anti-spam tick', () => this.services.antiSpam.tick()],
             // The staff review board, where reviewBoard is on: redrawn in the background when due.
             ['review board', async () => refreshBoardIfDue(this.guildHolder)],
+            ['Crea findings', async () => watchCreaRecordsIfDue(this.guildHolder)],
         ], (name, e) => {
             console.error(`Error in guild loop (${name}) for ${this.guildHolder.getGuildId()}:`, e);
         });

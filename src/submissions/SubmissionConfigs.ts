@@ -53,6 +53,8 @@ export const SubmissionConfigs = {
      * null before anyone tested it.
      */
     CREA_RECORD: new Config<CreaRecordState | null>("crea_record", null, isObjectOrNull),
+    /** Fingerprints of public findings already announced in this thread. */
+    CREA_FINDINGS_SEEN: new Config<string[] | null>("crea_findings_seen", null, isArrayOrNull),
     /** Discord pictures for testers, local to this submission. Kept out of grants, archive posts and attachments. */
     CREA_AVATARS: new Config<Record<Snowflake, string>>("crea_avatars", {}),
     /** The editor's confirmation of the published Crea copy (M5.2): the timelines it leaves out, and who confirmed. */
