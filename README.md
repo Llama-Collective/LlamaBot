@@ -8,6 +8,9 @@ Helps manages submissions for discord based archives. The bot currently has the 
 * Github integration: Archives are backed up on a Github repository in a machine readable format
 * Thank you points: Keeps track of when people say "thanks" to another and rewards helpers with a special role
 
+See [Reviewing submissions](REVIEWING.md) for editor assignments, handoffs, workload limits,
+archive health, testing guides and per-server setup.
+
 ## Choosing colors
 http://storagetech2.org/debug/colorpicker/
 

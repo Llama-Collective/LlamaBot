@@ -1,7 +1,7 @@
 import { ChannelType, type Snowflake } from "discord.js";
 import type { Config } from "./ConfigManager.js";
 import { GuildConfigs } from "./GuildConfigs.js";
-import { allFeatures, dependents, featureConfig, featureDescription, featureOn, isBotFeature, missingNeeds, type Feature } from "../features/Features.js";
+import { allFeatures, dependents, featureConfig, featureDescription, featureOn, isBotFeature, isFeature, missingNeeds, type Feature } from "../features/Features.js";
 
 /**
  * Every per-archive setting an admin can change, listed once: where it is stored (its GuildConfigs key), its stable
@@ -476,9 +476,10 @@ export const SETTINGS: readonly Setting[] = [
 /** The settings `/mwa setconfig` accepts by name. */
 export const CONFIG_SETTINGS: readonly ConfigSetting[] = SETTINGS.filter((setting): setting is ConfigSetting => setting.via === "setconfig");
 
-/** The `/mwa setconfig` name choices. */
-export function setConfigChoices(): { name: string; value: string }[] {
-    return CONFIG_SETTINGS.filter(setting => setting.offered).map(setting => ({ name: setting.label, value: setting.name }));
+/** Discord restricts the name to this list. Feature switches have their own command, their settings belong here. */
+export function setConfigChoices(store?: SettingsStore): { name: string; value: string }[] {
+    return CONFIG_SETTINGS.filter(setting => setting.offered || (store && !isFeature(setting.name) && setting.shownWhen?.(store)))
+        .map(setting => ({ name: setting.label, value: setting.name }));
 }
 
 /** The setting `/mwa setconfig` sets under this name, or undefined. */
@@ -494,8 +495,8 @@ export function featureSettingFor(feature: Feature): ConfigSetting {
 }
 
 /** The refusal of a name `/mwa setconfig` does not know. */
-export function unknownConfigProblem(): string {
-    return `Invalid config name. Valid options: ${CONFIG_SETTINGS.filter(setting => setting.offered).map(setting => setting.name).join(", ")}.`;
+export function unknownConfigProblem(store?: SettingsStore): string {
+    return `Invalid config name. Valid options: ${setConfigChoices(store).map(setting => setting.value).join(", ")}.`;
 }
 
 /** Every setting with its value and default, for `/mwa settings` (mentions in it are meant to be sent with pings off). */

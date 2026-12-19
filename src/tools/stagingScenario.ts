@@ -9,7 +9,9 @@
  * People's own actions (clicking menus as a user, other users' messages) cannot be scripted: the bot ignores its own
  * messages. Those stay in the manual scenario list. Run with the staging bot stopped (one gateway session per token):
  *
- *     npx tsx src/tools/stagingScenario.ts <image.png> <device.litematic>
+ *     npx tsx src/tools/stagingScenario.ts <image.png> <device.litematic> [--baseline]
+ *
+ * With --baseline, temporarily disable the test guild's feature lists for this example, then restore them.
  *
  * It refuses to run unless the whitelist names exactly the test guild, so it can never touch a real archive.
  */
@@ -20,21 +22,35 @@ import { Bot } from '../Bot.js';
 import { GuildConfigs } from '../config/GuildConfigs.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
 import { SubmissionStatus } from '../submissions/SubmissionStatus.js';
-import { assertTestGuildOnly, check, endorseAsBot, finish, openSubmission, testGuild, waitFor } from './scenarioKit.js';
+import { assertTestGuildOnly, check, cleanupExample, endorseAsBot, finish, openSubmission, testGuild, waitFor } from './scenarioKit.js';
 
 async function main(): Promise<void> {
-    const [imagePath, litematicPath] = process.argv.slice(2);
+    const [imagePath, litematicPath, mode] = process.argv.slice(2);
     if (!imagePath || !litematicPath) throw new Error('usage: stagingScenario.ts <image.png> <device.litematic>');
     await assertTestGuildOnly();
 
     const bot = new Bot();
     await bot.start();
+    const holder = await testGuild(bot);
+    const guild = holder.getConfigManager();
+    const baseline = mode === "--baseline";
+    const previous = [GuildConfigs.BOT_FEATURES, GuildConfigs.CREA_FEATURES].map(key => ({ key, value: guild.getConfig(key) }));
     // Set as soon as the thread exists, so the cleanup below deletes it whatever fails after.
     const made: { thread: ThreadChannel | null } = { thread: null };
     try {
-        const holder = await testGuild(bot);
+        if (baseline) for (const { key } of previous) guild.setConfig(key, []);
         const opened = await openSubmission(holder, imagePath, litematicPath, created => { made.thread = created; });
         const submission = opened.submission, config = submission.getConfigManager();
+        if (baseline) {
+            const manager = submission.getRevisionsManager();
+            const current = manager.getCurrentRevision();
+            const revision = current && await manager.getRevisionById(current.id);
+            check('flags off retain the Discord message as the revision id', !!revision && revision.id === revision.messageIds.at(-1) && !revision.source);
+            const panel = await opened.thread.messages.fetch({ message: config.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID), force: true });
+            const components = JSON.stringify(panel.components);
+            check('flags off hide the optional panel actions', !/review-editor|fb-list|health-alt|p-since|pr-show|test-with-crea-button/.test(components));
+            check('flags off leave assignment history untouched', !config.getConfig(SubmissionConfigs.EDITOR_HISTORY).length);
+        }
         await endorseAsBot(bot, holder, submission);
 
         await submission.run(() => submission.publish(true));
@@ -43,6 +59,10 @@ async function main(): Promise<void> {
         const repository = holder.getRepositoryManager();
         const found = await repository.findEntryBySubmissionId(submission.getId());
         check('entry in the archive repository', !!found, found?.entry.getData().code ?? '');
+        if (baseline) {
+            const data = found?.entry.getData();
+            check('flags off add no health metadata to a new entry', !!data && !data.figures && !data.relations && !data.versionRange);
+        }
         const pushError = (repository as unknown as { getLastPushError?: () => unknown }).getLastPushError?.();
         check('pushed to the remote', !pushError, pushError ? JSON.stringify(pushError) : '');
         const repoConfig = await fs.readFile(path.join(holder.getGuildFolder(), 'archive', '.git', 'config'), 'utf-8');
@@ -68,8 +88,13 @@ async function main(): Promise<void> {
     } catch (error) {
         check('scenario completed', false, error instanceof Error ? `${error.message}\n${error.stack}` : String(error));
     } finally {
-        if (made.thread) await made.thread.delete('Automated staging scenario cleanup').catch(() => { });
+        if (baseline) for (const { key, value } of previous) guild.setConfig(key, value);
+        if (made.thread) await cleanupExample(holder, made.thread).catch(error => console.error("Scenario cleanup failed:", error));
         await bot.flushAll();
+        if (baseline) {
+            const restored = JSON.parse(await fs.readFile(path.join(holder.getGuildFolder(), "config.json"), "utf8"));
+            check('original feature lists restored', previous.every(({ key, value }) => JSON.stringify(restored[key.id] ?? []) === JSON.stringify(value)));
+        }
         await bot.client.destroy();
     }
     finish();

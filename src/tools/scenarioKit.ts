@@ -9,6 +9,7 @@ import path from 'path';
 import { AttachmentBuilder, ChannelType, ForumChannel, Message, ThreadChannel } from 'discord.js';
 import { Bot } from '../Bot.js';
 import { GuildHolder } from '../GuildHolder.js';
+import { GuildConfigs } from '../config/GuildConfigs.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
 import { getAttachmentsFromMessage } from '../utils/AttachmentUtils.js';
 import { Attachment } from '../submissions/Attachment.js';
@@ -57,8 +58,29 @@ export async function testGuild(bot: Bot): Promise<GuildHolder> {
     const holder = bot.guilds.get(TEST_GUILD);
     if (!holder) throw new Error('The test guild is not set up');
     await holder.whenInitialized();
+    if (holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED)) {
+        throw new Error('Turn off automatic rotation before running synthetic submissions.');
+    }
+    // This short-lived test bot owns this instance only. Preserve the actual subscription file and let
+    // the regular bot use it again on restart. Never mention a volunteer for a synthetic submission.
+    holder.getUserSubscriptionManager().getSubscribersForChannel = async () => [];
     check('guild initialized', true);
     return holder;
+}
+
+/** If a later check throws, remove only this run's published example before deleting its source thread. */
+export async function cleanupExample(holder: GuildHolder, thread: ThreadChannel): Promise<void> {
+    if (holder.getGuildId() !== TEST_GUILD || thread.guildId !== TEST_GUILD || thread.ownerId !== holder.getBot().client.user?.id ||
+        thread.parentId !== holder.getSubmissionsChannelId()) throw new Error("Refusing to clean up an unrelated thread.");
+    if (await holder.getRepositoryManager().findEntryBySubmissionId(thread.id)) {
+        const submission = await holder.getSubmissionsManager().getSubmission(thread.id);
+        if (!submission) throw new Error("The scenario entry has no submission. Leaving the thread for recovery.");
+        await submission.run(async () => {
+            submission.getConfigManager().setConfig(SubmissionConfigs.RETRACTION_REASON, "Automated staging scenario cleanup");
+            await submission.retract();
+        });
+    }
+    await thread.delete("Automated staging scenario cleanup");
 }
 
 /**
@@ -108,6 +130,8 @@ export async function fillSubmission(holder: GuildHolder, thread: ThreadChannel,
     const channels = await holder.getRepositoryManager().getChannelReferences();
     const archiveChannel = channels[0];
     if (!archiveChannel) throw new Error('The test guild has no archive channels');
+    check('the synthetic submission cannot notify category subscribers',
+        (await holder.getUserSubscriptionManager().getSubscribersForChannel(archiveChannel.id)).length === 0);
     await submission.run(async () => {
         config.setConfig(SubmissionConfigs.AUTHORS, [{ type: AuthorType.Unknown, username: 'Scenario Tester' }]);
         config.setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, archiveChannel.id);

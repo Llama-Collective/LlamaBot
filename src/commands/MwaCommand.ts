@@ -18,13 +18,14 @@ import { GlobalTagModal } from "../components/modals/GlobalTagModal.js";
 import { type ArchiveForumSetup, configureArchiveForums, resolveSubmissionForum } from "../guild/ArchiveMaintenance.js";
 import { findOtherGuildUsingRepository } from "../guild/RepositoryOwnership.js";
 import { Notifier } from "../notify/Notifier.js";
+import { refreshBoard } from "../review/BoardMessage.js";
 
 export class Mwa implements Command {
     getID(): string {
         return "mwa";
     }
 
-    getBuilder(): SlashCommandBuilder {
+    getBuilder(holder?: GuildHolder): SlashCommandBuilder {
         const data = new SlashCommandBuilder()
         data
             .setName('mwa')
@@ -258,7 +259,7 @@ export class Mwa implements Command {
                             .setName('name')
                             .setDescription('Config to set')
                             .setRequired(true)
-                            .addChoices(...setConfigChoices())
+                            .addChoices(...setConfigChoices(holder?.getConfigManager()))
                     )
                     .addStringOption(option =>
                         option
@@ -360,7 +361,12 @@ export class Mwa implements Command {
         } else if (outcome.visibility === 'private') {
             await replyEphemeral(interaction, outcome.reply);
         } else {
-            await interaction.reply(outcome.reply);
+            await interaction.reply({ content: outcome.reply, allowedMentions: { parse: [] } });
+        }
+        if (outcome.ok && setting.name === "reviewboardchannel") {
+            const channelId = guildHolder.getConfigManager().getConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID);
+            if (channelId) await refreshBoard(guildHolder, channelId).catch(() =>
+                answerEphemeral(interaction, "The board could not be posted. Check the bot's permissions in the selected channel."));
         }
     }
 
@@ -544,7 +550,7 @@ export class Mwa implements Command {
 
         const setting = findConfigSetting(configName);
         if (!setting) {
-            await replyEphemeral(interaction, unknownConfigProblem());
+            await replyEphemeral(interaction, unknownConfigProblem(guildHolder.getConfigManager()));
             return;
         }
         await this.applySetting(guildHolder, interaction, setting, rawValue);

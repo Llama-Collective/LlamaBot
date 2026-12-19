@@ -119,6 +119,20 @@ test("every setting is listed once, stored under a GuildConfigs key, and set by 
     assert.ok(setConfigChoices().length <= 25);
 });
 
+test("Discord offers the settings of enabled features only, keeping switches in setfeature", () => {
+    const config = store();
+    const names = () => setConfigChoices(config).map(item => item.value);
+    assert.deepEqual(setConfigChoices(config), setConfigChoices());
+    config.setConfig(GuildConfigs.BOT_FEATURES, ["panel", "reviewBoard", "editorAssignments"]);
+    assert.ok(names().includes("reviewboardchannel") && names().includes("digestchannel"));
+    assert.ok(!names().includes("guidedigestchannel"));
+    assert.match(unknownConfigProblem(config), /reviewboardchannel/);
+    config.setConfig(GuildConfigs.BOT_FEATURES, ["panel", "reviewBoard", "archiveHealth", "testingGuides", "submissionAgent"]);
+    assert.ok(names().includes("guidedigestchannel") && names().includes("guidemaintainerrole") && names().includes("agentmonthlytokens"));
+    assert.ok(!names().includes("testingGuides") && !names().includes("reviewBoard") && !names().includes("acknowledgethanks"));
+    assert.ok(names().length <= 25);
+});
+
 test("defaults are the GuildConfigs defaults", () => {
     const empty = store();
     const shown = (name: string) => SETTINGS.find(s => s.name === name);

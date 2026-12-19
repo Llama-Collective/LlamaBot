@@ -23,7 +23,6 @@ import { guideRecord, mineGuideRecord } from '../guides/GuideEvidence.js';
 import { guideReviewMessage } from '../guides/GuideDigest.js';
 import { readGuides } from '../guides/GuideStore.js';
 import type { GuideItem } from '../guides/GuideTypes.js';
-import { guideContext } from '../agent/PreReviewRules.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
 import { postRevision } from '../submissions/RevisionPosting.js';
 import { runMessageHooks } from '../submissions/SubmissionHooks.js';
@@ -31,17 +30,17 @@ import { captureMessage } from '../candidates/CandidateCapture.js';
 import { tellPerson } from '../notify/DirectNotice.js';
 import { runFeedbackBatch } from '../agent/FeedbackList.js';
 import { runPreReview } from '../agent/PreReview.js';
-import { VERSION_QUESTION_ID } from '../agent/PreReviewRules.js';
+import { getPost, getSubmission, getTestingRecord, getThread, searchArchive } from '../agent/ReadTools.js';
+import { guideContext, VERSION_QUESTION_ID } from '../agent/PreReviewRules.js';
 import { addSuggestion, decideSuggestion } from '../review/Suggestions.js';
 import { refreshBoard } from '../review/BoardMessage.js';
 import { collectRows } from '../review/BoardRows.js';
 import { ReviewCommand } from '../commands/ReviewCommand.js';
 import { digestText } from '../review/StaffDigest.js';
 import { RevisionType } from '../submissions/Revision.js';
-import { draftAnnouncement } from '../announce/AnnouncementDraft.js';
+import { changeFacts, draftAnnouncement } from '../announce/AnnouncementDraft.js';
 import { checkDraft } from '../announce/AnnouncementCheck.js';
-import { changeFacts } from '../announce/AnnouncementDraft.js';
-import { assertTestGuildOnly, check, endorseAsBot, fillSubmission, finish, startSubmission, testGuild, waitFor } from './scenarioKit.js';
+import { assertTestGuildOnly, check, cleanupExample, endorseAsBot, fillSubmission, finish, startSubmission, testGuild, waitFor } from './scenarioKit.js';
 
 const FEATURES: BotFeature[] = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements', 'reviewBoard', 'editorAssignments', 'archiveHealth', 'testingGuides'];
 
@@ -61,8 +60,9 @@ async function main(): Promise<void> {
     const config = holder.getConfigManager();
     const made: { thread: ThreadChannel | null } = { thread: null };
     try {
-        config.setConfig(GuildConfigs.BOT_FEATURES, Array.from(new Set([...config.getConfig(GuildConfigs.BOT_FEATURES), ...FEATURES])));
-        if (config.getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED)) throw new Error('The staging scenario requires automatic rotation off to avoid notifying members.');
+        const initial = config.getConfig(GuildConfigs.BOT_FEATURES);
+        config.setConfig(GuildConfigs.BOT_FEATURES, Array.from(new Set([...initial, ...FEATURES])));
+        if (FEATURES.some(feature => !initial.includes(feature))) bot.redeployCommands(holder);
         check('features on', FEATURES.every(feature => featureOn(config, feature)), FEATURES.join(', '));
 
         // L1, L2, L5: a new submission in a quiet archive, the agent's checklist, the first draft in place with its line.
@@ -89,6 +89,8 @@ async function main(): Promise<void> {
         const mechanical = (await submission.getRevisionsManager().getRevisionById(third.id))?.summary;
         const line2 = sconfig.getConfig(SubmissionConfigs.REVISION_LINE);
         check('two quick edits by one person share one line', !!line2 && line2.revisionIds.length === 2 && line2.revisionIds[1] === third.id && line2.text.includes('revs 2–3'), line2?.text ?? '');
+        const earlier = await getSubmission(holder, submission.getId(), second.id);
+        check('a prior revision can be cited by its own id', earlier.includes(second.id) && earlier.includes('item sorter') && !earlier.includes('Works with any item.'));
 
         // L5: the agent's summary replaces the mechanical one, and (model) a trivial fix of the typo follows.
         const summarised = await waitFor('the agent summary', async () => {
@@ -156,6 +158,13 @@ async function main(): Promise<void> {
             !!ownRow.claim === (ownRow.turn === 'reviewers' || ownRow.turn === 'editor'));
         const reviewCommands = new ReviewCommand().getBuilder(holder).toJSON().options ?? [];
         check('the guild offers assignment, capacity, workload and queue commands', ['editor', 'capacity', 'workload', 'queue'].every(name => reviewCommands.some(option => option.name === name)));
+        const registered = await holder.getGuild().commands.fetch();
+        const commandOptions = (name: string) => registered.find(command => command.name === name)?.options ?? [];
+        check('Discord registered the assignment and guide controls', ['editor', 'capacity', 'workload', 'queue', 'health', 'tidy']
+            .every(name => commandOptions('review').some(option => option.name === name)) && commandOptions('guide').some(option => option.name === 'review'));
+        const settings = JSON.stringify(commandOptions('mwa').find(option => option.name === 'setconfig'));
+        check('Discord lets admins choose the review board, digest channels and guide role',
+            ['reviewboardchannel', 'digestchannel', 'guidedigestchannel', 'guidemaintainerrole'].every(name => settings?.includes(`"${name}"`)));
         await submission.run(() => holder.getEditorRotation().change(submission, { action: 'claim', by: botId, manage: true }));
         check('the bot cannot claim its own review', !sconfig.getConfig(SubmissionConfigs.ASSIGNED_EDITOR));
         await refreshBoard(holder, boardChannelId);
@@ -253,6 +262,14 @@ async function main(): Promise<void> {
             .some(item => item.report && item.id === reportId && item.text === descriptionOfTest), recorded);
         const health = await scanHealth(holder);
         check('the archive report reached the health list', !!health?.issues.some(issue => issue.reportId === reportId && issue.id === submission.getId()));
+        const code = current?.entry.getData().code ?? '';
+        const byAuthor = await searchArchive(holder, 'Scenario Tester');
+        check('archive lookup finds the published example by author and code', byAuthor.includes(code) && byAuthor.includes(submission.getId()) &&
+            (await searchArchive(holder, code)).includes(submission.getId()));
+        const archivedText = await getPost(holder, code);
+        check('post lookup returns the confirmed alt text and a checkable citation', archivedText.includes(altText) && archivedText.includes(postId ?? 'no post'));
+        check('record lookup shows reported evidence and stops reading the closed thread', (await getTestingRecord(holder, submission.getId())).includes(descriptionOfTest)
+            && (await getThread(holder, submission.getId())).startsWith('No pending discussion'));
         await refreshBoard(holder, boardChannelId);
         const healthBoard = await readBoard();
         const hasReports = (text: string) => text.includes('Archive health') && text.includes('reported problem');
@@ -295,7 +312,7 @@ async function main(): Promise<void> {
     } finally {
         if (made.thread) {
             const folder = path.join(holder.getGuildFolder(), 'submissions', made.thread.id);
-            await made.thread.delete().catch(error => console.error('Failed to delete the scenario thread:', error));
+            await cleanupExample(holder, made.thread).catch(error => console.error('Failed to clean up the scenario:', error));
             const gone = await waitFor('the submission folder to be removed', async () => !(await fs.access(folder).then(() => true, () => false)), 30_000);
             check('submission folder removed after the thread was deleted', !!gone);
         }
