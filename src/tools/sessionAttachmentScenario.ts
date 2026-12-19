@@ -4,6 +4,8 @@ import type { ThreadChannel } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { ArchiveEntry } from "../archive/ArchiveEntry.js";
 import { SetAttachmentsMenu } from "../components/menus/SetAttachmentsMenu.js";
+import { zipPreviews } from "../candidates/ZipPreview.js";
+import { getAttachmentsFromMessage } from "../utils/attachments/AttachmentSources.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { inspectAttachmentZip } from "../utils/WDLUtils.js";
@@ -30,8 +32,15 @@ export async function checkSessionPreview(submission: Submission, thread: Thread
     check("automatic Crea metadata on the panel before the user chooses attachments",
         !!preview && preview.summary.includes("1 timeline") && preview.summary.includes("up to tick 3") &&
         panel.embeds[0]?.description?.includes(preview.summary) === true && config.getConfig(SubmissionConfigs.ATTACHMENTS) === null);
-    const menu = await new SetAttachmentsMenu().getBuilderOrNull(submission);
-    check("the file picker recognizes the plain ZIP as a Crea session", !!menu?.toJSON().options.some(option =>
+    const picker = new SetAttachmentsMenu();
+    const own = await picker.getBuilderOrNull(submission);
+    check("the picker omits uploads the bot posted on its own behalf", !own?.toJSON().options.some(option => option.label.includes("example")));
+    // This ordinary starter was authored by our bot. Supply its real files as a member's selection.
+    // The conversation scenario exercises getBuilderOrNull for an attributed bot upload.
+    const starter = await thread.fetchStarterMessage({ force: true });
+    if (!starter || starter.author.id !== thread.client.user.id) throw new Error("Expected a bot-owned synthetic starter.");
+    const menu = picker.getBuilder(getAttachmentsFromMessage(starter), [], zipPreviews(submission));
+    check("the picker labels a member's plain ZIP as a Crea session", menu.toJSON().options.some(option =>
         option.label.includes("example.crea.zip") && option.description?.includes("Crea") && option.description.includes("Light")));
 }
 

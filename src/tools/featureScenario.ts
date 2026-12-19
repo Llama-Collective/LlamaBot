@@ -54,7 +54,7 @@ async function botMessages(thread: ThreadChannel, botId: string): Promise<Messag
 
 async function main(): Promise<void> {
     const [imagePath, litematicPath, sessionPath] = process.argv.slice(2);
-    if (!imagePath || !litematicPath) throw new Error('usage: featureScenario.ts <image.png> <device.litematic>');
+    if (!imagePath || !litematicPath) throw new Error('usage: featureScenario.ts <image.png> <device.litematic> [synthetic-session.zip]');
     await assertTestGuildOnly();
     const example = sessionPath ? await sessionFixture(sessionPath) : undefined;
     const bot = new Bot();
@@ -183,6 +183,8 @@ async function main(): Promise<void> {
         check('the guild offers assignment, capacity, workload and queue commands', ['editor', 'capacity', 'workload', 'queue'].every(name => reviewCommands.some(option => option.name === name)));
         const registered = await holder.getGuild().commands.fetch();
         const commandOptions = (name: string) => registered.find(command => command.name === name)?.options ?? [];
+        check("Discord offers draft refresh and no revision commands", commandOptions("debug").some(option => option.name === "updatedrafts") &&
+            !commandOptions("debug").some(option => option.name === "updaterevisions"));
         check('Discord registered the assignment and guide controls', ['editor', 'capacity', 'workload', 'queue', 'health', 'tidy']
             .every(name => commandOptions('review').some(option => option.name === name)) && commandOptions('guide').some(option => option.name === 'review'));
         const settings = JSON.stringify(commandOptions('mwa').find(option => option.name === 'setconfig'));

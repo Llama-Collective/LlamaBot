@@ -3,6 +3,7 @@ import path from "node:path";
 import { ChannelType, SnowflakeUtil, type Message, type ThreadChannel } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { BotStateConfigs } from "../features/BotState.js";
+import { SetAttachmentsMenu } from "../components/menus/SetAttachmentsMenu.js";
 import { snapshot } from "../conversation/ConversationHistory.js";
 import { makeConversationSubmission } from "../conversation/ConversationSubmission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
@@ -52,6 +53,15 @@ export async function checkConversation(holder: GuildHolder, thread: ThreadChann
         check("all uploads are copied and selectable with their original uploader", originals.length >= 3 && message?.attachments.size === originals.length &&
             source?.uploads.length === originals.length && originals.every(name =>
                 files.some(file => file.name === name && "id" in file.author && file.author.id === botId)), files.map(file => file.name).join(", "));
+        const sessions = originals.filter(name => name.endsWith(".crea.zip"));
+        if (sessions.length) {
+            await waitFor("the conversation session previews", async () =>
+                Object.keys(config.getConfig(SubmissionConfigs.STARTER_ZIPS)).length === sessions.length, 60_000);
+            const options = (await new SetAttachmentsMenu().getBuilderOrNull(submission))?.toJSON().options;
+            check("the live conversation picker shows each copied Crea session and its metadata",
+                sessions.every(name => options?.some(option => option.label === name && option.description?.includes("Light") &&
+                    option.description.includes("up to tick 3"))));
+        }
         const panelId = config.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID);
         const panel = panelId && await post.messages.fetch({ message: panelId, force: true });
         check("the conversation panel links back to its source and offers checklist controls",

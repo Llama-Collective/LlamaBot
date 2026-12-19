@@ -4,7 +4,7 @@ import test from "node:test";
 import fs from "node:fs/promises";
 import { createServer } from "node:http";
 import path from "node:path";
-import { Collection, type Message } from "discord.js";
+import { Collection, type Message, type TextThreadChannel } from "discord.js";
 import type { Bot } from "../Bot.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
@@ -19,6 +19,7 @@ import { findWorldsInZip, inspectAttachmentZip } from "../utils/WDLUtils.js";
 import { canOptimizeWorld, getAttachmentCategory, isAttachmentViewable } from "../utils/attachments/AttachmentKinds.js";
 import { analyzeAttachments, analyzeZip, checkedUploadName } from "../utils/attachments/AttachmentAnalysis.js";
 import { processAttachments, relayUpload } from "../utils/attachments/AttachmentFiles.js";
+import { getAllAttachments } from "../utils/attachments/AttachmentSources.js";
 import { deduplicateAttachmentNames, editedFileName, getFileExtension, getFileKey, getFileNameWithoutExtension, sessionFileName, splitFileName } from "../utils/attachments/FileNames.js";
 import { getAttachmentsSetMessage, getAttachmentDescriptionForMenus, getAttachmentPostMessage } from "../utils/attachments/AttachmentMessages.js";
 import { postFileKind, replaceTargets } from "../candidates/CandidateRules.js";
@@ -205,12 +206,20 @@ test("ZIP previews come only from actual Discord uploads and never adopt a file 
     } as unknown as Message;
     assert.deepEqual(previewableZips(message).map(upload => upload.id), [id]);
     const config = new ConfigManager("unused.json");
-    const submission = { getId: () => "starter", getConfigManager: () => config } as unknown as Submission;
+    const thread = {
+        id: "starter", messages: { fetch: async ({ before }: { before?: string }) =>
+            before ? new Collection() : new Collection([[mid, message]]) },
+    } as unknown as TextThreadChannel;
+    const submission = {
+        getId: () => "starter", getConfigManager: () => config, getAttachments: () => getAllAttachments(thread, "another-bot"),
+    } as unknown as Submission;
     await analyzeZip(file, zipFixture(sessionFiles()));
     assert.equal(recordZipPreview(submission, "starter", [file]), true);
     const picker = new SetAttachmentsMenu().getBuilder([attachment()], [], zipPreviews(submission)).toJSON();
     assert.equal(picker.options[0].label, "mystery.crea.zip");
     assert.match(picker.options[0].description!, /Crea 0\.0\.2/);
+    const live = await new SetAttachmentsMenu().getBuilderOrNull(submission);
+    assert.ok(live?.toJSON().options.some(option => option.label === file.name && option.description?.includes("2 timelines")));
     assert.equal(config.getConfig(SubmissionConfigs.ATTACHMENTS), null);
     const candidate = { id: `${mid}:${id}`, name: file.name, kind: "zip", state: "open", fromEditor: true } as Candidate;
     config.setConfig(SubmissionConfigs.CANDIDATES, [candidate]);
