@@ -23,6 +23,8 @@ a suffix before the compound extension, such as `lamp_1.crea.zip`.
 A world download keeps the original `wdl` field as well as `wdls` when present.
 A pure session has no `wdl`. Existing readers can download it like any ZIP.
 If the upload actually contains both kinds of data, it can have both descriptions.
+If a confirmed world has a misleading `.crea.zip` name and no session, its
+published copy uses `.zip`. The original Discord upload keeps its name.
 
 The mod and website prefer an explicit `downloadUrl`. When LlamaBot stores
 a Discord upload, the published path takes readers to the repository copy.

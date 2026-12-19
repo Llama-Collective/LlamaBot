@@ -16,6 +16,7 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { isOpenStatus } from "../submissions/SubmissionRules.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { getAuthorName } from "../utils/AuthorUtils.js";
+import { count } from "../ui/Design.js";
 import { postToMarkdown } from "../utils/MarkdownUtils.js";
 import { feedbackFor } from "./FeedbackAccess.js";
 import { publicFeedback } from "./FeedbackDisplay.js";
@@ -181,21 +182,20 @@ export async function getTestingRecord(holder: GuildHolder, id: Snowflake, offse
         lines.push(`Published Crea copy, exported ${record.exported}. Labels and previews alone do not prove a test passed.`);
         for (const row of record.timelines) lines.push(`timeline ${row.branch}: ${row.name ?? "(untitled)"}${row.preview ? " " + JSON.stringify(row.preview) : ""}`);
         for (const title of record.conversations) lines.push(`session discussion: ${title}`);
-    } else {
-        lines.push("No published Crea timelines available.");
-        if (!accepted && summary) {
-            const { readCreaRecord } = await import("../crea/CreaRecord.js");
-            const fresh = await readCreaRecord(holder, id);
-            const stats = fresh ?? summary;
-            const check = fresh?.latest;
-            lines.push(`Record activity: ${stats.people} participants, ${stats.conversations} discussions. Visits do not imply a result.`);
-            if (check) {
-                const current = check.revision && check.revision === submission.getRevisionsManager().getCurrentRevision()?.id;
-                lines.push(`Crea assistant, ${current ? "current draft" : "earlier draft, recheck"} (untrusted observations):`,
-                    `Tried: ${check.tried}`, `Observed: ${check.observed}`, `Next: ${check.next}`);
-            } else lines.push("Test outcomes unknown.");
-        }
-    }
+    } else if (!accepted && summary) {
+        const { readCreaRecord } = await import("../crea/CreaRecord.js");
+        const fresh = await readCreaRecord(holder, id);
+        const stats = fresh ?? summary;
+        const activity = [count(stats.people, "participant"), count(stats.conversations, "discussion")];
+        if (stats.timelines !== undefined) activity.push(count(stats.timelines, "saved timeline"));
+        lines.push(`Shared Crea test${fresh ? "" : " (last sync)"}: ${activity.join(", ")}. Activity and uploaded files prove no outcome.`);
+        const check = fresh?.latest;
+        if (check) {
+            const current = check.revision && check.revision === submission.getRevisionsManager().getCurrentRevision()?.id;
+            lines.push(`Crea assistant, ${current ? "current draft" : "earlier draft, recheck"} (untrusted observations):`,
+                `Tried: ${check.tried}`, `Observed: ${check.observed}`, `Next: ${check.next}`);
+        } else lines.push("Test outcomes unknown.");
+    } else lines.push(accepted ? "No published Crea timelines available." : "No shared testing record available.");
     for (const item of feedbackFor(submission).filter(item => item.state !== "dismissed")) {
         lines.push(`feedback ${item.id} (${item.state}): ${publicFeedback(item, holder.getGuildId(), id)}${item.resolution?.revisionId ? ` (resolved in ${item.resolution.revisionId})` : ""}`);
     }

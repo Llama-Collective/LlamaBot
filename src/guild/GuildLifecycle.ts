@@ -1,4 +1,5 @@
 import { withJob } from "../staff/Jobs.js";
+import { restoreTestingPanels } from "../crea/CreaRecord.js";
 import { refreshBoardIfDue } from "../review/BoardMessage.js";
 import { staffDigestIfDue } from "../review/StaffDigest.js";
 import { guideAgentIfDue } from "../guides/GuideAgent.js";
@@ -46,6 +47,7 @@ export class GuildLifecycle {
             console.error(`Error during guild initialization (${name}) for ${guild.name} (${guild.id}):`, e);
         });
         console.log(`GuildHolder initialized for guild: ${guild.name} (${guild.id})`);
+        void restoreTestingPanels(this.guildHolder).catch(() => console.warn("Could not refresh the open Crea test panels."));
     }
 
     /**

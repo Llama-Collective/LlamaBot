@@ -73,6 +73,10 @@ test("worlds still use level.dat, even with a misleading filename. Reanalysis cl
     assert.equal(file.wdl?.version, "1.21.1, 1.20.5");
     assert.equal(getAttachmentCategory(file), "wdl");
     assert.ok(canOptimizeWorld(file));
+    const sameName = attachment("not-a-session.zip");
+    const published = deduplicateAttachmentNames([sameName, file], "IS04_");
+    assert.deepEqual(published.map(item => item.name), ["IS04_not-a-session.zip", "IS04_not-a-session_1.zip"]);
+    assert.equal(file.name, "not-a-session.crea.zip");
     await analyzeZip(file, zipFixture({ "other/manifest.json": '{"format":"not-crea"}', "pack.mcmeta": "{}" }));
     assert.equal(getAttachmentCategory(file), "other");
     assert.equal(file.wdl, undefined);
@@ -92,6 +96,7 @@ test("a mixed folder and nested ZIP preserve session metadata separately and pre
     assert.equal(file.wdls?.length, 1);
     assert.equal(file.wdl?.version, "1.21.2");
     assert.deepEqual(file.creaSessions?.map(row => [row.path, row.shape]), [["case", "Sparse"], ["export.zip", "Light"]]);
+    assert.match(deduplicateAttachmentNames([file], "IS04_")[0].name, /\.crea\.zip$/);
     assert.equal(getAttachmentCategory(file), "crea");
     assert.equal(canOptimizeWorld(file), false);
     assert.match(sessionFileText(file), /2 Crea sessions · 4 timelines.*also 1 world download/);

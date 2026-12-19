@@ -27,18 +27,17 @@ export function creditsOf(answer: unknown): TestingCredits | null {
 }
 
 /** Show the same submission pool to every tester, independent of which account funds their calls. */
-export function creditLine(credits: TestingCredits | null | undefined, audience: "public" | "private"): string {
+export function creditLine(credits: TestingCredits | null | undefined): string {
     if (credits === undefined) return "";
-    const prefix = audience === "public" ? "Crea testing · " : "";
-    if (!credits) return prefix + "AI credit balance unavailable";
+    if (!credits) return "Balance unavailable";
     if (credits.state !== "open") {
-        if (credits.state === "frozen") return prefix + "AI spending paused";
-        if (credits.state === "closed") return prefix + "Testing closed";
-        return prefix + "No AI budget configured";
+        if (credits.state === "frozen") return "AI spending paused";
+        if (credits.state === "closed") return "Testing closed";
+        return "No AI budget configured";
     }
     const n = credits.submission;
     const amount = n.toLocaleString("en-US", { maximumFractionDigits: 2 });
-    return prefix + `${amount} AI credit${n === 1 ? "" : "s"} left for this submission`;
+    return `${amount} credit${amount === "1" ? "" : "s"} left`;
 }
 
 type Entry = {
@@ -82,8 +81,8 @@ export function refreshTestingCredits(submission: Submission, force = false): Pr
         entry.value = value;
         entry.until = Date.now() + (value ? 30_000 : 10_000);
         entry.pending = undefined;
-        const text = creditLine(value, "public");
-        if (text !== creditLine(previous?.value, "public") && submission.getConfigManager().getConfig(C.STATUS_MESSAGE_ID)) {
+        const text = creditLine(value);
+        if (text !== creditLine(previous?.value) && submission.getConfigManager().getConfig(C.STATUS_MESSAGE_ID)) {
             void import("../submissions/sections/LastLooked.js").then(({ schedulePanelRedraw }) => {
                 schedulePanelRedraw(submission, (message) =>
                     cache.get(id) === entry && message.author.id === message.client.user.id &&

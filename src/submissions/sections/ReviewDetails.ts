@@ -107,7 +107,7 @@ export function reviewDetails(submission: Submission, extras: PanelExtras, acces
     group("Review", review, reviewers.join("\n"), access.staff ? part("assignment")[0] : undefined);
     group("Suggestions", [...part("prereview"), ...(!rejected ? part("pending") : [])]);
     if (draft && editable && TestWithCreaButton.shown(submission.getGuildHolder())) {
-        const line = creditLine(balance, "private");
+        const line = creditLine(balance);
         group("Optional testing", [], line ? "-# " + line : "", new TestWithCreaButton().getBuilder());
     }
     if (editable && access.publish && submission.isPublishable()) {
@@ -151,7 +151,7 @@ export class ReviewDetailsButton implements Button<void> {
             // A slow credit lookup must never replace a menu the user already opened.
             const version = sent.editedTimestamp;
             void refresh.then(async (credits) => {
-                if (creditLine(initial, "private") === creditLine(credits, "private")) return;
+                if (creditLine(initial) === creditLine(credits)) return;
                 if ((await interaction.fetchReply()).editedTimestamp === version)
                     await interaction.editReply(await render(credits));
             }).catch(() => console.warn("Could not update testing credits in Post tools."));

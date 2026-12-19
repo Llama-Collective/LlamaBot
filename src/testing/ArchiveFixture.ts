@@ -43,7 +43,7 @@ export async function archiveFixture(folder: string) {
     const files: Attachment[] = [
         { ...upload(1, "indicator.litematic"), litematic: { version: "26.4.1", size: "2x2x1" } },
         { ...upload(2, "timeline.zip"), creaSessions: [session], downloadUrl: upload(2, "timeline.zip").url + "?ex=1&hm=expired" },
-        { ...upload(3, "world.zip"), wdl: { version: "1.21.1" }, wdls: [{ path: "Lamp", version: "1.21.1" }] },
+        { ...upload(3, "world.crea.zip"), wdl: { version: "1.21.1" }, wdls: [{ path: "Lamp", version: "1.21.1" }] },
         upload(4, "notes.zip"),
         { ...upload(5, "timeline.crea.zip"), creaSessions: [session] },
     ];

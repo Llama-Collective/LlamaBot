@@ -211,7 +211,7 @@ export class StarterEmbed {
         const feedback = focus && { name: "Open feedback", value: clip(focus, 1024) };
         let room = MAX_EMBED_CHARS_PER_MESSAGE - embed.length - (feedback ? feedback.name.length + feedback.value.length : 0);
         if (testing && draft && status !== Status.REJECTED) {
-            const footer = creditLine(balance === undefined ? cachedTestingCredits(submission) : balance, "public");
+            const footer = creditLine(balance === undefined ? cachedTestingCredits(submission) : balance);
             if (footer && footer.length <= room) {
                 embed.setFooter({ text: footer });
                 room -= footer.length;

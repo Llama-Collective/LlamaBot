@@ -135,7 +135,7 @@ export async function designExamples(art = true) {
             getRevisionById: async () => ({ messageIds: [channel], timestamp: now - day }),
         }),
     } as unknown as Submission;
-    const balance = { state: "open", submission: 82.5 } as const;
+    const balance = { state: "open", submission: 200 } as const;
     const panel = async () => (await StarterEmbed.create(submission, undefined, balance)).payload(art);
     data["New submission"] = await panel();
     config.setConfig(C.PENDING_CHANGES, [
@@ -200,7 +200,7 @@ export async function designExamples(art = true) {
     );
     const { creditLine } = await import("../crea/TestingCredits.js");
     data["Test with Crea"] = await page(
-        testingPage("https://example.invalid", Math.floor(now / 1000) + 900, creditLine(balance, "private")), art
+        testingPage("https://example.invalid", Math.floor(now / 1000) + 900, creditLine(balance)), art
     );
     config.setConfig(C.ON_HOLD, true);
     config.setConfig(C.HOLD_REASON, "Check whether the lamp still switches off after a chunk reload.");

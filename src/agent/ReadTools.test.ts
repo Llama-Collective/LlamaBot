@@ -116,6 +116,12 @@ test("Crea tools expose published facts and active feedback without pruned timel
     const early = await getTestingRecord(f.holder, id);
     assert.match(early, /Test outcomes unknown/);
     assert.doesNotMatch(early, /access-link/);
+    assert.doesNotMatch(early, /saved timeline|published Crea/);
+    f.fields.setConfig(SubmissionConfigs.CREA_RECORD, { id: "never-return-an-access-link", people: 1, conversations: 0, timelines: 1, lastActivity: 10 });
+    const manual = await getTestingRecord(f.holder, id);
+    assert.match(manual, /Shared Crea test \(last sync\): 1 participant, 0 discussions, 1 saved timeline\./);
+    assert.match(manual, /Test outcomes unknown/);
+    assert.doesNotMatch(manual, /access-link|passed|\.crea\.zip/);
     const entry = { getFolderPath: () => folder, getData: () => ({
         id, name: "Compact sorter", code: "IS012", images: [], attachments: [], tags: [], styles: {}, records: { description: "An item sorter" },
         authors: [{ type: "unknown", username: "Public" }, { type: "unknown", username: "Hidden author", dontDisplay: true }],

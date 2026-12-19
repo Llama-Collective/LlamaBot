@@ -36,6 +36,8 @@ test("an uploaded Crea session stays an ordinary GitHub attachment. Only a real 
     assert.deepEqual(published.attachments.filter((file: { wdl?: unknown }) => file.wdl).map((file: { name: string }) => file.name), ["RC007_world.zip"]);
     assert.equal(published.attachments[2].wdl.version, "1.21.1");
     assert.equal(published.attachments[2].wdls[0].path, "Lamp");
+    assert.ok(published.attachments[2].url.endsWith("/world.crea.zip"));
+    assert.equal(files[2].name, "world.crea.zip", "A misleading source filename is preserved on Discord");
     assert.equal(published.attachments[0].litematic.size, "2x2x1");
     assert.equal(data.attachments[1].downloadUrl, files[1].downloadUrl, "Do not mutate the bot's live source");
     assert.equal(published.images[0].path, "images/preview.png");

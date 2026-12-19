@@ -173,10 +173,10 @@ test("a single short prompt leads a live checklist, with completed choices, file
     assert.ok(group("Review")?.includes("Since you looked"));
     assert.ok(!group("Review")?.includes("Test with Crea"));
     const optional = content.find((item) => item.accessory?.custom_id === "test-with-crea-button");
-    assert.match(optional!.components![0].content!, /Optional testing\*\*\n-# 82\.5 AI credits left for this submission/);
-    assert.match(screenText(samples["Submission in review"]), /Crea testing · 82\.5 AI credits left for this submission/);
+    assert.equal(optional!.components![0].content, "**Optional testing**\n-# 200 credits left");
+    assert.deepEqual(samples["Submission in review"].embeds![0].footer, { text: "200 credits left" });
     assert.doesNotMatch(screenText(samples["Submission in review"]), /940|in this archive/);
-    assert.match(screenText(samples["Test with Crea"]), /-# 82\.5 AI credits left for this submission/);
+    assert.match(screenText(samples["Test with Crea"]), /-# 200 credits left/);
     assert.match(screenText(samples["Test with Crea"]), /Testing is optional/);
     for (const sample of Object.values(samples).filter((s) => s.embeds?.some((e) => e.description?.includes("Authors")))) {
         assert.ok(sample.components.length <= 1);
@@ -231,8 +231,8 @@ test("a rejection freezes testing and a retraction leaves it available, with sep
     assert.equal(rejected.embeds![0].thumbnail!.url, "attachment://llamabot-rejected.png");
     assert.equal(retracted.embeds![0].thumbnail!.url, "attachment://llamabot-retracted.png");
     assert.ok(!controls(rejected).includes("test-with-crea-button"));
-    assert.doesNotMatch(screenText(rejected), /AI credits/);
-    assert.match(screenText(retracted), /82\.5 AI credits/);
+    assert.doesNotMatch(screenText(rejected), /credits? left/);
+    assert.match(screenText(retracted), /200 credits left/);
     assert.ok(!controls(retracted).includes("test-with-crea-button"));
     assert.ok(controls(samples["Retracted post tools"]).includes("test-with-crea-button"));
     assert.ok(!controls(rejected).includes("publish-button"));

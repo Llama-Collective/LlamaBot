@@ -143,6 +143,17 @@ export function refreshCreaRecord(holder: GuildHolder, id: string): Promise<void
 }
 
 export const RECORD_REFRESH_DELAYS_MS: readonly number[] = [45_000, 120_000, 300_000, 600_000, 1_800_000];
+
+/** Findings and credit amounts stay in memory. Recover them after a restart without
+ * opening a test, walking closed threads or making a new panel. Keep reads serial. */
+export async function restoreTestingPanels(holder: GuildHolder): Promise<void> {
+    if (!testingEnabled(holder)) return;
+    const { openSubmissions } = await import("../review/OpenSubmissions.js");
+    for (const { id } of await openSubmissions(holder, { withTestPanel: true })) {
+        if (!testingEnabled(holder)) break;
+        await refreshCreaRecord(holder, id);
+    }
+}
 const schedules = new WeakMap<GuildHolder, Map<string, Set<NodeJS.Timeout>>>();
 
 /** One schedule per submission. Extra testers cannot multiply the background requests. */

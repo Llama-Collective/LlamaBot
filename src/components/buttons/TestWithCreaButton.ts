@@ -75,7 +75,7 @@ export class TestWithCreaButton implements Button {
         const cutoff = Date.now();
         const { token, jti } = signGrant({ archive: guildHolder.getGuild().id, submission: submission.getId(), revision: revision.id, user: interaction.user.id, name, role }, key);
         const refresh = refreshTestingCredits(submission);
-        const initial = creditLine(cachedTestingCredits(submission), "private");
+        const initial = creditLine(cachedTestingCredits(submission));
         const render = (line: string) => page(
             testingPage(grantLink(token), Math.floor(cutoff / 1000) + GRANT_LIFETIME_S, line),
             canIllustrate(interaction.appPermissions)
@@ -83,7 +83,7 @@ export class TestWithCreaButton implements Button {
         await interaction.reply(privateScreen(await render(initial)));
         // The personal link works immediately, even while the balance is still on its way.
         void refresh.then(async (credits) => {
-            const line = creditLine(credits, "private");
+            const line = creditLine(credits);
             if (line && line !== initial) await interaction.editReply(await render(line));
         }).catch(() => console.warn("Could not refresh the private testing balance."));
         const channel = await submission.getSubmissionChannel(true);

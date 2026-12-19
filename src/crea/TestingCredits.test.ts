@@ -1,5 +1,7 @@
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { test } from "node:test";
 import type { ButtonInteraction } from "discord.js";
@@ -13,7 +15,7 @@ import { screenText } from "../testing/ScreenText.js";
 
 const { cachedTestingCredits, creditLine, creditsOf, refreshTestingCredits } = await import("./TestingCredits.js");
 const { TestWithCreaButton } = await import("../components/buttons/TestWithCreaButton.js");
-const { refreshCreaRecord, cachedFinding } = await import("./CreaRecord.js");
+const { refreshCreaRecord, cachedFinding, restoreTestingPanels } = await import("./CreaRecord.js");
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const room = "150000000000000001", author = "150000000000000002";
 const shared = { state: "open", submission: 31.75 } as const;
@@ -39,20 +41,72 @@ function fixture() {
 }
 
 test("credit labels distinguish an empty pool, a freeze and an unavailable balance", () => {
-    assert.equal(creditLine(shared, "private"), "31.75 AI credits left for this submission");
-    assert.equal(creditLine(shared, "public"), "Crea testing · 31.75 AI credits left for this submission");
-    assert.match(creditLine({ ...shared, submission: 0 }, "public"), /0 AI credits left/);
-    assert.match(creditLine({ ...shared, submission: 1 }, "private"), /^1 AI credit left/);
-    assert.match(creditLine({ state: "frozen" }, "private"), /paused/);
-    assert.match(creditLine({ state: "disabled" }, "public"), /No AI budget/);
-    assert.match(creditLine(null, "private"), /unavailable/);
-    assert.equal(creditLine(undefined, "public"), "");
+    assert.equal(creditLine(shared), "31.75 credits left");
+    assert.equal(creditLine({ ...shared, submission: 200 }), "200 credits left");
+    assert.equal(creditLine({ ...shared, submission: 0 }), "0 credits left");
+    assert.equal(creditLine({ ...shared, submission: 1 }), "1 credit left");
+    assert.equal(creditLine({ ...shared, submission: 1.25 }), "1.25 credits left");
+    assert.equal(creditLine({ ...shared, submission: 1.001 }), "1 credit left");
+    assert.match(creditLine({ state: "frozen" }), /paused/);
+    assert.match(creditLine({ state: "disabled" }), /No AI budget/);
+    assert.match(creditLine(null), /unavailable/);
+    assert.equal(creditLine(undefined), "");
     for (const value of [null, {}, { ...shared, submission: Infinity },
         { ...shared, submission: -1 }, { ...shared, submission: NaN }, { ...shared, submission: "10" }]) {
         assert.equal(creditsOf(value), null);
     }
     assert.deepEqual(creditsOf({ ...shared, personal: 100, archive: 12345.67 }), shared);
     assert.deepEqual(creditsOf({ ...shared, state: "closed" }), { state: "closed" });
+});
+
+test("restart restores only existing open test panels and refreshes the old credit footer without posting", async t => {
+    const { holder, cfg, submission } = fixture();
+    const folder = await fs.mkdtemp(path.join(process.cwd(), ".test-panels-"));
+    t.after(() => fs.rm(folder, { recursive: true, force: true }));
+    const saved = { id: "AAAAAAAAAAAAAAAAAAAAAA", people: 1, timelines: 1, conversations: 0, lastActivity: 10 };
+    const ids = [room, author, "150000000000000003", "150000000000000004"];
+    cfg.setConfig(C.STATUS_MESSAGE_ID, "150000000000000009");
+    cfg.setConfig(C.CREA_RECORD, saved);
+    for (const id of ids) {
+        const dir = path.join(folder, "submissions", id);
+        await fs.mkdir(dir, { recursive: true });
+        await fs.writeFile(path.join(dir, "submission.json"), JSON.stringify({
+            [C.STATUS.id]: id === author ? SubmissionStatus.ACCEPTED : SubmissionStatus.NEED_ENDORSEMENT,
+            [C.CREA_RECORD.id]: id === ids[2] ? null : saved,
+            [C.STATUS_MESSAGE_ID.id]: id === ids[3] ? "" : "150000000000000009",
+        }));
+    }
+    const requests: string[] = [];
+    Object.assign(holder, {
+        getGuildFolder: () => folder,
+        getSubmissionsManager: () => ({
+            getSubmissionsList: async () => ids, cachedSubmission: () => null,
+            getSubmission: async (id: string) => id === room ? submission : null,
+        }),
+    });
+    let draws = 0;
+    Object.assign(submission, {
+        run: (task: () => Promise<void>) => task(),
+        getSubmissionChannel: async () => { draws++; return null; },
+        save: async () => assert.fail("An unchanged test record should not be rewritten"),
+    });
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const payload = JSON.parse(String(init.body)).message.split(".")[1];
+        const data = JSON.parse(Buffer.from(payload, "base64url").toString());
+        requests.push(data.kind + "/" + data.submission);
+        return Response.json(data.kind === "balance" ? shared : { recordId: saved.id, summary: saved });
+    });
+    holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, []);
+    await restoreTestingPanels(holder);
+    assert.deepEqual(requests, []);
+    holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea"]);
+    await restoreTestingPanels(holder);
+    await refreshTestingCredits(submission);
+    await import("../submissions/sections/LastLooked.js");
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests, ["record/" + room, "balance/" + room]);
+    assert.equal(draws, 1);
+    assert.equal(cachedTestingCredits(submission)?.state, "open");
 });
 
 test("the public evidence is refreshed once per submission, never saved as draft data, and disappears after a hide", async (t) => {
@@ -170,7 +224,7 @@ for (const staff of [false, true]) {
         const link = (message: unknown) => JSON.stringify(message).match(/#grant=[\w.-]+/)?.[0];
         assert.ok(link(sent[0]) && link(sent[0]) === link(sent[1]));
         const text = screenText(sent[1]);
-        assert.match(text, /-# 31\.75 AI credits left for this submission/);
-        assert.doesNotMatch(text, /12,345|12345|in this archive/);
+        assert.match(text, /-# 31\.75 credits left/);
+        assert.doesNotMatch(text, /12,345|12345|in this archive|left for this submission| AI credits/);
     });
 }

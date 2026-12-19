@@ -63,15 +63,22 @@ export function getFileNameWithoutExtension(fileName: string): string {
         ? Path.basename(fileName.slice(0, -SESSION_SUFFIX.length)) : Path.basename(fileName, Path.extname(fileName));
 }
 
+/** The website uses the compound suffix before checking world metadata. Match the
+ * public download name to the inspected contents and keep the source name intact. */
+function archiveUploadName(file: Attachment): string {
+    if (!file.canDownload) return file.name;
+    if (file.creaSessions?.length) return sessionFileName(file.name);
+    if (file.wdl || file.wdls?.length) return file.name.replace(/(?:\.crea)+\.zip$/i, ".zip");
+    return file.name;
+}
+
 export function deduplicateAttachmentNames<T extends BaseAttachment>(attachments: T[], prefix: string, forceExtension?: string): T[] {
     const results: T[] = [];
     const used = new Set<string>();
     for (const attachment of attachments) {
         // Legacy selections may still have the name of the original ZIP. Normalize before
         // collision handling so the mod's name and the site's path have the same extension.
-        const session = attachment.canDownload && "creaSessions" in attachment &&
-            Array.isArray(attachment.creaSessions) && attachment.creaSessions.length > 0;
-        const dest = splitFileName(session ? sessionFileName(attachment.name) : attachment.name);
+        const dest = splitFileName(archiveUploadName(attachment));
         let ext = escapeString(dest.ext);
         if (!attachment.canDownload) {
             ext = 'url';
