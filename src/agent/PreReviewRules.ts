@@ -69,9 +69,9 @@ export function keepFindings(findings: readonly Finding[], guideIds: ReadonlySet
     for (const finding of findings) {
         const text = cutText(finding.text, 240);
         if (!text || seen.has(text.toLowerCase())) continue;
-        seen.add(text.toLowerCase());
         const cite = finding.cite && (guideIds.has(finding.cite) || codes.has(finding.cite.toUpperCase())) ? finding.cite : null;
-        if (finding.kind === "duplicate" && cite === null) continue; // a duplicate must name the post it duplicates
+        if (finding.kind === "duplicate" && (!cite || !codes.has(cite.toUpperCase()))) continue;
+        seen.add(text.toLowerCase());
         kept.push({ kind: finding.kind, text, cite });
         if (kept.length >= MAX_FINDINGS) break;
     }
@@ -81,8 +81,9 @@ export function keepFindings(findings: readonly Finding[], guideIds: ReadonlySet
 const KIND_MARK: Readonly<Record<FindingKind, string>> = { missing: "Missing", contradiction: "Check", duplicate: "Similar", style: "Style" };
 
 /** "Missing: the throughput · (guide sorter-overflow)", as stored in the agent state and shown in the panel. */
-export function findingLine(finding: Finding): string {
-    return `${KIND_MARK[finding.kind]}: ${finding.text}${finding.cite ? ` · (${finding.cite})` : ""}`;
+export function findingLine(finding: Finding, postUrl?: string): string {
+    const ref = finding.cite && postUrl ? `[${finding.cite}](${postUrl})` : finding.cite;
+    return `${KIND_MARK[finding.kind]}: ${finding.text}${ref ? ` · (${ref})` : ""}`;
 }
 
 /** The panel's "Pre-review" button: the whole list, privately. Prefix `pr-`. */

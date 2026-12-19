@@ -108,7 +108,11 @@ export async function runPreReview(submission: Submission): Promise<void> {
             tokens: 0,
             ...freshConfig.getConfig(SubmissionConfigs.AGENT),
             reviewedRevisionId: revision.id,
-            review: findings.map(findingLine),
+            review: findings.map(finding => {
+                const id = finding.cite && index?.codeToId.get(finding.cite.toUpperCase());
+                const thread = id && index?.idToData.get(id)?.thread;
+                return findingLine(finding, thread ? `https://discord.com/channels/${holder.getGuildId()}/${thread}` : undefined);
+            }),
             reviewAt: Date.now(),
         });
         const feedback = freshConfig.getConfig(SubmissionConfigs.FEEDBACK);

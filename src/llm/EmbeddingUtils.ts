@@ -31,14 +31,14 @@ export function generateDocumentEmbeddings(texts: string[]): Promise<{ embedding
 }
 
 
-export function generateQueryEmbeddings(texts: string[]): Promise<{ embeddings: string[] }> {
+export function generateQueryEmbeddings(texts: string[], requestTimeout = 60_000): Promise<{ embeddings: string[] }> {
     return got.post(URL, {
         json: {
             texts: texts,
             model_type: 'query'
         },
         timeout: {
-            request: 60000 // 60 seconds
+            request: requestTimeout
         }
     }).json() as Promise<{ embeddings: string[] }>;
 }

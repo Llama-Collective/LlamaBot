@@ -46,4 +46,7 @@ test("findings are kept short and unique, with known citations only; a duplicate
     const many = Array.from({ length: 20 }, (_, i) => ({ kind: "missing" as const, text: `point ${i}`, cite: null }));
     assert.equal(keepFindings(many, new Set(), new Set()).length, MAX_FINDINGS);
     assert.equal(findingLine({ kind: "duplicate", text: "like IS012", cite: "IS012" }), "Similar: like IS012 · (IS012)");
+    const similar: Finding = { kind: "duplicate", text: "Similar sorter", cite: "IS012" };
+    assert.deepEqual(keepFindings([{ ...similar, cite: "g-guide" }, similar], new Set(["g-guide"]), new Set(["IS012"])), [similar]);
+    assert.match(findingLine(similar, "https://discord.com/channels/g/p"), /\[IS012\]\(https:\/\/discord.com\/channels\/g\/p\)/);
 });

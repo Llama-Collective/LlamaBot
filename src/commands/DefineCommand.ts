@@ -1,7 +1,8 @@
 import { AutocompleteInteraction, ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
-import { MarkdownCharacterRegex, transformOutputWithReferencesForDiscord } from "../utils/ReferenceUtils.js";
+import { rankTermEntries, rankTerms } from "../archive/TermSearch.js";
+import { transformOutputWithReferencesForDiscord } from "../utils/ReferenceUtils.js";
 import { replyEphemeral, splitIntoChunks, truncateStringWithEllipsis } from "../utils/Util.js";
 import { BasicDictionaryIndexEntry } from "../archive/IndexManager.js";
 import { base64ToInt8Array, generateQueryEmbeddings } from "../llm/EmbeddingUtils.js";
@@ -31,76 +32,6 @@ export class DefineCommand implements Command {
         return data;
     }
 
-    private normalizeTerm(term: string): string {
-        return term.toLowerCase().replace(MarkdownCharacterRegex, "").trim();
-    }
-
-    private rankTermEntries(terms: BasicDictionaryIndexEntry[], query: string): { termsRanked: { term: string, score: number }[]; term: BasicDictionaryIndexEntry; score: number }[] {
-        const normalizedQuery = this.normalizeTerm(query);
-        if (normalizedQuery.length === 0) {
-            return terms.map(termEntry => ({
-                termsRanked: termEntry.terms.map(term => ({ term, score: 0 })),
-                term: termEntry,
-                score: 0
-            }));
-        }
-
-        const scoredTermEntries = terms.map(termEntry => {
-            let score = 0;
-            let totalScore = 0;
-            const scoredTerms = termEntry.terms.map(term => {
-                const normalizedTerm = this.normalizeTerm(term);
-                let score = 0;
-                if (normalizedTerm === normalizedQuery) {
-                    score += 100;
-                } else if (normalizedTerm.startsWith(normalizedQuery)) {
-                    score += 50;
-                } else if (normalizedTerm.includes(normalizedQuery)) {
-                    score += 10;
-                }
-                totalScore += score;
-                return { term, score };
-            });
-
-            if (totalScore > 0) {
-                scoredTerms.sort((a, b) => b.score - a.score);
-            }
-
-            if (scoredTerms.length > 0) {
-                score = scoredTerms[0].score;
-            }
-
-            return {
-                termsRanked: scoredTerms,
-                term: termEntry,
-                score
-            };
-        }).filter(entry => entry.score > 0);
-        scoredTermEntries.sort((a, b) => b.score - a.score);
-        return scoredTermEntries;
-    }
-
-    private rankTerms(terms: string[], query: string): { term: string, score: number }[] {
-        const normalizedQuery = this.normalizeTerm(query);
-
-        const scoredTerms = terms.map(term => {
-            const normalizedTerm = this.normalizeTerm(term);
-            let score = 0;
-            if (normalizedTerm === normalizedQuery) {
-                score += 100;
-            } else if (normalizedTerm.startsWith(normalizedQuery)) {
-                score += 50;
-            } else if (normalizedTerm.includes(normalizedQuery)) {
-                score += 10;
-            }
-            return { term, score };
-        }).filter(entry => entry.score > 0);
-
-        scoredTerms.sort((a, b) => b.score - a.score);
-
-        return scoredTerms;
-    }
-
     private async getTraditionalResults(guildHolder: GuildHolder, query: string): Promise<BasicDictionaryIndexEntry[]> {
         const results: BasicDictionaryIndexEntry[] = [];
         const seenIds = new Set<string>();
@@ -114,7 +45,7 @@ export class DefineCommand implements Command {
         }
 
         const terms = await guildHolder.getDictionaryManager().getBasicDictionaryIndex();
-        for (const ranked of this.rankTermEntries(terms, query)) {
+        for (const ranked of rankTermEntries(terms, query)) {
             if (seenIds.has(ranked.term.id)) {
                 continue;
             }
@@ -188,7 +119,7 @@ export class DefineCommand implements Command {
 
         const url = entry.statusURL || entry.threadURL || "";
         const definitionSplit = splitIntoChunks(transformOutputWithReferencesForDiscord(entry.definition, entry.references), 4000);
-        const closestMatchTerm = this.rankTerms(entry.terms, query)[0]?.term || entry.terms[0];
+        const closestMatchTerm = rankTerms(entry.terms, query)[0]?.term || entry.terms[0];
 
         return definitionSplit.map((definition, index) => {
             const embed = new EmbedBuilder()

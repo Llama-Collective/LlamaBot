@@ -11,6 +11,8 @@ import { TemporaryCache } from "./TemporaryCache.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
 import { Lock } from "../utils/Lock.js";
+import { getAuthorName } from "../utils/AuthorUtils.js";
+import { recordText } from "../health/VersionRange.js";
 
 const INDEX_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -25,6 +27,10 @@ export type ArchiveIndexEntry = {
     thread: string;
     url: string;
     path: string;
+    /** Compact public metadata cached with the in-memory post index, never a second copy of whole posts. */
+    authors?: string[];
+    tags?: string[];
+    summary?: string;
 }
 
 export type ArchiveIndex = {
@@ -255,6 +261,9 @@ export class IndexManager {
             idToData.set(data.id, {
                 name: data.name,
                 code: data.code,
+                authors: data.authors.filter(author => !author.dontDisplay).map(getAuthorName),
+                tags: data.tags.map(tag => tag.name),
+                summary: recordText(data.records.description).replace(/\s+/g, " ").trim().slice(0, 200),
                 thread: data.post.threadId,
                 url: data.post.threadURL,
                 path: channelRef.path + '/' + entryRef.path,
