@@ -185,6 +185,41 @@ test("simultaneous saves serialize, stale editing and AI proposals cannot replac
     assert.equal(f.controls.sent, 1);
 });
 
+test("a saved draft drops obsolete text proposals and preserves unrelated checklist work", async t => {
+    const f = await fixture(t);
+    const first = await edit(f.submission, null, "Base");
+    const head = { forUser: editor, requestedBy: editor, at: 1, summary: "Suggestion" };
+    f.submission.getConfigManager().setConfig(SubmissionConfigs.PENDING_CHANGES, [
+        { ...head, id: "text", kind: "edit", baseRevisionId: first.id, records: { notes: "Stale proposal" }, styles: {}, source: "ai-edit" },
+        { ...head, id: "other", kind: "checklist", reasons: {} },
+    ]);
+    await edit(f.submission, first.id, "Updated");
+    assert.doesNotMatch(await fs.readFile(f.config, "utf8"), /Stale proposal/);
+    const pending = (await f.reload()).getConfigManager().getConfig(SubmissionConfigs.PENDING_CHANGES);
+    assert.deepEqual(pending.map(row => row.id), ["other"]);
+});
+
+test("publication and saves cannot interleave, even if an interaction outwaits the normal queue", async t => {
+    const f = await fixture(t);
+    const first = await edit(f.submission, null, "Base");
+    const write = edit(f.submission, first.id, "Edited");
+    await assert.rejects(f.submission.publish(), /edit to finish/);
+    const current = await write;
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    Object.assign(f.holder, { getRepositoryManager: () => ({
+        addOrUpdateEntryFromSubmission: async () => { await held; throw new Error("End of simulated publish"); },
+    }) });
+    const publish = f.submission.publish();
+    assert.equal(f.submission.canDiscard(), false);
+    await assert.rejects(edit(f.submission, current.id, "Too early"), /publication/);
+    release();
+    await assert.rejects(publish, /simulated publish/);
+    assert.deepEqual(await f.manager.getDraft(), current);
+    await edit(f.submission, current.id, "New text");
+    assert.match(f.visible(), /New text/);
+});
+
 test("a failed multipart edit restores earlier parts and does not advance the draft", async t => {
     const f = await fixture(t);
     const first = await edit(f.submission, null, "One");
