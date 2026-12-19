@@ -11,6 +11,9 @@ import { transformOutputWithReferencesForDiscord } from "../utils/ReferenceUtils
 import { buildEntrySlug } from "../utils/SlugUtils.js";
 import { RepositoryConfigs } from "../archive/RepositoryConfigs.js";
 import { safeJoinPath } from "../utils/SafePath.js";
+import { localFigures } from "../health/Figures.js";
+import { relationLines } from "../health/EntryHealth.js";
+import { isFeatureOn } from "../features/Features.js";
 
 export class PostEmbed {
     private embed: EmbedBuilder;
@@ -220,7 +223,18 @@ export class PostEmbed {
 
         const post = postToMarkdown(entryData.records, entryData.styles, guildHolder.getSchemaStyles());
      
-        const transformed = transformOutputWithReferencesForDiscord(post, entryData.references); 
+        const githubURL = guildHolder.getConfigManager().getConfig(GuildConfigs.GITHUB_REPO_URL);
+        const { owner, project } = getGithubOwnerAndProject(githubURL);
+        const branch = guildHolder.getRepositoryManager().getBranchName();
+        let transformed = transformOutputWithReferencesForDiscord(post, entryData.references);
+        if (isFeatureOn(guildHolder, "archiveHealth")) {
+            const lfs = guildHolder.getRepositoryManager().getConfigManager().getConfig(RepositoryConfigs.LFS_EXTENSIONS);
+            transformed = localFigures(transformed, entryData.figures, file => {
+                const build = lfs.includes(getFileExtension(file)) ? buildGithubMediaContentURL : buildGithubRawContentURL;
+                return build(owner, project, branch, `${entryPathPart}/${file}`);
+            });
+            for (const line of relationLines(entryData)) transformed += `\n${line}`;
+        }
         content.push('\n' + transformed);
 
         const authorsWithReasons = entryData.authors.filter(author => author.reason);
@@ -231,16 +245,12 @@ export class PostEmbed {
             });
         }
 
-        const githubURL = guildHolder.getConfigManager().getConfig(GuildConfigs.GITHUB_REPO_URL);
-        // parse the URL to get the repo name and owner
-        const { owner, project } = getGithubOwnerAndProject(githubURL);
-
         const submissionThreadID = entryData.id;
         // const submissionsForumID = guildHolder.getConfigManager().getConfig(GuildConfigs.SUBMISSION_CHANNEL_ID);
 
         const submissionURL = `https://discord.com/channels/${guildHolder.getGuild().id}/${submissionThreadID}`;
 
-        const gitURL = `https://github.com/${owner}/${project}/tree/${guildHolder.getRepositoryManager().getBranchName()}/${entryPathPart}#readme`;
+        const gitURL = `https://github.com/${owner}/${project}/tree/${branch}/${entryPathPart}#readme`;
         content.push(`\n\n[Submission Thread](${submissionURL})`);
         content.push(`\n[Github](${gitURL})`);
 
@@ -287,7 +297,7 @@ export class PostEmbed {
             }
             const file = new AttachmentBuilder(newPath === null ? path : newPath);
             file.setName(image.name);
-            file.setDescription(image.description);
+            file.setDescription(image.alt ?? image.description);
             return file;
         }))).filter(file => file !== null);
 

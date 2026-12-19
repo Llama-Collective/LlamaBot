@@ -149,8 +149,13 @@ export type StaffSuggestion = {
     state: "open" | "accepted" | "rejected";
     decidedBy?: Snowflake;
     /** What accepting it does. */
-    payload: { tag?: string; remove?: string; fromMessageId?: Snowflake; toMessageId?: Snowflake; relation?: string; code?: string };
+    payload: { tag?: string; remove?: string; fromMessageId?: Snowflake; toMessageId?: Snowflake; relation?: string; code?: string; revisionId?: Snowflake };
 };
+
+/** How an archived entry relates to another (plan §11.9 B, decision 85), as an editor confirmed it. */
+export type EntryRelationKind = "supersedes" | "superseded-by" | "variant-of" | "derived-from" | "uses-component-from";
+
+export type EntryRelation = { kind: EntryRelationKind; code: string; confirmedBy: Snowflake; at: number };
 
 /** The announcement drafted for the next publish (decision 32), and what it was drafted from. */
 export type AnnouncementDraft = {

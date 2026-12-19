@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { createWriteStream } from 'fs'
 import fs from 'fs/promises'
-import got from 'got'
+import got, { type OptionsInit } from 'got'
 import { Transform } from 'stream'
 import { pipeline } from 'stream/promises'
 import type { Bot } from '../../Bot.js'
@@ -27,7 +27,10 @@ export class DownloadTooLargeError extends Error {
  * is written beside its target and renamed into place only when complete, so a failed download leaves no file.
  * @returns The SHA-256 hex digest of the downloaded bytes.
  */
-export async function downloadToFile(url: string, filePath: string, maxBytes: number = MAX_ATTACHMENT_DOWNLOAD_BYTES): Promise<string> {
+export async function downloadToFile(
+    url: string, filePath: string, maxBytes: number = MAX_ATTACHMENT_DOWNLOAD_BYTES,
+    options: Pick<OptionsInit, "followRedirect" | "retry" | "timeout" | "signal"> = {},
+): Promise<string> {
     const partPath = `${filePath}.part`;
     const hash = createHash('sha256');
     let received = 0;
@@ -45,7 +48,7 @@ export async function downloadToFile(url: string, filePath: string, maxBytes: nu
         }
     });
 
-    const download = got.stream(url);
+    const download = got.stream(url, options);
     download.once('response', (response: { headers: Record<string, string | string[] | undefined> }) => {
         const declared = Number(response.headers['content-length']);
         if (Number.isFinite(declared) && declared > maxBytes) {

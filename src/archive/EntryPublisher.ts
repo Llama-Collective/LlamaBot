@@ -21,12 +21,17 @@ import { ReferenceType, tagReferencesInAcknowledgements, tagReferencesInSubmissi
 import { deepClone, escapeString, generateCommitMessage, hasAttachmentNameChanged, mergeTwoArraysUnique, reclassifyAuthors, splitCode } from "../utils/Util.js";
 import { safeJoinPath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
+import { isFeatureOn } from "../features/Features.js";
+import { addHealthFields } from "../health/EntryHealth.js";
+import { prepareFigures, saveFigures, type PreparedFigures } from "../health/Figures.js";
 
 export interface AddOrUpdateEntryOptions {
     forceNew?: boolean;
     reprocessImages?: boolean;
     reanalyzeAttachments?: boolean;
     forceAttachmentUpload?: boolean;
+    /** Provided only for a publish from a submission. Maintenance rewrites reuse the entry's existing copies. */
+    preparedFigures?: PreparedFigures | null;
 }
 
 /** Puts files into the entry's folder before it is saved (a submission's images and attachments, or nothing). */
@@ -87,6 +92,10 @@ export class EntryPublisher {
             throw new Error("Archive channel reference not found");
         }
 
+        const figures = await prepareFigures(submission).catch(error => {
+            console.warn(`Could not collect figures for ${submission.getId()}:`, error instanceof Error ? error.message : "unknown error");
+            return null;
+        });
         return this.repo.withRepoLock(async () => {
             let submissionChannel: GuildTextBasedChannel | null = null;
             let entryData: ArchiveEntryData | null = null;
@@ -200,6 +209,7 @@ export class EntryPublisher {
             }
 
             entryData.tags = newTags;
+            addHealthFields(this.guildHolder, submission, entryData);
 
 
             for (const ref of revision.references) {
@@ -221,7 +231,8 @@ export class EntryPublisher {
             }
             const result = await this.addOrUpdateEntryFromData(entryData, archiveChannelId, {
                 forceNew,
-                reprocessImages
+                reprocessImages,
+                preparedFigures: figures,
             }, async (entryData, imageFolder, attachmentFolder) => {
                 // remove all images and attachments that exist in the folder.
 
@@ -288,6 +299,8 @@ export class EntryPublisher {
 
             await this.repo.commitAndPush(commitMessage);
             return result;
+        }).finally(async () => {
+            if (figures) await fs.rm(figures.folder, { recursive: true, force: true }).catch(error => console.warn("Figure cleanup failed:", error));
         });
     }
 
@@ -525,6 +538,19 @@ export class EntryPublisher {
         }
 
         newEntryData.num_comments = comments.length;
+        if (options.preparedFigures !== undefined) {
+            const previous = existing?.entry.getData();
+            if (isFeatureOn(this.guildHolder, "archiveHealth")) {
+                await saveFigures(newEntryData, entryFolderPath, previous?.figures, options.preparedFigures, comments);
+            } else if (previous) {
+                // Switching a feature off must preserve the archive's confirmed links and local files.
+                if (previous.relations) newEntryData.relations = previous.relations;
+                if (previous.figures) newEntryData.figures = previous.figures;
+                if (previous.versionRange && JSON.stringify(previous.records) === JSON.stringify(newEntryData.records)) {
+                    newEntryData.versionRange = previous.versionRange;
+                }
+            }
+        }
 
         const branchName = this.repo.getBranchName();
 
@@ -555,8 +581,8 @@ export class EntryPublisher {
         let imagesChanged = wasThreadCreated || reprocessImages;
 
         if (!imagesChanged && existingData) {
-            const existingImages = existingData.images.map(i => getFileKey(i) + "|" + i.description);
-            const newImages = newEntryData.images.map(i => getFileKey(i) + "|" + i.description);
+            const existingImages = existingData.images.map(i => getFileKey(i) + "|" + (i.alt ?? i.description));
+            const newImages = newEntryData.images.map(i => getFileKey(i) + "|" + (i.alt ?? i.description));
             if (existingImages.length !== newImages.length) {
                 imagesChanged = true;
             } else {

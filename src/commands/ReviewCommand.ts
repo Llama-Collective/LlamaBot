@@ -1,6 +1,7 @@
 import { ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, SlashCommandBuilder, SlashCommandSubcommandBuilder } from "discord.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
+import { AltTextButton } from "../health/AltTextView.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
 import { Command } from "../interface/Command.js";
@@ -119,7 +120,13 @@ const digest: ReviewSubcommand = {
     },
 };
 
-const SUBCOMMANDS: readonly ReviewSubcommand[] = [quiet, queue, digest];
+const alt: ReviewSubcommand = {
+    name: "alt",
+    build: sub => sub.setDescription("Review the alt text of this submission's images (authors)"),
+    run: (holder, interaction) => new AltTextButton().execute(holder, interaction),
+};
+
+const SUBCOMMANDS: readonly ReviewSubcommand[] = [quiet, queue, digest, alt];
 
 export class ReviewCommand implements Command {
     getID(): string {
@@ -136,6 +143,7 @@ export class ReviewCommand implements Command {
             .setDescription("Tools for reviewing submissions")
             .setContexts(InteractionContextType.Guild);
         for (const subcommand of SUBCOMMANDS) {
+            if (subcommand === alt && !isFeatureOn(_guildHolder, "archiveHealth")) continue;
             builder.addSubcommand(sub => subcommand.build(sub.setName(subcommand.name)));
         }
         return builder;

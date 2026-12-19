@@ -12,6 +12,7 @@ import { answerEphemeral } from "../interaction/Reply.js";
 import { Notifier } from "../notify/Notifier.js";
 import { isAdmin, isEditor, isModerator } from "../permissions/Permissions.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import type { StaffSuggestion } from "../submissions/SubmissionState.js";
 import { onRevisionPosted, onSubmissionMessage, onSubmissionStarted } from "../submissions/SubmissionHooks.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
 import { renderBoardSections } from "./BoardSections.js";
@@ -60,6 +61,11 @@ export function markBoardDirty(holder: GuildHolder, now = Date.now()): void {
 
 export function isStaff(interaction: Interaction, holder: GuildHolder): boolean {
     return isEditor(interaction, holder) || isModerator(interaction) || isAdmin(interaction);
+}
+
+function canDecide(interaction: Interaction, holder: GuildHolder, suggestion: StaffSuggestion): boolean {
+    if (suggestion.kind === "relation" && !isFeatureOn(holder, "archiveHealth")) return false;
+    return suggestion.kind === "move" ? isStaff(interaction, holder) : isEditor(interaction, holder) || isAdmin(interaction);
 }
 
 /** The board's embed and its suggestion menu. */
@@ -156,13 +162,17 @@ export class BoardSuggestionMenu implements Menu<void> {
             await answerEphemeral(interaction, "That suggestion was already decided.");
             return;
         }
+        if (!canDecide(interaction, guildHolder, suggestion)) {
+            await answerEphemeral(interaction, "Only editors and admins can decide active tag and relation suggestions.");
+            return;
+        }
         const url = submission.getConfigManager().getConfig(SubmissionConfigs.SUBMISSION_THREAD_URL);
         const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
             new ButtonBuilder().setCustomId(BoardIds.decide.write({ accept: true, submissionId, id })).setLabel("Accept").setStyle(ButtonStyle.Success),
             new ButtonBuilder().setCustomId(BoardIds.decide.write({ accept: false, submissionId, id })).setLabel("Reject").setStyle(ButtonStyle.Secondary),
         );
         await interaction.reply({
-            content: `**${suggestion.text}**\nIn ${url}\nWhy: ${suggestion.evidence || "no reason given"}\n-# Suggested by AI; nothing happens until you decide.`.slice(0, 2000),
+            content: `**${suggestion.text}**\nIn ${url}\nWhy: ${suggestion.evidence || "no reason given"}`.slice(0, 2000),
             components: [row],
             flags: MessageFlags.Ephemeral,
             allowedMentions: { parse: [] },
@@ -187,15 +197,20 @@ export class BoardDecisionButton implements Button<DecisionArgs> {
             await answerEphemeral(interaction, "Only editors, moderators and admins decide suggestions.");
             return;
         }
+        await interaction.deferUpdate();
         const submission = await guildHolder.getSubmissionsManager().getSubmission(args.submissionId);
         if (!submission) {
-            await interaction.update({ content: "That submission no longer exists.", components: [] });
+            await interaction.editReply({ content: "That submission no longer exists.", components: [] });
             return;
         }
         const suggestion = submission.getConfigManager().getConfig(SubmissionConfigs.STAFF_SUGGESTIONS).find(entry => entry.id === args.id);
+        if (!suggestion || !canDecide(interaction, guildHolder, suggestion)) {
+            await interaction.editReply({ content: "That suggestion is no longer available to you.", components: [] });
+            return;
+        }
         const problem = await submission.run(() => decideSuggestion(submission, args.id, args.accept, interaction.user.id));
         if (problem) {
-            await interaction.update({ content: problem, components: [] });
+            await interaction.editReply({ content: problem, components: [], allowedMentions: { parse: [] } });
             return;
         }
         let done = args.accept ? "Accepted." : "Rejected.";
@@ -203,7 +218,7 @@ export class BoardDecisionButton implements Button<DecisionArgs> {
             const base = `https://discord.com/channels/${guildHolder.getGuildId()}/${submission.getId()}`;
             done = `Accepted. To move it: right-click the [first message](${base}/${suggestion.payload.fromMessageId}) → Apps → Mark Convo Start, then the [last one](${base}/${suggestion.payload.toMessageId}) → Apps → Mark Convo End.`;
         }
-        await interaction.update({ content: done, components: [] });
+        await interaction.editReply({ content: done, components: [], allowedMentions: { parse: [] } });
         markBoardDirty(guildHolder);
         await submission.statusUpdated().catch(() => { });
     }

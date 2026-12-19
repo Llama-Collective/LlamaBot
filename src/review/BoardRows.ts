@@ -2,6 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import type { Snowflake } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
+import { isFeatureOn } from "../features/Features.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
@@ -65,7 +66,8 @@ function boardRow(submission: Submission, snapshot: TurnSnapshot): BoardRow {
         needsEndorsement: snapshot.endorsementsRequired > snapshot.endorsersGiven.length && snapshot.missingSettings.length === 0 && snapshot.currentRevision !== null,
         involved,
         reviewed,
-        suggestions: config.getConfig(SubmissionConfigs.STAFF_SUGGESTIONS).filter(entry => entry.state === "open")
+        suggestions: config.getConfig(SubmissionConfigs.STAFF_SUGGESTIONS).filter(entry => entry.state === "open"
+            && (entry.kind !== "relation" || isFeatureOn(submission.getGuildHolder(), "archiveHealth")))
             .map(entry => ({ id: entry.id, kind: entry.kind, text: entry.text, evidence: entry.evidence })),
     };
 }

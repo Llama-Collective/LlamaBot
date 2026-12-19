@@ -22,4 +22,5 @@ import "../submissions/sections/PreReviewSection.js";
 import "../announce/AnnouncementHooks.js";
 import "../review/BoardMessage.js";
 import "../review/SuggestionKinds.js";
+import "../health/Relations.js";
 export {};

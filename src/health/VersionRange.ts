@@ -45,7 +45,11 @@ export function compareVersions(a: string, b: string): number {
 /** The text of a record: a string, or the strings of a list. */
 export function recordText(record: unknown): string {
     if (typeof record === "string") return record;
-    if (Array.isArray(record)) return record.map(item => typeof item === "string" ? item : item && typeof item === "object" && "title" in item ? String((item as { title: unknown }).title) : "").join("\n");
+    if (Array.isArray(record)) return record.map(recordText).join("\n");
+    if (record && typeof record === "object" && "title" in record) {
+        const items = "items" in record ? recordText(record.items) : "";
+        return [recordText(record.title), items].filter(Boolean).join("\n");
+    }
     return "";
 }
 

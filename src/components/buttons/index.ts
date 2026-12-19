@@ -5,6 +5,7 @@ import { PendingActionButton, PendingListButton } from "../../agent/PendingView.
 import { FeedbackActionButton, FeedbackListButton } from "../../agent/FeedbackView.js";
 import { PreReviewButton } from "../../agent/PreReviewView.js";
 import { BoardDecisionButton } from "../../review/BoardMessage.js";
+import { AltTextButton } from "../../health/AltTextView.js";
 import { AiEditDecisionButton } from "../../agent/AiEdit.js";
 import { TestWithCreaButton } from "./TestWithCreaButton.js";
 import { PanelDiffButton } from "./PanelDiffButton.js";
@@ -52,6 +53,7 @@ export function getButtons() {
         new SetAttachmentsButton(),
         new SetImagesButton(),
         new RenameButton(),
+        new AltTextButton(),
         new EditSubmissionButton(),
         new MakeRevisionCurrentButton(),
         new AddAuthorButton(),

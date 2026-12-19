@@ -1,3 +1,5 @@
+import type { VersionRange } from "../health/VersionRange.js";
+import type { EntryRelationKind } from "../submissions/SubmissionState.js";
 import { Snowflake } from "discord.js";
 import { Attachment } from "../submissions/Attachment.js";
 import { Author } from "../submissions/Author.js";
@@ -47,6 +49,15 @@ export type ArchiveEntryData = {
 
     // comments
     num_comments: number;
+
+    // Archive health (plan §11.9; flag archiveHealth). Written only where it is on; the website ignores what it does
+    // not read yet.
+    /** The version range parsed from the post's version section, beside its text (decision 86). */
+    versionRange?: VersionRange;
+    /** Relations to other entries an editor confirmed (§11.9 B). */
+    relations?: { kind: EntryRelationKind; code: string }[];
+    /** Figures linked from the text (Discord CDN links, which expire), stored in the entry's folder (§11.9 D). */
+    figures?: { url: string; path: string }[];
 }
 
 export class ArchiveEntry {
@@ -91,7 +102,10 @@ export class ArchiveEntry {
             post: this.data.post,
             archivedAt: this.data.archivedAt,
             updatedAt: this.data.updatedAt,
-            num_comments: this.data.num_comments
+            num_comments: this.data.num_comments,
+            versionRange: this.data.versionRange,
+            relations: this.data.relations,
+            figures: this.data.figures,
         };
 
         return writeFileAtomic(dataPath, JSON.stringify(dataCleaned, null, 2));

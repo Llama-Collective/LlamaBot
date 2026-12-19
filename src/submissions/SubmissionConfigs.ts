@@ -10,7 +10,7 @@ import { DiscordPostReference } from "../archive/ArchiveEntry.js";
 import { Reference } from "../utils/ReferenceUtils.js";
 import type { CreaRecordState } from "../crea/CreaRecord.js";
 import type { CreaPublishChoice } from "../crea/CreaPublish.js";
-import type { AgentState, AnnouncementDraft, Candidate, FeedbackItem, LabelledMessage, LastLooked, PendingChange, RevisionLine, StaffSuggestion } from "./SubmissionState.js";
+import type { AgentState, AnnouncementDraft, Candidate, EntryRelation, FeedbackItem, LabelledMessage, LastLooked, PendingChange, RevisionLine, StaffSuggestion } from "./SubmissionState.js";
 
 export const SubmissionConfigs = {
     /**
@@ -163,6 +163,10 @@ export const SubmissionConfigs = {
 
     /** Suggestions to staff about this submission, shown on the review board. */
     STAFF_SUGGESTIONS: new Config<StaffSuggestion[]>("staff_suggestions", []),
+    /** Relations to other entries an editor confirmed (archiveHealth), written to the entry at publish. */
+    RELATIONS: new Config<EntryRelation[]>("relations", []),
+    /** Unconfirmed image descriptions stay with this submission. Only an author's accepted text goes to the entry. */
+    ALT_DRAFTS: new Config<Record<string, { hash: string; text: string }>>("alt_drafts", {}),
 
     /** The announcement drafted for the next publish (aiAnnouncements). */
     ANNOUNCEMENT: new Config<AnnouncementDraft | null>("announcement", null, isObjectOrNull),

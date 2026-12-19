@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isFeatureOn } from "../features/Features.js";
 import { readGuides } from "../guides/GuideStore.js";
 import { entryVersionRange } from "../health/VersionRange.js";
+import { suggestRelations } from "../health/Relations.js";
 import type { Revision } from "../submissions/Revision.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
@@ -101,6 +102,7 @@ export async function runPreReview(submission: Submission): Promise<void> {
     const botId = holder.getBot().client.user?.id;
 
     await onFreshSubmission(submission, async fresh => {
+        if (!isFeatureOn(holder, "submissionAgent") || fresh.getRevisionsManager().getCurrentRevision()?.id !== revision.id) return;
         const freshConfig = fresh.getConfigManager();
         freshConfig.setConfig(SubmissionConfigs.AGENT, {
             tokens: 0,
@@ -116,6 +118,9 @@ export async function runPreReview(submission: Submission): Promise<void> {
         await fresh.save();
         await fresh.statusUpdated().catch(error => console.error("Failed to redraw the panel after the pre-review:", error));
     });
+    const similar = findings.flatMap(finding => finding.kind === "duplicate" && finding.cite
+        ? [{ code: finding.cite.toUpperCase(), kind: "variant-of" as const, sentence: finding.text }] : []);
+    if (similar.length) await suggestRelations(submission, revision, similar);
 }
 
 onRevisionPosted("agent-prereview", async (submission, _revision, meta) => {
