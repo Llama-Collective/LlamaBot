@@ -1,4 +1,5 @@
-import { card } from "../ui/Design.js";
+import { editableText } from "../ui/DiscordLimits.js";
+import { card, clip } from "../ui/Design.js";
 import { sendEmbeds } from "../submissions/sections/PanelViews.js";
 import { splitText } from "../review/MessagePacking.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
@@ -81,7 +82,7 @@ export class GuideCommand implements Command {
             const text = renderGuide(channel.name, items.slice((page - 1) * 6, page * 6)).replace(/<!-- ([\w-]+) -->/g, "· \x60$1\x60");
             const body = text.replace(/^# .*\n/,"").trim();
             const embeds = splitText(body,4096).map(part => card(`Testing guide · ${channel.name}`, "sand", part));
-            if (pages > 1) embeds.at(-1)?.setFooter({ text: `${code} · Page ${page} of ${pages}` });
+            if (pages > 1) embeds.at(-1)?.setFooter({ text: `${clip(code,120)} · Page ${page} of ${pages}` });
             await sendEmbeds(interaction, embeds);
             return;
         }
@@ -167,7 +168,7 @@ export class GuideCharterModal implements Modal<void> {
     readonly customId = bare("gd-charter");
     getID() { return this.customId.id; }
     getBuilder(charter: string): ModalBuilder {
-        const text = new TextInputBuilder().setCustomId("charter").setStyle(TextInputStyle.Paragraph).setMaxLength(4000).setValue(charter.slice(0, 4000)).setRequired(true);
+        const text = new TextInputBuilder().setCustomId("charter").setStyle(TextInputStyle.Paragraph).setMaxLength(4000).setValue(editableText(charter, "The charter")).setRequired(true);
         return new ModalBuilder().setCustomId(this.customId.write()).setTitle("Guide charter").addLabelComponents(new LabelBuilder().setLabel("What belongs in this archive's guides").setTextInputComponent(text));
     }
     async execute(holder: GuildHolder, interaction: ModalSubmitInteraction): Promise<void> {

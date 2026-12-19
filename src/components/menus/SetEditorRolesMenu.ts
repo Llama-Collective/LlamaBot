@@ -1,3 +1,4 @@
+import { defaultIds } from "./PickerPages.js";
 import { RoleSelectMenuBuilder, RoleSelectMenuInteraction } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
@@ -20,9 +21,9 @@ export class SetEditorRolesMenu implements Menu {
         return new RoleSelectMenuBuilder()
             .setCustomId(this.customId.write())
             .setMinValues(0)
-            .setMaxValues(Math.min(25, roles.size))
+            .setMaxValues(Math.max(1, Math.min(25, roles.size)))
             .setPlaceholder('Select editor roles')
-            .setDefaultRoles(currentRoles)
+            .setDefaultRoles(defaultIds(currentRoles, id => roles.has(id)))
     }
 
     async execute(guildHolder: GuildHolder, interaction: RoleSelectMenuInteraction): Promise<void> {

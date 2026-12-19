@@ -1,3 +1,4 @@
+import { editableText } from "../../ui/DiscordLimits.js";
 import { LabelBuilder, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
 import { Modal } from "../../interface/Modal.js";
 import { GuildHolder } from "../../GuildHolder.js";
@@ -21,7 +22,7 @@ export class FactEditModal implements Modal {
             .setCustomId('question')
             .setRequired(true)
             .setStyle(TextInputStyle.Paragraph)
-            .setValue(entry.question || '');
+            .setValue(editableText(entry.question || '', "The question"));
 
         const questionLabel = new LabelBuilder()
             .setLabel('Question:')
@@ -31,7 +32,7 @@ export class FactEditModal implements Modal {
             .setCustomId('answer')
             .setRequired(false)
             .setStyle(TextInputStyle.Paragraph)
-            .setValue(entry.answer || '');
+            .setValue(editableText(entry.answer || '', "The answer"));
 
         const answerLabel = new LabelBuilder()
             .setLabel('Answer:')

@@ -1,3 +1,4 @@
+import { editableText } from "../../ui/DiscordLimits.js";
 import { color } from "../../ui/Colors.js";
 import { EmbedBuilder, LabelBuilder, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
 import { Modal } from "../../interface/Modal.js";
@@ -24,7 +25,7 @@ export class DictionaryEditModal implements Modal {
             .setCustomId('terms')
             .setRequired(false)
             .setStyle(TextInputStyle.Short)
-            .setValue(entry.terms.join(', '));
+            .setValue(editableText(entry.terms.join(', '), "The term list"));
 
         const termsLabel = new LabelBuilder()
             .setLabel('Terms (comma-separated):')
@@ -34,7 +35,7 @@ export class DictionaryEditModal implements Modal {
             .setCustomId('definition')
             .setRequired(false)
             .setStyle(TextInputStyle.Paragraph)
-            .setValue(entry.definition || '');
+            .setValue(editableText(entry.definition || '', "The definition"));
 
         const definitionLabel = new LabelBuilder()
             .setLabel('Definition:')
@@ -116,10 +117,10 @@ export class DictionaryEditModal implements Modal {
 
         const fields = [];
         if (oldTerms.join(', ') !== entry.terms.join(', ')) {
-            fields.push({
-                name: 'Terms',
-                value: `**Before:** ${truncateStringWithEllipsis(oldTerms.join(', ') || 'None', 1000)}\n**After:** ${truncateStringWithEllipsis(entry.terms.join(', ') || 'None', 1000)}`
-            });
+            fields.push(
+                {name: 'Previous terms', value: truncateStringWithEllipsis(oldTerms.join(', ') || 'None', 1024)},
+                {name: 'Updated terms', value: truncateStringWithEllipsis(entry.terms.join(', ') || 'None', 1024)}
+            );
         }
 
         const embed = new EmbedBuilder()

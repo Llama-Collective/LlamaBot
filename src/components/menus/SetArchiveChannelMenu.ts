@@ -1,4 +1,8 @@
-import { ChannelType, MessageFlags, Snowflake, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
+import { buttons } from "../../ui/Design.js";
+import { choiceMenu, menuDestination, optionText } from "./PickerPages.js";
+import { BackToCategoryButton } from "../buttons/BackToCategoryButton.js";
+import { GuildConfigs } from "../../config/GuildConfigs.js";
+import { ActionRowBuilder, ChannelType, MessageFlags, Snowflake, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
 import { changeReply } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
@@ -17,7 +21,7 @@ export class SetArchiveChannelMenu implements Menu {
         return this.customId.id;
     }
 
-    async getBuilder(guildHolder: GuildHolder, category: Snowflake, submission: Submission): Promise<StringSelectMenuBuilder> {
+    async getBuilder(guildHolder: GuildHolder, category: Snowflake, submission: Submission, page = 0): Promise<StringSelectMenuBuilder> {
         const channels = await guildHolder.getGuild().channels.fetch()
         // Filter for category channels
         const categoryChannels = channels.filter(channel => {
@@ -38,36 +42,47 @@ export class SetArchiveChannelMenu implements Menu {
         categoryChannels.sort((a, b) => a.position - b.position);
 
         const currentArchiveChannel = submission.getConfigManager().getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
-        return new StringSelectMenuBuilder()
+        const menu = new StringSelectMenuBuilder()
             .setCustomId(this.customId.write())
             .setMinValues(1)
             .setMaxValues(1)
-            .setPlaceholder('Select archive channel')
-            .addOptions(
-                categoryChannels.map(channel => {
+            .setPlaceholder('Select archive channel');
+        return choiceMenu(menu, categoryChannels, channel => {
                     const { description } = getCodeAndDescriptionFromTopic(channel.topic || '');
-                    return new StringSelectMenuOptionBuilder().setLabel(channel.name)
+                    return new StringSelectMenuOptionBuilder().setLabel(optionText(channel.name))
                         .setValue(channel.id)
                         .setDescription(truncateStringWithEllipsis(description || 'No description', 100))
                         .setDefault(currentArchiveChannel === channel.id)
-                })
-            )
+        }, page, category);
     }
 
     async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction): Promise<void> {
         const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
         if (!submission) return;
 
+        const categories = guildHolder.getConfigManager().getConfig(GuildConfigs.ARCHIVE_CATEGORY_IDS);
+        const destination = menuDestination(interaction.values[0]);
+        if (destination) {
+            if (!destination.category || !categories.includes(destination.category)) {
+                await interaction.reply({ content: "This category changed. Reopen the channel picker.", flags: MessageFlags.Ephemeral });
+                return;
+            }
+            const menu = await this.getBuilder(guildHolder, destination.category, submission, destination.page);
+            const rows = [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)];
+            await interaction.update({ components: categories.length === 1 ? rows : [
+                ...rows, buttons(new BackToCategoryButton().getBuilder())
+            ] });
+            return;
+        }
         const newChannel = interaction.values[0]
         const currentChannel = submission.getConfigManager().getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
         if (currentChannel === newChannel) {
             await acknowledgeSilently(interaction); // nothing changed, nothing to say
             return
         }
-        submission.getConfigManager().setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, newChannel);
 
         const channel = await guildHolder.getGuild().channels.fetch(newChannel).catch(() => null);
-        if (!channel || channel.type !== ChannelType.GuildForum) {
+        if (!channel || channel.type !== ChannelType.GuildForum || !channel.parentId || !categories.includes(channel.parentId)) {
             await interaction.reply({
                 content: `Archive channel <#${newChannel}> not found`,
                 flags: MessageFlags.Ephemeral,
@@ -75,6 +90,7 @@ export class SetArchiveChannelMenu implements Menu {
             return;
         }
 
+        submission.getConfigManager().setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, newChannel);
         const topic = channel.topic || '';
         const { description } = getCodeAndDescriptionFromTopic(topic);
 

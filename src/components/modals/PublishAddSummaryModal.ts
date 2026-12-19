@@ -1,3 +1,4 @@
+import { editableText } from "../../ui/DiscordLimits.js";
 import { publishFromInteraction } from "../../interaction/PublishSubmission.js";
 import { LabelBuilder, ModalBuilder, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
 import type { AnnouncementDraft } from "../../submissions/SubmissionState.js";
@@ -33,7 +34,7 @@ export class PublishAddSummaryModal implements Modal<string | void> {
             .setMaxLength(200)
             .setStyle(TextInputStyle.Short)
             .setRequired(false);
-        if (draft?.title) titleInput.setValue(draft.title.slice(0, 200));
+        if (draft?.title) titleInput.setValue(editableText(draft.title,"The summary",200));
 
         const titleLabel = new LabelBuilder()
             .setLabel('Commit Message:')
@@ -45,7 +46,7 @@ export class PublishAddSummaryModal implements Modal<string | void> {
             .setMaxLength(1000)
             .setStyle(TextInputStyle.Paragraph)
             .setRequired(false);
-        if (draft?.body) descriptionInput.setValue(draft.body.slice(0, 1000));
+        if (draft?.body) descriptionInput.setValue(editableText(draft.body,"The changelog",1000));
 
         const descriptionLabel = new LabelBuilder()
             .setLabel('Detailed Changelog (optional):')

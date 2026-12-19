@@ -1,3 +1,4 @@
+import { PickerPageButton } from "./PickerPageButton.js";
 import { ReviewQueueButton } from "../../review/ReviewQueue.js";
 import { SubmissionFilesButton } from "../../submissions/sections/SubmissionFiles.js";
 import { StaffToolButton } from "../../staff/Assistant.js";
@@ -95,6 +96,7 @@ export function getButtons() {
         new AddImageButton(),
         new AddAttachmentButton(),
         new RefreshListButton(),
+        new PickerPageButton(),
         new EditDictionaryEntryButton(),
         new EditFactButton(),
         new BackToCategoryButton(),

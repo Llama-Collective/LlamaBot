@@ -1,3 +1,5 @@
+import { fileChoices } from "./PickerPages.js";
+import { requireLimit } from "../../ui/DiscordLimits.js";
 import { embedImageUrl } from "../../crea/PreviewImage.js";
 import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, ButtonInteraction, EmbedBuilder, Interaction, MessageFlags, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
@@ -29,16 +31,18 @@ export class SetAttachmentsMenu implements Menu {
     }
 
     getBuilder(fileAttachments: Attachment[], currentFiles: Attachment[], previews = new Map<string, { name: string; summary: string }>()): StringSelectMenuBuilder {
+        const { items } = fileChoices(fileAttachments, currentFiles, false);
+        requireLimit(items.length, "There are no files to select yet.");
         return new StringSelectMenuBuilder()
             .setCustomId(this.customId.write())
             .setMinValues(0)
-            .setMaxValues(Math.min(10, fileAttachments.length))
+            .setMaxValues(Math.min(10, items.length))
             .setPlaceholder('Select files')
             .addOptions(
-                fileAttachments.map(file => {
+                items.map(file => {
                     const matching = currentFiles.find(att => att.id === file.id);
                     const preview = matching ? undefined : previews.get(file.id);
-                    return new StringSelectMenuOptionBuilder().setLabel(truncateFileName(matching?.name ?? preview?.name ?? file.name, 50))
+                    return new StringSelectMenuOptionBuilder().setLabel(truncateFileName(matching?.name ?? preview?.name ?? file.name, 50) || "Untitled")
                         .setValue(file.id)
                         .setDescription(truncateStringWithEllipsis(preview?.summary || getAttachmentDescriptionForMenus(matching ?? file), 100) || "No description")
                         .setDefault(!!matching);
@@ -46,40 +50,16 @@ export class SetAttachmentsMenu implements Menu {
             )
     }
 
+    async picker(submission: Submission, page = 0) {
+        const available = filterAttachments(await submission.getAttachments());
+        const selected = submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? [];
+        const { items, nav, suffix } = fileChoices(available, selected, false, page);
+        const menu = items.length ? this.getBuilder(items, selected, zipPreviews(submission)).setPlaceholder("Select files" + suffix) : null;
+        return { menu, nav };
+    }
+
     async getBuilderOrNull(submission: Submission): Promise<StringSelectMenuBuilder | null> {
-        const attachments = await submission.getAttachments()
-        const currentAttachments = submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? [];
-
-        currentAttachments.forEach(file => {
-            if (!attachments.some(att => att.id === file.id)) {
-                attachments.push(file);
-            }
-        });
-
-        const fileAttachments = filterAttachments(attachments);
-
-        if (!fileAttachments.length) {
-            return null; // No file attachments available
-        }
-
-        // if more than 25 attachments, limit to first 25
-        if (fileAttachments.length > 25) {
-            let toRemove = fileAttachments.length - 25;
-            for (let i = fileAttachments.length - 1; i >= 0 && toRemove > 0; i--) {
-                const file = fileAttachments[i];
-                if (!currentAttachments.some(att => att.id === file.id)) {
-                    fileAttachments.splice(i, 1);
-                    toRemove--;
-                }
-            }
-
-            // if still more than 25, slice the array
-            if (fileAttachments.length > 25) {
-                fileAttachments.splice(25);
-            }
-        }
-
-        return this.getBuilder(fileAttachments, currentAttachments, zipPreviews(submission));
+        return (await this.picker(submission)).menu;
     }
 
     async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction): Promise<void> {
@@ -108,6 +88,7 @@ export class SetAttachmentsMenu implements Menu {
             return file && preview ? { ...file, name: preview.name } : file;
         }).filter(o => !!o));
 
+        requireLimit(newAttachments.length === interaction.values.length, "This file list changed. Refresh it and choose the files again.");
         const addedAttachmentsWithoutDescriptions = newAttachments.filter(newAtt => {
             return (!newAtt.description || newAtt.description === "(no content)") && !currentAttachments.some(currAtt => currAtt.id === newAtt.id);
         });
@@ -256,10 +237,10 @@ export class SetAttachmentsMenu implements Menu {
         submission.checkReview();
     }
 
-    public static async sendAttachmentsMenuAndButton(submission: Submission, interaction: Interaction, useUpdate: boolean = false) {
-        submission.clearAttachmentsCache();
+    public static async sendAttachmentsMenuAndButton(submission: Submission, interaction: Interaction, useUpdate: boolean = false, page = 0) {
+        if (page === 0) submission.clearAttachmentsCache();
 
-        const menu = await new SetAttachmentsMenu().getBuilderOrNull(submission);
+        const { menu, nav } = await new SetAttachmentsMenu().picker(submission, page);
         const attachments = submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS);
         if (menu) {
             const rows = [new ActionRowBuilder().addComponents(menu)];
@@ -270,6 +251,7 @@ export class SetAttachmentsMenu implements Menu {
                 secondRow.addComponents(new EditInfoMultipleButton().getBuilder(false));
             }
 
+            if (nav.length) secondRow.addComponents(...nav);
             rows.push(secondRow);
             await replyReplace(useUpdate, interaction, `**Which files go with it?**\nI’ll check ZIPs for Crea sessions and world downloads. Choose **Refresh** after uploading.`, rows);
         } else {

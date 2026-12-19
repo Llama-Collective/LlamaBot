@@ -1,3 +1,4 @@
+import { editableText, MAX_THREAD_NAME } from "../../ui/DiscordLimits.js";
 import { LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
@@ -8,7 +9,7 @@ import { answerEphemeral } from "../../interaction/Reply.js";
 import { CustomIds } from "../CustomIds.js";
 
 /** Discord's limit on a thread's name. */
-export const NAME_MAX = 100;
+export const NAME_MAX = MAX_THREAD_NAME;
 
 /**
  * The new name for a submission. The bot renames the thread; its thread-update handler then records the name and
@@ -28,7 +29,7 @@ export class RenameModal implements Modal {
             .setMinLength(1)
             .setMaxLength(NAME_MAX)
             .setRequired(true);
-        if (current) input.setValue(current.slice(0, NAME_MAX));
+        if (current) input.setValue(editableText(current,"The thread name",NAME_MAX));
         return new ModalBuilder()
             .setCustomId(this.customId.write())
             .setTitle("Rename submission")
@@ -39,8 +40,8 @@ export class RenameModal implements Modal {
         const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
         if (!submission) return;
         const name = interaction.fields.getTextInputValue("nameInput").replace(/\s+/g, " ").trim();
-        if (!name) {
-            await answerEphemeral(interaction, "The name cannot be empty.");
+        if (!name || name.length > NAME_MAX) {
+            await answerEphemeral(interaction, "Use 1–100 characters for the thread name.");
             return;
         }
         const thread = await submission.getSubmissionChannel(true).catch(() => null);

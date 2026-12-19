@@ -1,3 +1,4 @@
+import { optionText } from "./PickerPages.js";
 import { ActionRowBuilder, AnySelectMenuInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, type Interaction, type MessageActionRowComponentBuilder } from "discord.js";
 import type { GuildHolder } from "../../GuildHolder.js";
 import type { Menu } from "../../interface/Menu.js";
@@ -71,7 +72,7 @@ export class PanelEditMenu implements Menu {
             .setPlaceholder("What do you want to change?")
             .setMinValues(1)
             .setMaxValues(1)
-            .addOptions(options.map(option => new StringSelectMenuOptionBuilder().setLabel(option.label).setValue(option.value).setDescription(option.description.slice(0, 100))));
+            .addOptions(options.map(option => new StringSelectMenuOptionBuilder().setLabel(option.label).setValue(option.value).setDescription(optionText(option.description))));
         return new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(menu);
     }
 

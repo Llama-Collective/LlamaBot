@@ -1,8 +1,10 @@
+import { editableText } from "../../ui/DiscordLimits.js";
+import { authorControl, authorIndex } from "../AuthorControls.js";
 import { LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
 import { postActivity } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
-import { areAuthorsSame, canEditSubmission, getAuthorKey, getAuthorName, getAuthorsString, getDiscordAuthorsFromIDs, reclassifyAuthors, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
+import { areAuthorsSame, canEditSubmission, getAuthorName, getAuthorsString, getDiscordAuthorsFromIDs, reclassifyAuthors, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
 import { AllAuthorPropertiesAccessor, Author, AuthorType } from "../../submissions/Author.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { SetAuthorsMenu } from "../menus/SetAuthorsMenu.js";
@@ -20,15 +22,15 @@ export class AuthorModal implements Modal {
 
     getBuilder(authorNumber: number, author?: Author): ModalBuilder {
         const modal = new ModalBuilder()
-            .setCustomId(this.customId.write(author ? getAuthorKey(author).substring(0, 50) : '')) // In case something goes wrong with the author name, we don't want it to exceed Discord's limits
-            .setTitle(truncateStringWithEllipsis(author ? `Edit Author: ${getAuthorName(author)}` : `Add Author`, 80))
+            .setCustomId(this.customId.write(author ? authorControl(author) : ''))
+            .setTitle(truncateStringWithEllipsis(author ? `Edit Author: ${getAuthorName(author)}` : `Add Author`, 45))
 
         const authorAllFields = author as (AllAuthorPropertiesAccessor | undefined);
         const userIDInput = new TextInputBuilder()
             .setCustomId('idInput')
             .setPlaceholder('Discord User ID is preferred')
             .setStyle(TextInputStyle.Short)
-            .setValue(author?.type === AuthorType.Unknown ? authorAllFields?.username || '' : authorAllFields?.id || '')
+            .setValue(editableText(author?.type === AuthorType.Unknown ? authorAllFields?.username || '' : authorAllFields?.id || '', "Author name"))
             .setRequired(true)
 
         const userIDLabel = new LabelBuilder()
@@ -40,7 +42,7 @@ export class AuthorModal implements Modal {
             .setCustomId('urlInput')
             .setPlaceholder('e.g. https://reddit.com/u/username')
             .setStyle(TextInputStyle.Short)
-            .setValue(author?.url || '')
+            .setValue(editableText(author?.url || '', "Author URL"))
             .setRequired(false)
 
         const urlLabel = new LabelBuilder()
@@ -51,7 +53,7 @@ export class AuthorModal implements Modal {
             .setCustomId('reasonInput')
             .setPlaceholder('e.g. "for emotional support"')
             .setStyle(TextInputStyle.Paragraph)
-            .setValue(author?.reason || '')
+            .setValue(editableText(author?.reason || '', "Credit note"))
             .setRequired(false)
 
         const reasonLabel = new LabelBuilder()
@@ -109,7 +111,7 @@ export class AuthorModal implements Modal {
 
         const isFirstTime = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) === null;
         let authors = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) ?? await submission.getPotentialAuthorsFromMessageContent() ?? [];
-        const existingAuthorIndex = authors.findIndex(a => getAuthorKey(a).substring(0, 50) === key);
+        const existingAuthorIndex = authorIndex(authors, key);
         const existingAuthor = existingAuthorIndex !== -1 ? authors[existingAuthorIndex] : null;
         if (key.length && !existingAuthor) {
             replyEphemeral(interaction, 'Author not found');

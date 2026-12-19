@@ -1,3 +1,5 @@
+import { editableText } from "../ui/DiscordLimits.js";
+import { clip } from "../ui/Design.js";
 import {
     ButtonBuilder, ButtonStyle, LabelBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle,
     type ButtonInteraction, type ChatInputCommandInteraction, type ModalSubmitInteraction,
@@ -58,8 +60,8 @@ export class AltTextModal implements Modal<string> {
         for (const [i, { image, suggested, text }] of imageFields(submission).entries()) {
             const field = new TextInputBuilder().setStyle(TextInputStyle.Paragraph).setCustomId(`image-${i}`)
                 .setRequired(false).setMaxLength(ALT_LIMIT).setPlaceholder("Describe what someone can see in this image.");
-            if (text) field.setValue(text.slice(0, ALT_LIMIT));
-            modal.addLabelComponents(new LabelBuilder().setLabel(`${i + 1}. ${image.name}`.slice(0, 45))
+            if (text) field.setValue(editableText(text, "The image description", ALT_LIMIT));
+            modal.addLabelComponents(new LabelBuilder().setLabel(clip(`${i + 1}. ${image.name}`, 45))
                 .setDescription(suggested ? "AI draft. Edit to confirm, or clear to discard." : "Leave blank to omit alt text.")
                 .setTextInputComponent(field));
         }

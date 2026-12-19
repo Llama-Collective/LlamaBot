@@ -1,3 +1,5 @@
+import { fileChoices } from "./PickerPages.js";
+import { requireLimit } from "../../ui/DiscordLimits.js";
 import { embedImageUrl } from "../../crea/PreviewImage.js";
 import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, AttachmentBuilder, ButtonInteraction, EmbedBuilder, Interaction, MessageFlags, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
@@ -28,15 +30,17 @@ export class SetImagesMenu implements Menu {
     }
 
     getBuilder(imageAttachments: BaseAttachment[], currentImages: BaseAttachment[]): StringSelectMenuBuilder {
+        const { items } = fileChoices(imageAttachments, currentImages, true);
+        requireLimit(items.length, "There are no images to select yet.");
         return new StringSelectMenuBuilder()
             .setCustomId(this.customId.write())
             .setMinValues(0)
-            .setMaxValues(Math.min(5, imageAttachments.length))
+            .setMaxValues(Math.min(5, items.length))
             .setPlaceholder('Select images')
             .addOptions(
-                imageAttachments.map(image => {
+                items.map(image => {
                     const matching = currentImages.find(img => img.id === image.id);
-                    return new StringSelectMenuOptionBuilder().setLabel(truncateFileName(matching ? matching.name : image.name, 50))
+                    return new StringSelectMenuOptionBuilder().setLabel(truncateFileName(matching ? matching.name : image.name, 50) || "Untitled")
                         .setValue(image.id)
                         .setDescription(truncateStringWithEllipsis(getAttachmentDescriptionForMenus(matching ?? image), 100) || "No description")
                         .setDefault(!!matching);
@@ -44,40 +48,16 @@ export class SetImagesMenu implements Menu {
             )
     }
 
+    async picker(submission: Submission, page = 0) {
+        const available = filterImages(await submission.getAttachments());
+        const selected = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) ?? [];
+        const { items, nav, suffix } = fileChoices(available, selected, true, page);
+        const menu = items.length ? this.getBuilder(items, selected).setPlaceholder("Select images" + suffix) : null;
+        return { menu, nav };
+    }
+
     async getBuilderOrNull(submission: Submission): Promise<StringSelectMenuBuilder | null> {
-        const attachments = await submission.getAttachments()
-        const currentImages = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) ?? [];
-
-        currentImages.forEach(file => {
-            if (!attachments.some(att => att.id === file.id)) {
-                attachments.push(file);
-            }
-        });
-
-        const imageAttachments = filterImages(attachments);
-
-        if (!imageAttachments.length) {
-            return null;
-        }
-
-        // limit to 25 images, removing non-current first
-        if (imageAttachments.length > 25) {
-            let toRemove = imageAttachments.length - 25;
-            for (let i = imageAttachments.length - 1; i >= 0 && toRemove > 0; i--) {
-                const file = imageAttachments[i];
-                if (!currentImages.some(att => att.id === file.id)) {
-                    imageAttachments.splice(i, 1);
-                    toRemove--;
-                }
-            }
-
-            // if still more than 25, slice the array
-            if (imageAttachments.length > 25) {
-                imageAttachments.splice(25);
-            }
-        }
-
-        return this.getBuilder(imageAttachments, currentImages);
+        return (await this.picker(submission)).menu;
     }
 
     async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction): Promise<void> {
@@ -114,6 +94,7 @@ export class SetImagesMenu implements Menu {
             return null;
         }).filter(o => !!o));
 
+        requireLimit(newImages.length === interaction.values.length, "This image list changed. Refresh it and choose the images again.");
         const added: BaseAttachment[] = [];
         const removed: BaseAttachment[] = [];
 
@@ -247,10 +228,10 @@ export class SetImagesMenu implements Menu {
         submission.checkReview()
     }
 
-    public static async sendImagesMenuAndButton(submission: Submission, interaction: Interaction, useUpdate: boolean = false) {
-        submission.clearAttachmentsCache();
+    public static async sendImagesMenuAndButton(submission: Submission, interaction: Interaction, useUpdate: boolean = false, page = 0) {
+        if (page === 0) submission.clearAttachmentsCache();
         
-        const menu = await new SetImagesMenu().getBuilderOrNull(submission);
+        const { menu, nav } = await new SetImagesMenu().picker(submission, page);
         const images = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES);
         if (menu) {
             const rows = [new ActionRowBuilder().addComponents(menu)];
@@ -260,6 +241,7 @@ export class SetImagesMenu implements Menu {
             } else if (images.length > 0) {
                 secondRow.addComponents(new EditInfoMultipleButton().getBuilder(true));
             }
+            if (nav.length) secondRow.addComponents(...nav);
             rows.push(secondRow);
             await replyReplace(useUpdate, interaction, `**Which images should appear?**\nUpload missing images here, then choose **Refresh**.`, rows as any)
         } else {

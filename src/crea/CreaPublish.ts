@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { truncateStringWithEllipsis } from "../utils/StringUtils.js";
 import { JobStopped, type Job } from "../staff/Jobs.js";
 /**
  * Publishing a submission's tested Crea session with its archive entry (plans/CREA_LLAMABOT_DEVICE_TESTING_2026-12-17.md
@@ -166,9 +167,9 @@ export function listedTimelines(draft: PruneDraft): { readonly shown: PruneDraft
 export function timelineOption(draft: PruneDraft, branch: number): { readonly label: string; readonly description: string } {
     const timeline = draft.timelines.find(t => t.branch === branch);
     const reason = draft.leaveOut.find(row => row.branch === branch)?.reason ?? draft.keep.find(row => row.branch === branch)?.reason ?? "";
-    const label = (timeline?.name || `Timeline ${branch}`).slice(0, 100);
+    const label = truncateStringWithEllipsis(timeline?.name?.trim() || `Timeline ${branch}`, 100);
     const owner = timeline?.ownerName ? `by ${timeline.ownerName}` : "";
-    return { label, description: [owner, reason].filter(Boolean).join(" · ").slice(0, 100) || " " };
+    return { label, description: truncateStringWithEllipsis([owner, reason].filter(Boolean).join(" · ").trim() || `Branch ${branch}`, 100) };
 }
 
 // ---- the conversation with Crea -------------------------------------------------------------------------------------

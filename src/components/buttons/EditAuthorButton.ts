@@ -1,7 +1,8 @@
+import { authorControl, authorIndex } from "../AuthorControls.js";
 import { ButtonBuilder, ButtonInteraction, ButtonStyle } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
-import { canEditSubmission, getAuthorKey, getAuthorName, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
+import { canEditSubmission, getAuthorName, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
 import { Author } from "../../submissions/Author.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { AuthorModal } from "../modals/AuthorModal.js";
@@ -17,7 +18,7 @@ export class EditAuthorButton implements Button {
 
     getBuilder(author: Author): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.customId.write(getAuthorKey(author).substring(0, 50))) // In case something goes wrong with the author key generation, we don't want it to exceed Discord's limits
+            .setCustomId(this.customId.write(authorControl(author)))
             .setLabel(truncateStringWithEllipsis(`Edit: ${getAuthorName(author)}` , 80))
             .setStyle( ButtonStyle.Secondary);
     }
@@ -27,7 +28,7 @@ export class EditAuthorButton implements Button {
         if (!submission) return;
 
         const authors = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) || [];
-        const authorToEdit = authors.findIndex(a => getAuthorKey(a).substring(0, 50) === key);
+        const authorToEdit = authorIndex(authors, key);
         if (authorToEdit === -1) {
             replyEphemeral(interaction, 'Author not found');
             return;

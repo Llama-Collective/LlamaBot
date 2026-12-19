@@ -1,4 +1,4 @@
-import { card, count } from "../ui/Design.js";
+import { card, clip, count } from "../ui/Design.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, escapeMarkdown,
@@ -57,7 +57,7 @@ export const healthCommand = {
         const lines = shown.map(item => {
             const entry = item.url ? `[${item.code}](${item.url})` : item.code;
             const age = item.at ? ` · <t:${Math.floor(item.at / 1000)}:R>` : "";
-            return `**${entry}** · ${ISSUE_NAMES[item.kind]}${age}\n${escapeMarkdown(item.detail).slice(0, 300)}`;
+            return `**${entry}** · ${ISSUE_NAMES[item.kind]}${age}\n${clip(escapeMarkdown(item.detail), 300)}`;
         });
         const pages = Math.max(1, Math.ceil(issues.length / PER_PAGE));
         const embed = card(show ? ISSUE_NAMES[show] : `Archive health · ${count(issues.length,"issue")}`, issues.length ? "waiting" : "ready",
@@ -67,7 +67,7 @@ export const healthCommand = {
         const components: ActionRowBuilder<StringSelectMenuBuilder>[] = [];
         if (reports.length) {
             const menu = new ResolveReportMenu().getBuilder(snapshot.scan);
-            for (const report of reports) menu.addOptions({ label: `${report.code} · ${report.detail}`.slice(0, 100), value: `${report.id}:${report.reportId}` });
+            for (const report of reports) menu.addOptions({ label: clip(`${report.code} · ${report.detail}`,100), value: `${report.id}:${report.reportId}` });
             components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
         }
         await interaction.editReply({ embeds: [embed], components, allowedMentions: { parse: [] } });
@@ -151,7 +151,7 @@ export class TidyMenu implements Menu<Page> {
     getID() { return this.customId.id; }
     getBuilder(page: Page, lines: string[]) {
         return new StringSelectMenuBuilder().setCustomId(this.customId.write(page)).setPlaceholder("Apply selected changes…")
-            .setMaxValues(lines.length).addOptions(lines.map((line, i) => ({ label: line.replaceAll("**", "").slice(0, 100), value: String(i) })));
+            .setMaxValues(lines.length).addOptions(lines.map((line, i) => ({ label: clip(line.replaceAll("**", ""),100), value: String(i) })));
     }
     async execute(holder: GuildHolder, interaction: AnySelectMenuInteraction, args: Page) {
         await decide(holder, interaction, args, interaction.values.map(Number), true);

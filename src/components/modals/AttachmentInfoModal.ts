@@ -1,3 +1,4 @@
+import { editableText } from "../../ui/DiscordLimits.js";
 import { embedImageUrl } from "../../crea/PreviewImage.js";
 import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, Snowflake, TextInputBuilder, TextInputStyle } from "discord.js";
@@ -32,8 +33,8 @@ export class AttachmentInfoModal implements Modal {
         const nameInput = new TextInputBuilder()
             .setCustomId('nameInput')
             .setPlaceholder('Attachment Name')
-            .setMaxLength(100)
-            .setValue(getFileNameWithoutExtension(attachmentName).slice(0, 100))
+            .setMaxLength(Math.min(4000, Math.max(100, getFileNameWithoutExtension(attachmentName).length)))
+            .setValue(editableText(getFileNameWithoutExtension(attachmentName), "The filename"))
             .setStyle(TextInputStyle.Short)
             .setRequired(true);
 
@@ -44,8 +45,8 @@ export class AttachmentInfoModal implements Modal {
         const descriptionInput = new TextInputBuilder()
             .setCustomId('descriptionInput')
             .setPlaceholder('Optional description')
-            .setMaxLength(300)
-            .setValue(attachmentDescription)
+            .setMaxLength(Math.min(4000, Math.max(300, attachmentDescription.length)))
+            .setValue(editableText(attachmentDescription, "The description"))
             .setStyle(TextInputStyle.Paragraph)
             .setRequired(false);
 

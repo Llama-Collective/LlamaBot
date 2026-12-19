@@ -1,3 +1,4 @@
+import { editableText } from "../../ui/DiscordLimits.js";
 import { LabelBuilder, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
@@ -22,7 +23,7 @@ export class SetTemplateModal implements Modal {
         const descriptionInput = new TextInputBuilder()
             .setCustomId('input')
             .setStyle(TextInputStyle.Paragraph)
-            .setValue(schemaToMarkdownTemplate(guildHolder.getSchema(), guildHolder.getSchemaStyles(), undefined, undefined, true))
+            .setValue(editableText(schemaToMarkdownTemplate(guildHolder.getSchema(), guildHolder.getSchemaStyles(), undefined, undefined, true), "The template"))
             .setRequired(true)
 
         const descriptionLabel = new LabelBuilder()
