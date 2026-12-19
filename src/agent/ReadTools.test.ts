@@ -67,7 +67,9 @@ function fixture() {
         messages: { fetch: async ({ before, limit }: { before?: string; limit: number }) => {
             calls.push(before ?? "first");
             return new Map(Array.from({ length: limit }, (_, i) => [i, {
-                id: String(150000000000000035n - BigInt(i)), content: i ? `Message ${i}` : "bot chatter", author: { displayName: "Tester", bot: !i },
+                id: String(150000000000000035n - BigInt(i)), type: 0,
+                content: ["bot chatter", "!ignore hidden", "Useful ||hidden||", "forwarded"][i] ?? `Message ${i}`,
+                messageSnapshots: { size: i === 3 ? 1 : 0 }, author: { displayName: "Tester", bot: !i },
             }]));
         } },
     };
@@ -89,7 +91,8 @@ test("thread paging stays in pending submission channels, and a closed or foreig
     const f = fixture();
     const first = await getThread(f.holder, id);
     assert.match(first, /older: use before 150000000000000024/);
-    assert.doesNotMatch(first, /bot chatter/);
+    assert.match(first, /Useful \[spoiler\]/);
+    assert.doesNotMatch(first, /bot chatter|hidden|forwarded/);
     await getThread(f.holder, id, "150000000000000024");
     f.thread.parentId = "different";
     await getThread(f.holder, id);

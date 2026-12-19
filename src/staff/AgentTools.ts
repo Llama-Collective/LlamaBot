@@ -1,4 +1,4 @@
-import { readHistory } from "./History.js";
+import { HISTORY_HELP, historyFields, readHistory } from "./History.js";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import {
@@ -23,7 +23,8 @@ import { boardRows } from "../review/ReviewBoard.js";
 import { workloads } from "../review/QueueClaims.js";
 import { canRead, freshStaff } from "./Access.js";
 import { RequestError, rule, type Task } from "./Actions.js";
-import { AgentContext, modelText } from "./AgentContext.js";
+import { AgentContext } from "./AgentContext.js";
+import { modelText } from "../guild/ChatText.js";
 import { mayStop, visibleJobs } from "./JobControls.js";
 import { JobStopped, type Job } from "./Jobs.js";
 import { prepareTarget } from "./Operations.js";
@@ -259,13 +260,10 @@ export class AgentTools {
         const { holder, actor, channel } = ctx.input;
         return {
             read_history: tool({
-                description:
-                    "Fetch older messages beyond the initial context, including in an explicitly linked channel. Pass null for the current room and null before to continue from olderBefore. Use a specific message ID to read before it. Optional phrase search can scan 600 older messages at once. Set earliest=true and before=null to start at the beginning. Cite the returned message links.",
+                description: HISTORY_HELP + " Use null for this room or give the ID of an explicitly linked channel in this server.",
                 inputSchema: z.object({
                     channel: id.nullable(),
-                    before: id.nullable(),
-                    search: z.string().max(120).nullable(),
-                    earliest: z.boolean(),
+                    ...historyFields,
                 }),
                 execute: (args) => this.run("Reading earlier messages", () => readHistory(ctx, this.job, args)),
             }),

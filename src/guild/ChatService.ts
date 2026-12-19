@@ -12,8 +12,8 @@ import { Notifier } from "../notify/Notifier.js";
 import { Reference, ReferenceType, tagReferences, transformOutputWithReferencesForDiscord } from "../utils/ReferenceUtils.js";
 import { getCodeAndDescriptionFromTopic, splitIntoChunks } from "../utils/StringUtils.js";
 import type { AutoLookup } from "./AutoLookup.js";
-import { buildChatTools, type ToolUsage } from "./ChatTools.js";
-import { asksToBeIgnored, cleanChatResponse, groupEmbedsByLength, prepareHistoryContent } from "./ChatText.js";
+import { buildChatTools, chatChannelVisible, type ToolUsage } from "./ChatTools.js";
+import { asksToBeIgnored, cleanChatResponse, discussionText, groupEmbedsByLength, prepareHistoryContent } from "./ChatText.js";
 import { quietChatStarts } from "./ChatStart.js";
 
 /**
@@ -206,7 +206,10 @@ export class ChatService {
             systemPrompt = defaultPromptLines.join('\n\n');
         }
 
-        let messages = await channel.messages.fetch({ limit: contextLength });
+        // Keep messages that arrived while the bot was thinking out of this request.
+        if (!message.inGuild() || message.channelId !== channel.id || message.guildId !== guild.id) return "";
+        let messages = await channel.messages.fetch({ limit: Math.max(1,contextLength - 1), before: message.id, cache: false });
+        messages.set(message.id, message);
 
         // check if sent in bot channel, if so, only include messages from 10 minutes ago to now to avoid long irrelevant context
         if (channel.id === this.guildHolder.getConfigManager().getConfig(GuildConfigs.CONVERSATIONAL_LLM_CHANNEL)) {
@@ -226,11 +229,8 @@ export class ChatService {
         messages.forEach(msg => {
             const isBot = msg.author.id === botUserId;
             const role = isBot ? 'assistant' : 'user';
-            const content = msg.content;
-
-            if (asksToBeIgnored(content)) {
-                return; // skip this message
-            }
+            const content = discussionText(msg, botUserId);
+            if (content === undefined) return;
 
             const truncatedContent = prepareHistoryContent(content);
             // check reply
@@ -241,7 +241,10 @@ export class ChatService {
                     replyTo = repliedMessage.id;
                 }
             }
-            messagesIn.push({ mid: msg.id, id: messagesIn.length, obj: { role, content: `[${messagesIn.length}] <@${msg.author.id}> ${replyTo === null ? "said" : ` replied to [${replyTo}]`}: ${truncatedContent}` } });
+            const relation = replyTo !== null ? `replied to [${replyTo}]` :
+                msg.id === message.id && msg.reference?.messageId && msg.reference.channelId === channel.id
+                    ? `replied to message ${msg.reference.messageId}` : "said";
+            messagesIn.push({ mid: msg.id, id: messagesIn.length, obj: { role, content: `[${messagesIn.length}] <@${msg.author.id}> ${relation}: ${truncatedContent}` } });
         });
 
         const dictionaryEntriesRetrieved = new Set<Snowflake>();
@@ -297,7 +300,7 @@ export class ChatService {
         let match;
         while ((match = channelMentionRegex.exec(responseText)) !== null) {
             const channelName = match[1];
-            const foundChannel = guild.channels.cache.find(c => c.name.replace(/[^a-zA-Z0-9]/g, '') === channelName.replace(/[^a-zA-Z0-9]/g, '') && (c.isTextBased() || c.type === ChannelType.GuildForum) && !c.isThread() && !c.isVoiceBased());
+            const foundChannel = guild.channels.cache.find(c => c.name.replace(/[^a-zA-Z0-9]/g, '') === channelName.replace(/[^a-zA-Z0-9]/g, '') && chatChannelVisible(c, message));
             if (foundChannel) {
                 responseText = responseText.replaceAll(`#${channelName}`, `<#${foundChannel.id}>`);
             }

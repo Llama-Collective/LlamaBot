@@ -102,8 +102,9 @@ Private and public exchanges stay separate. `/llama help` opens the shortcuts.
 | Inspect work | “What am I waiting on?” Then reply “Can we stop that import?” |
 
 Use Discord’s picker or a message link to identify a different channel, thread or
-published post. History lookup can page before the starting context, search for
-a phrase or go back to the beginning. Only explicitly linked rooms in this
+published post. Reply to an old message or paste its link to ask about that
+exact post. History lookup can search for a phrase, go back to the beginning
+and follow the discussion in either direction. Only explicitly linked rooms in this
 server are available to staff outside the current room. The bot checks both
 access and the audience of the response. Ask in the source or use `/llama ask`
 when a wider channel would reveal a restricted discussion.

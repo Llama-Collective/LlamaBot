@@ -1,4 +1,5 @@
 import { sessionFileText } from "../crea/SessionAttachment.js";
+import { discussionText, modelText } from "../guild/ChatText.js";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import type { Snowflake } from "discord.js";
@@ -154,10 +155,13 @@ export async function getThread(holder: GuildHolder, id: Snowflake, before?: str
     if (before != null && !SNOWFLAKE.test(before)) return "Invalid message cursor.";
     const thread = await submission.getSubmissionChannel(true).catch(() => null);
     if (!thread || thread.id !== id || thread.guildId !== holder.getGuildId() || thread.parentId !== holder.getSubmissionsChannelId()) return "No discussion available.";
-    const fetched = await thread.messages.fetch({ limit: THREAD_PAGE, ...(before ? { before } : {}) });
+    const fetched = await thread.messages.fetch({ limit: THREAD_PAGE, cache: false, ...(before ? { before } : {}) });
     const messages = [...fetched.values()].reverse();
-    const lines = messages.filter(message => !message.author.bot && message.content)
-        .map(message => `[${message.id}] ${message.author.displayName}: ${message.content.replace(/\s+/g, " ").slice(0, 390)}`);
+    const lines: string[] = [];
+    for (const message of messages) {
+        const content = discussionText(message);
+        if (content) lines.push(`[${message.id}] ${modelText(message.author.displayName, 64)}: ${content.replace(/\s+/g, " ").slice(0, 390)}`);
+    }
     if (messages.length === THREAD_PAGE) lines.push(`[older: use before ${messages[0].id}]`);
     return lines.join("\n") || "No more messages.";
 }

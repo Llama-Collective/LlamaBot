@@ -64,8 +64,9 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
         parentId: key === thread ? forum : key === archivedPost ? archive : null,
         permissionsFor: () => (key === thread && !state.allowed ? new PermissionsBitField() : permissions),
         messages:{ fetch:async (opts:{message?:string;before?:string;after?:string;limit:number}) => {
-            if (opts.message) return opts.message === state.input?.id ? state.input : null;
-            const rows = history.filter(item => item.channelId === key && (!opts.before || BigInt(item.id)<BigInt(opts.before)));
+            if (opts.message) return opts.message === state.input?.id ? state.input : history.find(item => item.id === opts.message && item.channelId === key) ?? null;
+            const rows = history.filter(item => item.channelId === key && (!opts.before || BigInt(item.id)<BigInt(opts.before)) &&
+                (!opts.after || BigInt(item.id)>BigInt(opts.after)));
             const included = opts.after ? rows.slice(0,opts.limit) : rows.slice(-opts.limit);
             return new Collection(included.map(item => [item.id,item]));
         }},
@@ -324,6 +325,25 @@ test("follow-ups are scoped to the actor and source, can propose a hold and neve
     assert.equal(f.config.getConfig(C.HOLD_REASON),"missing timing data");
 });
 
+test("when access changes stale evidence is dropped and a new mention can start immediately",async () => {
+    for (const reply of [true,false]) {
+        const agent = scriptedAgent(inspect("status"),{reply:"First answer from a restricted source."},{reply:"Fresh answer."});
+        const f = fixture(room,agent);
+        await f.request(`Please check ${tag}`);
+        assert.match(agent.prompts[1],/Private sorter notes/);
+        if (reply) {
+            f.state.narrow=true;
+            await f.request("Read it to me",id(90),true);
+            assert.equal(agent.prompts.length,2);
+            assert.match(f.publicMessages.at(-1)!.content!,/start a new request/);
+        } else f.state.allowed=false;
+        await f.request("What help is available here?");
+        assert.equal(agent.prompts.length,3);
+        assert.doesNotMatch(agent.prompts.at(-1)!,/First answer|Please check|Private sorter notes/);
+        assert.equal(f.publicMessages.at(-1)!.content,"Fresh answer.");
+    }
+});
+
 test("a private ask provides direct tool answers, context and a single-use private confirmation",async () => {
     const agent = scriptedAgent(inspect("status"),{reply:"This draft is open."},proposal("hold",thread),{reply:"Hold ready."});
     const f = fixture(room,agent);
@@ -377,7 +397,7 @@ test("fabricated channels, multiple retractions and stale agent data cannot beco
 });
 
 test("the history tool continues before the included context and can jump to the start without exposing skipped text",async () => {
-    const history = (earliest:boolean) => ({tool:"read_history",input:{channel:null,before:null,earliest,search:null}});
+    const history = (earliest:boolean) => ({tool:"read_history",input:{channel:null,before:null,after:null,message:null,earliest,search:null}});
     const agent = scriptedAgent(history(false),history(true),{reply:"It was in the very first post."});
     const f = fixture(room,agent);
     for (let i = 0; i < 26; i++) {
@@ -396,7 +416,7 @@ test("the history tool continues before the included context and can jump to the
 });
 
 test("a history search passes an entire unmatched page and rechecks access for a linked room",async () => {
-    const query = (source:string) => ({tool:"read_history",input:{channel:source,before:null,earliest:false,search:"Emerald"}});
+    const query = (source:string) => ({tool:"read_history",input:{channel:source,before:null,after:null,message:null,earliest:false,search:"Emerald"}});
     const agent = scriptedAgent(query(thread),{reply:"The reset takes 14 ticks."});
     const f = fixture(room,agent);
     for(let i=0;i<211;i++) {
@@ -412,6 +432,85 @@ test("a history search passes an entire unmatched page and rechecks access for a
     blocked.state.allowed = false;
     await blocked.request(`Find Emerald in ${tag}.`);
     assert.doesNotMatch(denied.prompts[1],/14 ticks/);
+});
+
+function post(index: number, content: string, inChannel = room) {
+    return { channelId:inChannel, guildId, id:id(index), author:{id:second,bot:false}, type:MessageType.Default,
+        content, attachments:new Collection() } as unknown as Message<true>;
+}
+
+const earlier = (selection:Record<string,unknown>) => ({
+    tool:"read_history",input:{channel:null,before:null,after:null,message:null,earliest:false,search:null,...selection},
+});
+
+test("a reply can recover one exact old post, with its link, while skipping private and later material",async () => {
+    const source = id(-56);
+    const agent = scriptedAgent(earlier({message:source}),earlier({message:id(-55)}),earlier({message:id(99)}),
+        {reply:"It took 11 ticks."});
+    const f = fixture(room,agent);
+    const original = post(-56, "Runs for 11 ticks. ||secret|| https://example.org/details?token=private");
+    original.attachments.set("a",{name:"SPOILER_unseen.zip",spoiler:true,url:"never-share"} as never);
+    original.attachments.set("b",{name:"lamp.crea.zip",spoiler:false,url:"never-share"} as never);
+    f.history.push(original,post(-55,"!ignore skipped"),...Array.from({length:10},(_,i)=>post(i,"Unrelated")),post(99,"later text"));
+    await f.request("What was the timing on this one?",source);
+    assert.match(agent.prompts[0],new RegExp("reply_to_message.*"+source));
+    assert.doesNotMatch(agent.prompts[0],/11 ticks/);
+    assert.match(agent.prompts[1],/11 ticks/);
+    assert.match(agent.prompts[1],new RegExp("channels/"+guildId+"/"+room+"/"+source));
+    assert.match(agent.prompts[1],/lamp\.crea\.zip/);
+    assert.match(agent.prompts[2],/message is unavailable/);
+    assert.match(agent.prompts[3],/before this request/);
+    assert.doesNotMatch(agent.prompts.join(" "), /secret|token=private|unseen|never-share|skipped|later text/);
+});
+
+test("first-match search passes a full page and a new phrase includes the clipped tail of recent context",async () => {
+    const agent = scriptedAgent(earlier({earliest:true, search:"emerald"}),earlier({search:"lamp"}),{reply:"It changed twice."});
+    const f = fixture(room,agent);
+    for (let i=0;i<720;i++) f.history.push(post(i-800, i===114 ? "First emerald timing" : "Other"));
+    f.history.push(post(-20,"A".repeat(680)+" Lamp reset at 18 ticks"));
+    await f.request("Find the first matching post, then check the recent reset.");
+    assert.doesNotMatch(agent.prompts[0], /First emerald|18 ticks/);
+    assert.match(agent.prompts[1], /First emerald timing/);
+    assert.match(agent.prompts[2], /Lamp reset at 18 ticks/);
+});
+
+test("history pages have gap-free cursors in both directions and check permission at each page",async () => {
+    const {historyPage}=await import("./History.js");
+    const f=fixture();
+    for(let i=0;i<230;i++) f.history.push(post(i-250,"Example "+i));
+    const page = async (args:Record<string,unknown>, grant=async () => f.member as unknown as import("discord.js").GuildMember | null) =>
+        historyPage(f.holder,room,id(30),{channel:null,before:null,search:null,earliest:false,...args},grant);
+    const first=await page({earliest:true});
+    assert.equal(first.items[0].text,"Example 0");
+    const next=await page({after:first.newerAfter});
+    assert.equal(next.items[0].text,"Example "+first.items.length);
+    const recent=await page({});
+    const previous=await page({before:recent.olderBefore});
+    assert.equal(previous.items.at(-1)!.text,"Example "+(229-recent.items.length));
+    await assert.rejects(page({earliest:true,before:recent.olderBefore}),/Choose one/);
+    let calls=0;
+    await assert.rejects(page({search:"not present"},async () => ++calls===1 ? f.member as never : null),/read older/);
+    assert.equal(calls,2);
+});
+
+test("ordinary chat continues only in its own room and cannot use a historical speaker as a warning target",async () => {
+    const {buildChatTools}=await import("../guild/ChatTools.js");
+    const f=fixture();
+    Object.assign(f.holder,{getUserManager:()=>({}),getFactManager:()=>({isFactBaseEnabled:()=>false})});
+    f.history.push(post(-10,"Older lamp timing"),post(-9,"Restricted",thread),post(-8,"Current context"));
+    const request=Object.assign(post(30,"What happened earlier?"),{author:{id:actor}});
+    const usage:{toolName:string;query:string}[]=[];
+    const tools=buildChatTools(f.holder,request,usage,new Set(),id(-8));
+    const read = (args:Record<string,unknown> = {})=>tools.read_history.execute!(earlier(args).input,{} as never);
+    const result=JSON.stringify(await read({channel:thread}));
+    assert.match(result,/Older lamp timing/);
+    assert.doesNotMatch(result,/Current context|Restricted/);
+    assert.doesNotMatch(JSON.stringify(await read({message:id(-9)})),/Restricted/);
+    assert.doesNotMatch(JSON.stringify(usage),/lamp timing/);
+    const warning=await tools.warn_user.execute!({user_id:second,reason:"Quoted chat"},{} as never);
+    assert.match(JSON.stringify(warning),/Only the current speaker/);
+    f.state.failMember=true;
+    assert.doesNotMatch(JSON.stringify(await read({message:id(-10)})),/lamp timing/);
 });
 
 test("public job controls act only for the requester and never include restricted or administrator-only jobs",async () => {

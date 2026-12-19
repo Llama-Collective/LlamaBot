@@ -1,7 +1,7 @@
 import type { GuildMember, Message } from "discord.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
-import { asksToBeIgnored } from "../guild/ChatText.js";
+import { asksToBeIgnored, modelText } from "../guild/ChatText.js";
 import { canRead, freshStaff, admin, mayShare } from "./Access.js";
 import { RequestError, type Task } from "./Actions.js";
 import { checkTask } from "./Operations.js";
@@ -30,6 +30,7 @@ export type Memory = {
     turns: { request: string; answer: string }[];
     jobs: string[];
     targets: string[];
+    linked: string[];
     cursors: Record<string, string>;
 };
 export type StaffInput = {
@@ -54,7 +55,10 @@ export function recall(holder: GuildHolder, actor: string, channel: string, surf
 export function remember(input: StaffInput, memory: Memory) {
     const { holder, actor, channel, origin } = input;
     const store = holder.getBot().getTempDataStore?.();
-    store?.addEntry(historyKey(holder, actor, channel, origin ? "mention" : "private"), memory, STAFF_TTL);
+    const key = historyKey(holder, actor, channel, origin ? "mention" : "private");
+    const remaining = memory.expires - Date.now();
+    if (remaining > 0 && memory.scope.channels.length <= 32) store?.addEntry(key, memory, remaining);
+    else store?.removeEntry(key);
 }
 
 /** A written mention anywhere outside quotes and code, or a direct reply to this person's most recent prompt. */
@@ -84,15 +88,6 @@ export function agentQuestion(message: Message<true>, prior?: Memory): string | 
         .trim()
         .replace(/^[\s,!—:-]+/, "")
         .trim();
-}
-
-/** Strip expiring links from model material and short-term context. User-provided text never selects another guild. */
-export function modelText(text: string, limit = 4000) {
-    return text
-        .replace(/(https?:\/\/[^\s?<>]+)\?[^\s<>]+/gi, "$1")
-        .replace(/https?:\/\/(?:[a-z]+\.)?discord(?:app)?\.com\/api\/webhooks\/[^\s<>]+/gi, "[webhook]")
-        .replace(/\b(?:bearer\s+|(?:token|api[_ -]?key|password)\s*[:=]\s*)[^\s]+/gi, "[private value]")
-        .slice(0, limit);
 }
 
 export function explicitChannels(body: string, guild: string) {
@@ -128,6 +123,27 @@ export async function checkScope(holder: GuildHolder, actor: string, channel: st
         for (const target of scope.submissions) await resolveTarget(holder, { action: "status", target }, channel, member);
     }
     return member;
+}
+
+/** Never carry inaccessible evidence into another turn. A fresh mention may start over immediately,
+ * but an implicit reply must not quietly switch to a different target. */
+export async function openContext(input: StaffInput) {
+    const { holder, actor, channel, prior, origin } = input;
+    if (prior) {
+        try {
+            const member = await checkScope(holder, actor, channel, prior.scope);
+            if (origin) await checkAudience(holder, channel, prior.scope);
+            return new AgentContext(input, member);
+        } catch (error) {
+            if (!(error instanceof RequestError)) throw error;
+            const store = holder.getBot().getTempDataStore?.();
+            const key = historyKey(holder, actor, channel, origin ? "mention" : "private");
+            if (store?.getEntry(key)?.data === prior) store?.removeEntry(key);
+            if (prior.prompt && origin?.reference?.messageId === prior.prompt)
+                throw new RequestError("I can’t use the earlier sources anymore. Mention me again to start a new request.");
+        }
+    }
+    return new AgentContext({ ...input, prior: undefined }, await checkScope(holder, actor, channel));
 }
 
 export class AgentContext {
@@ -181,9 +197,10 @@ export class AgentContext {
             turns: turns.slice(-3),
             jobs: [...this.jobs].slice(-24),
             targets: [...this.targets].slice(-24),
+            linked: [...new Set([...(this.input.prior?.linked ?? []), ...this.direct])].slice(-24),
             scope: this.scope,
             cursors: { ...this.cursors },
-            expires: Date.now() + STAFF_TTL,
+            expires: this.input.prior?.expires ?? Date.now() + STAFF_TTL,
             prompt,
         };
     }

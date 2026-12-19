@@ -1,7 +1,7 @@
 import { tool, type ToolSet } from "ai";
 import { ChannelType, type Message } from "discord.js";
 import { z } from "zod";
-import { modelText } from "../staff/AgentContext.js";
+import { modelText } from "../guild/ChatText.js";
 import { checkRange, importAccess, readGroup, unchanged } from "./ImportHistory.js";
 import type { Session } from "./ImportPreview.js";
 import type { SourceMessage } from "./ConversationRules.js";
