@@ -1,9 +1,11 @@
 import fs from 'fs/promises';
 import path from 'path';
+import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { managedFile, safeWorkspacePath } from './SafePath.js';
 
 /** The write in flight for each file, so writes to one path never overlap (across every writer in the process). */
 const queues = new Map<string, Promise<void>>();
-let sequence = 0;
 
 /**
  * Writes `data` to `filePath` so that a reader (this bot, Crea, the website build) sees either the old file or the
@@ -12,36 +14,42 @@ let sequence = 0;
  * The directory is created if missing. Rejects if the write fails; the old file is then left as it was.
  */
 export function writeFileAtomic(filePath: string, data: string | Uint8Array): Promise<void> {
-    const target = path.resolve(filePath);
+    const target = safeWorkspacePath(filePath);
     const previous = queues.get(target) ?? Promise.resolve();
-    const write = previous.catch(() => {}).then(() => replace(target, data));
+    const write = previous.catch(() => {}).then(() => replaceManagedFile(target, handle => handle.writeFile(data)));
     const settled = write.catch(() => {});
     queues.set(target, settled);
     void settled.then(() => { if (queues.get(target) === settled) queues.delete(target); });
     return write;
 }
 
-async function replace(target: string, data: string | Uint8Array): Promise<void> {
-    const dir = path.dirname(target);
-    await fs.mkdir(dir, { recursive: true });
-    const temporary = path.join(dir, `.${path.basename(target)}.tmp-${process.pid}-${++sequence}`);
-    // Keep the replaced file's permissions (other services read some of these files); new files get the default.
-    const mode = await fs.stat(target).then(stat => stat.mode & 0o777, () => null);
-    const handle = await fs.open(temporary, 'w');
+/** A random, exclusively created sibling is the only file opened for writing, including for streams. */
+export async function replaceManagedFile(file: string, write: (handle: fs.FileHandle) => Promise<void>): Promise<void> {
+    const target = safeWorkspacePath(file);
+    const previous = await managedFile(target, true);
+    const temporary = path.join(path.dirname(target), `.tmp-${randomUUID()}`);
+    const handle = await fs.open(temporary, 'wx');
     try {
-        await handle.writeFile(data);
-        if (mode !== null) await handle.chmod(mode);
-        await handle.sync();
-    } catch (error) {
-        await handle.close().catch(() => {});
-        await fs.rm(temporary, { force: true });
-        throw error;
-    }
-    await handle.close();
-    try {
+        try {
+            await write(handle);
+            if (previous) await handle.chmod(previous.mode & 0o777);
+            await handle.sync();
+        } finally {
+            await handle.close();
+        }
         await fs.rename(temporary, target);
     } catch (error) {
         await fs.rm(temporary, { force: true });
         throw error;
+    }
+}
+
+export async function copyManagedFile(source: string, destination: string): Promise<void> {
+    if (!await managedFile(source)) throw new Error('Missing attachment');
+    const input = await fs.open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+        await replaceManagedFile(destination, handle => handle.writeFile(input.createReadStream()));
+    } finally {
+        await input.close();
     }
 }

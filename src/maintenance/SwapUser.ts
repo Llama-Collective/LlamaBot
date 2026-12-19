@@ -1,4 +1,5 @@
 import { Guild, Snowflake, User } from "discord.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
 import fs from "fs/promises";
 import type { ArchiveComment } from "../archive/ArchiveComments.js";
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
@@ -253,7 +254,7 @@ export async function swapUser(guildHolder: GuildHolder, oldAuthor: Author, newA
 
         for (const update of archiveOnlyUpdates) {
             if (update.commentsChanged && update.comments) {
-                await fs.writeFile(update.commentsFile, JSON.stringify(update.comments, null, 2), 'utf-8');
+                await writeFileAtomic(update.commentsFile, JSON.stringify(update.comments, null, 2));
                 await repositoryManager.add(update.commentsFile);
             }
             const updated = await repositoryManager.addOrUpdateEntryFromData(

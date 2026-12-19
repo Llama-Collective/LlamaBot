@@ -4,17 +4,24 @@ import sharp from 'sharp'
 import type { Bot } from '../../Bot.js'
 import type { BaseAttachment } from '../../submissions/Attachment.js'
 import type { Image } from '../../submissions/Image.js'
-import { safeJoinPath } from '../SafePath.js'
+import { managedDirectory, managedFile, mediaPath, privateDirectory, safeJoinPath } from '../SafePath.js'
+import { writeFileAtomic } from '../AtomicFile.js'
+import { WorkQueue } from '../WorkQueue.js'
 import { formatSize } from '../StringUtils.js'
 import { downloadToFile, DownloadTooLargeError, refreshAttachments } from './Download.js'
 import { getFileKey } from './FileNames.js'
 
 /** Submission images: downloading and optimizing them, renaming their files, and sizing them for Discord posts. */
 
+const processing = new WorkQueue();
+const imageOptions = { limitInputPixels: 40_000_000 };
+
 export async function changeImageName(processed_folder: string, oldImage: BaseAttachment, newImage: BaseAttachment): Promise<void> {
 
-    const oldPath = safeJoinPath(processed_folder, getFileKey(oldImage, 'png'));
-    const newPath = safeJoinPath(processed_folder, getFileKey(newImage, 'png'));
+    const oldPath = mediaPath(processed_folder, getFileKey(oldImage, 'png'));
+    const newPath = mediaPath(processed_folder, getFileKey(newImage, 'png'));
+    await managedFile(oldPath);
+    await managedFile(newPath);
     await fs.rename(oldPath, newPath);
     newImage.path = getFileKey(newImage, 'png');
 }
@@ -24,13 +31,18 @@ export async function optimizeImage(path: string, processedPath: string): Promis
     height: number;
     size: number;
 }> {
-    let simage = sharp(path);
+    return processing.run(() => resizeImage(path, processedPath));
+}
+
+async function resizeImage(path: string, processedPath: string) {
+    if (!await managedFile(path)) throw new Error('Missing image');
+    let simage = sharp(path, imageOptions);
     const stats = await simage.stats();
     if (!stats.isOpaque) {
         simage = simage.trim();
     }
 
-    const s = await simage
+    const { data, info: s } = await simage
         .resize({
             width: 1200,
             height: 1200,
@@ -42,7 +54,8 @@ export async function optimizeImage(path: string, processedPath: string): Promis
             palette: true,
             effort: 8
         })
-        .toFile(processedPath);
+        .toBuffer({ resolveWithObject: true });
+    await writeFileAtomic(processedPath, data);
     return {
         width: s.width,
         height: s.height,
@@ -51,18 +64,11 @@ export async function optimizeImage(path: string, processedPath: string): Promis
 }
 
 export async function processImages(images: Image[], download_folder: string, processed_folder: string, bot: Bot): Promise<Image[]> {
-    if (images.length > 0) {
-        // Check if the folders exist, if not, create them
-        if (!await fs.access(download_folder).then(() => true).catch(() => false)) {
-            await fs.mkdir(download_folder, { recursive: true });
-        }
-        if (!await fs.access(processed_folder).then(() => true).catch(() => false)) {
-            await fs.mkdir(processed_folder, { recursive: true });
-        }
-    }
+    await managedDirectory(processed_folder);
 
     // Remove images that are already processed but not in the current list
-    const existingFiles = await fs.readdir(processed_folder);
+    const existingFiles = (await fs.readdir(processed_folder, { withFileTypes: true }))
+        .filter(item => item.isFile() && !item.name.startsWith('.')).map(item => item.name);
     await Promise.all(existingFiles.map(async file => {
         // check if the file is in the images list
         const fileKey = file.toLowerCase();
@@ -81,42 +87,34 @@ export async function processImages(images: Image[], download_folder: string, pr
 
     await Promise.all(images.map(async (image, i) => {
         const processedKey = getFileKey(image, 'png');
-        const processedPath = safeJoinPath(processed_folder, processedKey);
+        const processedPath = mediaPath(processed_folder, processedKey);
         // If the processed image already exists, skip processing
-        if (await fs.access(processedPath).then(() => true).catch(() => false)) {
+        if (await managedFile(processedPath)) {
             // set path though
             image.path = processedKey;
             return;
         }
 
-        const downloadPath = safeJoinPath(download_folder, getFileKey(image));
+        const scratch = await privateDirectory(download_folder, 'image-');
+        const downloadPath = safeJoinPath(scratch, 'input');
         try {
-            await downloadToFile(refreshedURLs[i], downloadPath);
+            await downloadToFile(refreshedURLs[i], downloadPath, 64 * 1024 * 1024);
+            const metadata = await optimizeImage(downloadPath, processedPath);
+            image.width = metadata.width;
+            image.height = metadata.height;
+            image.size = metadata.size;
+            image.path = processedKey;
+            const optimizedData = await fs.readFile(processedPath);
+            image.hash = createHash('sha256').update(optimizedData).digest('hex');
         } catch (error) {
             if (error instanceof DownloadTooLargeError) {
                 throw new Error(`Image ${image.name} is larger than the ${formatSize(error.maxBytes)} download limit.`);
             }
-            throw new Error(`Failed to download image ${image.name} at ${refreshedURLs[i]}, try reuploading the file directly to the thread.`);
+            throw new Error(`Failed to process image ${image.name}, try reuploading it directly to the thread.`);
+        } finally {
+            await fs.rm(scratch, { recursive: true, force: true });
         }
-        const metadata = await optimizeImage(downloadPath, processedPath);
-        image.width = metadata.width;
-        image.height = metadata.height;
-        image.size = metadata.size;
-        image.path = processedKey;
-        const optimizedData = await fs.readFile(processedPath);
-        image.hash = createHash('sha256').update(optimizedData).digest('hex');
-
-
-        await fs.unlink(downloadPath); // Remove the original file after processing
     }));
-
-    // Remove the download folder if it was created
-    try {
-        await fs.rm(download_folder, { recursive: true, force: true });
-    } catch (err) {
-
-    }
-
     return images;
 
 }
@@ -175,7 +173,8 @@ export async function processImageForDiscord(file_path: string, temp_dir: string
         padding = Math.floor(padding * scale);
     }
 
-    await sharp(file_path)
+    if (!await managedFile(file_path)) throw new Error('Missing image');
+    const data = await processing.run(() => sharp(file_path, imageOptions)
         .resize({
             width: newWidth,
             height: newHeight,
@@ -191,7 +190,8 @@ export async function processImageForDiscord(file_path: string, temp_dir: string
             compressionLevel: 9,
             palette: true,
         })
-        .toFile(output_path);
+        .toBuffer());
+    await writeFileAtomic(output_path, data);
 
     return output_path;
 }

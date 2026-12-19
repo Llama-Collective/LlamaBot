@@ -2,7 +2,6 @@ import "../testing/nativeStubs.js";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import type { ChatInputCommandInteraction, ForumThreadChannel, Message } from "discord.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
@@ -14,7 +13,7 @@ const { retirePost, writeThreadMessages } = await import("../archive/ArchivePost
 const { EntryRemoval } = await import("../archive/EntryRemoval.js");
 
 async function fixture(t: TestContext) {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "llama-limit-"));
+    const dir = await fs.mkdtemp(path.join(process.cwd(), ".llama-limit-"));
     t.after(() => fs.rm(dir, { recursive: true, force: true }));
     const fresh = () => Object.assign(fakeGuild(), { getGuildFolder: () => dir, getBot: () => ({ client: { user: { id: "llama" } } }) });
     const holder = fresh();

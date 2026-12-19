@@ -1,6 +1,5 @@
 import { createHash } from 'crypto'
-import { createWriteStream } from 'fs'
-import fs from 'fs/promises'
+import { replaceManagedFile } from '../AtomicFile.js'
 import got, { type OptionsInit } from 'got'
 import { Transform } from 'stream'
 import { pipeline } from 'stream/promises'
@@ -31,7 +30,8 @@ export async function downloadToFile(
     url: string, filePath: string, maxBytes: number = MAX_ATTACHMENT_DOWNLOAD_BYTES,
     options: Pick<OptionsInit, "followRedirect" | "retry" | "timeout" | "signal"> = {},
 ): Promise<string> {
-    const partPath = `${filePath}.part`;
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new Error('Invalid download limit');
+    maxBytes = Math.min(maxBytes, MAX_ATTACHMENT_DOWNLOAD_BYTES);
     const hash = createHash('sha256');
     let received = 0;
     let tooLarge = false;
@@ -48,20 +48,19 @@ export async function downloadToFile(
         }
     });
 
-    const download = got.stream(url, options);
-    download.once('response', (response: { headers: Record<string, string | string[] | undefined> }) => {
-        const declared = Number(response.headers['content-length']);
-        if (Number.isFinite(declared) && declared > maxBytes) {
-            tooLarge = true;
-            download.destroy(new DownloadTooLargeError(maxBytes));
-        }
-    });
-
     try {
-        await pipeline(download, counter, createWriteStream(partPath));
-        await fs.rename(partPath, filePath);
+        await replaceManagedFile(filePath, async handle => {
+            const download = got.stream(url, { timeout: { request: 120_000 }, retry: { limit: 0 }, ...options });
+            download.once('response', response => {
+                const declared = Number(response.headers['content-length']);
+                if (Number.isFinite(declared) && declared > maxBytes) {
+                    tooLarge = true;
+                    download.destroy(new DownloadTooLargeError(maxBytes));
+                }
+            });
+            await pipeline(download, counter, source => handle.writeFile(source));
+        });
     } catch (error) {
-        await fs.rm(partPath, { force: true }).catch(() => { });
         // got wraps an error passed to destroy() in its own RequestError; report the limit either way.
         throw tooLarge ? new DownloadTooLargeError(maxBytes) : error;
     }

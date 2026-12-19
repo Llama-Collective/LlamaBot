@@ -8,7 +8,7 @@ import { DISCORD_ATTACHMENT_REGEX } from "../utils/attachments/AttachmentKinds.j
 import { downloadToFile } from "../utils/attachments/Download.js";
 import { checkedUploadName } from "../utils/attachments/AttachmentAnalysis.js";
 import { uniqueFileName } from "../utils/attachments/FileNames.js";
-import { safeJoinPath } from "../utils/SafePath.js";
+import { privateDirectory, safeJoinPath } from "../utils/SafePath.js";
 import type { SourceMessage } from "./ConversationRules.js";
 
 type Upload = ConversationSource["uploads"][number] & { url: string; size: number };
@@ -48,7 +48,7 @@ export async function copyConversationFiles(holder: GuildHolder, rows: readonly 
     const files: AttachmentBuilder[] = [];
     const uploads: ConversationSource["uploads"] = [];
     if (!picked.length) return { files, uploads, omitted: count };
-    const temp = await fs.mkdtemp(safeJoinPath(holder.getGuildFolder(), "conversation-"));
+    const temp = await privateDirectory(holder.getGuildFolder(), "conversation-");
     try {
         const signal = jobSignal(holder, 30_000);
         for (const [index, item] of picked.entries()) {

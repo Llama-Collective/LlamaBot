@@ -1,5 +1,5 @@
 import fs from 'fs/promises';
-import { writeFileAtomic } from '../utils/AtomicFile.js';
+import { copyManagedFile, writeFileAtomic } from '../utils/AtomicFile.js';
 import { safeWorkspacePath } from '../utils/SafePath.js';
 
 /** Whether a stored value has the shape a Config expects. */
@@ -120,7 +120,7 @@ export class ConfigManager {
         let copy = '';
         if (text !== null) {
             const aside = `${this.configFilePath}.unreadable-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-            copy = await fs.copyFile(this.configFilePath, aside).then(() => ` A copy is at ${aside}.`, () => '');
+            copy = await copyManagedFile(this.configFilePath, aside).then(() => ` A copy is at ${aside}.`, () => '');
         }
         console.error(`Config file ${this.configFilePath} ${reason}. It will not be saved over.${copy}`);
     }

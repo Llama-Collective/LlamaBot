@@ -93,7 +93,6 @@ export class ArchiveCommentSync {
 
                 if (attachments.length > 0) {
                     try {
-                        await fs.mkdir(commentsAttachmentFolder, { recursive: true });
                         await processAttachments(attachments, commentsAttachmentFolder, this.guildHolder.getBot(), false);
                         for (const attachment of attachments) {
                             const attachmentPath = safeJoinPath(commentsAttachmentFolder, getFileKey(attachment));

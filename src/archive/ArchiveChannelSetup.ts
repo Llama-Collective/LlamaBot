@@ -13,7 +13,7 @@ import { DictionaryManager } from "./DictionaryManager.js";
 import { generateDocumentEmbeddings } from "../llm/EmbeddingUtils.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { deepClone, escapeString, getCodeAndDescriptionFromTopic, mergeTwoArraysUnique } from "../utils/Util.js";
-import { safeJoinPath } from "../utils/SafePath.js";
+import { fileLeaf, managedDirectory, managedFile, mediaPath, safeJoinPath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 /**
@@ -70,7 +70,7 @@ export class ArchiveChannelSetup {
                     code,
                     embedding: embeddings,
                     category,
-                    path: `Archive/${code}_${escapeString(name) || ''}`,
+                    path: `Archive/${fileLeaf(`${code}_${escapeString(name).replace(/\.+$/, '')}`)}`,
                     description: description || 'No description',
                     position: posititons[i]
                 });
@@ -91,6 +91,7 @@ export class ArchiveChannelSetup {
             // First, remove any channels that no longer exist
             for (const channel of removedChannels) {
                 const channelPath = safeJoinPath(this.folderPath, channel.path);
+                await managedDirectory(channelPath, false);
                 // Commit the removal
                 for (const file of await fs.readdir(channelPath)) {
                     const filePath = safeJoinPath(channelPath, file);
@@ -105,7 +106,7 @@ export class ArchiveChannelSetup {
             for (const channel of newChannels) {
                 const channelPath = safeJoinPath(this.folderPath, channel.path);
 
-                await fs.mkdir(channelPath, { recursive: true });
+                await managedDirectory(channelPath);
 
                 // make new channel
                 const newChannel = ArchiveChannel.newFromReference(channel, channelPath);
@@ -125,11 +126,13 @@ export class ArchiveChannelSetup {
                 if (!oldChannel) continue;
                 const oldPath = safeJoinPath(this.folderPath, oldChannel.path);
                 const newPath = safeJoinPath(this.folderPath, channel.path);
+                await managedDirectory(oldPath, false);
 
                 // Rename the folder if the path has changed
                 if (oldPath !== newPath) {
                     const newPathExists = await fs.access(newPath).then(() => true).catch(() => false);
                     if (newPathExists) {
+                        await managedDirectory(newPath, false);
                         const newPathEntries = await fs.readdir(newPath);
                         if (newPathEntries.length === 0) {
                             // Clean up stale empty folder so `git mv oldPath newPath` performs a rename.
@@ -174,10 +177,11 @@ export class ArchiveChannelSetup {
                     }
 
                     newEntryRef.code = remappedCode;
-                    newEntryRef.path = `${newEntryRef.code}_${escapeString(oldEntryData.name || '')}`;
+                    newEntryRef.path = `${newEntryRef.code}_${escapeString(oldEntryData.name || '').replace(/\.+$/, '')}`;
 
-                    const oldFolderPath = safeJoinPath(newPath, oldEntryRef.path);
-                    const newFolderPath = safeJoinPath(newPath, newEntryRef.path);
+                    const oldFolderPath = safeJoinPath(newPath, fileLeaf(oldEntryRef.path));
+                    await managedDirectory(oldFolderPath, false);
+                    const newFolderPath = safeJoinPath(newPath, fileLeaf(newEntryRef.path));
                     // Rename
                     if (oldFolderPath !== newFolderPath) {
                         await git.mv(oldFolderPath, newFolderPath);
@@ -213,8 +217,10 @@ export class ArchiveChannelSetup {
                             oldPathParts.push(newFileName);
                             const newAttachmentPath = oldPathParts.join('/');
                             if (oldAttachmentPath !== newAttachmentPath) {
-                                const fullOldPath = safeJoinPath(newFolderPath, oldAttachmentPath);
-                                const fullNewPath = safeJoinPath(newFolderPath, newAttachmentPath);
+                                const fullOldPath = mediaPath(newFolderPath, oldAttachmentPath, true);
+                                const fullNewPath = mediaPath(newFolderPath, newAttachmentPath, true);
+                                await managedFile(fullOldPath);
+                                await managedFile(fullNewPath);
                                 await git.mv(fullOldPath, fullNewPath);
                                 attachment.path = newAttachmentPath;
                             }

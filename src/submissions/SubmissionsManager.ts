@@ -2,7 +2,7 @@ import { Snowflake } from "discord.js";
 import { Submission } from "./Submission.js";
 import fs from "fs/promises";
 import { GuildHolder } from "../GuildHolder.js";
-import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { fileLeaf, managedDirectory, safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 
 export class SubmissionsManager {
     private submissions: Map<Snowflake, Submission>;
@@ -38,8 +38,8 @@ export class SubmissionsManager {
         if (making) return { submission: await making, created: false }
 
         const promise = (async () => {
-            const folderPath = safeJoinPath(this.storagePath, id)
-            await fs.mkdir(folderPath, { recursive: true })
+            const folderPath = safeJoinPath(this.storagePath, fileLeaf(id))
+            await managedDirectory(folderPath)
             const submission = new Submission(this.guildHolder, id, folderPath)
             this.submissions.set(id, submission)
             return submission
@@ -86,7 +86,7 @@ export class SubmissionsManager {
         }
 
         // Check file system
-        const folderPath = safeJoinPath(this.storagePath, id)
+        const folderPath = safeJoinPath(this.storagePath, fileLeaf(id))
         // check if folder exists
         try {
             await fs.access(folderPath)

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import { test, type TestContext } from 'node:test';
 import '../testing/nativeStubs.js';
@@ -56,7 +55,7 @@ const jsonStore: VectorIndexStore = {
 };
 
 async function folder(t: TestContext): Promise<string> {
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'llamabot-embeddings-'));
+    const dir = await fs.mkdtemp(path.join(process.cwd(), '.llamabot-embeddings-'));
     t.after(() => fs.rm(dir, { recursive: true, force: true }));
     return dir;
 }

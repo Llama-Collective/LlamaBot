@@ -21,8 +21,8 @@ import { PublishCommitMessage } from "../submissions/Publish.js";
 import { analyzeAttachments, deduplicateAttachmentNames, getFileKey, splitFileName } from "../utils/AttachmentUtils.js";
 import { ReferenceType, tagReferencesInAcknowledgements, tagReferencesInSubmissionRecords } from "../utils/ReferenceUtils.js";
 import { deepClone, escapeString, generateCommitMessage, hasAttachmentNameChanged, mergeTwoArraysUnique, reclassifyAuthors, splitCode, truncateStringWithEllipsis } from "../utils/Util.js";
-import { safeJoinPath } from "../utils/SafePath.js";
-import { writeFileAtomic } from "../utils/AtomicFile.js";
+import { fileLeaf, managedDirectory, mediaPath, safeJoinPath } from "../utils/SafePath.js";
+import { copyManagedFile, writeFileAtomic } from "../utils/AtomicFile.js";
 import { isFeatureOn } from "../features/Features.js";
 import { addHealthFields } from "../health/EntryHealth.js";
 import { prepareFigures, saveFigures, type PreparedFigures } from "../health/Figures.js";
@@ -241,22 +241,22 @@ export class EntryPublisher {
                 await fs.rm(imageFolder, { recursive: true, force: true });
                 await fs.rm(attachmentFolder, { recursive: true, force: true });
 
-                await fs.mkdir(imageFolder, { recursive: true });
-                await fs.mkdir(attachmentFolder, { recursive: true });
+                await managedDirectory(imageFolder);
+                await managedDirectory(attachmentFolder);
 
                 // Copy over all attachments and images
                 for (const image of entryData.images) {
                     if (!image.path) continue;
-                    const sourcePath = safeJoinPath(submission.getProcessedImagesFolder(), image.path);
+                    const sourcePath = mediaPath(submission.getProcessedImagesFolder(), image.path);
                     const newBaseName = escapeString(splitFileName(image.name).basename);
-                    const destPath = safeJoinPath(imageFolder, `${newBaseName}.png`);
-                    await fs.copyFile(sourcePath, destPath);
+                    const destPath = mediaPath(imageFolder, `${newBaseName}.png`);
+                    await copyManagedFile(sourcePath, destPath);
                     image.path = `images/${newBaseName}.png`;
                 }
 
                 for (const attachment of entryData.attachments) {
                     if (!attachment.path) continue;
-                    const sourcePath = safeJoinPath(submission.getAttachmentFolder(), attachment.path);
+                    const sourcePath = mediaPath(submission.getAttachmentFolder(), attachment.path);
 
                     const { basename, ext } = splitFileName(attachment.name);
 
@@ -264,13 +264,13 @@ export class EntryPublisher {
                     const escapedExt = ext ? `.${escapeString(ext)}` : '';
                     const newKey = `${escapedName}${escapedExt}`;
 
-                    const destPath = safeJoinPath(attachmentFolder, newKey);
+                    const destPath = mediaPath(attachmentFolder, newKey);
                     attachment.path = `attachments/${newKey}`;
 
                     if (!attachment.canDownload) {
                         await writeFileAtomic(destPath, attachment.url || '');
                     } else {
-                        await fs.copyFile(sourcePath, destPath);
+                        await copyManagedFile(sourcePath, destPath);
                     }
                 }
 
@@ -397,7 +397,7 @@ export class EntryPublisher {
         const entryRef: ArchiveEntryReference = {
             id: newEntryData.id,
             code: newEntryData.code,
-            path: `${newEntryData.code}_${escapeString(newEntryData.name) || ''}`,
+            path: `${newEntryData.code}_${escapeString(newEntryData.name).replace(/\.+$/, '')}`,
         }
 
         if (existing) {
@@ -405,7 +405,8 @@ export class EntryPublisher {
             newEntryData.archivedAt = entryTimes(prior).archivedAt ?? newEntryData.archivedAt;
         }
 
-        const entryFolderPath = safeJoinPath(channelPath, entryRef.path);
+        await managedDirectory(channelPath, false);
+        const entryFolderPath = safeJoinPath(channelPath, fileLeaf(entryRef.path));
 
         if (!newEntryData.post) {
             newEntryData.post = {
@@ -419,7 +420,8 @@ export class EntryPublisher {
 
         let wasArchived = false;
         if (existing) {
-            const existingFolder = safeJoinPath(existing.channel.getFolderPath(), existing.entryRef.path);
+            const existingFolder = safeJoinPath(existing.channel.getFolderPath(), fileLeaf(existing.entryRef.path));
+            await managedDirectory(existingFolder, false);
             if (existingFolder !== entryFolderPath) {
                 // If the folder is different, we need to rename the old folder
                 await git.mv(existingFolder, entryFolderPath);
@@ -456,7 +458,7 @@ export class EntryPublisher {
             newEntryData.post.uploadMessageId = '';
         }
 
-        await fs.mkdir(entryFolderPath, { recursive: true });
+        await managedDirectory(entryFolderPath);
 
         const entry = new ArchiveEntry(newEntryData, entryFolderPath);
 

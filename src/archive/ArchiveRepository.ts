@@ -4,7 +4,7 @@ import type { GuildHolder } from "../GuildHolder.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { Lock } from "../utils/Lock.js";
 import { getGithubOwnerAndProject } from "../utils/Util.js";
-import { safeJoinPath } from "../utils/SafePath.js";
+import { managedDirectory, safeJoinPath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
 import { errorMessage, githubAuthConfig, githubBasicCredentials, githubRemoteUrl, redactSecrets, sanitizeCommitMessage } from "./GitUtils.js";
 
@@ -31,10 +31,7 @@ export class ArchiveRepository {
      * .gitattributes if they do not exist yet. Requires the repository lock.
      */
     async open(lfsExtensions: () => string[]): Promise<void> {
-        // try to access the folder, create it if it doesn't exist
-        if (!await fs.access(this.folderPath).then(() => true).catch(() => false)) {
-            await fs.mkdir(this.folderPath, { recursive: true });
-        }
+        await managedDirectory(this.folderPath);
         const git = simpleGit(this.folderPath)
             .init()
             .addConfig('user.name', 'llamabot-archiver[bot]')

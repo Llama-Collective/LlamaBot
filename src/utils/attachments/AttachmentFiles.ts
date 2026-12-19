@@ -1,8 +1,10 @@
 import { createHash } from 'crypto'
 import fs from 'fs/promises'
+import { createReadStream } from 'node:fs'
+import { copyManagedFile } from '../AtomicFile.js'
 import type { Bot } from '../../Bot.js'
 import type { Attachment, BaseAttachment } from '../../submissions/Attachment.js'
-import { safeJoinPath } from '../SafePath.js'
+import { managedDirectory, managedFile, mediaPath, privateDirectory, safeJoinPath } from '../SafePath.js'
 import { formatSize } from '../StringUtils.js'
 import { optimizeWorldsInZip } from '../WDLUtils.js'
 import { analyzeAttachments, checkedUploadName } from './AttachmentAnalysis.js'
@@ -21,8 +23,7 @@ export async function relayUpload(file: Attachment, folder: string,
     try {
         let source = file.url;
         if (zip) {
-            await fs.mkdir(folder, { recursive: true });
-            temp = await fs.mkdtemp(safeJoinPath(folder, "relay-"));
+            temp = await privateDirectory(folder, "relay-");
             source = safeJoinPath(temp, "input.zip");
             file.hash = await downloadToFile(file.url, source, file.size, {
                 followRedirect: false, retry: { limit: 0 }, signal: AbortSignal.timeout(120_000),
@@ -36,7 +37,9 @@ export async function relayUpload(file: Attachment, folder: string,
         }
         if (zip) {
             const key = getFileKey(file);
-            await fs.rename(source, safeJoinPath(folder, key));
+            const target = mediaPath(folder, key);
+            await managedFile(target);
+            await fs.rename(source, target);
             file.path = key;
         }
     } finally {
@@ -48,10 +51,12 @@ export async function changeAttachmentName(attachments_folder: string, oldAttach
     if (!newAttachment.canDownload || !newAttachment.path) {
         return;
     }
-    const oldPath = safeJoinPath(attachments_folder, oldAttachment.path || getFileKey(oldAttachment));
-    const newPath = safeJoinPath(attachments_folder, getFileKey(newAttachment));
+    const oldPath = mediaPath(attachments_folder, oldAttachment.path || getFileKey(oldAttachment));
+    const newPath = mediaPath(attachments_folder, getFileKey(newAttachment));
 
     try {
+        await managedFile(oldPath);
+        await managedFile(newPath);
         await fs.rename(oldPath, newPath);
         newAttachment.path = getFileKey(newAttachment);
     } catch (error) {
@@ -61,24 +66,23 @@ export async function changeAttachmentName(attachments_folder: string, oldAttach
 }
 
 export async function processAttachments(attachments: Attachment[], attachments_folder: string, bot: Bot, remove_old: boolean = true): Promise<Attachment[]> {
-    // Check if the folder exists, if not, create it
-    if (attachments.length > 0) {
-        if (!await fs.access(attachments_folder).then(() => true).catch(() => false)) {
-            await fs.mkdir(attachments_folder, { recursive: true });
-        }
+    await managedDirectory(attachments_folder);
+    for (const file of attachments) {
+        if (file.path && file.canDownload) await managedFile(mediaPath(attachments_folder, file.path));
     }
 
     // Discord still reports the original .zip on a later fetch. Reuse the identified file with this same upload id.
     for (const attachment of attachments) {
         if (!attachment.canDownload || attachment.path || !isAttachmentZip(attachment)) continue;
         const normalized = getFileKey({ ...attachment, name: sessionFileName(attachment.name) });
-        if (normalized !== getFileKey(attachment) && await fs.access(safeJoinPath(attachments_folder, normalized)).then(() => true, () => false)) {
+        if (normalized !== getFileKey(attachment) && await managedFile(mediaPath(attachments_folder, normalized))) {
             attachment.path = normalized;
         }
     }
     // Remove attachments that are already processed but not in the current list
     if (remove_old) {
-        const existingFiles = await fs.readdir(attachments_folder);
+        const existingFiles = (await fs.readdir(attachments_folder, { withFileTypes: true }))
+            .filter(item => item.isFile() && !item.name.startsWith('.')).map(item => item.name);
         await Promise.all(existingFiles.map(async file => {
             // check if the file is in the attachments list
             const fileKey = file.toLowerCase();
@@ -100,12 +104,12 @@ export async function processAttachments(attachments: Attachment[], attachments_
     await Promise.all(attachments.map(async (attachment, index) => {
         const key = getFileKey(attachment);
         if (attachment.canDownload && !attachment.path) {
-            const attachmentPath = safeJoinPath(attachments_folder, key);
+            const attachmentPath = mediaPath(attachments_folder, key);
 
             // If the attachment already exists, skip download
-            if (!await fs.access(attachmentPath).then(() => true).catch(() => false)) {
+            if (!await managedFile(attachmentPath)) {
                 try {
-                    attachment.hash = await downloadToFile(attachmentURLsRefreshed[index], attachmentPath);
+                    attachment.hash = await downloadToFile(attachmentURLsRefreshed[index], attachmentPath, attachment.size || undefined);
                 } catch (error) {
                     if (error instanceof DownloadTooLargeError) {
                         throw new Error(`Attachment ${attachment.name} is larger than the ${formatSize(error.maxBytes)} download limit.`);
@@ -129,63 +133,31 @@ export async function optimizeAttachments(
     attachments_folder: string, temp_folder: string,
     progressCallback: (message: string) => Promise<void>
 ): Promise<Attachment[]> {
-    let tempIndex = 0;
-    await fs.mkdir(temp_folder, { recursive: true });
-
-    const optimized_folder = safeJoinPath(temp_folder, 'optimized');
-    await fs.mkdir(optimized_folder, { recursive: true });
-
     for (const attachment of attachments) {
-        if (attachment.wdl && attachment.path && canOptimizeWorld(attachment)) {
-            const attachmentPath = safeJoinPath(attachments_folder, attachment.path);
-            const optimizedPath = safeJoinPath(optimized_folder, attachment.path);
+        if (!attachment.wdl || !attachment.path || !canOptimizeWorld(attachment)) continue;
+        const attachmentPath = mediaPath(attachments_folder, attachment.path);
+        const original = await managedFile(attachmentPath);
+        if (!original) continue;
+        await progressCallback(`Optimizing attachment ${attachment.name}...`);
 
-            const existsInOptimized = await fs.access(optimizedPath).then(() => true).catch(() => false);
-            if (existsInOptimized) { // do nothing if already optimized
-                continue;
-            }
-
-            const existsInOriginal = await fs.access(attachmentPath).then(() => true).catch(() => false);
-            if (!existsInOriginal) {
-                continue;
-            }
-
-            const originalFileStats = await fs.stat(attachmentPath).catch(() => null);
-
-            await progressCallback(`Optimizing attachment ${attachment.name}...`);
-            // make temp folder
-
-            const tempAttachmentPath = safeJoinPath(temp_folder, `temp_${tempIndex++}`);
-
-            await fs.mkdir(tempAttachmentPath);
-            try {
-                const result = await optimizeWorldsInZip(attachmentPath, tempAttachmentPath, optimizedPath);
-                if (result.zipPath) {
-                    attachment.wdl.optimized = true;
-
-                    // update size
-                    const optimizedFileStats = await fs.stat(result.zipPath).catch(() => null);
-                    if (optimizedFileStats) {
-                        attachment.unoptimizedSize = originalFileStats?.size;
-                        attachment.size = optimizedFileStats.size;
-                    }
-
-                    // overwrite attachment path to optimized file
-                    await fs.copyFile(result.zipPath, attachmentPath);
-                }
-            } catch (error) {
-                console.error('Error optimizing WDL file:', error);
-            }
-
-            const finalFileData = await fs.readFile(attachmentPath).catch(() => null);
-            if (finalFileData) {
-                attachment.hash = createHash('sha256').update(finalFileData).digest('hex');
-            }
+        const scratch = await privateDirectory(temp_folder, 'optimize-');
+        try {
+            const result = await optimizeWorldsInZip(attachmentPath, scratch);
+            const stats = await fs.stat(result.zipPath);
+            const hash = createHash('sha256');
+            for await (const chunk of createReadStream(result.zipPath)) hash.update(chunk);
+            const current = await managedFile(attachmentPath);
+            if (current?.ino !== original.ino || current.mtimeMs !== original.mtimeMs) continue;
+            await copyManagedFile(result.zipPath, attachmentPath);
+            attachment.hash = hash.digest('hex');
+            attachment.wdl.optimized = true;
+            attachment.unoptimizedSize = original.size;
+            attachment.size = stats.size;
+        } catch (error) {
+            console.error('Error optimizing WDL file:', error);
+        } finally {
+            await fs.rm(scratch, { recursive: true, force: true });
         }
     }
-
-    // Remove temp folder
-    await fs.rm(temp_folder, { recursive: true, force: true }).catch(() => { });
-
     return attachments;
 }

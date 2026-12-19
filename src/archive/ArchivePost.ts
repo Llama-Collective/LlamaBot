@@ -18,7 +18,7 @@ import { AttachmentSource } from "../submissions/Attachment.js";
 import { filterAttachmentsForViewer } from "../utils/AttachmentUtils.js";
 import { getDiscordServersFromReferences } from "../utils/ReferenceUtils.js";
 import { getAuthorIconURL, getAuthorName, reclassifyAuthors, splitIntoChunks, truncateStringWithEllipsis } from "../utils/Util.js";
-import { safeJoinPath } from "../utils/SafePath.js";
+import { privateDirectory, safeJoinPath } from "../utils/SafePath.js";
 
 /** One message of an archive post: the thread's starter message is the first. */
 export type PostChunk = {
@@ -142,8 +142,7 @@ export async function setThreadImages(
     firstChunk: PostChunk,
     isGalleryView: boolean,
 ): Promise<void> {
-    const temp_dir = safeJoinPath(guildHolder.getGuildFolder(), 'discord-image-temp', entryData.id);
-    await fs.mkdir(temp_dir, { recursive: true });
+    const temp_dir = await privateDirectory(safeJoinPath(guildHolder.getGuildFolder(), 'discord-image-temp'), 'post-');
 
     try {
         const files = await PostEmbed.createImageFiles(entryData, archiveFolderPath, temp_dir, entryPathPart, isGalleryView);

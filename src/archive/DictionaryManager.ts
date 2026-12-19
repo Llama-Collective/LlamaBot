@@ -15,7 +15,7 @@ import { EditDictionaryEntryButton } from "../components/buttons/EditDictionaryE
 import { buildDictionarySlug } from "../utils/SlugUtils.js";
 import { EmbeddingsSearchResult } from "../llm/EmbeddingUtils.js";
 import { EmbeddingIndex } from "./EmbeddingIndex.js";
-import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { fileLeaf, managedDirectory, safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
 import { errorMessage } from "./GitUtils.js";
 import { Notifier } from "../notify/Notifier.js";
@@ -65,8 +65,8 @@ export class DictionaryManager {
 
     async init() {
         await Promise.all([
-            fs.mkdir(this.getEntriesPath(), { recursive: true }),
-            fs.mkdir(this.getSubmissionEntriesPath(), { recursive: true }),
+            managedDirectory(this.getEntriesPath()),
+            managedDirectory(this.getSubmissionEntriesPath()),
         ]);
     }
 
@@ -91,11 +91,11 @@ export class DictionaryManager {
     }
 
     private getRepositoryEntryPath(id: Snowflake): string {
-        return safeJoinPath(this.getEntriesPath(), `${id}.json`);
+        return safeJoinPath(this.getEntriesPath(), fileLeaf(`${id}.json`));
     }
 
     private getSubmissionEntryPath(id: Snowflake): string {
-        return safeJoinPath(this.getSubmissionEntriesPath(), `${id}.json`);
+        return safeJoinPath(this.getSubmissionEntriesPath(), fileLeaf(`${id}.json`));
     }
 
     private async readEntryFromPath(entryPath: string): Promise<DictionaryEntry | null> {
@@ -109,7 +109,7 @@ export class DictionaryManager {
     }
 
     private async writeEntryIfChanged(entryPath: string, entry: DictionaryEntry): Promise<boolean> {
-        await fs.mkdir(Path.dirname(entryPath), { recursive: true });
+        await managedDirectory(Path.dirname(entryPath));
         const content = JSON.stringify(entry, null, 2);
         const existing = await fs.readFile(entryPath, 'utf-8').catch(() => null);
         if (existing === content) {
@@ -350,7 +350,7 @@ export class DictionaryManager {
                 return;
             }
 
-            await fs.mkdir(this.getEntriesPath(), { recursive: true });
+            await managedDirectory(this.getEntriesPath());
             await this.rebuildIndexAndEmbeddings();
             this.invalidateDictionaryTermIndex();
 
@@ -388,7 +388,7 @@ export class DictionaryManager {
     }
 
     private async listEntriesInPath(entriesPath: string): Promise<DictionaryEntry[]> {
-        await fs.mkdir(entriesPath, { recursive: true });
+        await managedDirectory(entriesPath);
         const files = await fs.readdir(entriesPath).catch(() => []);
         const entries: DictionaryEntry[] = [];
         for (const file of files) {

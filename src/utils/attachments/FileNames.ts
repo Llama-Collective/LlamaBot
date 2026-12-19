@@ -1,6 +1,7 @@
 import Path from 'path'
 import type { Attachment, BaseAttachment } from '../../submissions/Attachment.js'
 import type { Image } from '../../submissions/Image.js'
+import { fileLeaf } from '../SafePath.js'
 import { deepClone } from '../ObjectUtils.js'
 import { escapeString } from '../StringUtils.js'
 
@@ -41,7 +42,8 @@ export function getFileKey(file: Attachment | Image, new_ext: string = '') {
     // Then, escape the string
     const escapedPrefix = escapeString(prefix)
     const escapedExt = ext ? `.${escapeString(ext)}` : ''
-    return `${escapedPrefix}${escapedExt}`;
+    const key = `${escapedPrefix}${escapedExt}`.replace(/^\.+|\.+$/g, "");
+    return fileLeaf(key);
 }
 
 export function splitFileName(fileName: string): { basename: string; ext: string } {
@@ -88,9 +90,9 @@ export function deduplicateAttachmentNames<T extends BaseAttachment>(attachments
             ext = forceExtension;
         }
 
-        const baseName = prefix + escapeString(dest.basename);
+        const baseName = prefix + (escapeString(dest.basename).replace(/^\.+/, "").slice(0, 214) || "file");
         const newAttachment = deepClone(attachment);
-        newAttachment.name = uniqueFileName(`${baseName}${ext ? '.' + ext : ''}`, used);
+        newAttachment.name = fileLeaf(uniqueFileName(`${baseName}${ext ? '.' + ext : ''}`, used));
         used.add(newAttachment.name.toLowerCase());
         results.push(newAttachment);
     }

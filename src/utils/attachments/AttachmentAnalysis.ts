@@ -4,21 +4,22 @@ import got from 'got'
 import sharp from 'sharp'
 import type { Attachment } from '../../submissions/Attachment.js'
 import { MCMeta } from '../MCMeta.js'
-import { safeJoinPath } from '../SafePath.js'
+import { managedFile, mediaPath } from '../SafePath.js'
 import { WorkQueue } from '../WorkQueue.js'
 import { escapeString } from '../StringUtils.js'
 import { getFileKey, sessionFileName, uniqueFileName } from './FileNames.js'
-import { inspectAttachmentZip, parseNbtWithLimit } from '../WDLUtils.js'
+import { inspectAttachmentZip } from '../WDLUtils.js'
+import { parseNbtWithLimit } from './NbtMetadata.js'
 import { isAttachmentImage, isAttachmentLitematic, isAttachmentSchematic, isAttachmentZip } from './AttachmentKinds.js'
 
 /** Reading what a downloaded attachment holds: Minecraft version and size of schematics and worlds, image size, video titles. */
 
 /**
  * The most bytes a litematic or schematic may take once gunzipped. The largest real litematics are tens of MB
- * uncompressed; parsing builds a JS object several times the data's size, so data beyond this would exhaust memory.
+ * uncompressed.
  * A file over the limit keeps its attachment; only its version and size are not read.
  */
-const MAX_SCHEMATIC_NBT_BYTES = 256 * 1024 * 1024; // 256 MB
+const MAX_SCHEMATIC_NBT_BYTES = 64 * 1024 * 1024;
 const zipReads = new WorkQueue();
 const sessionRenames = new WorkQueue();
 
@@ -68,19 +69,16 @@ export async function analyzeAttachments(attachments: Attachment[], attachments_
 
     await Promise.all(attachments.map(async (attachment) => {
         if (attachment.canDownload && attachment.path) {
-            const attachmentPath = safeJoinPath(attachments_folder, attachment.path);
+            const attachmentPath = mediaPath(attachments_folder, attachment.path, true);
+            await managedFile(attachmentPath);
             if (!attachment.size) {
                 const fileMetadata = await fs.stat(attachmentPath).catch(() => null);
                 if (fileMetadata) {
                     attachment.size = fileMetadata.size;
                 }
             }
-            if (isAttachmentLitematic(attachment)) {
-                // Process litematic files
-                await analyzeLitematic(attachment, attachmentPath, mcMeta);
-            } else if (isAttachmentSchematic(attachment)) {
-                // Process schematic files
-                await analyzeSchematic(attachment, attachmentPath, mcMeta);
+            if (isAttachmentLitematic(attachment) || isAttachmentSchematic(attachment)) {
+                await zipReads.run(() => analyzeSchematic(attachment, attachmentPath, mcMeta));
             } else if (isAttachmentZip(attachment)) {
                 const previous = attachment.name;
                 await analyzeZip(attachment, attachmentPath);
@@ -108,7 +106,7 @@ export async function analyzeAttachments(attachments: Attachment[], attachments_
 
 async function analyzeImage(attachment: Attachment, attachmentPath: string): Promise<void> {
     try {
-        const image = sharp(attachmentPath);
+        const image = sharp(attachmentPath, { limitInputPixels: 40_000_000 });
         const metadata = await image.metadata();
         if (metadata.width && metadata.height) {
             attachment.image = {
@@ -130,108 +128,19 @@ async function readNbtFile(filePath: string): Promise<Buffer> {
     return fs.readFile(filePath);
 }
 
-/**
- * One step into parsed NBT (prismarine-nbt's `{ type, value }` tags, compounds and lists): the named field or list
- * element, or undefined when the node is not an object. Reads like optional chaining (`node?.[key]`).
- */
-export function nbtChild(node: unknown, key: string | number): unknown {
-    if (node === null || typeof node !== 'object') {
-        return undefined;
-    }
-    return (node as Record<string | number, unknown>)[key];
-}
-
-async function analyzeLitematic(attachment: Attachment, attachmentPath: string, mcMeta: MCMeta): Promise<void> {
-    try {
-        const litematicFile = await readNbtFile(attachmentPath);
-        const parsed = await parseNbtWithLimit(litematicFile, MAX_SCHEMATIC_NBT_BYTES);
-        const data: unknown = parsed.parsed;
-        const root = nbtChild(data, 'value');
-        const minecraftDataVersion = nbtChild(nbtChild(root, 'MinecraftDataVersion'), 'value');
-        if (minecraftDataVersion === undefined) {
-            throw new Error('Invalid litematic file: Missing MinecraftDataVersion');
-        }
-
-        const version = mcMeta.getByDataVersion(minecraftDataVersion as number);
-
-        const metaDataTag = nbtChild(nbtChild(root, 'Metadata'), 'value');
-        if (!metaDataTag) {
-            throw new Error('Invalid litematic file: Missing Metadata tag');
-        }
-
-        const enclosingSizeTag = nbtChild(nbtChild(metaDataTag, 'EnclosingSize'), 'value');
-        if (!enclosingSizeTag) {
-            throw new Error('Invalid litematic file: Missing EnclosingSize tag');
-        }
-
-        const x = nbtChild(nbtChild(enclosingSizeTag, 'x'), 'value');
-        const y = nbtChild(nbtChild(enclosingSizeTag, 'y'), 'value');
-        const z = nbtChild(nbtChild(enclosingSizeTag, 'z'), 'value');
-        if (x === undefined || y === undefined || z === undefined) {
-            throw new Error('Invalid litematic file: Missing EnclosingSize dimensions');
-        }
-
-        const sizeString = `${x}x${y}x${z}`;
-
-        attachment.litematic = {
-            size: sizeString,
-            version: version ? version.minecraftVersion : 'Unknown',
-        }
-    } catch (error) {
-        console.error('Error processing litematic file:', error)
-        attachment.litematic = {
-            error: 'Error processing litematic file'
-        }
-    }
-}
-
-
 async function analyzeSchematic(attachment: Attachment, attachmentPath: string, mcMeta: MCMeta): Promise<void> {
+    const kind = isAttachmentLitematic(attachment) ? "litematic" : "schematic";
     try {
-        const schematicFile = await readNbtFile(attachmentPath);
-        const parsed = await parseNbtWithLimit(schematicFile, MAX_SCHEMATIC_NBT_BYTES);
-        const data: unknown = parsed.parsed;
-        const root = nbtChild(data, 'value');
-        const schematicTag = nbtChild(nbtChild(root, 'Schematic'), 'value') ?? root;
-        if (!schematicTag) {
-            throw new Error('Invalid schematic file: Missing Schematic tag');
-        }
-
-        const dataVersion = nbtChild(nbtChild(schematicTag, 'DataVersion'), 'value');
-        if (dataVersion === undefined) {
-            throw new Error('Invalid schematic file: Missing DataVersion');
-        }
-
-        const version = mcMeta.getByDataVersion(dataVersion as number);
-
-        const sizeTag = nbtChild(nbtChild(schematicTag, 'size'), 'value');
-
-        let width: unknown, height: unknown, length: unknown;
-
-        if (sizeTag) {
-            width = nbtChild(nbtChild(sizeTag, 0), 'value');
-            height = nbtChild(nbtChild(sizeTag, 1), 'value');
-            length = nbtChild(nbtChild(sizeTag, 2), 'value');
-        } else {
-            width = nbtChild(nbtChild(schematicTag, 'Width'), 'value');
-            height = nbtChild(nbtChild(schematicTag, 'Height'), 'value');
-            length = nbtChild(nbtChild(schematicTag, 'Length'), 'value');
-        }
-
-        if (width === undefined || height === undefined || length === undefined) {
-            throw new Error('Invalid schematic file: Missing dimensions');
-        }
-
-        const sizeString = `${width}x${height}x${length}`;
-        attachment.schematic = {
-            size: sizeString,
-            version: version ? version.minecraftVersion : 'Unknown',
-        }
-    } catch (error) {
-        console.error('Error processing schematic file:', error)
-        attachment.schematic = {
-            error: 'Error processing schematic file'
-        }
+        const data = await parseNbtWithLimit(await readNbtFile(attachmentPath), MAX_SCHEMATIC_NBT_BYTES);
+        const prefix = data.has('Schematic.DataVersion') ? 'Schematic.' : '';
+        const version = data.get(kind === 'litematic' ? 'MinecraftDataVersion' : prefix + 'DataVersion');
+        const fields = kind === 'litematic' ? ['x', 'y', 'z'].map(dim => 'Metadata.EnclosingSize.' + dim)
+            : (data.has(prefix + 'size.0') ? ['size.0', 'size.1', 'size.2'] : ['Width', 'Height', 'Length']).map(dim => prefix + dim);
+        const dimensions = fields.map(key => data.get(key));
+        if (typeof version !== 'number' || dimensions.some(value => typeof value !== 'number')) throw new Error('Missing schematic metadata');
+        attachment[kind] = { size: dimensions.join('x'), version: mcMeta.getByDataVersion(version)?.minecraftVersion ?? 'Unknown' };
+    } catch {
+        attachment[kind] = { error: `Error processing ${kind} file` };
     }
 }
 
@@ -251,7 +160,7 @@ function compareSemver(a: string, b: string): number {
 /** The managed copy changes name, never the original URL. Reanalysis also handles paths inside an archive entry. */
 async function alignSessionFile(file: Attachment, folder: string): Promise<void> {
     if (!file.path) return;
-    const old = safeJoinPath(folder, file.path);
+    const old = mediaPath(folder, file.path, true);
     const directory = path.dirname(file.path);
     // Submissions and comments use id-prefixed cache keys. Published entries use their public filename.
     let next = getFileKey(file);
@@ -261,7 +170,8 @@ async function alignSessionFile(file: Attachment, folder: string): Promise<void>
         name = uniqueFileName(escapeString(name), used);
         next = path.join(directory, name);
     }
-    const destination = safeJoinPath(folder, next);
+    const destination = mediaPath(folder, next, true);
+    await managedFile(destination);
     if (old !== destination) await fs.rename(old, destination);
     file.path = next;
     file.name = name;

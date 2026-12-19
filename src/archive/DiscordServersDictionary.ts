@@ -5,7 +5,7 @@ import { ReferenceType } from "../utils/ReferenceUtils.js";
 import { ArchiveEntry } from "./ArchiveEntry.js";
 import { ArchiveEntryReference } from "./ArchiveChannel.js";
 import { ArchiveChannelReference } from "./RepositoryConfigs.js";
-import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { managedDirectory, safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
 import { errorMessage } from "./GitUtils.js";
 
@@ -64,7 +64,7 @@ export class DiscordServersDictionary {
     }
 
     async getServers(): Promise<DiscordServerEntry[]> {
-        await fs.mkdir(this.folderPath, { recursive: true });
+        await managedDirectory(this.folderPath);
         const entryPath = this.getConfigPath();
         return JSON.parse(await fs.readFile(entryPath, 'utf-8').catch(() => '[]')) as DiscordServerEntry[];
     }

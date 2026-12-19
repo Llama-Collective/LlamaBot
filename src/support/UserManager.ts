@@ -1,7 +1,7 @@
 import fs from 'fs/promises';
 import { AttachmentsState, UserData } from './UserData.js';
 import { Snowflake } from 'discord.js';
-import { safeJoinPath, safeWorkspacePath } from '../utils/SafePath.js';
+import { fileLeaf, managedDirectory, safeJoinPath, safeWorkspacePath } from '../utils/SafePath.js';
 import { writeFileAtomic } from '../utils/AtomicFile.js';
 import { WorkQueue } from '../utils/WorkQueue.js';
 
@@ -12,14 +12,14 @@ export class UserManager {
 
     constructor(folderPath: string) {
         this.folderPath = safeWorkspacePath(folderPath);
-        fs.mkdir(this.folderPath, { recursive: true })
+        managedDirectory(this.folderPath)
             .catch(error => {
                 console.error(`Failed to create user data folder at ${this.folderPath}:`, error);
             });
     }
 
     public async getUserData(userId: string): Promise<UserData | null> {
-        const userPath = safeJoinPath(this.folderPath, `${userId}.json`);
+        const userPath = safeJoinPath(this.folderPath, fileLeaf(`${userId}.json`));
         try {
             const data = JSON.parse(await fs.readFile(userPath, 'utf-8')) as UserData;
             if (!data.attachmentsAllowedState) {
@@ -71,7 +71,7 @@ export class UserManager {
      * the owned fields with the latest record before writing either side. */
     public async saveUserData(userData: UserData, preference?: "disableRole" | "doNotContact"): Promise<void> {
         const {id}=userData;
-        const userPath = safeJoinPath(this.folderPath, `${id}.json`);
+        const userPath = safeJoinPath(this.folderPath, fileLeaf(`${id}.json`));
         const pending=structuredClone(userData);
         return this.writes.run(async () => {
             let next=pending;

@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { Message } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
+import { managedDirectory } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 /** Shared by every staff account, including administrators, across channels and restarts. */
@@ -23,7 +24,7 @@ async function reserve<T>(holder: GuildHolder, kind: "messages" | "retraction", 
     if (!Number.isSafeInteger(count) || count < 1 || count > cap) throw new RemovalDenied(rule);
     const file = path.join(holder.getGuildFolder(), `removal-${kind}.json`);
     const lock = file + ".lock";
-    const handle = await fs.open(lock, "wx", 0o600).catch(error => {
+    const handle = await managedDirectory(holder.getGuildFolder(), false).then(() => fs.open(lock, "wx", 0o600)).catch(error => {
         if (error.code === "EEXIST") throw new RemovalDenied(`Another removal is active or was interrupted. ${rule}`);
         console.error("Cannot reserve removal allowance:", error);
         throw new RemovalDenied("Cannot check the server’s removal limit. Nothing was removed.");

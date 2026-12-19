@@ -2,6 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import got from "got";
 import HNSW from "hnswlib-node";
+import { managedFile, privateDirectory } from "../utils/SafePath.js";
 
 /** The bot's own embedding server, at the address index.ts starts it on (staging runs its own on another port). */
 const URL = `http://${process.env.PYTHON_SERVER_HOST || '127.0.0.1'}:${process.env.PYTHON_SERVER_PORT || '8000'}/embed`;
@@ -56,13 +57,14 @@ export async function makeHNSWIndex(embeddings: Int8Array[], savePath: string): 
     });
 
     // Written beside the target and renamed over it, so a reader never loads a half-written index.
-    const temporary = path.join(path.dirname(savePath), `.${path.basename(savePath)}.tmp-${process.pid}-${Date.now()}`);
+    await managedFile(savePath, true);
+    const scratch = await privateDirectory(path.dirname(savePath), 'index-');
     try {
+        const temporary = path.join(scratch, 'new.idx');
         await index.writeIndex(temporary);
         await fs.rename(temporary, savePath);
-    } catch (error) {
-        await fs.rm(temporary, { force: true });
-        throw error;
+    } finally {
+        await fs.rm(scratch, { recursive: true, force: true });
     }
     return index;
 }

@@ -11,7 +11,6 @@ import { JobStopped, type Job } from "../staff/Jobs.js";
  * follow-up commit. Publishing never waits on Crea (decision 41): the copy runs in the background, retried, and a slow
  * or absent Crea only delays it.
  */
-import fs from "node:fs/promises";
 import type { KeyObject } from "node:crypto";
 import { safeJoinPath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
@@ -247,7 +246,6 @@ export async function commitCopy(repository: CopyRepository, submission: string,
         const entry = await repository.entryOf(submission);
         if (entry === null) return false;
         const folder = safeJoinPath(entry.folder, CREA_FOLDER);
-        await fs.mkdir(folder, { recursive: true });
         const zipPath = safeJoinPath(folder, CREA_SESSION_FILE), indexPath = safeJoinPath(folder, CREA_INDEX_FILE);
         await writeFileAtomic(zipPath, copy.zip);
         await writeFileAtomic(indexPath, `${JSON.stringify(copy.index, null, 2)}\n`);

@@ -6,7 +6,7 @@ import { AttachmentSource, type Attachment } from "../submissions/Attachment.js"
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { onSubmissionStarted } from "../submissions/SubmissionHooks.js";
-import { safeJoinPath } from "../utils/SafePath.js";
+import { privateDirectory, safeJoinPath } from "../utils/SafePath.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
 import { analyzeZip } from "../utils/attachments/AttachmentAnalysis.js";
 import { DISCORD_ATTACHMENT_REGEX, isAttachmentZip } from "../utils/attachments/AttachmentKinds.js";
@@ -32,7 +32,7 @@ export function previewableZips(message: Message): Attachment[] {
 }
 
 async function inspect(submission: Submission, file: Attachment) {
-    const folder = await fs.mkdtemp(safeJoinPath(submission.getGuildHolder().getGuildFolder(), "zip-preview-"));
+    const folder = await privateDirectory(submission.getGuildHolder().getGuildFolder(), "zip-preview-");
     try {
         const path = safeJoinPath(folder, "upload.zip");
         await downloadToFile(file.url, path, file.size, { followRedirect: false, retry: { limit: 0 }, signal: AbortSignal.timeout(25_000) });

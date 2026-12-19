@@ -1,8 +1,8 @@
 import fs from "fs/promises";
-import got from "got";
+import { downloadToFile } from "../utils/attachments/Download.js";
 import Path from "path";
 import { optimizeImage } from "../utils/attachments/Images.js";
-import { safeJoinPath } from "../utils/SafePath.js";
+import { privateDirectory, safeJoinPath } from "../utils/SafePath.js";
 import { inspectAttachmentZip, optimizeWorldsInZip, WorldMetadata, type ZipContents } from "../utils/WDLUtils.js";
 
 /**
@@ -10,12 +10,10 @@ import { inspectAttachmentZip, optimizeWorldsInZip, WorldMetadata, type ZipConte
  * Each works in its own folder under debug/ in the working directory, removed afterwards.
  */
 
-/** Runs work in a fresh session folder (debug/<time>-<attachment id>), removed afterwards whatever happens. */
-async function inDebugSession<T>(attachmentId: string, work: (session: string) => Promise<T>): Promise<T> {
-    const workRoot = process.cwd();
-    const session = safeJoinPath(workRoot, 'debug', `${Date.now().toString(36)}-${attachmentId}`);
+/** Scratch names never incorporate Discord filenames or IDs. */
+async function inDebugSession<T>(work: (session: string) => Promise<T>): Promise<T> {
+    const session = await privateDirectory(safeJoinPath(process.cwd(), 'debug'), 'inspect-');
     try {
-        await fs.mkdir(session, { recursive: true });
         return await work(session);
     } finally {
         await fs.rm(session, { recursive: true, force: true }).catch(() => null);
@@ -23,8 +21,7 @@ async function inDebugSession<T>(attachmentId: string, work: (session: string) =
 }
 
 async function download(url: string, filePath: string) {
-    const res = await got(url, { responseType: 'buffer' });
-    await fs.writeFile(filePath, res.body);
+    await downloadToFile(url, filePath, 128 * 1024 * 1024, { followRedirect: false });
 }
 
 /** A size as the optimize reply shows it: MB from 1 MB, else KB with one decimal; "Unknown" when not known. */
@@ -40,8 +37,8 @@ export function formatDebugSize(bytes: number | null | undefined): string {
 }
 
 /** Optimizes the worlds in a zip with MCSelector. */
-export async function optimizeWdlDownload(url: string, attachmentId: string): Promise<{ outName: string; optimizedBuffer: Buffer; worlds: WorldMetadata[]; inputSize: number | undefined }> {
-    return inDebugSession(attachmentId, async session => {
+export async function optimizeWdlDownload(url: string, _attachmentId: string): Promise<{ outName: string; optimizedBuffer: Buffer; worlds: WorldMetadata[]; inputSize: number | undefined }> {
+    return inDebugSession(async session => {
         const inputPath = safeJoinPath(session, 'input.zip');
         await download(url, inputPath);
         const inputStats = await fs.stat(inputPath).catch(() => null);
@@ -49,8 +46,8 @@ export async function optimizeWdlDownload(url: string, attachmentId: string): Pr
             throw new Error("This download contains a Crea session. World optimization would alter the saved session.");
         }
 
-        const outputTarget = safeJoinPath(session, 'optimized.zip');
-        const { zipPath, worlds } = await optimizeWorldsInZip(inputPath, session, outputTarget);
+        const { zipPath, worlds } = await optimizeWorldsInZip(inputPath, session);
+        if ((await fs.stat(zipPath)).size > 64 * 1024 * 1024) throw new Error("Optimized ZIP is too large for a debug reply");
         const optimizedBuffer = await fs.readFile(zipPath);
         const outName = Path.basename(zipPath);
         return { outName, optimizedBuffer, worlds, inputSize: inputStats?.size };
@@ -58,8 +55,8 @@ export async function optimizeWdlDownload(url: string, attachmentId: string): Pr
 }
 
 /** The worlds and sessions a ZIP holds, read without changing anything. */
-export async function analyzeZipDownload(url: string, attachmentId: string): Promise<ZipContents> {
-    return inDebugSession(attachmentId, async session => {
+export async function analyzeZipDownload(url: string, _attachmentId: string): Promise<ZipContents> {
+    return inDebugSession(async session => {
         const inputPath = safeJoinPath(session, 'input.zip');
         await download(url, inputPath);
         return inspectAttachmentZip(inputPath);
@@ -82,12 +79,11 @@ export function isLikelyImage(name: string | null | undefined, contentType: stri
 
 /** Optimizes an image as archive images are (optimizeImage). */
 export async function optimizeImageDownload(url: string, attachmentId: string, name: string | null | undefined): Promise<{ outputName: string; optimizedBuffer: Buffer; width: number; height: number; size: number }> {
-    return inDebugSession(attachmentId, async session => {
+    return inDebugSession(async session => {
         const safeName = Path.basename(name || `image-${attachmentId}`);
-        const ext = Path.extname(safeName);
-        const inputPath = safeJoinPath(session, `input${ext || ''}`);
+        const inputPath = safeJoinPath(session, "input");
         const outputName = `${Path.parse(safeName).name || 'image'}-optimized.png`;
-        const outputPath = safeJoinPath(session, outputName);
+        const outputPath = safeJoinPath(session, 'optimized.png');
 
         await download(url, inputPath);
 

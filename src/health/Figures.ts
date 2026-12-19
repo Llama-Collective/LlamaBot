@@ -6,7 +6,8 @@ import { getCommentsFilePath, readCommentsFile } from "../archive/ArchiveComment
 import { isFeatureOn } from "../features/Features.js";
 import type { Submission } from "../submissions/Submission.js";
 import { downloadToFile, refreshAttachments } from "../utils/attachments/Download.js";
-import { safeJoinPath } from "../utils/SafePath.js";
+import { copyManagedFile } from "../utils/AtomicFile.js";
+import { managedFile, privateDirectory, safeJoinPath } from "../utils/SafePath.js";
 import { recordText } from "./VersionRange.js";
 
 const CDN = /https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/attachments\/(\d{17,20})\/(\d{17,20})\/([A-Za-z0-9_%+~.-]+)(?:\?[^\s)>\]"'#]*)?/gi;
@@ -82,8 +83,7 @@ export async function prepareFigures(submission: Submission): Promise<PreparedFi
     const originals = links.map(link => link.source);
     const sources = await refreshAttachments(originals, holder.getBot()).catch(() => originals);
     const temp = submission.getTempFolder();
-    await fs.mkdir(temp, { recursive: true });
-    const folder = await fs.mkdtemp(safeJoinPath(temp, "figures-"));
+    const folder = await privateDirectory(temp, "figures-");
     const files = new Map<string, string>();
     const signal = AbortSignal.timeout(PUBLISH_WAIT_MS);
     for (const [i, link] of links.entries()) {
@@ -117,8 +117,7 @@ export async function saveFigures(
         const target = safeJoinPath(entryFolder, relative);
         const file = prepared?.files.get(link.url);
         if (file) {
-            await fs.mkdir(path.dirname(target), { recursive: true });
-            await fs.copyFile(file, target);
+            await copyManagedFile(file, target);
         } else {
             if (!previous.some(figure => figure.url === link.url && figure.path === relative)) continue;
             if (!await fs.stat(target).then(stat => stat.isFile(), () => false)) continue;
@@ -130,6 +129,7 @@ export async function saveFigures(
     for (const figure of previous) {
         const link = cdnLinks(figure.url)[0];
         if (!link || figure.path !== figurePath(link) || figures.some(kept => kept.path === figure.path)) continue;
-        await fs.rm(safeJoinPath(entryFolder, figure.path), { force: true });
+        const old = safeJoinPath(entryFolder, figure.path);
+        if (await managedFile(old)) await fs.rm(old, { force: true });
     }
 }

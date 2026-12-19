@@ -12,7 +12,7 @@ const STATUS = new Config('status', 'new', isOneOf(['new', 'accepted']));
 
 let dir: string;
 beforeEach(async () => {
-    dir = await fs.mkdtemp(path.join(os.tmpdir(), 'llamabot-config-'));
+    dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'llamabot-config-')));
     process.chdir(dir); // ConfigManager confines paths to the working directory, as the bot runs.
 });
 

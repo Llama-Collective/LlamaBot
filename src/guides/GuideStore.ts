@@ -49,7 +49,6 @@ export async function changeGuides(holder: GuildHolder, message: string, change:
         const files = await readGuides(holder);
         if (!isFeatureOn(holder, "testingGuides") || !(await change(files))) return files;
         const base = folder(holder);
-        await fs.mkdir(base, { recursive: true });
         const paths: string[] = [];
         const write = async (name: string, text: string) => {
             const path = safeJoinPath(base, name);
