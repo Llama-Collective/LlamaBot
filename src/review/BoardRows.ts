@@ -9,9 +9,10 @@ import { assignmentStamp, assignmentView } from "./AssignmentRules.js";
 import type { BoardRow } from "./ReviewBoard.js";
 import { readTurnSnapshot } from "./TurnSnapshot.js";
 import { deriveTurn, type TurnSnapshot } from "./TurnState.js";
+import { reviewPreview } from "./ReviewPreview.js";
 
 /** One submission's row. */
-function boardRow(submission: Submission, snapshot: TurnSnapshot, categories: ReadonlyMap<string, string>): BoardRow {
+function boardRow(submission: Submission, snapshot: TurnSnapshot, categories: ReadonlyMap<string, string>, previews: boolean): BoardRow {
     const config = submission.getConfigManager();
     const turn = deriveTurn(snapshot);
     const authors = new Set(snapshot.authors);
@@ -28,6 +29,7 @@ function boardRow(submission: Submission, snapshot: TurnSnapshot, categories: Re
         claim: assignments && !assigned && snapshot.currentRevision && (turn.turn === "reviewers" || turn.turn === "editor")
             ? { revision: snapshot.currentRevision.id, stamp: assignmentStamp(assigned, history) } : undefined,
         name: config.getConfig(SubmissionConfigs.NAME) || "Unnamed",
+        preview: previews ? reviewPreview(submission, snapshot) : undefined,
         url: config.getConfig(SubmissionConfigs.SUBMISSION_THREAD_URL) || `https://discord.com/channels/${submission.getGuildHolder().getGuildId()}/${submission.getId()}`,
         turn: turn.turn,
         line: turn.line,
@@ -46,7 +48,7 @@ function boardRow(submission: Submission, snapshot: TurnSnapshot, categories: Re
 }
 
 /** Rows for every open submission, with its endorsers and authors for the reviewers' own digests. */
-export async function collectRows(holder: GuildHolder, now = Date.now()): Promise<{ rows: BoardRow[]; endorsers: Map<string, string[]>; authors: Map<string, string[]> }> {
+export async function collectRows(holder: GuildHolder, now = Date.now(), previews = false): Promise<{ rows: BoardRow[]; endorsers: Map<string, string[]>; authors: Map<string, string[]> }> {
     const rows: BoardRow[] = [];
     const endorsers = new Map<string, string[]>();
     const authors = new Map<string, string[]>();
@@ -63,7 +65,7 @@ export async function collectRows(holder: GuildHolder, now = Date.now()): Promis
         if (!submission) continue;
         try {
             const snapshot = await readTurnSnapshot(submission, now);
-            rows.push(boardRow(submission, snapshot, categories));
+            rows.push(boardRow(submission, snapshot, categories, previews));
             endorsers.set(id, [...snapshot.endorsersGiven]);
             authors.set(id, [...snapshot.authors]);
         } catch (error) {

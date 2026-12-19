@@ -1,3 +1,4 @@
+import { embedImageUrl } from "../../crea/PreviewImage.js";
 import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, ButtonBuilder, ButtonInteraction, ButtonStyle, EmbedBuilder, Snowflake } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
@@ -78,7 +79,7 @@ export class SkipDescriptionButton implements Button {
                 .setDescription(clip(getAttachmentDescriptionForMenus(nextAttachment) || 'No description',4096));
 
             if (isAttachmentImage(nextAttachment)) {
-                embed.setThumbnail(nextAttachment.url);
+                embed.setThumbnail(embedImageUrl(nextAttachment.url) ?? null);
             }
 
             await interaction.update({

@@ -13,6 +13,7 @@ import {
     type ButtonInteraction,
     type Interaction,
     type Snowflake,
+    type TextChannel,
 } from "discord.js";
 import { bare, codec } from "../components/CustomIds.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -30,10 +31,14 @@ import { WorkQueue } from "../utils/WorkQueue.js";
 import { renderBoardSections } from "./BoardSections.js";
 import { collectRows } from "./BoardRows.js";
 import { boardRows, boardText, isStuck, type BoardRow } from "./ReviewBoard.js";
+import { reviewEmbed } from "./ReviewPreview.js";
+import { previewChecks } from "../crea/PreviewImage.js";
+import { packBySize, MAX_EMBED_CHARS_PER_MESSAGE } from "./MessagePacking.js";
+import { retireOutput } from "../support/RemovalLimits.js";
 import { decideSuggestion } from "./Suggestions.js";
 
 /**
- * The staff review board (decision 74; flag reviewBoard): one message kept up to date in the staff channel set with
+ * The staff review board (decision 74; flag reviewBoard): a stable first message with continuation pages in the staff channel set with
  * `/mwa setconfig reviewboardchannel`, listing what waits on reviewers and editors, stuck submissions first, and the
  * agents' suggestions to decide (decisions 73, 81, 85). It is redrawn at most every ten minutes, sooner after activity
  * in a submission, never while a redraw runs. Its select menu opens a suggestion privately with Accept and Reject,
@@ -86,7 +91,7 @@ function canDecide(interaction: Interaction, holder: GuildHolder, suggestion: St
 }
 
 /** Keep the existing shared message editable by older clients and put queue actions below the summary. */
-export async function boardCard(
+export async function boardPages(
     rows: readonly BoardRow[],
     now: number,
     extra: readonly { title: string; lines: string[] }[],
@@ -96,7 +101,11 @@ export async function boardCard(
     const pending = rows.some((row) => row.suggestions.length > 0);
     const overdue = waiting.some((row) => isStuck(row, now));
     const active = waiting.length > 0 || pending || extra.length > 0;
-    const embed = card("Review board", overdue ? "waiting" : active ? "teal" : "muted", boardText(rows, "all", null, now, extra));
+    const embed = card(
+        "Review board",
+        overdue ? "waiting" : active ? "teal" : "muted",
+        boardText(rows, "all", null, now, extra, 3000, false)
+    );
     const controls = [queueShortcut("all", "Open queue", ButtonStyle.Primary)];
     if (options.assignments) controls.push(queueShortcut("assigned", "My reviews"));
     if (options.assignments && options.workload) controls.push(openWorkload());
@@ -105,13 +114,46 @@ export async function boardCard(
         ...(menu ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)] : []),
         buttons(...controls),
     ];
-    return { ...(await illustrate(embed, active ? "review" : "rest", options.art)), components };
+    const header = await illustrate(embed, active ? "review" : "rest", options.art);
+    const cards = waiting.map((row) => reviewEmbed(row, now));
+    // A short, consistent stack per post. Reserve the whole header and page count even on follow-on posts.
+    const groups = packBySize(
+        cards.map((card) => card.length),
+        4,
+        MAX_EMBED_CHARS_PER_MESSAGE - embed.length - 80
+    );
+    if (!groups.length) groups.push([]);
+    return groups.map((group, index) => {
+        const entries = group.map((i) => cards[i]);
+        const embeds = index === 0 ? [embed, ...entries] : entries;
+        if (groups.length > 1) {
+            embeds[embeds.length - 1].setFooter({ text: `Review board  ·  ${index + 1} of ${groups.length}` });
+        }
+        return {
+            ...header,
+            embeds,
+            files: index === 0 ? header.files : [],
+            components: index === 0 ? components : [buttons(...controls)],
+        };
+    });
 }
 
-export async function boardMessage(holder: GuildHolder, now = Date.now(), art = false) {
-    const { rows } = await collectRows(holder, now);
+export async function boardCard(...args: Parameters<typeof boardPages>) {
+    return (await boardPages(...args))[0];
+}
+
+async function boardMessages(holder: GuildHolder, now = Date.now(), art = false) {
+    const { rows } = await collectRows(holder, now, true);
+    const waiting = boardRows(rows, "all", null, now);
+    for (let i = 0; i < waiting.length; i += 4) {
+        await Promise.all(
+            waiting.slice(i, i + 4).map(async (row) => {
+                if (row.preview?.image) row.preview.image = await previewChecks.image(row.preview.image);
+            })
+        );
+    }
     const extra = await renderBoardSections(holder, now);
-    return boardCard(rows, now, extra, {
+    return boardPages(rows, now, extra, {
         art,
         assignments: isFeatureOn(holder, "editorAssignments"),
         workload: isFeatureOn(holder, "staffAssistant"),
@@ -173,21 +215,68 @@ async function writeBoard(holder: GuildHolder, channelId: Snowflake): Promise<vo
     const channel = await holder.getGuild().channels.fetch(channelId);
     if (!channel || channel.type !== ChannelType.GuildText) return;
     const me = holder.getGuild().members?.me;
-    const content = await boardMessage(holder, Date.now(), !!me && canIllustrate(channel.permissionsFor(me)));
-    if (!current()) return;
-    const messageId = config.getConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID);
-    if (messageId) {
-        try {
-            await channel.messages.edit(messageId, content);
-            return;
-        } catch (error) {
-            // Only a deleted board warrants a new post. A temporary Discord failure must leave the id intact.
-            if ((error as { code?: number })?.code !== RESTJSONErrorCodes.UnknownMessage) throw error;
+    const pages = await boardMessages(holder, Date.now(), !!me && canIllustrate(channel.permissionsFor(me)));
+    await writePages(holder, channel, channelId, pages);
+}
+
+/**
+ * Preserve the original board link. A missing middle page shifts later messages up a slot so the
+ * order in the channel never reverses. Persist each new ID before sending another page. Only known
+ * continuations of this exact board are candidates for retirement, through the shared removal guard.
+ */
+export async function writePages(
+    holder: GuildHolder,
+    channel: TextChannel,
+    channelId: string,
+    pages: Awaited<ReturnType<typeof boardPages>>
+) {
+    const config = holder.getConfigManager();
+    const current = () =>
+        isFeatureOn(holder, "reviewBoard") && config.getConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID) === channelId;
+    if (!current() || !pages.length) return;
+    const first = config.getConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID);
+    const saved = config.getConfig(GuildConfigs.REVIEW_BOARD_PAGES);
+    const more =
+        saved.channel === channelId && saved.board === first && Array.isArray(saved.ids)
+            ? saved.ids.filter((id) => typeof id === "string" && /^\d{15,20}$/.test(id))
+            : [];
+    const ids = first ? [...new Set([first, ...more])] : [];
+    const save = async () => {
+        config.setConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID, ids[0] ?? "");
+        config.setConfig(GuildConfigs.REVIEW_BOARD_PAGES, { channel: channelId, board: ids[0] ?? "", ids: ids.slice(1) });
+        await config.saveConfig();
+    };
+    for (const [i, page] of pages.entries()) {
+        while (current()) {
+            if (!ids[i]) {
+                const posted = await Notifier.send("digest", channel, { ...page, flags: MessageFlags.SuppressNotifications });
+                ids.push(posted.id);
+                await save();
+                break;
+            }
+            try {
+                await channel.messages.edit(ids[i], page);
+                break;
+            } catch (error) {
+                if ((error as { code?: number })?.code !== RESTJSONErrorCodes.UnknownMessage) throw error;
+                ids.splice(i, 1);
+                if (ids.length) await save();
+            }
         }
     }
-    const posted = await Notifier.send("digest", channel, content);
-    config.setConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID, posted.id);
-    await config.saveConfig();
+    while (current() && ids.length > pages.length) {
+        const message = await channel.messages.fetch(ids.at(-1)!).catch((error) => {
+            if (error.code !== RESTJSONErrorCodes.UnknownMessage) throw error;
+            return null;
+        });
+        if (!current()) return;
+        const footer = message?.embeds.at(-1)?.footer?.text;
+        if (message && message.channelId === channelId && !message.pinned && footer?.startsWith("Review board  ·  ")) {
+            await retireOutput(holder, message, "These reviews have moved up to the main board.");
+        }
+        ids.pop();
+        await save();
+    }
 }
 
 /** The suggestion picked from the board's menu, privately, with Accept and Reject. */

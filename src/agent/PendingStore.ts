@@ -18,8 +18,30 @@ export type PendingHead = {
     readonly sourceMessageId?: Snowflake;
 };
 
+type Checklist = Extract<PendingChange, { kind: "checklist" }>;
+
+/**
+ * The checklist is a suggestion for unanswered questions. An empty selection is an answer.
+ * Re-read it when rendering and again inside the submission queue at confirmation. Tags belong
+ * to the suggested channel, even on older saved proposals that still say "AI filled the checklist".
+ */
+export function openChecklist(submission: Submission, original: Checklist): Checklist | null {
+    const config = submission.getConfigManager();
+    const channel = config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
+    const change = { ...original, summary: "Suggested checklist answers" };
+    if (config.getConfig(SubmissionConfigs.AUTHORS) !== null) delete change.authors;
+    if (channel || config.getConfig(SubmissionConfigs.TAGS) !== null) delete change.archiveChannelId;
+    if (config.getConfig(SubmissionConfigs.TAGS) !== null || !original.archiveChannelId ||
+        (channel && original.archiveChannelId !== channel)) delete change.tags;
+    if (config.getConfig(SubmissionConfigs.IMAGES) !== null) delete change.imageIds;
+    if (config.getConfig(SubmissionConfigs.ATTACHMENTS) !== null) delete change.attachmentIds;
+    return change.authors?.length || change.archiveChannelId || change.tags?.length || change.imageIds?.length ||
+        change.attachmentIds?.length ? change : null;
+}
+
 export function pendingChanges(submission: Submission): PendingChange[] {
-    return submission.getConfigManager().getConfig(SubmissionConfigs.PENDING_CHANGES);
+    const stored = submission.getConfigManager().getConfig(SubmissionConfigs.PENDING_CHANGES);
+    return stored.flatMap(change => change.kind === "checklist" ? openChecklist(submission, change) ?? [] : change);
 }
 
 /** The changes a person sees: their own, or every one for staff. */

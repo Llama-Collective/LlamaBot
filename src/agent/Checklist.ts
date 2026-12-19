@@ -12,6 +12,8 @@ import { getAttachmentsFromMessage } from "../utils/attachments/AttachmentSource
 import { runAgent } from "./Agent.js";
 import { validateChecklistPicks, type ChecklistFacts } from "./AgentRules.js";
 import { addPending, onFreshSubmission } from "./PendingStore.js";
+import { starterZipInfo } from "../candidates/ZipPreview.js";
+import { truncateStringWithEllipsis } from "../utils/StringUtils.js";
 
 /**
  * The checklist filled by the agent (decision 78, the agent's first job; §11.5 "What it could do" 1). When a
@@ -38,10 +40,22 @@ const ANSWER = z.object({
 });
 
 const INSTRUCTIONS = `You help someone submit a Minecraft technical device to an archive. From their first message (starter_text, its files and the users it mentions) and the archive's channels, propose the checklist: authors, the archive channel, tags, images and attachments.
-Use only ids that appear in the material. Pick only tags listed under the chosen channel. Pick a channel only if one clearly fits; leave anything uncertain out. Give a short reason for each part.`;
+Use only ids that appear in the material. An inspected ZIP has a detected name and file summary. Include confirmed Crea sessions and world downloads alongside the schematic unless the poster has excluded them. Do not infer a ZIP's contents from its name alone. Pick only tags listed under the chosen channel. Pick a channel only if one clearly fits; leave anything uncertain out. Give a short reason for each part.`;
 
 function line(value: string, max = 300): string {
-    return value.replace(/\s+/g, " ").trim().slice(0, max);
+    return truncateStringWithEllipsis(value.replace(/\s+/g, " ").trim(), max);
+}
+
+export function checklistFileLine(
+    file: { id: string; name: string; image: boolean; description: string; contentType: string | null | undefined },
+    inspected: Record<string, { name: string; summary: string }>
+) {
+    const zip = inspected[file.id];
+    return JSON.stringify({
+        id: file.id, name: line(file.name), type: file.image ? "image" : file.contentType,
+        description: line(file.description || "", 200),
+        ...(zip ? { detectedName: line(zip.name), summary: line(zip.summary, 250) } : {}),
+    });
 }
 
 async function fillChecklist(submission: Submission): Promise<void> {
@@ -70,6 +84,8 @@ async function fillChecklist(submission: Submission): Promise<void> {
     if (channels.length === 0 && files.length === 0) return;
 
     const owner = await holder.getGuild().members.fetch(ownerId).catch(() => null);
+    const inspected = await starterZipInfo(submission);
+    if (!isFeatureOn(holder, "submissionAgent")) return;
     const answer = await runAgent({
         holder,
         chargeTo: submission.getId(),
@@ -81,7 +97,7 @@ async function fillChecklist(submission: Submission): Promise<void> {
             starter_text: starter.content.slice(0, 6000),
             poster: `${ownerId}: ${owner?.displayName ?? "the thread's owner"}`,
             mentioned_users: source ? source.contributors.join("\n") : mentioned.map(user => `${user.id}: ${user.displayName}`).join("\n") || "none",
-            starter_files: files.map(file => `${file.id} | ${file.name} | ${file.image ? "image" : file.contentType} | ${line(file.description, 200)}`).join("\n") || "none",
+            starter_files: files.map(file => checklistFileLine(file, inspected)).join("\n") || "none",
             archive_channels: channelLines.join("\n"),
         },
         schema: ANSWER,
@@ -117,7 +133,7 @@ async function fillChecklist(submission: Submission): Promise<void> {
         if (picks.imageIds.length > 0 && config.getConfig(SubmissionConfigs.IMAGES) === null) { payload.imageIds = picks.imageIds; keep("images"); }
         if (picks.attachmentIds.length > 0 && config.getConfig(SubmissionConfigs.ATTACHMENTS) === null) { payload.attachmentIds = picks.attachmentIds; keep("attachments"); }
         if (!payload.authors && !payload.archiveChannelId && !payload.tags && !payload.imageIds && !payload.attachmentIds) return;
-        addPending(fresh, { forUser: ownerId, requestedBy: "agent", summary: "AI filled the checklist" }, payload);
+        addPending(fresh, { forUser: ownerId, requestedBy: "agent", summary: "Suggested checklist answers" }, payload);
         config.setConfig(SubmissionConfigs.AGENT, { tokens: 0, ...config.getConfig(SubmissionConfigs.AGENT), checklistAt: Date.now() });
         await fresh.statusUpdated();
     });

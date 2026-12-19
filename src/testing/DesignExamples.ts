@@ -15,7 +15,7 @@ import { page } from "../ui/Design.js";
 import { BOT_FEATURES, type BotFeature } from "../features/Features.js";
 
 export async function designExamples(art = true) {
-    const { boardCard } = await import("../review/BoardMessage.js");
+    const { boardCard, boardPages } = await import("../review/BoardMessage.js");
     const { settingsPage, preparePreference } = await import("../preferences/Preferences.js");
     const { changePreview } = await import("../staff/Assistant.js");
     const { workloads, workloadPage } = await import("../review/QueueClaims.js");
@@ -136,6 +136,21 @@ export async function designExamples(art = true) {
     } as unknown as Submission;
     const panel = async () => (await StarterEmbed.create(submission)).payload(art);
     data["New submission"] = await panel();
+    config.setConfig(C.PENDING_CHANGES, [
+        {
+            id: "opening",
+            forUser: me,
+            requestedBy: "agent",
+            at: now,
+            summary: "AI filled the checklist",
+            kind: "checklist",
+            reasons: {},
+            authors: [{ type: AuthorType.Unknown, username: "Sol" }],
+            attachmentIds: ["1"],
+        },
+    ]);
+    const suggested = await panel();
+    config.setConfig(C.PENDING_CHANGES, []);
     config.setConfig(C.AUTHORS, [{ type: AuthorType.Unknown, username: "Sol" }]);
     config.setConfig(C.ARCHIVE_CHANNEL_ID, channel);
     const halfway = await panel();
@@ -309,7 +324,17 @@ export async function designExamples(art = true) {
         ...rows[0],
         id: room + i,
         name,
-        category: "IS",
+        category: i ? "IS" : "RC",
+        url: `https://discord.com/channels/${guild}/${room}${i}`,
+        preview: {
+            image: i ? undefined : `https://cdn.discordapp.com/attachments/${room}/${channel}/preview.png`,
+            designers: [i ? "Nova" : "Sol"],
+            tags: [i ? "Tileable" : "Compact"],
+            files: i ? "3 × 5 × 2" : "2 × 2 × 1  ·  1 Crea session",
+            description: i ? "Filters one item type without a clicking dropper." : "A lever switches the adjacent lamp.",
+            draft: `https://discord.com/channels/${guild}/${room}${i}/${channel}`,
+            checklist: `https://discord.com/channels/${guild}/${room}${i}/${room}`,
+        },
         waitingSince: now - (23 - i * 10) * 3600000,
         line: "Needs 1 more endorsement · then the author can publish",
     }));
@@ -324,7 +349,9 @@ export async function designExamples(art = true) {
         "Lantern array",
         "Auto loader",
     ].map((name, i) => ({
-        ...simple[0],
+        ...simple[i % 2],
+        url: `https://discord.com/channels/${guild}/${room}${i}`,
+        preview: { ...simple[i % 2].preview, image: undefined, description: undefined },
         id: room + i,
         name,
         category: ["RC", "IS", "SS"][i % 3],
@@ -340,12 +367,10 @@ export async function designExamples(art = true) {
         suggestions: i === 1 ? [{ kind: "tag", text: "Add the Tileable tag", evidence: "", id: "one" }] : [],
     }));
     data["Review board"] = await boardCard(simple, now, [], boardOptions);
-    data["Busy review board"] = await boardCard(
-        busy,
-        now,
-        [{ title: "Archive health", lines: ["2 reported problems"] }],
-        boardOptions
-    );
+    const stack = await boardPages(busy, now, [{ title: "Archive health", lines: ["2 reported problems"] }], boardOptions);
+    data["Busy review board"] = stack[0];
     data["Empty review board"] = await boardCard([], now, [], boardOptions);
+    data["Suggested answers"] = suggested;
+    data["Review board continued"] = stack[1];
     return data;
 }

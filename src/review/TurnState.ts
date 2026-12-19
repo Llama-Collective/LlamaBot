@@ -31,7 +31,7 @@ export type TurnSnapshot = {
     endorsementsRequired: number;
     /** The post's authors and the thread's owner, by user id: who "the author" is. */
     authors: readonly string[];
-    currentRevision: { id: string; at: number } | null;
+    currentRevision: { id: string; at: number; messageId?: string; description?: string } | null;
     /** Open feedback items and questions only. */
     feedback: readonly { kind: "feedback" | "question"; addressedTo: "author" | "reviewers" | string; at: number }[];
     /** Open pending changes only, each for the one person who confirms it. */

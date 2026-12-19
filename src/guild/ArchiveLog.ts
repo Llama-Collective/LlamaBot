@@ -1,3 +1,4 @@
+import { discordUrl } from "../ui/DiscordLimits.js";
 import { MAX_EMBED_CHARS_PER_MESSAGE, MAX_FIELDS, MAX_FIELD_VALUE } from "../review/MessagePacking.js";
 import { ChannelType, EmbedBuilder } from "discord.js";
 import { card, canIllustrate, clip, color, illustrate } from "../ui/Design.js";
@@ -51,7 +52,7 @@ export class ArchiveLog {
 
         const embed = new EmbedBuilder();
 
-        const imageURL = getPostThumbnailURL(newEntryData);
+        const imageURL = await getPostThumbnailURL(this.guildHolder, newEntryData);
         if (imageURL) {
             embed.setThumbnail(imageURL);
         }
@@ -68,28 +69,28 @@ export class ArchiveLog {
         }
 
         if (!oldEntryData) {
-            embed.setTitle(messageTitle ?? `Added ${newEntryData.code} to ${forumChannel.name}`)
-            embed.setDescription(messageDescription ?? `**Name:** ${newEntryData.name}\n[Submission Thread](${submissionThread.url})`);
-            embed.setURL(newEntryData.post?.threadURL || '');
+            embed.setTitle(clip(messageTitle ?? `Added ${newEntryData.code} to ${forumChannel.name}`, 256));
+            embed.setDescription(messageDescription ?? clip(`**Name:** ${newEntryData.name}\n[Submission Thread](${submissionThread.url})`, 4000));
+            if (newEntryData.post?.threadURL && discordUrl(newEntryData.post.threadURL)) embed.setURL(newEntryData.post.threadURL);
             embed.setColor(color.ready);
         } else {
             const changes = getChanges(oldEntryData, newEntryData);
             if (messageTitle) {
-                embed.setTitle(messageTitle);
+                embed.setTitle(clip(messageTitle, 256));
             } else if (changes.code) {
-                embed.setTitle(`Moved ${oldEntryData.code} to ${forumChannel.name}`);
+                embed.setTitle(clip(`Moved ${oldEntryData.code} to ${forumChannel.name}`, 256));
             } else if (changes.name) {
-                embed.setTitle(`Updated name for ${newEntryData.code} in ${forumChannel.name}`);
+                embed.setTitle(clip(`Updated name for ${newEntryData.code} in ${forumChannel.name}`, 256));
             } else if (changes.tags) {
-                embed.setTitle(`Updated tags for ${newEntryData.code} in ${forumChannel.name}`);
+                embed.setTitle(clip(`Updated tags for ${newEntryData.code} in ${forumChannel.name}`, 256));
             } else if (changes.authors) {
-                embed.setTitle(`Updated authors for ${newEntryData.code} in ${forumChannel.name}`);
+                embed.setTitle(clip(`Updated authors for ${newEntryData.code} in ${forumChannel.name}`, 256));
             } else if (changes.endorsers) {
-                embed.setTitle(`Updated endorsers for ${newEntryData.code} in ${forumChannel.name}`);
+                embed.setTitle(clip(`Updated endorsers for ${newEntryData.code} in ${forumChannel.name}`, 256));
             } else if (changes.images) {
-                embed.setTitle(`Updated images for ${newEntryData.code} in ${forumChannel.name}`);
+                embed.setTitle(clip(`Updated images for ${newEntryData.code} in ${forumChannel.name}`, 256));
             } else if (changes.attachments) {
-                embed.setTitle(`Updated attachments for ${newEntryData.code} in ${forumChannel.name}`);
+                embed.setTitle(clip(`Updated attachments for ${newEntryData.code} in ${forumChannel.name}`, 256));
             } else {
 
                 let changed = false;
@@ -97,11 +98,11 @@ export class ArchiveLog {
                     for (const [key, change] of Object.entries(changes.records)) {
                         const style = getEffectiveStyle(key, this.guildHolder.getSchemaStyles(), newEntryData.styles);
                         if (change.old && change.new) {
-                            embed.setTitle(`Updated ${style.headerText} for ${newEntryData.code} in ${forumChannel.name}`);
+                            embed.setTitle(clip(`Updated ${style.headerText} for ${newEntryData.code} in ${forumChannel.name}`, 256));
                         } else if (change.old) {
-                            embed.setTitle(`Removed ${style.headerText} for ${newEntryData.code} in ${forumChannel.name}`);
+                            embed.setTitle(clip(`Removed ${style.headerText} for ${newEntryData.code} in ${forumChannel.name}`, 256));
                         } else if (change.new) {
-                            embed.setTitle(`Added ${style.headerText} for ${newEntryData.code} in ${forumChannel.name}`);
+                            embed.setTitle(clip(`Added ${style.headerText} for ${newEntryData.code} in ${forumChannel.name}`, 256));
                         }
                         changed = true;
                         break;
@@ -113,8 +114,8 @@ export class ArchiveLog {
                 }
             }
 
-            embed.setDescription(messageDescription ?? `**Name:** ${newEntryData.name}\n[Submission Thread](${submissionThread.url})`);
-            embed.setURL(newEntryData.post?.threadURL || '');
+            embed.setDescription(messageDescription ?? clip(`**Name:** ${newEntryData.name}\n[Submission Thread](${submissionThread.url})`, 4000));
+            if (newEntryData.post?.threadURL && discordUrl(newEntryData.post.threadURL)) embed.setURL(newEntryData.post.threadURL);
 
             const fields = [];
             if (changes.code) fields.push({ name: 'Code', value: `*${oldEntryData.code}* → *${newEntryData.code}*` });

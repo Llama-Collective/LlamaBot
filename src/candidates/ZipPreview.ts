@@ -17,6 +17,7 @@ import { candidateId, guessRelation, parseCandidateId, postFileKind, zipSummary 
 // Background previews are best effort. Normal selection always goes through full attachment processing.
 const MAX_PREVIEW_BYTES = 32 * 1024 * 1024;
 const queue = new WorkQueue();
+const starterProbes = new WeakMap<Submission, Promise<void>>();
 
 /** Inspect only actual, non-spoiler uploads in this message. Never visit a URL written in the discussion. */
 export function previewableZips(message: Message): Attachment[] {
@@ -83,7 +84,7 @@ export function scheduleZipPreview(submission: Submission, message: Message): vo
     const files = previewableZips(message);
     if (!files.length) return;
     const id = message.id;
-    queue.run(async () => {
+    const probe = queue.run(async () => {
         let remaining = MAX_PREVIEW_BYTES;
         const inspected: Attachment[] = [];
         for (const file of files) {
@@ -101,6 +102,27 @@ export function scheduleZipPreview(submission: Submission, message: Message): vo
             await fresh.statusUpdated();
         });
     }).catch(() => console.warn(`ZIP preview unavailable for submission ${submission.getId()}`));
+    if (id === submission.getId()) {
+        starterProbes.set(submission, probe);
+        void probe.finally(() => {
+            if (starterProbes.get(submission) === probe) starterProbes.delete(submission);
+        });
+    }
+}
+
+/** Only for background work outside the submission queue. Reuse the existing inspection, never fetch a file twice. */
+export async function starterZipInfo(submission: Submission) {
+    if (!isFeatureOn(submission.getGuildHolder(), "fileCandidates")) return {};
+    const probe = starterProbes.get(submission);
+    if (probe) {
+        let timeout: NodeJS.Timeout | undefined;
+        try {
+            await Promise.race([probe, new Promise<void>(resolve => { timeout = setTimeout(resolve, 8_000); })]);
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+    return submission.getConfigManager().getConfig(SubmissionConfigs.STARTER_ZIPS);
 }
 
 onSubmissionStarted("zip-preview", async submission => {

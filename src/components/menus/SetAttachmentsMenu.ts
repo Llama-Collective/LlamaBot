@@ -1,3 +1,4 @@
+import { embedImageUrl } from "../../crea/PreviewImage.js";
 import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, ButtonInteraction, EmbedBuilder, Interaction, MessageFlags, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
 import { changeReply, changesArePrivate } from "../../notify/ChangeReplies.js";
@@ -136,7 +137,7 @@ export class SetAttachmentsMenu implements Menu {
 
             // check if image is a png/jpg/jpeg/gif and add as embed image
             if (isAttachmentImage(nextAttachment)) {
-                embed.setThumbnail(nextAttachment.url);
+                embed.setThumbnail(embedImageUrl(nextAttachment.url) ?? null);
             }
 
             await interaction.editReply({

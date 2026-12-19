@@ -6,6 +6,13 @@ import { getFileExtension } from './FileNames.js'
 // Matches both cdn.discordapp.com and media.discordapp.net attachment URLs
 export const DISCORD_ATTACHMENT_REGEX = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/attachments\//;
 
+/** A literal Discord upload URL on its own line lets the client renew the attachment.
+ * Do not wrap it in Markdown, put it behind a button, or change the signed request. */
+export function discordAttachmentLink(value: string | undefined): string | undefined {
+    return value && DISCORD_ATTACHMENT_REGEX.test(value) && !/[\s<>\u0000-\u001f]/.test(value) && URL.canParse(value)
+        ? value : undefined;
+}
+
 export function isAttachmentImage(attachment: BaseAttachment): boolean {
     if (isAttachmentZip(attachment)) return false;
     // check content type

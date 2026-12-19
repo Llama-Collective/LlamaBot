@@ -7,10 +7,8 @@ import type { KeyObject } from "crypto";
 import { ChannelType, type AnyThreadChannel, type Message } from "discord.js";
 import { signMessage } from "./CreaGrant.js";
 
-/** The testing grant stays in the fragment so it is absent from the first page request. */
-export const CREA_APP_URL = process.env.CREA_APP_URL || "https://crea.llamamc.org/";
-/** Crea's API, for signed messages. */
-export const CREA_API_URL = (process.env.CREA_API_URL || "https://capi.llamamc.org").replace(/\/+$/, "");
+import { CREA_APP_URL, CREA_API_URL } from "./CreaUrls.js";
+export { CREA_APP_URL, CREA_API_URL };
 
 const MAX_THREAD_MESSAGES = 2000;
 const MAX_THREAD_BYTES = 3 * 1024 * 1024;

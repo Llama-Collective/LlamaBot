@@ -153,6 +153,9 @@ export const GuildConfigs = {
     /** The review board's message in that channel, edited in place. */
     REVIEW_BOARD_MESSAGE_ID: new Config<Snowflake>("reviewBoardMessageId", ""),
 
+    /** Ordered continuation messages, belonging only to this board and channel. */
+    REVIEW_BOARD_PAGES: new Config<{ channel: string; board: string; ids: string[] }>("reviewBoardPages", { channel: "", board: "", ids: [] }),
+
     /** Where the weekly staff digest is posted (reviewBoard); empty: only by DM to those who asked for it. */
     DIGEST_CHANNEL_ID: new Config<Snowflake>("digestChannel", ""),
 

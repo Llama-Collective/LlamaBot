@@ -1,3 +1,4 @@
+import { embedImageUrl } from "../../crea/PreviewImage.js";
 import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, Snowflake, TextInputBuilder, TextInputStyle } from "discord.js";
 import { postActivity } from "../../notify/ChangeReplies.js";
@@ -156,7 +157,7 @@ export class AttachmentInfoModal implements Modal {
                     .setDescription(clip(getAttachmentDescriptionForMenus(nextAttachment) || 'No description',4096));
 
                 if (isAttachmentImage(nextAttachment)) {
-                    embed.setThumbnail(nextAttachment.url);
+                    embed.setThumbnail(embedImageUrl(nextAttachment.url) ?? null);
                 }
 
                 if (interaction.isFromMessage()) {

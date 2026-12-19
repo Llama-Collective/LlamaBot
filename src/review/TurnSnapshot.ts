@@ -1,6 +1,7 @@
 import { SnowflakeUtil } from "discord.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { feedbackFor } from "../agent/FeedbackAccess.js";
+import { pendingChanges } from "../agent/PendingStore.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
@@ -46,7 +47,12 @@ export async function readTurnSnapshot(submission: Submission, now: number = Dat
     let currentRevision: TurnSnapshot["currentRevision"] = null;
     if (currentRef) {
         const data = await submission.getRevisionsManager().getRevisionById(currentRef.id);
-        currentRevision = { id: currentRef.id, at: data?.timestamp ?? snowflakeTime(currentRef.id) };
+        const description = data?.records?.description;
+        currentRevision = {
+            id: currentRef.id, at: data?.timestamp ?? snowflakeTime(currentRef.id),
+            messageId: data?.messageIds?.[0],
+            description: typeof description === "string" ? description : undefined,
+        };
     }
 
     const reason = status === "rejected" ? config.getConfig(SubmissionConfigs.REJECTION_REASON)
@@ -66,7 +72,7 @@ export async function readTurnSnapshot(submission: Submission, now: number = Dat
         authors: [...authorIds],
         currentRevision,
         feedback: feedbackFor(submission).filter(item => item.state === "open"),
-        pendingChanges: agent ? config.getConfig(SubmissionConfigs.PENDING_CHANGES) : [],
+        pendingChanges: agent ? pendingChanges(submission) : [],
         candidates: isFeatureOn(holder, "fileCandidates") ? config.getConfig(SubmissionConfigs.CANDIDATES).filter(candidate => candidate.state === "open") : [],
         lastLooked: config.getConfig(SubmissionConfigs.LAST_LOOKED),
         now,

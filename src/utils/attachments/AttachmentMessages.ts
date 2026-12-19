@@ -1,7 +1,7 @@
 import type { Attachment } from '../../submissions/Attachment.js'
 import { escapeDiscordString, escapeString, formatSize } from '../StringUtils.js'
 import { sessionFileText } from '../../crea/SessionAttachment.js'
-import { groupedAttachments, isAttachmentVideo, isAttachmentViewable } from './AttachmentKinds.js'
+import { discordAttachmentLink, groupedAttachments, isAttachmentVideo, isAttachmentViewable } from './AttachmentKinds.js'
 
 /** How attachments are listed: in the submission thread, in the archive post, in menus, and their "View" links. */
 
@@ -78,7 +78,9 @@ export function getAttachmentPostMessage(
     options: AttachmentPostMessageOptions = {}
 ): string {
     const timestamp = `<t:${Math.floor(attachment.timestamp / 1000)}:s>`;
-    const uploadedURL = options.uploadedURL || attachment.url;
+    const destination = options.uploadedURL || attachment.url;
+    const raw = discordAttachmentLink(destination);
+    const uploadedURL = raw ? escapeDiscordString(attachment.name) : destination;
     const githubMirror = options.githubLink ? ` [[Github Mirror]](${options.githubLink})` : '';
     const viewerLink = viewer(options.githubLink, !!attachment.creaSessions?.length);
 
@@ -108,7 +110,7 @@ export function getAttachmentPostMessage(
         if (attachment.canDownload) {
             message = `- ${uploadedURL}${githubMirror}: Video, ${timestamp}\n`;
         } else {
-            message = `- [${escapeDiscordString(attachment.name)}](${attachment.url}): Video link\n`;
+        message = raw ? `- ${uploadedURL} · Video\n` : `- [${escapeDiscordString(attachment.name)}](${attachment.url}): Video link\n`;
         }
     } else if (attachment.contentType === 'discord') {
         message = `- ${uploadedURL}${githubMirror}: Discord attachment, ${timestamp}\n`;
@@ -116,6 +118,7 @@ export function getAttachmentPostMessage(
         message = `- ${uploadedURL}${githubMirror}: ContentType ${attachment.contentType}, ${timestamp}\n`;
     }
 
+    if (raw) message += raw + "\n";
     if (attachment.description) {
         message += `  - ${attachment.description.trim()}\n`;
     }
@@ -127,7 +130,10 @@ export function getAttachmentSetMessage(attachment: Attachment, options: Attachm
     const timestamp = `<t:${Math.floor(attachment.timestamp / 1000)}:s>`;
     const sizeSuffix = typeof attachment.size === 'number' ? `, ${formatSize(attachment.size)}${attachment.unoptimizedSize && attachment.unoptimizedSize !== attachment.size ? ` (was ${formatSize(attachment.unoptimizedSize)})` : ''}` : '';
     let linkOrName = `[${escapeDiscordString(escapeString(attachment.name))}](${attachment.url})`;
-    if (attachment.canDownload) {
+    const raw = discordAttachmentLink(attachment.url);
+    if (raw) {
+        linkOrName = escapeDiscordString(attachment.name);
+    } else if (attachment.canDownload) {
         // check url name
         let urlName = '';
         try {
@@ -181,6 +187,7 @@ export function getAttachmentSetMessage(attachment: Attachment, options: Attachm
         message = `- ${linkOrName}: ContentType ${attachment.contentType}${sizeSuffix}, ${timestamp}\n`;
     }
 
+    if (raw) message += raw + "\n";
     if (attachment.description) {
         message += `  - ${attachment.description}\n`;
     }

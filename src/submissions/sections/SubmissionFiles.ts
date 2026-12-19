@@ -4,8 +4,8 @@ import { sessionFileText } from "../../crea/SessionAttachment.js";
 import type { GuildHolder } from "../../GuildHolder.js";
 import type { Button } from "../../interface/Button.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
-import { button, buttons, clip, count, page, type Page } from "../../ui/Design.js";
-import { refreshAttachments } from "../../utils/attachments/Download.js";
+import { button, buttons, clip, count, page, sectionPages, type Page } from "../../ui/Design.js";
+import { discordAttachmentLink } from "../../utils/attachments/AttachmentKinds.js";
 import { formatSize } from "../../utils/StringUtils.js";
 import type { Attachment } from "../Attachment.js";
 import { SubmissionConfigs as C } from "../SubmissionConfigs.js";
@@ -39,21 +39,26 @@ export function fileInfo(file: Attachment): string {
     );
 }
 
-/** Keep masked links whole. Open files always lists the full selection, including long URLs. */
+/** Never truncate an upload URL to squeeze in another file. The full selection lives in Open files. */
 export function fileSummary(files: Attachment[], budget: number, limit: number): string {
     if (!files.length) return "None";
     const lines: string[] = [];
+    let omitted = files.length;
     for (const file of files.slice(0, limit)) {
-        const url = safeLink(file.url);
+        const direct = discordAttachmentLink(file.url);
+        const url = direct ?? safeLink(file.url);
         const label = nameOf(file);
         const info = clip(fileInfo(file), 130);
-        const link = url && url.length <= 512 ? `[${label}](${url})` : label;
-        const part = info ? `${link}  ·  ${info}` : link;
-        if (part.length > budget) break;
+        const link = !direct && url && url.length <= 512 ? `[${label}](${url})` : label;
+        const caption = info ? `${link}  ·  ${info}` : link;
+        if (caption.length > budget) break;
+        const showLink = direct && caption.length + direct.length + 1 <= budget;
+        const part = showLink ? caption + "\n" + direct : caption;
+        if (showLink || (!direct && (!url || link !== label))) omitted--;
         lines.push(part);
-        budget -= part.length + 3;
+        budget -= part.length + 6;
     }
-    if (files.length > lines.length) lines.push(`+${files.length - lines.length} in Open files`);
+    if (omitted) lines.push(`${count(omitted, "more link")} in Open files`);
     return lines.join("\n     ");
 }
 
@@ -61,19 +66,33 @@ export function submissionFilesButton() {
     return button(filesId.write("open"), "Open files");
 }
 
-/** Read-only and available to everyone in the submission thread. Refresh expiring CDN links on demand. */
+/** Size each page around whole links. Only external sites use link buttons. */
 export async function submissionFilesPage(submission: Submission, requested = 0): Promise<Page> {
     const cfg = submission.getConfigManager();
     const images = cfg.getConfig(C.IMAGES) ?? [],
         files = cfg.getConfig(C.ATTACHMENTS) ?? [];
     const selected = [...files, ...images];
     if (!selected.length) return { title: "No files selected", tone: "muted" };
-    const pages = Math.ceil(selected.length / PER_PAGE);
+    const sections = selected.map((file, i) => {
+        const direct = discordAttachmentLink(file.url);
+        const url = direct ?? safeLink(file.url);
+        const label = nameOf(file);
+        const kind = i >= files.length ? "Image" : "Attachment";
+        const info = [fileInfo(file) || kind, file.size && formatSize(file.size)].filter(Boolean).join("  ·  ");
+        const action =
+            !direct && url && url.length <= 512
+                ? new ButtonBuilder()
+                      .setStyle(ButtonStyle.Link)
+                      .setURL(url)
+                      .setLabel(file.canDownload && kind !== "Image" ? "Download" : "Open")
+                : undefined;
+        const detail = file.description ? escapeMarkdown(clip(file.description, 180)) : "";
+        const link = action ? "" : url && url.length <= 2400 ? url : "Link unavailable";
+        return { label, text: [clip(info, 160), detail, link].filter(Boolean).join("\n"), divide: true, action };
+    });
+    const groups = sectionPages(sections, PER_PAGE, 3300);
+    const pages = groups.length;
     const current = Math.max(0, Math.min(requested, pages - 1));
-    const start = current * PER_PAGE;
-    const group = selected.slice(start, start + PER_PAGE);
-    const urls = group.map((file) => safeLink(file.url) ?? "");
-    const links = await refreshAttachments(urls, submission.getGuildHolder().getBot()).catch(() => urls);
     const controls = [];
     if (current > 0) controls.push(button(filesId.write(String(current - 1)), "Previous"));
     if (current + 1 < pages) controls.push(button(filesId.write(String(current + 1)), "Next"));
@@ -81,23 +100,7 @@ export async function submissionFilesPage(submission: Submission, requested = 0)
         title: [files.length && count(files.length, "file"), images.length && count(images.length, "image")]
             .filter(Boolean)
             .join("  ·  "),
-        sections: group.map((file, i) => {
-            const url = safeLink(links[i]);
-            const label = nameOf(file);
-            const kind = start + i >= files.length ? "Image" : "Attachment";
-            const info = [fileInfo(file) || kind, file.size && formatSize(file.size)].filter(Boolean).join("  ·  ");
-            const action =
-                url && url.length <= 512
-                    ? new ButtonBuilder()
-                          .setStyle(ButtonStyle.Link)
-                          .setURL(url)
-                          .setLabel(file.canDownload && kind !== "Image" ? "Download" : "Open")
-                    : undefined;
-            // Keep long masked links separate from the metadata so Discord never receives a partial URL.
-            const fallback = !action ? (url && url.length < 660 ? `[Open](${url})` : "Link unavailable") : "";
-            const detail = file.description ? escapeMarkdown(clip(file.description, 180)) : "";
-            return { label, text: [fallback, clip(info, 160), detail].filter(Boolean).join("\n"), divide: true, action };
-        }),
+        sections: groups[current],
         footer: pages > 1 ? `Page ${current + 1} of ${pages}` : undefined,
         controls: controls.length ? [buttons(...controls)] : [],
     };

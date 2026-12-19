@@ -43,7 +43,8 @@ async function details(submission: Submission, change: PendingChange): Promise<s
             if (change.tags) lines.push(`Tags: ${names(change.tags.map(tag => tag.name))}${why("tags")}`);
             if (change.imageIds || change.attachmentIds) {
                 const files = await submission.getAttachments().catch(() => []);
-                const fileName = (id: string) => files.find(file => file.id === id)?.name ?? id;
+                const previews = config.getConfig(SubmissionConfigs.STARTER_ZIPS);
+                const fileName = (id: string) => previews[id]?.name ?? files.find(file => file.id === id)?.name ?? id;
                 if (change.imageIds) lines.push(`Images: ${names(change.imageIds.map(fileName))}${why("images")}`);
                 if (change.attachmentIds) lines.push(`Attachments: ${names(change.attachmentIds.map(fileName))}${why("attachments")}`);
             }
@@ -98,7 +99,9 @@ export async function pendingPage(submission: Submission, userId: string, seesAl
     if (i > 0) nav.push(button(AgentIds.pendingList.write(i-1),"Previous"));
     if (i+1 < pages.length) nav.push(button(AgentIds.pendingList.write(i+1),"Next"));
     return {
-        title: count(list.length,"pending change"), description: receipt, sections: pages[i], tone: "waiting",
+        title: list.length === 1 && list[0].kind === "checklist" ? "Checklist suggestions" : count(list.length,"pending change"),
+        description: receipt ?? (list.some(item => item.kind === "checklist")
+            ? "Confirm fills in unanswered items. Discard keeps your choices." : undefined), sections: pages[i], tone: "waiting",
         controls: nav.length ? [buttons(...nav)] : [],
         footer: pages.length > 1 ? `Page ${i+1} of ${pages.length}` : undefined,
     };

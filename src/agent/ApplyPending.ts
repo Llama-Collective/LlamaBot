@@ -10,6 +10,7 @@ import { saveDraft, type NewRevision } from "../submissions/RevisionPosting.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import type { PendingChange, RevisionSource } from "../submissions/SubmissionState.js";
+import { openChecklist } from "./PendingStore.js";
 import type { Tag } from "../submissions/Tag.js";
 import { reclassifyAuthors } from "../utils/AuthorLookup.js";
 import { getAuthorKey } from "../utils/AuthorUtils.js";
@@ -27,7 +28,11 @@ import { tagReferencesInSubmissionRecords } from "../utils/ReferenceUtils.js";
 export async function applyPending(interaction: Interaction, submission: Submission, change: PendingChange): Promise<{ ok: boolean; message: string }> {
     if (!canEditSubmission(interaction, submission)) return { ok: false, message: "You do not have permission to change this submission." };
     switch (change.kind) {
-        case "checklist": return applyChecklist(interaction, submission, change);
+        case "checklist": {
+            const open = openChecklist(submission, change);
+            if (!open) return { ok: false, message: "Those questions are already answered. Your choices are unchanged." };
+            return applyChecklist(interaction, submission, open);
+        }
         case "authors": return applyAuthors(submission, change.add, change.remove);
         case "tags": return applyTagChange(interaction, submission, change.add, change.remove);
         case "channel": return applyChannel(submission, change.archiveChannelId);

@@ -1,4 +1,4 @@
-import { color } from "../../ui/Design.js";
+import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, AttachmentBuilder, EmbedBuilder, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
@@ -195,11 +195,11 @@ export class AddImageModal implements Modal {
         const processedPath = safeJoinPath(processedFolder, key)
         const file = new AttachmentBuilder(processedPath);
         const embed = new EmbedBuilder().setColor(color.sand)
-            .setTitle(escapeDiscordString(imageObj.name))
+            .setTitle(clip(escapeDiscordString(imageObj.name) || "Image", 256))
             .setImage(`attachment://${key}`)
 
         if (imageObj.description) {
-            embed.setFooter({ text: imageObj.description.substring(0, 2048) });
+            embed.setFooter({ text: clip(imageObj.description, 2048) });
         }
 
         const editDescriptionButton = new EditInfoMultipleButton().getBuilder(true);

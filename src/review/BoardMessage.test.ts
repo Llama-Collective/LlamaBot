@@ -8,7 +8,7 @@ import type { GuildHolder } from "../GuildHolder.js";
 import type { BoardRow } from "./ReviewBoard.js";
 import { splitCustomId } from "../components/CustomIds.js";
 
-const { boardCard, suggestionMenu, refreshBoard, refreshBoardIfDue } = await import("./BoardMessage.js");
+const { boardCard, boardPages, writePages, suggestionMenu, refreshBoard, refreshBoardIfDue } = await import("./BoardMessage.js");
 
 function fixture() {
     const config = new ConfigManager("unused.json");
@@ -91,9 +91,15 @@ test("the shared board fits two waiting reviews with no repeated instructions or
     const result = await boardCard([review(0), review(3)], now, [], options);
     const embed = result.embeds[0].toJSON();
     assert.equal(embed.title, "Review board");
-    assert.match(embed.description!, /^2 unassigned reviews\n\n\x60IS\x60  \*\*\[Device 3\]/);
-    assert.match(embed.description!, /1 endorsement left  ·  4h\n\n/);
-    assert.doesNotMatch(embed.description!, /then the author|No editor assigned|\/review/);
+    assert.equal(embed.description, "2 unassigned reviews");
+    const cards = result.embeds.slice(1).map((embed) => embed.toJSON());
+    assert.deepEqual(
+        cards.map((e) => e.title),
+        ["IS  ·  Device 3", "IS  ·  Device 0"]
+    );
+    assert.equal(cards[0].url, review(3).url);
+    assert.match(cards[0].description!, /1 endorsement left.*4h/);
+    assert.doesNotMatch(cards[0].description!, /then the author|No editor assigned|\/review/);
     assert.ok(embed.thumbnail?.url.includes("review.png"));
     assert.equal(result.files.length, 1);
     assert.deepEqual(result.allowedMentions.parse, []);
@@ -119,12 +125,15 @@ test("the shared board fits two waiting reviews with no repeated instructions or
 test("a busy board keeps priority order, complete links, a remaining count, decisions and actionable maintenance", async () => {
     const many = Array.from({ length: 210 }, (_, i) => ({ ...review(i), name: "Example [broken] title ☀️".repeat(6) }));
     many[0].suggestions = [{ kind: "tag", text: "Use the Tileable tag", id: "first", evidence: "" }];
-    const result = await boardCard(many, now, [{ title: "Archive health", lines: ["1 reported problem"] }], options);
+    const pages = await boardPages(many, now, [{ title: "Archive health", lines: ["1 reported problem"] }], options);
+    const result = pages[0];
     const body = result.embeds[0].toJSON().description!;
     assert.ok(body.length <= 4096);
-    assert.equal(body.match(/discord\.com\/channels/g)?.length, 6);
-    assert.ok(body.includes(many.at(-1)!.url) && !body.includes(many[0].url));
-    assert.match(body, /204 more in the queue/);
+    assert.equal(pages.length, 53);
+    const urls = pages.flatMap((page) => page.embeds.map((embed) => embed.data.url).filter(Boolean));
+    assert.deepEqual(urls, many.map((row) => row.url).reverse());
+    assert.ok(pages.every((page) => page.embeds.length <= 5 && page.embeds.reduce((n, e) => n + e.length, 0) <= 6000));
+    assert.ok(pages.slice(1).every((page) => !page.files.length && page.components.length === 1));
     assert.match(body, /Use the Tileable tag[\s\S]*1 reported problem/);
     assert.equal(result.components.length, 2);
     assert.ok(JSON.stringify(result.components[0]).includes(many[0].id + ":first"));
@@ -148,4 +157,79 @@ test("more than 25 suggestions remain reachable without adding another row to th
         seen,
         rows.map((row, i) => `${row.id}:s${i}`)
     );
+});
+
+test("continuations are reused, a missing middle shifts up, and a temporary failure never posts a duplicate", async () => {
+    const { holder, config } = fixture();
+    const rows = Array.from({ length: 11 }, (_, i) => review(i));
+    const pages = await boardPages(rows, now, [], options);
+    const ids: string[] = [];
+    const visible = new Map<string, string>();
+    const missing = new Set<string>();
+    let fail = false;
+    const channel = {
+        send: async (page: (typeof pages)[number]) => {
+            const id = String(1500000000000000100n + BigInt(ids.length));
+            ids.push(id);
+            visible.set(id, page.embeds[0].data.title!);
+            return { id };
+        },
+        messages: {
+            edit: async (id: string, page: (typeof pages)[number]) => {
+                if (fail) throw new Error("unavailable");
+                if (missing.has(id)) throw { code: RESTJSONErrorCodes.UnknownMessage };
+                visible.set(id, page.embeds[0].data.title!);
+            },
+            fetch: async (id: string) => {
+                if (missing.has(id)) throw { code: RESTJSONErrorCodes.UnknownMessage };
+                return { id, channelId: "staff", embeds: [{ footer: { text: "Someone else’s post" } }] };
+            },
+        },
+    } as unknown as Parameters<typeof writePages>[1];
+    await writePages(holder, channel, "staff", pages);
+    assert.equal(ids.length, 3);
+    assert.equal(config.getConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID), ids[0]);
+    assert.deepEqual(config.getConfig(GuildConfigs.REVIEW_BOARD_PAGES).ids, ids.slice(1));
+    await writePages(holder, channel, "staff", pages);
+    assert.equal(ids.length, 3);
+    fail = true;
+    await assert.rejects(writePages(holder, channel, "staff", pages), /unavailable/);
+    assert.equal(ids.length, 3);
+    fail = false;
+    missing.add(ids[1]);
+    await writePages(holder, channel, "staff", pages);
+    assert.deepEqual(config.getConfig(GuildConfigs.REVIEW_BOARD_PAGES).ids, [ids[2], ids[3]]);
+    assert.equal(visible.get(ids[2]), pages[1].embeds[0].data.title);
+    assert.equal(visible.get(ids[3]), pages[2].embeds[0].data.title);
+    const remembered = new Map(visible);
+    await writePages(holder, channel, "staff", pages.slice(0, 1));
+    assert.deepEqual(config.getConfig(GuildConfigs.REVIEW_BOARD_PAGES).ids, []);
+    assert.deepEqual(visible, remembered);
+    config.setConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID, "elsewhere");
+    await writePages(holder, channel, "staff", pages);
+    assert.equal(ids.length, 4);
+});
+
+test("a rich review shows a safe preview, credit, context, work remaining and working deep links", async () => {
+    const row = review(4);
+    const image = "https://cdn.discordapp.com/attachments/1234/5678/preview.png";
+    row.preview = {
+        image: image + "?ex=expired",
+        designers: ["Sol"],
+        tags: ["Tileable"],
+        files: "2 × 2 × 1  ·  1 Crea session",
+        description: "The lamp shows whether the lever is on.",
+        draft: row.url + "/1500000000000000010",
+        checklist: row.url + "/1500000000000000011",
+    };
+    const result = await boardCard([row], now, [], options);
+    const detail = result.embeds[1].toJSON();
+    assert.equal(detail.thumbnail?.url, image);
+    assert.equal(detail.url, row.url);
+    assert.match(detail.description!, /By Sol.*Tileable[\s\S]*The lamp[\s\S]*2 × 2 × 1[\s\S]*1 endorsement left/);
+    assert.match(detail.description!, /\[Draft\]\(<https:\/\/discord.com\/channels.*\[Checklist\]/);
+    for (const url of ["https://example.invalid/private.png", image.replace("preview", "SPOILER_preview")]) {
+        row.preview.image = url;
+        assert.equal((await boardCard([row], now, [], options)).embeds[1].toJSON().thumbnail, undefined);
+    }
 });

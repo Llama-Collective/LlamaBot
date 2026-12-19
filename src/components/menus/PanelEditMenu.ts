@@ -3,6 +3,7 @@ import type { GuildHolder } from "../../GuildHolder.js";
 import type { Menu } from "../../interface/Menu.js";
 import { showAiEditModal } from "../../agent/AiEdit.js";
 import { showPending } from "../../agent/PendingView.js";
+import { pendingFor } from "../../agent/PendingStore.js";
 import { showCandidates } from "../../candidates/CandidatesView.js";
 import { isFeatureOn } from "../../features/Features.js";
 import { answerEphemeral } from "../../interaction/Reply.js";
@@ -55,7 +56,7 @@ export class PanelEditMenu implements Menu {
             if (isFeatureOn(guildHolder, "fileCandidates")) options.push({ value: "files", label: "Posted files", description: "Files posted in the thread, to use in the post" });
         }
         if (isFeatureOn(guildHolder, "submissionAgent")) {
-            const waiting = config.getConfig(SubmissionConfigs.PENDING_CHANGES).filter(change => change.forUser === interaction.user.id).length;
+            const waiting = pendingFor(submission, interaction.user.id, false).length;
             if (waiting > 0) options.push({ value: "pending", label: `Pending changes (${waiting})`, description: "Changes waiting for you to confirm" });
         }
         return options;

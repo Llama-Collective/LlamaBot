@@ -106,6 +106,17 @@ test("a single short prompt leads a live checklist, with completed choices, file
     assert.match(screenText(samples["Published"]), /Open post/);
 });
 
+test("checklist suggestions are optional and immediately reviewable next to the manual choice", () => {
+    const screen = samples["Suggested answers"];
+    assert.match(screenText(screen), /Suggested authors and files\. Nothing applied yet/);
+    assert.doesNotMatch(screenText(screen), /Waiting for|AI filled/);
+    assert.equal(screen.embeds![0].title, "Who designed this?");
+    assert.deepEqual(
+        screen.components[0].components!.map((item) => item.label),
+        ["Choose authors", "Review suggestions", "More"]
+    );
+});
+
 test("a rejection freezes testing and a retraction leaves it available, with separate illustrations", () => {
     const rejected = samples["Rejected submission"],
         retracted = samples["Retracted post"];
@@ -148,21 +159,28 @@ test("without Attach Files the content and controls survive and upgrades clear l
     assert.equal(clip("abc🦙def", 5), "abc…");
 });
 
-test("opening files paginates the entire selection and refreshes expiring Discord links before display", async () => {
+test("Discord sees literal attachment URLs on their own lines without a refresh call or a link button", async () => {
     const expired = "https://cdn.discordapp.com/attachments/100000000000000000/200000000000000000/old.png?ex=00000000";
-    const refreshed = expired + "&hm=refresh";
     const files = Array.from({ length: 6 }, (_, i) => ({
         name: `file-${i}.png`,
         url: i ? `https://example.invalid/${i}` : expired,
     })) as Attachment[];
-    const post = async () => ({ refreshed_urls: [{ original: expired, refreshed }] });
+    let called = false;
+    const post = async () => {
+        called = true;
+    };
     const sub = {
         getConfigManager: () => ({ getConfig: (key: unknown) => (key === C.ATTACHMENTS ? files : []) }),
         getGuildHolder: () => ({ getBot: () => ({ client: { rest: { post } } }) }),
     } as unknown as Submission;
     const first = await submissionFilesPage(sub);
-    const target = first.sections![0].action!.toJSON();
-    assert.ok("url" in target && target.url === refreshed);
+    assert.equal(first.sections![0].action, undefined);
+    assert.equal(called, false);
+    assert.ok(first.sections![0].text.split("\n").includes(expired));
+    assert.ok(fileSummary(files, 540, 2).split("\n").includes(expired));
+    assert.doesNotMatch(fileSummary(files, 540, 2), /\]\(https:\/\/cdn\.discordapp\.com/);
+    const target = first.sections![1].action!.toJSON();
+    assert.ok("url" in target && target.url === files[1].url);
     assert.equal(first.sections!.length, 4);
     assert.match(first.footer!, /1 of 2/);
     const last = await submissionFilesPage(sub, 999);
@@ -170,6 +188,34 @@ test("opening files paginates the entire selection and refreshes expiring Discor
     assert.match(last.sections!.at(-1)!.label!, /file-5/);
     assert.doesNotMatch(fileSummary([{ ...files[0], url: "javascript:void(0)" }], 500, 1), /javascript/);
     assert.match(fileSummary(files, 10, 1), /Open files/);
+});
+
+test("long raw attachment URLs paginate intact and never displace their filenames or metadata", async () => {
+    const files = Array.from({ length: 10 }, (_, i) => ({
+        name: `timeline-${i}.crea.zip`,
+        description: "Details 🦙".repeat(40),
+        url: `https://media.discordapp.net/attachments/12/${i}/photo(a).png?hm=${"x".repeat(1500)}`,
+    })) as Attachment[];
+    const sub = {
+        getConfigManager: () => ({ getConfig: (key: unknown) => (key === C.ATTACHMENTS ? files : []) }),
+    } as unknown as Submission;
+    const lines: string[] = [];
+    for (let i = 0; i < 10; i++) {
+        const part = await submissionFilesPage(sub, i);
+        const output = screenText(await page(part));
+        assert.ok(output.length <= 4000);
+        for (const section of part.sections!) {
+            assert.equal(section.action, undefined);
+            lines.push(...section.text.split("\n").filter((s) => s.startsWith("https://")));
+            assert.ok(output.includes(lines.at(-1)!));
+        }
+        if (!part.controls?.[0].components.some((b) => "label" in b.data && b.data.label === "Next")) break;
+    }
+    assert.deepEqual(
+        lines,
+        files.map((file) => file.url)
+    );
+    assert.doesNotMatch(fileSummary(files, 500, 3), /https:/);
 });
 
 test("oversized interactive details put a single decision only on the final chunk", async () => {

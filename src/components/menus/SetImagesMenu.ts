@@ -1,3 +1,4 @@
+import { embedImageUrl } from "../../crea/PreviewImage.js";
 import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, AttachmentBuilder, ButtonInteraction, EmbedBuilder, Interaction, MessageFlags, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
@@ -161,7 +162,7 @@ export class SetImagesMenu implements Menu {
             const embed = new EmbedBuilder().setColor(color.sand)
                 .setTitle(truncateFileName(escapeDiscordString(nextAttachment.name), 256))
                 .setDescription(clip(getAttachmentDescriptionForMenus(nextAttachment) || 'No description',4096))
-                .setThumbnail(nextAttachment.url);
+                .setThumbnail(embedImageUrl(nextAttachment.url) ?? null);
 
             await interaction.editReply({
                 content: `We've detected that you added ${addedWithoutDescriptions.length} image${addedWithoutDescriptions.length > 1 ? 's' : ''} without descriptions.` +
@@ -205,11 +206,11 @@ export class SetImagesMenu implements Menu {
             files.push(file);
 
             const embed = new EmbedBuilder().setColor(color.sand)
-                .setTitle(escapeDiscordString(attachment.name))
+                .setTitle(clip(escapeDiscordString(attachment.name) || "Image", 256))
                 .setImage(`attachment://${key}`)
 
             if (attachment.description) {
-                embed.setFooter({ text: attachment.description.substring(0, 2048) });
+                embed.setFooter({ text: clip(attachment.description, 2048) });
             }
 
             embeds.push(embed);
@@ -229,7 +230,7 @@ export class SetImagesMenu implements Menu {
         if (uploaded && uploaded.embeds.length === newImages.length) {
             for (let i = 0; i < newImages.length; i++) {
                 const uploadedAttachmentEmbed = uploaded.embeds[i];
-                if (uploadedAttachmentEmbed && uploadedAttachmentEmbed.title === escapeDiscordString(newImages[i].name) && uploadedAttachmentEmbed.image?.url) {
+                if (uploadedAttachmentEmbed && uploadedAttachmentEmbed.title === clip(escapeDiscordString(newImages[i].name) || "Image", 256) && uploadedAttachmentEmbed.image?.url) {
                     const image = newImages[i] as Image;
                     image.processedUrl = uploadedAttachmentEmbed.image.url;
                 }

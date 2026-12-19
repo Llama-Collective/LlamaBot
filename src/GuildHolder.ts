@@ -366,8 +366,8 @@ export class GuildHolder {
 
     // --- Archive ----------------------------------------------------------------------------------------------------
 
-    public getPostThumbnailURL(entryData: ArchiveEntryData): string | null {
-        return getPostThumbnailURL(entryData);
+    public getPostThumbnailURL(entryData: ArchiveEntryData): Promise<string | undefined> {
+        return getPostThumbnailURL(this, entryData);
     }
 
     public logUpdate(oldEntryData: ArchiveEntryData | undefined, newEntryData: ArchiveEntryData, details?: PublishCommitMessage): Promise<void> {

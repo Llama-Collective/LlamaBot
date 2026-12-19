@@ -19,6 +19,16 @@ export type BoardRow = {
     name: string;
     url: string;
     category?: string;
+    /** Public details from the selected files and current draft. No user notes or private attachment grants. */
+    preview?: {
+        image?: string;
+        designers?: string[];
+        tags?: string[];
+        description?: string;
+        files?: string;
+        draft?: string;
+        checklist?: string;
+    };
     /** The draft and assignment state offered in the private queue's claim menu. */
     claim?: { revision: string; stamp: string };
     turn: Turn;
@@ -119,7 +129,8 @@ export function boardText(
     viewer: string | null,
     now: number,
     extra: readonly { title: string; lines: string[] }[] = [],
-    limit = 4000
+    limit = 4000,
+    includeRows = true
 ): string {
     const listed = boardRows(rows, filter, viewer, now);
     const unassigned = listed.filter((row) => row.assignment?.id === null).length;
@@ -169,13 +180,13 @@ export function boardText(
     }
     const result = [headline];
     let shown = 0;
-    for (const row of listed.slice(0, 6)) {
+    for (const row of includeRows ? listed.slice(0, 6) : []) {
         const entry = boardEntry(row, now);
         if (result.join("\n\n").length + entry.length + used + 56 > limit) break;
         result.push(entry);
         shown++;
     }
-    if (shown < total) result.push(`${total - shown} more in the queue`);
+    if (includeRows && shown < total) result.push(`${total - shown} more in the queue`);
     return clip([...result, ...tail].join("\n\n"), limit);
 }
 

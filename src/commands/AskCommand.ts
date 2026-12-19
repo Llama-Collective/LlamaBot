@@ -1,3 +1,4 @@
+import { discordUrl } from "../ui/DiscordLimits.js";
 import { color } from "../ui/Colors.js";
 import { ActionRowBuilder, ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { Command } from "../interface/Command.js";
@@ -232,7 +233,7 @@ export class AskCommand implements Command {
                 const authors = getAuthorsString(entryData.authors);
                 const tags = entryData.tags.map(tag => tag.name).join(', ');
                 const description = entryData.records.description as string || '';
-                const image = guildHolder.getPostThumbnailURL(entryData);
+                const image = await guildHolder.getPostThumbnailURL(entryData);
 
                 const textArr = [
                     `**Authors:** ${authors}`,
@@ -245,8 +246,8 @@ export class AskCommand implements Command {
                 const embed = new EmbedBuilder()
                     .setTitle(truncateStringWithEllipsis(name, 256))
                     .setDescription(truncateStringWithEllipsis(textArr.join('\n'), 4000))
-                    .setColor(color.teal)
-                    .setURL(entryData.post?.threadURL || '');
+                    .setColor(color.teal);
+                if (entryData.post?.threadURL && discordUrl(entryData.post.threadURL)) embed.setURL(entryData.post.threadURL);
                 if (image) {
                     embed.setThumbnail(image);
                 }

@@ -1,3 +1,4 @@
+import { discordUrl } from "../ui/DiscordLimits.js";
 import { embedGroups } from "../ui/Messages.js";
 import { color } from "../ui/Colors.js";
 import { EmbedBuilder, Message, MessageFlags } from "discord.js";
@@ -139,7 +140,7 @@ export class AutoLookup {
                     const authors = getAuthorsString(entryData.authors);
                     const tags = entryData.tags.map(tag => tag.name).join(', ');
                     const description = entryData.records.description as string || '';
-                    const imageURL = getPostThumbnailURL(entryData);
+                    const imageURL = await getPostThumbnailURL(this.guildHolder, entryData);
 
 
                     const textArr = [
@@ -152,8 +153,8 @@ export class AutoLookup {
                     const embed = new EmbedBuilder()
                         .setTitle(truncateStringWithEllipsis(name, 256))
                         .setDescription(truncateStringWithEllipsis(textArr.join('\n'), 500))
-                        .setColor(color.teal)
-                        .setURL(entryData.post.threadURL);
+                        .setColor(color.teal);
+                    if (entryData.post?.threadURL && discordUrl(entryData.post.threadURL)) embed.setURL(entryData.post.threadURL);
                     if (imageURL) {
                         embed.setThumbnail(imageURL);
                     }

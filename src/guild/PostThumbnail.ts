@@ -1,18 +1,13 @@
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
+import type { GuildHolder } from "../GuildHolder.js";
+import { embedImageUrl, previewChecks, selectedImage } from "../crea/PreviewImage.js";
 
-/** The image shown for an archive entry in embeds: its first image (processed if it was), else the post's thumbnail. */
-export function getPostThumbnailURL(entryData: ArchiveEntryData): string | null {
-    if (entryData.images.length === 0) {
-        return null;
-    }
-
-    if (entryData.images[0].processedUrl) {
-        return entryData.images[0].processedUrl;
-    }
-
-    if (entryData.post?.thumbnailURL) {
-        return entryData.post.thumbnailURL;
-    }
-
-    return entryData.images[0].url;
+/** Published posts use the same selected PNG as the review board. No dependency on GitHub push timing.
+ * Archives without a configured Crea key keep their existing Discord or external thumbnail source. */
+export async function getPostThumbnailURL(holder: GuildHolder, entry: ArchiveEntryData): Promise<string | undefined> {
+    const image = entry.images[0];
+    if (!image || /^spoiler_/i.test(image.name) || /\/spoiler_/i.test(image.url)) return;
+    const stable = selectedImage(holder, entry.id, image);
+    if (stable) return previewChecks.image(stable);
+    return embedImageUrl(image.processedUrl) ?? embedImageUrl(entry.post?.thumbnailURL) ?? embedImageUrl(image.url);
 }

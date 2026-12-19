@@ -184,9 +184,13 @@ in 15 minutes. There is no bulk deletion tool for legacy imports.
 ## Edit the draft
 
 The pinned checklist shows completed choices, the next action and what’s left.
-Open an image or file by name, or choose **Open files** for the whole selection
-with fresh Discord links. The draft, original discussion and published post
-are linked when available.
+Discord upload URLs sit on their own lines so the client can refresh them.
+Choose **Open files** for the full list and file details. The draft, original
+discussion and published post are linked when available.
+
+**Review suggestions** shows the answers LlamaBot inferred from the opening
+message and its uploads. Confirm fills only unanswered items. Discard leaves
+all choices alone. Choosing an empty list counts as an answer.
 
 Use **Edit draft** on the draft or **More → Edit post** on the panel. **More**
 also has **Rename**, **Change images**, **Change attachments** and review tools.
@@ -221,13 +225,21 @@ from Discord and drop it into Crea. Published entries have an **Open in Crea** l
 to the archive copy. Review saved sessions for private material before sharing them.
 The entire download goes into the archive.
 
+For Discord previews, Crea reads the selected PNG from the submission’s
+existing processed images. A link lets its holder view one image and remains
+valid across a rename. Replacing or removing the image, rejecting the submission
+or retracting it stops access at the source. Discord may retain a cached copy.
+LlamaBot builds preview URLs only when composing a Discord embed. The archive
+uses its own relative image paths.
+
 ## Pick up a review
 
 Start with **/review brief** for an overview of your archive and current work. Use
-**/review queue** to open the private queue. The shared review board is a single message
-in the staff channel. It shows the six longest waits, with the age in bold
-after a week. Follow a title to its submission. **Open queue** lists every
-page. **My reviews** includes assignments waiting on authors, and **Workload**
+**/review queue** to open the private queue. The shared board keeps its first message in
+the staff channel. Reviews appear oldest first, up to four per message. Each
+card shows the selected preview, designer, tags and file details when available.
+Open the title to visit the thread or go directly to **Draft** or **Checklist**.
+A bold age marks a wait of a week or more. **Open queue** lists every page. **My reviews** includes assignments waiting on authors, and **Workload**
 shows who has room to take a review. These controls depend on the enabled features.
 If suggestions are waiting, choose one in the menu to check its evidence.
 **More suggestions** opens the next page for you without changing the shared board.

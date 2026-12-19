@@ -173,13 +173,17 @@ export class StarterEmbed {
             const preview = `${escapeMarkdown(clip(file.name, 48))}  ·  ${clip(file.summary, 190)}`;
             if (lines.join("\n").length + preview.length < 3800) lines.push(preview);
         }
+        const pendingPart = panelPart(extras, "pending");
+        const pending = pendingPart?.buttons?.[0];
+        const showSuggestion = !!(setup && pending && !files?.length && !images?.length);
+        if (showSuggestion && pendingPart?.lines?.length) lines.push("", clip(pendingPart.lines[0], 140));
         const candidates = panelPart(extras, "candidates")?.lines?.[0];
         if (candidates) lines.push("", clip(candidates, 265));
         embed.setDescription(clip(lines.join("\n"), 4096));
 
         const testing = TestWithCreaButton.shown(holder);
         const record = testing && cfg.getConfig(C.CREA_RECORD);
-        const activity = (closed ? [] : ["pending", "assignment", "archive-alt"])
+        const activity = (closed ? [] : [showSuggestion ? "" : "pending", "assignment", "archive-alt"])
             .flatMap((id) => panelPart(extras, id)?.lines?.slice(0, 1) ?? [])
             .map((value) => clip(value, 140));
         if (record && record.people > 0) {
@@ -196,7 +200,6 @@ export class StarterEmbed {
         // One compact public row. Detailed controls are rebuilt for the person who asks for More.
         const actions: ButtonBuilder[] = [];
         const primary = setup ? setupButtons(submission).at(-1) : undefined;
-        const pending = panelPart(extras, "pending")?.buttons?.[0];
         if (status === Status.REJECTED) {
             const view = panelPart(extras, "panel-actions")?.buttons?.find(
                 (b) => "custom_id" in b.data && b.data.custom_id === PanelIds.viewButton.write()
@@ -206,6 +209,7 @@ export class StarterEmbed {
         else if (pending) actions.push(pending);
         else if (publishNow && submission.isPublishable()) actions.push(new PublishButton().getBuilder(false));
         else if (draft && testing) actions.push(new TestWithCreaButton().getBuilder());
+        if (primary && showSuggestion && pending) actions.push(pending);
         if (files?.length || images?.length) actions.push(submissionFilesButton());
         if (status !== Status.REJECTED) actions.push(new ReviewDetailsButton().getBuilder());
         return new StarterEmbed(
