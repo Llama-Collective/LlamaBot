@@ -307,7 +307,7 @@ test("a replacement gets one durable notice, independent of decisions about the 
     assert.equal(notices.length, 0);
     assert.equal(f.cfg.getConfig(C.ATTACHMENTS)?.[0].id, "previous");
     await replace();
-    assert.deepEqual(notices, ["<@" + actor + "> replaced `earlier.litematic` with `upload-4-0.litematic`."]);
+    assert.deepEqual(notices, ["<@" + actor + "> replaced `earlier.litematic` with " + a.url]);
     assert.equal(f.deleted.length, 0);
     await replace();
     await dismissCandidate(interaction, f.sub, { messageId: first }, b.id);

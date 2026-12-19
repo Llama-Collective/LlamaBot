@@ -10,6 +10,8 @@ import type { ReviewChange } from "../submissions/SubmissionState.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { count, silent } from "../ui/Design.js";
 import { getAuthorKey } from "../utils/AuthorUtils.js";
+import { displayAttachmentLink } from "../utils/attachments/AttachmentKinds.js";
+import { MAX_CONTENT } from "./MessagePacking.js";
 import { truncateFileName } from "../utils/StringUtils.js";
 
 type Subject = ReviewChange["subject"];
@@ -21,33 +23,76 @@ const clean = (text: string) =>
         .trim();
 const quote = (value: string) => "`" + truncateFileName(clean(value) || "unnamed", 96) + "`";
 
-function replacement(old: string, name: string): string {
-    return old === name ? `uploaded a new copy of ${quote(name)}` : `replaced ${quote(old)} with ${quote(name)}`;
+type Media = Pick<Image, "id" | "name" | "url" | "description" | "alt">;
+type EditText = { summary: string; thread?: string };
+
+function media(files: Image[] | null): Media[] {
+    return (files ?? []).map(({ id, name, url, description, alt }) => ({
+        id,
+        name,
+        url,
+        description: description || "",
+        alt: alt || "",
+    }));
 }
 
-function media(files: Image[] | null) {
-    return (files ?? []).map(({ id, name, description, alt }) => ({ id, name, description: description || "", alt: alt || "" }));
-}
-
-function mediaSummary(before: ReturnType<typeof media>, after: ReturnType<typeof media>, noun: string) {
+/** Fit whole raw upload URLs, prioritising the new files. Keep only the short, link-free summary on disk. */
+function mediaEdit(before: Media[], after: Media[], noun: string, by: string): EditText {
     const removed = before.filter((file) => !after.some((other) => file.id === other.id));
     const added = after.filter((file) => !before.some((other) => file.id === other.id));
-    if (removed.length === 1 && added.length === 1) return replacement(removed[0].name, added[0].name);
-    const list = (files: typeof before) => (files.length === 1 ? quote(files[0].name) : count(files.length, noun));
-    if (added.length || removed.length)
-        return [added.length && "added " + list(added), removed.length && "removed " + list(removed)]
-            .filter(Boolean)
-            .join(" and ");
-    const changes: string[] = [];
-    for (const file of after) {
-        const was = before.find((other) => other.id === file.id);
-        if (!was) continue;
-        if (file.name !== was.name) changes.push(`renamed ${quote(was.name)} to ${quote(file.name)}`);
-        if (file.description !== was.description) changes.push(`updated the description of ${quote(file.name)}`);
-        if (file.alt !== was.alt) changes.push(`updated alt text for ${quote(file.name)}`);
+    const renamed = after.find((file) => before.some((old) => old.id === file.id && old.name !== file.name));
+    const described = after.filter((file) => before.some((old) => old.id === file.id && old.description !== file.description));
+    const alt = after.filter((file) => before.some((old) => old.id === file.id && old.alt !== file.alt));
+    const reordered = !added.length && !removed.length && before.some((file, i) => file.id !== after[i].id);
+    const links = new Map<string, string>();
+    const label = (file: Media) => links.get(file.id) ?? quote(file.name);
+    const list = (files: Media[]) => {
+        if (files.length === 1) return label(files[0]);
+        const shown = files.filter((file) => links.has(file.id));
+        if (!shown.length) return count(files.length, noun);
+        const more = files.length - shown.length;
+        return shown.map(label).join(" · ") + (more ? ` and ${more} more` : "");
+    };
+
+    function describe() {
+        if (removed.length === 1 && added.length === 1) {
+            return removed[0].name === added[0].name
+                ? `uploaded a new copy of ${label(added[0])}`
+                : `replaced ${label(removed[0])} with ${label(added[0])}`;
+        }
+        if (added.length || removed.length)
+            return [added.length && "added " + list(added), removed.length && "removed " + list(removed)]
+                .filter(Boolean)
+                .join(" and ");
+        const changes: string[] = [];
+        if (renamed) {
+            const old = before.find((file) => file.id === renamed.id)!;
+            changes.push(`renamed ${label(old)} to ${quote(renamed.name)}`);
+        }
+        if (described.length) {
+            changes.push(
+                described.length === 1 && renamed?.id === described[0].id
+                    ? "updated its description"
+                    : `updated ${described.length === 1 ? "the description" : "descriptions"} for ${list(described)}`
+            );
+        }
+        if (alt.length) changes.push(`updated alt text for ${list(alt)}`);
+        if (reordered) changes.push(changes.length || !links.size ? `reordered the ${noun}s` : `reordered ${list(after)}`);
+        return changes.join(" and ");
     }
-    if (before.some((file, i) => file.id !== after[i].id)) changes.push(`reordered the ${noun}s`);
-    return changes.length > 2 ? `updated ${noun} details` : changes.join(" and ");
+
+    const summary = describe();
+    if (!summary) return { summary };
+    const budget = MAX_CONTENT - `<@${by}> `.length;
+    // For a rename, the chip shows the old name and the sentence supplies the new name.
+    for (const file of added.length || removed.length ? [...added, ...removed] : before) {
+        const direct = displayAttachmentLink(file.url, file.name);
+        if (!direct) continue;
+        links.set(file.id, direct);
+        if (describe().length > budget) links.delete(file.id);
+    }
+    const thread = describe();
+    return { summary, thread: thread === summary ? undefined : thread };
 }
 
 function tags(cfg: Config) {
@@ -65,13 +110,13 @@ function tagSummary(before: string[], after: string[]) {
 }
 
 /** Only deliberate content edits reach this function. A status refresh, an upload or a visit never does. */
-function compare(cfg: Config, subject: Exclude<Subject, "Draft" | "Title">): () => string {
+function compare(cfg: Config, subject: Exclude<Subject, "Draft" | "Title">, by: string): () => string | EditText {
     switch (subject) {
         case "Files":
         case "Images": {
             const key = subject === "Images" ? C.IMAGES : C.ATTACHMENTS;
             const before = media(cfg.getConfig(key));
-            return () => mediaSummary(before, media(cfg.getConfig(key)), subject === "Images" ? "image" : "file");
+            return () => mediaEdit(before, media(cfg.getConfig(key)), subject === "Images" ? "image" : "file", by);
         }
         case "Credits": {
             // A profile lookup or avatar refresh is not an edit. Never reveal hidden authors or private notes.
@@ -124,11 +169,12 @@ export function reviewStarted(submission: Submission): boolean {
 
 /** Take a short-lived snapshot before mutating. Call the returned save only after validation and processing succeed. */
 export function prepareReviewEdit(submission: Submission, by: string, subject: Exclude<Subject, "Draft" | "Title">) {
-    const describe = reviewStarted(submission) ? compare(submission.getConfigManager(), subject) : null;
+    const describe = reviewStarted(submission) ? compare(submission.getConfigManager(), subject, by) : null;
     return async () => {
-        const summary = describe?.();
+        const edit = describe?.();
+        const { summary, thread } = typeof edit === "string" ? { summary: edit, thread: undefined } : (edit ?? {});
         if (!summary) return submission.save();
-        await saveReviewChange(submission, { by, subject, summary });
+        await saveReviewChange(submission, { by, subject, summary }, thread);
     };
 }
 
@@ -151,7 +197,7 @@ export function changeLine(change: ReviewChange) {
 }
 
 /** Keep one pointer. Discord holds the notices. No copies of drafts, upload links or private prompts are saved here. */
-export async function saveReviewChange(submission: Submission, edit: Omit<ReviewChange, "at" | "messageId">) {
+export async function saveReviewChange(submission: Submission, edit: Omit<ReviewChange, "at" | "messageId">, linked?: string) {
     const cfg = submission.getConfigManager();
     const previous = cfg.getConfig(C.REVIEW_CHANGE);
     const change: ReviewChange = { ...edit, at: Date.now() };
@@ -168,7 +214,8 @@ export async function saveReviewChange(submission: Submission, edit: Omit<Review
         const thread = await submission.getSubmissionChannel(true);
         if (!thread || thread.id !== submission.getId() || thread.archived || !thread.isSendable()) return;
         const sent = await Notifier.send("review-change", thread, {
-            content: changeLine(change),
+            // Punctuation touching the end can become part of a signed URL.
+            content: linked && change.by ? `<@${change.by}> ${linked}` : changeLine(change),
             allowedMentions: silent,
             flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications],
         });
@@ -194,7 +241,10 @@ export function lastReviewChange(submission: Submission): ReviewChange | null {
             at: file.decidedAt,
             by: file.decidedBy,
             subject: file.kind === "image" ? "Images" : "Files",
-            summary: replacement(file.replaced, file.name),
+            summary:
+                file.replaced === file.name
+                    ? `uploaded a new copy of ${quote(file.name)}`
+                    : `replaced ${quote(file.replaced)} with ${quote(file.name)}`,
         };
     }
     return last;

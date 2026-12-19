@@ -213,3 +213,64 @@ test("a confirmed older upload is new to a reviewer at adoption, even when the d
     assert.match(replies[1], /Nothing has changed/);
     assert.equal(sent.length, 0);
 });
+
+test("raw attachment links preserve Discord signatures, show just the saved alias and never enter the edit record", async () => {
+    const { cfg, sub, sent } = fixture();
+    const raw = `https://cdn.discordapp.com/attachments/${room}/100000000000000021/timeline.zip?ex=00112233&is=0123&hm=ff&`;
+    const other = `https://media.discordapp.net/attachments/${room}/100000000000000022/two%20words.crea.zip?ex=123&hm=abc`;
+    const one = { ...file("1", "timeline.crea.zip"), url: raw };
+    const two = { ...file("2", "two words.crea.zip"), url: other };
+    const prefix = `<@${by}> `;
+    const set = async (files: Image[]) => {
+        const save = prepareReviewEdit(sub, by, "Files");
+        cfg.setConfig(C.ATTACHMENTS, files);
+        await save();
+        assert.doesNotMatch(JSON.stringify(cfg.getConfig(C.REVIEW_CHANGE)), /https?:|hm=|cdn\.discordapp/);
+        return sent.at(-1)!.content;
+    };
+    assert.equal(await set([one]), prefix + "added " + raw + " (timeline.crea.zip)");
+    assert.equal(await set([two]), prefix + "replaced " + raw + " (timeline.crea.zip) with " + other);
+    assert.equal(
+        await set([{ ...two, name: "indicator-test.crea.zip", description: "A note" }]),
+        prefix + "renamed " + other + " to `indicator-test.crea.zip` and updated its description"
+    );
+    assert.equal(await set([]), prefix + "removed " + other + " (indicator-test.crea.zip)");
+    const both = await set([one, two]);
+    assert.equal(both, prefix + "added " + raw + " (timeline.crea.zip) · " + other);
+    const reorder = await set([two, one]);
+    assert.equal(reorder, prefix + "reordered " + other + " · " + raw + " (timeline.crea.zip)");
+    const image = prepareReviewEdit(sub, by, "Images");
+    const imageUrl = raw.replace("timeline.zip", "preview.png");
+    cfg.setConfig(C.IMAGES, [{ ...file("3", "preview.png"), url: imageUrl, processedUrl: "https://example.invalid/token" }]);
+    await image();
+    assert.equal(sent.at(-1)?.content, prefix + "added " + imageUrl);
+});
+
+test("long and mixed upload notices prefer new downloads and never split a URL or expose a non-Discord target", async () => {
+    const { cfg, sub, sent } = fixture();
+    const attachment = (i: number, chars: number) => ({
+        ...file(String(i), i + ".zip"),
+        url: `https://cdn.discordapp.com/attachments/${room}/1000000000000000${i}/${i}.zip?hm=` + "a".repeat(chars),
+    });
+    const older = attachment(1, 1500),
+        next = attachment(2, 1500);
+    cfg.setConfig(C.ATTACHMENTS, [older]);
+    const save = prepareReviewEdit(sub, by, "Files");
+    cfg.setConfig(C.ATTACHMENTS, [next]);
+    await save();
+    assert.equal(sent[0].content, "<@" + by + "> replaced `1.zip` with " + next.url);
+    const multi = prepareReviewEdit(sub, by, "Files");
+    const many = Array.from({ length: 9 }, (_, i) => attachment(i + 3, 300));
+    cfg.setConfig(C.ATTACHMENTS, [...many, file("private", "other.zip")]);
+    await multi();
+    const contents = sent[1].content!;
+    assert.ok(contents.length <= 2000);
+    const links = contents.match(/https:\/\/\S+/g) ?? [];
+    assert.ok(links.length > 0 && links.every((url) => many.some((f) => f.url === url)));
+    assert.doesNotMatch(contents, /example.invalid/);
+    assert.match(contents, /and \d+ more/);
+    const huge = prepareReviewEdit(sub, by, "Images");
+    cfg.setConfig(C.IMAGES, [attachment(20, 2100)]);
+    await huge();
+    assert.equal(sent[2].content, "<@" + by + "> added `20.zip`.");
+});
