@@ -215,7 +215,7 @@ export class StarterEmbed {
             room -= value.length + "Review".length;
         }
         if (record) {
-            const field = testingField(record, finding ?? cachedFinding(submission, record), draft?.id, room);
+            const field = testingField(record, finding ?? cachedFinding(submission, record), draft?.id, room, files);
             if (field) embed.addFields(field);
         }
         if (feedback) embed.addFields(feedback);

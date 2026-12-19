@@ -48,6 +48,7 @@ export class Submission {
         this.id = id;
         this.folderPath = safeWorkspacePath(folderPath);
         this.config = new ConfigManager(safeJoinPath(this.folderPath, 'submission.json'));
+        this.config.setChangeListener(() => this.recheckTestFiles());
         this.revisions = new RevisionManager(this, safeJoinPath(this.folderPath, 'revisions'));
 
         this.extraction = new SubmissionExtraction(this);
@@ -255,12 +256,33 @@ export class Submission {
     public async load() {
         await this.config.loadConfig();
         await this.revisions.load();
+        this.savedSelection = this.testSelection();
     }
 
     public get publishingInProgress(): boolean { return this.publishing.inProgress; }
 
     public isDiscarded(): boolean {
         return this.discarded;
+    }
+
+    private savedSelection?: string;
+    private testSelection() {
+        if (!this.config.getConfig(SubmissionConfigs.CREA_RECORD)) return;
+        return JSON.stringify((this.config.getConfig(SubmissionConfigs.ATTACHMENTS) ?? [])
+            .map(file => [file?.id, file?.hash, file?.name]).sort());
+    }
+
+    private recheckTestFiles() {
+        if (this.discarded) return;
+        const selection = this.testSelection();
+        const previous = this.savedSelection;
+        this.savedSelection = selection;
+        if (previous === undefined || selection === undefined || previous === selection) return;
+        // The service can see the committed selection now. Don't wait on
+        // network IO or re-enter the submission queue from this save.
+        void import("../crea/CreaRecord.js").then(({ refreshCreaRecord }) =>
+            refreshCreaRecord(this.guildHolder, this.id, true)
+        ).catch(() => console.warn(`Could not recheck Crea files for submission ${this.id}.`));
     }
 
     public async save(requireSuccess = false) {

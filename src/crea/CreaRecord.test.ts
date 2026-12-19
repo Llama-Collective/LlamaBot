@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { APIEmbedField } from "discord.js";
 import "../testing/nativeStubs.js";
 
 const { findingEmbed, recordLink, recordStateOf, sameRecordState } = await import("./CreaRecord.js");
@@ -93,5 +94,49 @@ test("a packed checklist keeps the evidence pointer whole or omits the field", (
         if (!field) { assert.ok(limit < 160); continue; }
         assert.ok(field.value.length <= 1024 && field.value.length + field.name.length <= limit);
         assert.ok(field.value.includes(`[View evidence](<${recordLink(ID, check)}>)`));
+    }
+});
+
+test("a saved test follows its actual inputs, including when the draft id and filename did not change", () => {
+    const used = { id: "123", name: "lamp.litematic", hash: "a".repeat(64), changed: false };
+    const other = { id: "124", name: "spare.schem", hash: "b".repeat(64) };
+    const response = recordStateOf({ recordId: ID, summary: { ...summary, files: [used, other],
+        latest: { ...check, outcome: "pass", files: [used] } } })!;
+    const current = (selected: typeof other[]) => testingField(response, response.latest, check.revision, 1400, selected)!;
+    assert.equal(current([used]).name, "Crea testing · Pass");
+    assert.match(current([{ ...used, name: "lever.schem" }]).value, /Files used.*lever\.schem/);
+    assert.doesNotMatch(current([used, { ...other, hash: "d".repeat(64) }]).name, /outdated/);
+    assert.doesNotMatch(current([{ ...used, id: "234" }]).name, /outdated/);
+    for (const selection of [[], [other], [{ ...used, hash: "c".repeat(64) }]]) {
+        const field = current(selection);
+        assert.equal(field.name, "Crea testing · Pass · Potentially outdated");
+        assert.match(field.value, /Changed or removed.*lamp\.litematic/);
+        assert.doesNotMatch(field.value, /spare|a{64}/);
+        assert.match(field.value, /View evidence/);
+        assert.equal(testingField(response, undefined, check.revision, 1200, selection)?.name, "Crea testing · Potentially outdated");
+    }
+    assert.equal(current([{ ...used, hash: "" }]).name, "Crea testing · Pass");
+    const older = { ...response.latest!, files: [{ ...used, changed: true }] };
+    const embed = findingEmbed(response, older, check.revision).toJSON();
+    assert.match(embed.title!, /Pass · Potentially outdated/);
+    assert.ok(embed.fields?.some(row => row.name === "Changed or removed" && row.value === "lamp.litematic"));
+    assert.ok(!JSON.stringify(embed).includes(used.hash));
+});
+
+test("file warnings survive tight budgets and malformed filenames cannot inject markup", () => {
+    const files = Array.from({length: 40}, (_, i) => ({id: String(i), name: "*".repeat(145) + ".litematic",
+        hash: i.toString(16).padStart(64, "0"), changed: true}));
+    const latest = { ...check, files: [...files, ...["<@123>", "@everyone", "https://attack", "foo\nbar"].map((name, i) =>
+        ({...files[i], name, hash: (100+i).toString(16).padStart(64, "0")}))] };
+    const state = recordStateOf({recordId: ID, summary: {...summary, latest}})!;
+    assert.deepEqual(state.latest?.files, files);
+    const embed = findingEmbed(state, state.latest!, check.revision).toJSON();
+    assert.ok(embed.fields?.every(row => row.value.length <= 1024));
+    assert.doesNotMatch(JSON.stringify(embed), /@everyone|<@|attack|foo/);
+    for (const room of [210, 240, 410, 1000, 3000]) {
+        const field: APIEmbedField = testingField(state, state.latest, check.revision, room)!;
+        assert.match(field.name, /Potentially outdated/);
+        assert.ok(field.value.includes(recordLink(ID, check)));
+        assert.ok(field.value.length <= 1024 && field.value.length + field.name.length <= room);
     }
 });

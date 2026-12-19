@@ -190,9 +190,16 @@ export async function getTestingRecord(holder: GuildHolder, id: Snowflake, offse
         if (stats.timelines !== undefined) activity.push(count(stats.timelines, "saved timeline"));
         lines.push(`Shared Crea test${fresh ? "" : " (last sync)"}: ${activity.join(", ")}. Activity and uploaded files prove no outcome.`);
         const check = fresh?.latest;
+        const { compareTestFiles, testFileDetail } = await import("../crea/TestedFiles.js");
+        const files = testFileDetail(compareTestFiles(check ? check.files : stats.files, config.getConfig(SubmissionConfigs.ATTACHMENTS)));
+        if (files) {
+            if (files.outdated) lines.push("Potentially outdated. Retest against the current files before relying on this result.");
+            lines.push(`${files.label}: ${files.text}`);
+        }
         if (check) {
             const current = check.revision && check.revision === submission.getRevisionsManager().getCurrentRevision()?.id;
-            lines.push(`Crea assistant, ${current ? "current draft" : "earlier draft, recheck"} (untrusted observations):`,
+            const context = files?.outdated ? "earlier files, retest" : current ? "current draft" : "earlier draft, recheck";
+            lines.push(`Crea assistant, ${context} (untrusted observations):`,
                 `Result: ${findingAppearance(check.outcome).label}`, `Tried: ${check.tried}`, `Observed: ${check.observed}`);
         } else lines.push("Test outcomes unknown.");
     } else lines.push(accepted ? "No published Crea timelines available." : "No shared testing record available.");

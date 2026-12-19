@@ -8,6 +8,7 @@ import type { APIEmbed, ButtonInteraction } from "discord.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { Submission } from "../submissions/Submission.js";
+import type { Attachment } from "../submissions/Attachment.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
@@ -19,6 +20,16 @@ const { refreshCreaRecord, cachedFinding, restoreTestingPanels } = await import(
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const room = "150000000000000001", author = "150000000000000002";
 const shared = { state: "open", submission: 31.75 } as const;
+
+/** Exercise the outer record refresh while leaving the queued Discord panel redraw to its own tests. */
+function withoutPanelRedraw() {
+    let inside = false;
+    return async (task: () => Promise<void>) => {
+        if (inside) return;
+        inside = true;
+        try { await task(); } finally { inside = false; }
+    };
+}
 
 function fixture() {
     const holder = fakeGuild();
@@ -248,7 +259,7 @@ test("saved findings refresh immediately and announce once across repeated reads
     cfg.setConfig(C.CREA_FINDINGS_SEEN, []);
     const sent: { embeds: APIEmbed[]; nonce: string; allowedMentions: unknown }[] = [];
     const thread = { archived: false, locked: false, isSendable: () => true, send: async (options: typeof sent[number]) => { sent.push(options); } };
-    Object.assign(submission, { run: (task: () => Promise<void>) => task(), save: async () => {}, getSubmissionChannel: async () => thread });
+    Object.assign(submission, { run: withoutPanelRedraw(), save: async () => {}, getSubmissionChannel: async () => thread });
     const at = Date.now();
     const finding = { conversation: "conv_test", at, tried: "Toggled lever", observed: "Lit lamp", outcome: "pass", revision: "150000000000000003", tester: "Alex" };
     let latest: typeof finding[] = [];
@@ -256,8 +267,6 @@ test("saved findings refresh immediately and announce once across repeated reads
         const data = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
         return Response.json(data.kind === "balance" ? shared : { recordId: "AAAAAAAAAAAAAAAAAAAAAA", summary: { people: 1, conversations: 1, lastActivity: at, latest: latest[0], recent: latest } });
     });
-    // Disable actual message edits while still exercising the announcement path.
-    Object.assign(thread, { messages: { fetch: async () => { throw new Error("fixture only"); } } });
     await refreshCreaRecord(holder, room);
     latest = [{ ...finding, at: at + 2, observed: "Wrong setup", outcome: "invalid" }, { ...finding, at: at + 1, observed: "Lamp went dark", outcome: "fail" }, finding];
     await refreshCreaRecord(holder, room, true);
@@ -272,4 +281,86 @@ test("saved findings refresh immediately and announce once across repeated reads
     assert.equal(cfg.getConfig(C.CREA_FINDINGS_SEEN)?.length, 3);
     await refreshCreaRecord(holder, room, true);
     assert.equal(sent.length, 2);
+});
+
+test("a replacement and restoration amend the original evidence embed without a new post or ping", async t => {
+    const { holder, cfg, submission } = fixture();
+    const file = { id: "150000000000000004", name: "lamp.litematic", hash: "1".repeat(64) };
+    const replacement = { ...file, hash: "2".repeat(64) };
+    cfg.setConfig(C.ATTACHMENTS, [file as Attachment]);
+    cfg.setConfig(C.STATUS_MESSAGE_ID, "150000000000000009");
+    cfg.setConfig(C.CREA_FINDINGS_SEEN, []);
+    const bot = "150000000000000005";
+    const sent: APIEmbed[] = [], edits: APIEmbed[] = [];
+    const message = { id: "150000000000000006", channelId: room, author: { id: bot }, webhookId: null, embeds: [] as APIEmbed[],
+        edit: async (options: {embeds: APIEmbed[]; allowedMentions: unknown}) => {
+            assert.deepEqual(options.allowedMentions, { parse: [] });
+            message.embeds = options.embeds;
+            edits.push(message.embeds[0]);
+        } };
+    const thread = { id: room, client: { user: { id: bot } }, archived: false, locked: false, isSendable: () => true,
+        send: async (options: {embeds: APIEmbed[]}) => { message.embeds = options.embeds; sent.push(options.embeds[0]); return message; },
+        messages: { fetch: async (query: { message: string }) => query.message === message.id ? message : null } };
+    Object.assign(submission, { run: withoutPanelRedraw(), save: async () => {}, getSubmissionChannel: async () => thread });
+    const latest = { conversation: "lamp", at: Date.now(), tried: "Used lever", observed: "Lamp lit", tester: "Ava",
+        revision: "150000000000000003", outcome: "pass", files: [{...file, changed: false}] };
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const data = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
+        return Response.json(data.kind === "balance" ? shared : { recordId: "A".repeat(22), summary: {
+            people: 1, conversations: 1, lastActivity: latest.at, latest, recent: [latest],
+        } });
+    });
+    const refresh = () => refreshCreaRecord(holder, room, true);
+    await refresh();
+    assert.equal(sent[0].title, "Crea finding · Pass");
+    cfg.setConfig(C.ATTACHMENTS, [replacement as Attachment]);
+    message.author.id = "someone-else";
+    await refresh();
+    assert.equal(edits.length, 0);
+    message.author.id = bot;
+    await refresh();
+    await refresh();
+    assert.equal(edits.length, 1);
+    assert.match(edits[0].title!, /Potentially outdated/);
+    cfg.setConfig(C.ATTACHMENTS, [file as Attachment]);
+    await refresh();
+    assert.equal(edits[1].title, "Crea finding · Pass");
+    assert.equal(sent.length, 1);
+    assert.deepEqual(edits[1], sent[0]);
+});
+
+test("a durable file edit refreshes Crea outside the submission queue without waiting for another test", async t => {
+    const { holder } = fixture();
+    const { Submission } = await import("../submissions/Submission.js");
+    const folder = await fs.mkdtemp(path.join(process.cwd(), ".test-crea-files-"));
+    t.after(() => fs.rm(folder, { recursive: true, force: true }));
+    const recordId = "A".repeat(22);
+    const summary = { people: 1, conversations: 0, lastActivity: 1 };
+    const file = { id: "150000000000000004", name: "lamp.litematic", hash: "a".repeat(64) };
+    const stored = path.join(folder, "submission.json");
+    await fs.writeFile(stored, JSON.stringify({
+        [C.CREA_RECORD.id]: { id: recordId, ...summary }, [C.ATTACHMENTS.id]: [file], [C.STATUS.id]: SubmissionStatus.WAITING,
+    }));
+    const sub = new Submission(holder, room, folder);
+    Object.assign(holder, { getSubmissionsManager: () => ({ getSubmission: async () => sub }) });
+    Object.assign(sub, { getSubmissionChannel: async () => null });
+    const received: string[] = [];
+    const seen = Promise.withResolvers<void>();
+    t.mock.method(globalThis, "fetch", async () => {
+        received.push(JSON.parse(await fs.readFile(stored, "utf8"))[C.ATTACHMENTS.id][0].hash);
+        seen.resolve();
+        return Response.json({ recordId, summary });
+    });
+    await sub.load();
+    const cfg = sub.getConfigManager();
+    cfg.setConfig(C.NAME, "A title edit");
+    await sub.save(true);
+    await sub.run(async () => {
+        cfg.setConfig(C.ATTACHMENTS, [{...file, hash: "b".repeat(64)} as Attachment]);
+        await sub.save(true);
+    });
+    await seen.promise;
+    await new Promise(resolve => setImmediate(resolve));
+    await sub.save();
+    assert.deepEqual(received, ["b".repeat(64)]);
 });

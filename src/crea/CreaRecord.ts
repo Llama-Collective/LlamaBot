@@ -5,20 +5,23 @@ import { routeNotice } from "../notify/NoticePolicy.js";
 import { isThreadQuiet } from "../notify/ThreadQuiet.js";
 import { isOpenStatus } from "../submissions/SubmissionRules.js";
 import { card, type Tone } from "../ui/Design.js";
+import { editExactMessage } from "../ui/Outbound.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { CREA_APP_URL, sendToCrea } from "./CreaClient.js";
 import { signMessage } from "./CreaGrant.js";
 import { refreshTestingCredits, testingEnabled } from "./TestingCredits.js";
+import { compareTestFiles, testFileDetail, testedFiles, type TestedFile } from "./TestedFiles.js";
 
-/** Only the link and counts are durable. Public assistant findings live in memory until refreshed. */
+/** Only the link, counts and test file identities are durable. Findings stay in memory. */
 export type CreaRecordState = {
     readonly id: string;
     readonly people: number;
     readonly conversations: number;
     readonly timelines?: number;
     readonly lastActivity: number | null;
+    readonly files?: readonly TestedFile[];
 };
 
 export type CreaFinding = {
@@ -30,7 +33,9 @@ export type CreaFinding = {
     readonly conversation: string;
     readonly revision: string | null;
     readonly tester: string;
+    readonly files?: readonly TestedFile[];
 };
+export type FindingNotice = { readonly message: string; readonly stamp: string };
 type Snapshot = CreaRecordState & { readonly latest?: CreaFinding; readonly recent?: readonly CreaFinding[] };
 const RECORD_ID = /^[A-Za-z0-9_-]{22}$/;
 const snowflake = /^\d{17,20}$/;
@@ -53,12 +58,13 @@ function safeLine(s: unknown, limit = 180): s is string {
 
 function finding(input: unknown): CreaFinding | undefined {
     if (!input || typeof input !== "object") return;
-    const { at, tried, observed, next, outcome, conversation, revision, tester } = input as Record<string, unknown>;
+    const { at, tried, observed, next, outcome, conversation, revision, tester, files } = input as Record<string, unknown>;
     if (!count(at) || !safeLine(tried) || !safeLine(observed) || (next !== undefined && !safeLine(next)) ||
         (outcome !== undefined && outcome !== "pass" && outcome !== "fail" && outcome !== "mixed" && outcome !== "invalid") ||
         typeof conversation !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(conversation) ||
         !(revision === null || (typeof revision === "string" && snowflake.test(revision)))) return;
-    return { at, tried: tried.trim(), observed: observed.trim(), ...(typeof next === "string" ? { next: next.trim() } : {}),
+    const used = testedFiles(files);
+    return { at, tried: tried.trim(), observed: observed.trim(), ...(typeof next === "string" ? { next: next.trim() } : {}), ...(used && { files: used }),
         ...(outcome ? { outcome } : {}), conversation,
         revision, tester: safeLine(tester, 64) ? tester.trim() : "Tester" };
 }
@@ -75,11 +81,14 @@ export function findingAppearance(outcome: CreaFinding["outcome"]): { label: str
 
 export function findingEmbed(summary: CreaRecordState, check: CreaFinding, draft?: string) {
     const { label, tone } = findingAppearance(check.outcome);
+    const detail = testFileDetail(check.files);
     const older = !draft || check.revision !== draft;
-    return card(`Crea finding · ${label}`, tone, `${escapeMarkdown(check.tester)}${older ? " · Earlier draft" : ""}`)
+    return card(`Crea finding · ${label}${detail?.outdated ? " · Potentially outdated" : ""}`, detail?.outdated ? "waiting" : tone,
+        `${escapeMarkdown(check.tester)}${older && !detail?.outdated ? " · Earlier draft" : ""}`)
         .addFields(
             { name: "Tried", value: escapeMarkdown(check.tried) },
             { name: "Observed", value: escapeMarkdown(check.observed) },
+            ...(detail ? [{ name: detail.label, value: detail.text }] : []),
             { name: "Evidence", value: `[View test](<${recordLink(summary.id, check)}>)` },
         );
 }
@@ -92,13 +101,16 @@ export function recordStateOf(answer: unknown): Snapshot | null {
     const { people, conversations, timelines, lastActivity, latest, recent } = summary as Record<string, unknown>;
     if (!count(people) || !count(conversations) || !(lastActivity === null || count(lastActivity))) return null;
     const check = people && conversations && finding(latest);
-    return { id: recordId, people, conversations, lastActivity, ...(count(timelines) ? { timelines } : {}), ...(check ? { latest: check } : {}), ...(people && conversations && Array.isArray(recent) ? { recent: recent.slice(0, 32).map(finding).filter((value): value is CreaFinding => !!value) } : {}) };
+    const files = testedFiles((summary as Record<string, unknown>).files);
+    return { id: recordId, people, conversations, lastActivity, ...(files && { files }), ...(count(timelines) ? { timelines } : {}),
+        ...(check ? { latest: check } : {}), ...(people && conversations && Array.isArray(recent)
+            ? { recent: recent.slice(0, 32).map(finding).filter((value): value is CreaFinding => !!value) } : {}) };
 }
 
 export function sameRecordState(a: Snapshot | null, b: Snapshot | null): boolean {
     return a === b || (a !== null && b !== null && a.id === b.id && a.people === b.people &&
         a.conversations === b.conversations && a.lastActivity === b.lastActivity && a.timelines === b.timelines &&
-        JSON.stringify(a.latest) === JSON.stringify(b.latest));
+        JSON.stringify(a.files) === JSON.stringify(b.files) && JSON.stringify(a.latest) === JSON.stringify(b.latest));
 }
 
 export async function fetchCreaRecord(archive: string, submission: string, key: KeyObject): Promise<Snapshot> {
@@ -228,21 +240,56 @@ function findingId(summary: CreaRecordState, check: CreaFinding): string {
 async function announceFindings(submission: Submission, summary: CreaRecordState, findings: readonly CreaFinding[]): Promise<void> {
     const config = submission.getConfigManager();
     const seen = new Set(config.getConfig(SubmissionConfigs.CREA_FINDINGS_SEEN) ?? []);
-    const pending = findings.filter(check => !seen.has(findingId(summary, check)));
+    const notices = { ...config.getConfig(SubmissionConfigs.CREA_FINDING_NOTICES) };
+    const selected = config.getConfig(SubmissionConfigs.ATTACHMENTS);
+    const pending = findings.flatMap(original => {
+        const id = findingId(summary, original);
+        const files = compareTestFiles(original.files, selected);
+        const stamp = createHash("sha256").update(JSON.stringify(testFileDetail(files) ?? null)).digest("hex").slice(0, 24);
+        const old = notices[id];
+        if (seen.has(id) && (!old || !files?.length || old.stamp === stamp || original.outcome === "invalid")) return [];
+        return [{ id, check: { ...original, files }, stamp }];
+    });
     if (!pending.length) return;
     const thread = await submission.getSubmissionChannel(true);
     if (!thread || thread.locked) return;
-    for (const check of pending.sort((a, b) => a.at - b.at)) {
-        const id = findingId(summary, check);
-        if (seen.has(id)) continue;
+    for (const { id, check, stamp } of pending.sort((a, b) => a.check.at - b.check.at)) {
+        const old = notices[id];
+        if (seen.has(id)) {
+            // Amend our own evidence card in place. Never repost a deleted or
+            // hidden finding, ping the tester, or reopen a thread for an edit.
+            if (!old || old.stamp === stamp || !snowflake.test(old.message) || thread.archived || thread.id !== submission.getId()) continue;
+            try {
+                const message = await thread.messages.fetch({ message: old.message, force: true, cache: false });
+                if (message.id !== old.message || message.webhookId || message.author.id !== thread.client.user.id ||
+                    message.channelId !== thread.id || message.embeds.length !== 1 ||
+                    !message.embeds[0].fields.some(field => field.name === "Evidence" && field.value === `[View test](<${recordLink(summary.id, check)}>)`)) continue;
+                await editExactMessage(message, {
+                    embeds: [findingEmbed(summary, check, submission.getRevisionsManager().getCurrentRevision()?.id).toJSON()],
+                    allowedMentions: { parse: [] },
+                });
+                notices[id] = { ...old, stamp };
+                config.setConfig(SubmissionConfigs.CREA_FINDING_NOTICES, { ...notices });
+                await submission.save();
+            } catch {
+                console.warn(`Could not refresh a Crea finding in submission ${submission.getId()}.`);
+            }
+            continue;
+        }
         if (check.outcome !== "invalid" && routeNotice(submission.getGuildHolder(), "crea-finding", submission.getId(), isThreadQuiet(submission)) === "post") {
             if (thread.archived) await thread.setArchived(false);
             if (!thread.isSendable()) return;
-            await Notifier.send("crea-finding", thread, {
+            const sent = await Notifier.send("crea-finding", thread, {
                 embeds: [findingEmbed(summary, check, submission.getRevisionsManager().getCurrentRevision()?.id).toJSON()],
                 allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications],
                 nonce: id, enforceNonce: true,
             });
+            if (sent?.id) {
+                notices[id] = { message: sent.id, stamp };
+                // Crea returns the 32 most recent visible findings.
+                while (Object.keys(notices).length > 32) delete notices[Object.keys(notices)[0]];
+                config.setConfig(SubmissionConfigs.CREA_FINDING_NOTICES, { ...notices });
+            }
         }
         seen.add(id);
         config.setConfig(SubmissionConfigs.CREA_FINDINGS_SEEN, [...seen].slice(-256));

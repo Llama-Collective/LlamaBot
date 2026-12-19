@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs/promises";
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { Collection, type Message, type TextThreadChannel } from "discord.js";
 import type { Bot } from "../Bot.js";
@@ -160,6 +161,19 @@ test("cached downloads are identified without another download, Minecraft versio
         assert.deepEqual(await fs.readdir(folder), [file.path]);
     } finally {
         await fs.rm(folder, { recursive: true, force: true });
+    }
+});
+
+test("a cached schematic uses the digest of the actual download even if metadata parsing fails", async t => {
+    const folder = await fs.mkdtemp(path.join(process.cwd(), "attachment-test-"));
+    t.after(() => fs.rm(folder, { recursive: true, force: true }));
+    t.mock.method(globalThis, "fetch", async () => Response.json([]));
+    const file = attachment("legacy.litematic");
+    file.path = getFileKey(file);
+    for (const bytes of ["first", "newer"]) {
+        await fs.writeFile(path.join(folder, file.path), bytes);
+        await analyzeAttachments([file], folder);
+        assert.equal(file.hash, createHash("sha256").update(bytes).digest("hex"));
     }
 });
 

@@ -1,4 +1,5 @@
 import fs from 'fs/promises'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import got from 'got'
 import sharp from 'sharp'
@@ -131,7 +132,11 @@ async function readNbtFile(filePath: string): Promise<Buffer> {
 async function analyzeSchematic(attachment: Attachment, attachmentPath: string, mcMeta: MCMeta): Promise<void> {
     const kind = isAttachmentLitematic(attachment) ? "litematic" : "schematic";
     try {
-        const data = await parseNbtWithLimit(await readNbtFile(attachmentPath), MAX_SCHEMATIC_NBT_BYTES);
+        const bytes = await readNbtFile(attachmentPath);
+        // Re-selected cached uploads may predate hashes. Use the original
+        // bytes Crea receives, before decompressing or interpreting the NBT.
+        attachment.hash = createHash("sha256").update(bytes).digest("hex");
+        const data = await parseNbtWithLimit(bytes, MAX_SCHEMATIC_NBT_BYTES);
         const prefix = data.has('Schematic.DataVersion') ? 'Schematic.' : '';
         const version = data.get(kind === 'litematic' ? 'MinecraftDataVersion' : prefix + 'DataVersion');
         const fields = kind === 'litematic' ? ['x', 'y', 'z'].map(dim => 'Metadata.EnclosingSize.' + dim)
@@ -208,7 +213,7 @@ export async function analyzeZip(attachment: Attachment, source: string | Buffer
 
         attachment.wdl = optimized && !sessions.length ? { optimized } : {};
 
-        let versions = new Set<string>();
+        const versions = new Set<string>();
         for (const world of analysis) {
             if (world.version) {
                 versions.add(world.version);

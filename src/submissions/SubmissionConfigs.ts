@@ -8,10 +8,9 @@ import { Attachment } from "./Attachment.js";
 import { Author, DiscordAuthor } from "./Author.js";
 import { DiscordPostReference } from "../archive/ArchiveEntry.js";
 import { Reference } from "../utils/ReferenceUtils.js";
-import type { CreaRecordState } from "../crea/CreaRecord.js";
+import type { CreaRecordState, FindingNotice } from "../crea/CreaRecord.js";
 import type { CreaPublishChoice } from "../crea/CreaPublish.js";
-import type { ReviewChange } from "./SubmissionState.js";
-import type { AgentState, AnnouncementDraft, Candidate, ConversationSource, EditorChange, EntryRelation, FeedbackItem, LabelledMessage, LastLooked, PendingChange, StaffSuggestion } from "./SubmissionState.js";
+import type { AgentState, AnnouncementDraft, Candidate, ConversationSource, EditorChange, EntryRelation, FeedbackItem, LabelledMessage, LastLooked, PendingChange, ReviewChange, StaffSuggestion } from "./SubmissionState.js";
 
 export const SubmissionConfigs = {
     /**
@@ -55,6 +54,8 @@ export const SubmissionConfigs = {
     CREA_RECORD: new Config<CreaRecordState | null>("crea_record", null, isObjectOrNull),
     /** Fingerprints of public findings already announced in this thread. */
     CREA_FINDINGS_SEEN: new Config<string[] | null>("crea_findings_seen", null, isArrayOrNull),
+    /** Pointers to our own recent public notices. No tool output or conversations. */
+    CREA_FINDING_NOTICES: new Config<Record<string, FindingNotice>>("crea_finding_notices", {}),
     /** Discord pictures for testers, local to this submission. Kept out of grants, archive posts and attachments. */
     CREA_AVATARS: new Config<Record<Snowflake, string>>("crea_avatars", {}),
     /** The editor's confirmation of the published Crea copy (M5.2): the timelines it leaves out, and who confirmed. */
