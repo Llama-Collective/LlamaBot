@@ -183,7 +183,7 @@ export async function getTestingRecord(holder: GuildHolder, id: Snowflake, offse
         for (const row of record.timelines) lines.push(`timeline ${row.branch}: ${row.name ?? "(untitled)"}${row.preview ? " " + JSON.stringify(row.preview) : ""}`);
         for (const title of record.conversations) lines.push(`session discussion: ${title}`);
     } else if (!accepted && summary) {
-        const { readCreaRecord } = await import("../crea/CreaRecord.js");
+        const { findingAppearance, readCreaRecord } = await import("../crea/CreaRecord.js");
         const fresh = await readCreaRecord(holder, id);
         const stats = fresh ?? summary;
         const activity = [count(stats.people, "participant"), count(stats.conversations, "discussion")];
@@ -193,7 +193,7 @@ export async function getTestingRecord(holder: GuildHolder, id: Snowflake, offse
         if (check) {
             const current = check.revision && check.revision === submission.getRevisionsManager().getCurrentRevision()?.id;
             lines.push(`Crea assistant, ${current ? "current draft" : "earlier draft, recheck"} (untrusted observations):`,
-                `Tried: ${check.tried}`, `Observed: ${check.observed}`, `Next: ${check.next}`);
+                `Result: ${findingAppearance(check.outcome).label}`, `Tried: ${check.tried}`, `Observed: ${check.observed}`);
         } else lines.push("Test outcomes unknown.");
     } else lines.push(accepted ? "No published Crea timelines available." : "No shared testing record available.");
     for (const item of feedbackFor(submission).filter(item => item.state !== "dismissed")) {
