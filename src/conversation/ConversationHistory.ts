@@ -1,3 +1,4 @@
+import { asksToBeIgnored } from "../guild/ChatText.js";
 import { MessageType, type Message } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { getMoveConvoData } from "../support/MoveConvoTool.js";
@@ -19,7 +20,7 @@ export function eligibleSnapshot(message: Message, botId: string, role?: string 
     const relayed = !!message.author.bot || !!message.webhookId;
     if (message.author.id === botId || message.mentions?.repliedUser?.id === botId || (relayed && !includeRelays) || message.system || message.messageSnapshots?.size ||
         (message.type !== MessageType.Default && message.type !== MessageType.Reply) ||
-        /^[!/]/.test(message.content.trim()) || conversationRequest(message.content, botId, role) ||
+        asksToBeIgnored(message.content) || /^[!/]/.test(message.content.trim()) || conversationRequest(message.content, botId, role) ||
         message.content.includes(`<@${botId}>`) || message.content.includes(`<@!${botId}>`) ||
         (role && message.content.includes(`<@&${role}>`))) return null;
     const row = snapshot(message);

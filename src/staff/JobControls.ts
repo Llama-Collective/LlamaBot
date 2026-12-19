@@ -6,7 +6,7 @@ import { one } from "../components/CustomIds.js";
 import { isFeatureOn } from "../features/Features.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { Notifier } from "../notify/Notifier.js";
-import { admin, canRead, freshStaff, manager, noPings } from "./Access.js";
+import { admin, canRead, freshStaff, manager, mayShare } from "./Access.js";
 import { findJob, listJobs, type Job } from "./Jobs.js";
 
 export type JobRequest = { action: "list" | "recent" | "mine" | "status" | "stop"; id?: string };
@@ -41,11 +41,13 @@ const id = one("staff-jobs");
 const control = (arg: string, label: string, style?: ButtonStyle) => button(id.write(arg), label, style);
 export const openJobs = () => control("open:list:1", "View jobs");
 
-export async function visibleJobs(holder: GuildHolder, member: GuildMember, filter: string) {
+export async function visibleJobs(holder: GuildHolder, member: GuildMember, filter: string, room?:string) {
     const rows: Job[] = [];
     for (const job of listJobs(holder, filter === "recent" || filter.startsWith("J"))) {
         if (filter === "mine" && job.info.owner !== member.id || filter.startsWith("J") && job.id !== filter) continue;
-        if (await visible(job, member)) rows.push(job);
+        if (!await visible(job,member)) continue;
+        if (room && (job.info.admin || job.info.channel && !await mayShare(holder,job.info.channel,room))) continue;
+        rows.push(job);
     }
     return rows;
 }
@@ -55,12 +57,16 @@ const state = {
     cancelled: "Cancelled", completed: "Finished", failed: "Failed",
 };
 
-export function jobPage(jobs: readonly Job[], member: GuildMember, filter: string, index: number, receipt?: string): Page {
+export function jobPage(jobs: readonly Job[], member: GuildMember, filter: string, index: number, receipt?: string, shared = false): Page {
     const pages = Math.max(1, Math.ceil(jobs.length / PAGE));
     index = Math.min(Math.max(1, index), pages);
     const shown = jobs.slice((index - 1) * PAGE, index * PAGE);
     const single = filter.startsWith("J");
     const title = filter === "recent" ? "Recent jobs" : filter === "mine" ? "Your active jobs" : single ? "Job status" : "Active jobs";
+    const control = (value:string,label:string,style?:ButtonStyle) => {
+        const argument = shared ? value + (value.startsWith("cancel:") ? ":1" : "") + ":" + member.id : value;
+        return button(id.write(argument),label,style);
+    };
     const nav = [control(`page:${filter}:${index}`, "Refresh")];
     if (index > 1) nav.push(control(`page:${filter}:${index - 1}`, "Previous"));
     if (index < pages) nav.push(control(`page:${filter}:${index + 1}`, "Next"));
@@ -75,7 +81,7 @@ export function jobPage(jobs: readonly Job[], member: GuildMember, filter: strin
         tone: shown.length ? "teal" : "muted",
         sections: shown.map(job => {
             const amount = job.total !== undefined ? `${job.done}/${job.total}` : job.done ? String(job.done) : "";
-            const owner = job.info.owner === member.id ? "You" : job.info.owner ? `<@${job.info.owner}>` : "LlamaBot";
+            const owner = !shared && job.info.owner === member.id ? "You" : job.info.owner ? `<@${job.info.owner}>` : "LlamaBot";
             const place = job.info.channel ? `<#${job.info.channel}>` : "";
             const stage = job.active && job.cancelMode === "locked" ? "Finishing a transaction" : job.active ? job.stage : "";
             const detail = [state[job.status], stage, amount].filter(Boolean).join("  ·  ");
@@ -90,31 +96,37 @@ export function jobPage(jobs: readonly Job[], member: GuildMember, filter: strin
     };
 }
 
-export async function jobsMessage(holder: GuildHolder, member: GuildMember, filter: string, index: number, receipt?: string, art = false) {
-    return page(jobPage(await visibleJobs(holder, member, filter), member, filter, index, receipt), art);
+export async function jobsMessage(holder: GuildHolder, member: GuildMember, filter: string, index: number, receipt?: string, art = false, room?:string) {
+    return page(jobPage(await visibleJobs(holder, member, filter, room), member, filter, index, receipt, !!room), art);
 }
 
-/** A public mention never reveals a job name, owner, status or source. */
+/** Show action buttons immediately. The public list is limited to jobs safe to discuss in this room. */
+export async function postJobs(holder:GuildHolder, message:Message<true>, member:GuildMember, filter:string, receipt?:string) {
+    const me = message.guild.members.me;
+    const art = !!me && canIllustrate(message.channel.permissionsFor(me));
+    const screen = await jobsMessage(holder,member,filter,1,receipt,art,message.channelId);
+    return Notifier.reply("command-output",message,{
+        ...screen,flags:[MessageFlags.IsComponentsV2, MessageFlags.SuppressNotifications],
+    });
+}
+
+/** A precise stop request can end one unambiguous, visible job owned by the requester, even without a model. */
 export async function handleJobRequest(holder: GuildHolder, message: Message<true>, request: JobRequest): Promise<void> {
     const member = await freshStaff(holder, message.author.id);
     if (!member || !enabled(holder)) return;
     let filter = request.id ?? request.action;
-    let result: string | undefined;
+    let receipt:string|undefined;
     if (request.action === "stop") {
-        const job = request.id === "mine" || request.id === "import"
-            ? listJobs(holder).find(row => row.info.owner === member.id && (request.id !== "import" || row.info.kind === "Conversation import"))
-            : findJob(holder, request.id!);
-        if (filter === "import") filter = "mine";
-        if (job && job.info.owner === member.id && await visible(job, member)) {
-            job.stop();
-            result = job.status === "cancelled" ? "Cancelled." : job.signal.aborted ? "Stopping after the current change." : undefined;
+        const mine = request.id === "mine" || request.id === "import";
+        const candidates = (await visibleJobs(holder,member,"mine",message.channelId))
+            .filter(job => mine ? request.id !== "import" || job.info.kind === "Conversation import" : job.id === request.id);
+        const job = candidates.length === 1 ? candidates[0] : undefined;
+        if (job && mayStop(job,member)) {
             filter = job.id;
-        }
+            receipt = job.stop();
+        } else if (mine) filter = "mine";
     }
-    await Notifier.reply("command-output", message, {
-        content: result, flags: [MessageFlags.SuppressNotifications], allowedMentions: noPings,
-        components: [buttons(control(`open:${filter}:1`, "View jobs"))],
-    });
+    await postJobs(holder,message,member,filter,receipt);
 }
 
 export class StaffJobsButton implements Button<string> {
@@ -125,27 +137,32 @@ export class StaffJobsButton implements Button<string> {
 
     async execute(holder: GuildHolder, interaction: ButtonInteraction, action: string) {
         if (!enabled(holder)) return answerEphemeral(interaction, "Job controls are turned off.");
-        const [verb, filter, raw] = action.split(":");
+        const [verb, filter, raw, owner] = action.split(":");
         if (!/^(?:list|mine|recent|J[0-9A-F]{7})$/.test(filter ?? "") || !["open","page","cancel"].includes(verb)) {
             return answerEphemeral(interaction, "Ask for a fresh job list.");
         }
         const privateMessage = interaction.message.flags.has(MessageFlags.Ephemeral);
-        if (verb !== "open" && !privateMessage) return answerEphemeral(interaction, "Open your private job list first.");
+        const shared = !privateMessage && verb !== "open";
+        if (shared && (owner !== interaction.user.id || interaction.guildId !== holder.getGuildId())) {
+            return answerEphemeral(interaction,"These controls belong to the person who asked. Use /llama jobs for your own list.");
+        }
         if (verb === "open") await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         else await interaction.deferUpdate();
         const member = await freshStaff(holder, interaction.user.id);
         let result: string | undefined;
-        if (!member || !enabled(holder)) {
+        if (!member || !enabled(holder) || shared && !await canRead(holder,member,interaction.channelId)) {
+            if (shared) return answerEphemeral(interaction,"Only current staff can manage jobs.");
             await interaction.editReply(await page({ title: "Staff access required", description: "Only current staff can manage jobs.", tone: "warning" }));
             return;
         }
         if (verb === "cancel") {
             const job = findJob(holder, filter);
-            result = job && mayStop(job, member) && await visible(job, member)
+            result = job && mayStop(job, member) && await visible(job, member) && (!shared || !job.info.admin &&
+                (!job.info.channel || await mayShare(holder,job.info.channel,interaction.channelId)))
                 ? job.stop() : "That job has finished or cannot be cancelled by you.";
         }
         const view = await jobsMessage(holder, member, verb === "cancel" ? "list" : filter, Number(raw) || 1,
-            result, canIllustrate(interaction.appPermissions));
+            result, canIllustrate(interaction.appPermissions), shared ? interaction.channelId : undefined);
         await interaction.editReply(view);
     }
 }

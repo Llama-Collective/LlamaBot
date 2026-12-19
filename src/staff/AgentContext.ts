@@ -1,0 +1,190 @@
+import type { GuildMember, Message } from "discord.js";
+import { isFeatureOn } from "../features/Features.js";
+import type { GuildHolder } from "../GuildHolder.js";
+import { asksToBeIgnored } from "../guild/ChatText.js";
+import { canRead, freshStaff, admin, mayShare } from "./Access.js";
+import { RequestError, type Task } from "./Actions.js";
+import { checkTask } from "./Operations.js";
+import { resolveTarget } from "./Target.js";
+
+export const RESTRICTED = "That source has a different audience. Ask there or use /llama ask.";
+export async function checkAudience(holder: GuildHolder, where: string, scope: Scope) {
+    if (scope.admin) throw new RequestError("Use /llama ask for administrator-only details.");
+    for (const source of new Set([...scope.channels, ...scope.submissions])) {
+        if (!(await mayShare(holder, source, where))) throw new RequestError(RESTRICTED);
+    }
+}
+
+export const STAFF_TTL = 10 * 60_000;
+export type Surface = "mention" | "private";
+export type Scope = {
+    channels: string[];
+    submissions: string[];
+    checks: Task[];
+    admin: boolean;
+};
+export type Memory = {
+    prompt?: string;
+    expires: number;
+    scope: Scope;
+    turns: { request: string; answer: string }[];
+    jobs: string[];
+    targets: string[];
+    cursors: Record<string, string>;
+};
+export type StaffInput = {
+    holder: GuildHolder;
+    actor: string;
+    channel: string;
+    body: string;
+    cutoff?: string;
+    origin?: Message<true>;
+    prior?: Memory;
+};
+const historyKey = (holder: GuildHolder, actor: string, channel: string, surface: Surface) =>
+    `llama-turn:${holder.getGuildId()}:${actor}:${channel}:${surface}`;
+
+export function recall(holder: GuildHolder, actor: string, channel: string, surface: Surface): Memory | undefined {
+    const store = holder.getBot().getTempDataStore?.();
+    const item = store?.getEntry(historyKey(holder, actor, channel, surface))?.data as Memory | undefined;
+    return item && item.expires > Date.now() ? item : undefined;
+}
+
+/** Keep just the request and answer for a few turns. Never persist transcripts or raw tool results. */
+export function remember(input: StaffInput, memory: Memory) {
+    const { holder, actor, channel, origin } = input;
+    const store = holder.getBot().getTempDataStore?.();
+    store?.addEntry(historyKey(holder, actor, channel, origin ? "mention" : "private"), memory, STAFF_TTL);
+}
+
+/** A written mention anywhere outside quotes and code, or a direct reply to this person's most recent prompt. */
+export function agentQuestion(message: Message<true>, prior?: Memory): string | null {
+    const content = message.content.trim();
+    if (
+        message.author.bot ||
+        message.webhookId ||
+        message.system ||
+        message.messageSnapshots?.size ||
+        asksToBeIgnored(content) ||
+        /^[!/]/.test(content)
+    )
+        return null;
+    const visible = content.replace(
+        /\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\n\x60]*\x60|^ *>>>[\s\S]*$|^ *>[^\n]*/gm,
+        (match) => " ".repeat(match.length)
+    );
+    if (!visible.trim()) return null;
+    const bot = message.client.user.id,
+        role = message.guild.members.me?.roles.botRole?.id;
+    const mentions = [`<@${bot}>`, `<@!${bot}>`, ...(role ? [`<@&${role}>`] : [])];
+    const mention = mentions.find((tag) => visible.includes(tag));
+    if (!mention) return prior?.prompt && prior.prompt === message.reference?.messageId ? content : null;
+    const at = visible.indexOf(mention);
+    return (content.slice(0, at) + " " + content.slice(at + mention.length))
+        .trim()
+        .replace(/^[\s,!—:-]+/, "")
+        .trim();
+}
+
+/** Strip expiring links from model material and short-term context. User-provided text never selects another guild. */
+export function modelText(text: string, limit = 4000) {
+    return text
+        .replace(/(https?:\/\/[^\s?<>]+)\?[^\s<>]+/gi, "$1")
+        .replace(/https?:\/\/(?:[a-z]+\.)?discord(?:app)?\.com\/api\/webhooks\/[^\s<>]+/gi, "[webhook]")
+        .replace(/\b(?:bearer\s+|(?:token|api[_ -]?key|password)\s*[:=]\s*)[^\s]+/gi, "[private value]")
+        .slice(0, limit);
+}
+
+export function explicitChannels(body: string, guild: string) {
+    const ids = new Set<string>();
+    for (const match of body.matchAll(
+        /https?:\/\/(?:(?:www|canary|ptb)\.)?discord(?:app)?\.com\/channels\/(\d{17,20})\/(\d{17,20})/gi
+    )) {
+        if (match[1] !== guild) throw new RequestError("Please choose a source in this server.");
+        ids.add(match[2]);
+    }
+    for (const match of body.matchAll(/(?:<#|\b(?:submission|thread|channel|target)\s*[:=]?\s*)(\d{17,20})\b/gi))
+        ids.add(match[1]);
+    return ids;
+}
+
+/** Recheck every resource behind an answer before reusing it, showing it privately or confirming its change. */
+export async function checkScope(holder: GuildHolder, actor: string, channel: string, scope?: Scope) {
+    const member = await freshStaff(holder, actor);
+    if (
+        !member ||
+        !isFeatureOn(holder, "staffAssistant") ||
+        !(await canRead(holder, member, channel)) ||
+        (scope?.admin && !admin(member))
+    ) {
+        throw new RequestError("Your staff or channel access has changed.");
+    }
+    if (scope) {
+        for (const task of scope.checks) checkTask(holder, member, task);
+        for (const id of scope.channels) {
+            if (!(await canRead(holder, member, id)))
+                throw new RequestError("I can’t reopen one of those sources. Start a new request.");
+        }
+        for (const target of scope.submissions) await resolveTarget(holder, { action: "status", target }, channel, member);
+    }
+    return member;
+}
+
+export class AgentContext {
+    readonly scope: Scope;
+    readonly direct: Set<string>;
+    readonly targets: Set<string>;
+    readonly jobs: Set<string>;
+    readonly cursors: Record<string, string>;
+    constructor(
+        readonly input: StaffInput,
+        readonly member: GuildMember
+    ) {
+        const { prior, body, holder } = input;
+        this.scope = prior ? structuredClone(prior.scope) : { channels: [], submissions: [], checks: [], admin: false };
+        this.direct = explicitChannels(body, holder.getGuildId());
+        this.targets = new Set([...this.direct, ...(prior?.targets ?? [])]);
+        this.jobs = new Set(prior?.jobs ?? []);
+        this.cursors = { ...prior?.cursors };
+    }
+
+    async read(channel: string) {
+        if (!(await canRead(this.input.holder, this.member, channel))) throw new RequestError("Choose a channel you can read.");
+        if (this.input.origin && !(await mayShare(this.input.holder, channel, this.input.channel)))
+            throw new RequestError(RESTRICTED);
+        if (channel !== this.input.channel && !this.scope.channels.includes(channel)) this.scope.channels.push(channel);
+    }
+    check(task: Task) {
+        const { holder } = this.input;
+        checkTask(holder, this.member, task);
+        if (!this.scope.checks.some((check) => check.action === task.action))
+            this.scope.checks.push({ action: task.action, category: task.category });
+    }
+    async resolve(task: Task) {
+        const { holder, channel } = this.input;
+        if (task.target && task.target !== channel && !this.targets.has(task.target)) {
+            throw new RequestError("Ask the editor to link that submission, or locate it in the review queue first.");
+        }
+        const result = await resolveTarget(holder, task, channel, this.member);
+        await this.read(result.channel.id);
+        if (!this.scope.submissions.includes(result.channel.id)) this.scope.submissions.push(result.channel.id);
+        this.targets.add(result.channel.id);
+        if (task.target && task.target !== result.channel.id) await this.read(task.target);
+        return result;
+    }
+    memory(answer: string, prompt?: string): Memory {
+        const turns = [
+            ...(this.input.prior?.turns ?? []),
+            { request: modelText(this.input.body, 1500), answer: modelText(answer, 1200) },
+        ];
+        return {
+            turns: turns.slice(-3),
+            jobs: [...this.jobs].slice(-24),
+            targets: [...this.targets].slice(-24),
+            scope: this.scope,
+            cursors: { ...this.cursors },
+            expires: Date.now() + STAFF_TTL,
+            prompt,
+        };
+    }
+}

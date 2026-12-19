@@ -1,10 +1,11 @@
+import type { ToolInteraction } from "../interaction/ToolInput.js";
 import { staffHome } from "./StaffHome.js";
 import { canIllustrate, page } from "../ui/Design.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { escapeMarkdown, MessageFlags, type ButtonInteraction, type GuildMember, type Message } from "discord.js";
 import { spendingSummary } from "../agent/AgentBudget.js";
 import { getPost, lookupDictionary, searchArchive } from "../agent/ReadTools.js";
-import { readRequest } from "../agent/TypedRequests.js";
+import { readInstruction, readRequest } from "../agent/TypedRequests.js";
 import { poolChange } from "../commands/CreaCommand.js";
 import { setEndorsement } from "../commands/EndorseCommand.js";
 import { GuideCommand } from "../commands/GuideCommand.js";
@@ -71,12 +72,12 @@ export async function prepareTarget(task: Task, target: Target, member: GuildMem
 
 export function previewChange(task: Task, target?: Target) {
     const { action } = task;
-    const lines = [`**${rule(action).label}**`];
+    const lines:string[] = [];
     if (target) {
         const config = target.submission.getConfigManager();
-        lines.push(targetName(target), `Current status · ${config.getConfig(C.STATUS)}`);
+        lines.push(targetName(target));
         const editor = config.getConfig(C.ASSIGNED_EDITOR);
-        if (editor) lines.push(`Current editor · <@${editor}>`);
+        if (editor) lines.push(`Editor  ·  <@${editor}>`);
         if (task.user) lines.push(`New editor · <@${task.user}>. They may receive a notification.`);
         if (action === "publish") lines.push(task.silent ? "Commit the current draft and post a receipt in its thread." :
             "Commit the current draft, update the public archive and announce it according to the server settings.");
@@ -86,21 +87,20 @@ export function previewChange(task: Task, target?: Target) {
         if (action === "suggest") lines.push("Prepare proposed edits only. Review each change in the submission panel.");
         if (action === "pool") lines.push(`Replace the testing limit adjustment with ${task.value} credits.`);
     }
-    if (task.text) lines.push(escapeMarkdown(task.text).slice(0, 800));
+    if (task.text) lines.push(escapeMarkdown(task.text));
     if (task.on !== undefined) lines.push(`Set to **${task.on ? "on" : "off"}**.`);
     if (action === "limit") lines.push(task.value === -1 ? "Remove my limit." : task.value === 0 ? "Pause my new assignments." : `Accept up to ${task.value} open reviews.`);
     if (action === "mineGuides") lines.push("Read recent evidence and prepare guide proposals using this server’s AI budget.");
-    lines.push("Confirm within ten minutes. Changing or deleting your original request invalidates this preview.");
-    return lines.join("\n\n");
+    return lines.join("\n");
 }
 
-export async function privateText(interaction: ButtonInteraction, text: string) {
+export async function privateText(interaction: ToolInteraction, text: string) {
     const chunks = splitIntoChunks(text || "No results.", 1950);
     await interaction.editReply({ content: chunks.shift() || "No results.", components: [], embeds: [], allowedMentions: noPings });
     for (const content of chunks) await interaction.followUp({ content, flags: MessageFlags.Ephemeral, allowedMentions: noPings });
 }
 
-export async function archiveOperation(holder: GuildHolder, interaction: ButtonInteraction, task: Task) {
+export async function archiveOperation(holder: GuildHolder, interaction: ToolInteraction, task: Task) {
     const { action } = task;
     const review = { queue: "queue", brief: "brief", workload: "workload", capacity: "capacity", limit: "capacity",
         digest: "digest", health: "health", scan: "health", tidy: "tidy" };
@@ -168,16 +168,27 @@ export async function archiveOperation(holder: GuildHolder, interaction: ButtonI
     await privateText(interaction, text);
 }
 
-export async function saveSuggestions(target: Target, message: Message<true>, verify: () => Promise<Target>) {
-    const count = await readRequest(target.submission, message, message.client.user.id, true, async fresh => {
+export async function saveSuggestions(target: Target, message: Message<true> | undefined, verify: () => Promise<Target>, actor:string, text:string) {
+    const recheck = async (fresh:Target["submission"]) => {
         const current = await verify();
         if (current.submission !== fresh) throw new RequestError("This submission changed. Ask again.");
-    });
+    };
+    let count = 0;
+    if (message) count = await readRequest(target.submission,message,message.client.user.id,true,recheck);
+    else {
+        const guild = target.submission.getGuildHolder().getGuild();
+        const mentioned = [];
+        for (const match of [...text.matchAll(/<@!?(\d{17,20})>/g)].slice(0,10)) {
+            const person = await guild.members.fetch({user:match[1],force:true}).catch(() => null);
+            if (person && !person.user.bot) mentioned.push({id:person.id,displayName:person.displayName});
+        }
+        count = await readInstruction(target.submission,{actor,text,mentioned},true,recheck);
+    }
     return count ? `${count} proposed changes are ready in the panel for <#${target.channel.id}>.` :
         "I couldn’t prepare a supported change. Try the Edit post controls in the submission panel.";
 }
 
-/** Called in the target submission queue after rechecking the private preview. */
+/** Called in the target submission queue after rechecking the preview. */
 export async function changeTarget(target: Target, task: Task, interaction: ButtonInteraction, member: GuildMember) {
     const { submission, manage } = target;
     const holder = submission.getGuildHolder();

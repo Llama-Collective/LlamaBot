@@ -1,3 +1,4 @@
+import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, AttachmentBuilder, ButtonInteraction, EmbedBuilder, Interaction, MessageFlags, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
@@ -157,9 +158,9 @@ export class SetImagesMenu implements Menu {
                 row.addComponents(skipAllButton);
             }
 
-            const embed = new EmbedBuilder()
+            const embed = new EmbedBuilder().setColor(color.sand)
                 .setTitle(truncateFileName(escapeDiscordString(nextAttachment.name), 256))
-                .setDescription(getAttachmentDescriptionForMenus(nextAttachment) || 'No description')
+                .setDescription(clip(getAttachmentDescriptionForMenus(nextAttachment) || 'No description',4096))
                 .setThumbnail(nextAttachment.url);
 
             await interaction.editReply({
@@ -203,7 +204,7 @@ export class SetImagesMenu implements Menu {
             const file = new AttachmentBuilder(processedPath)
             files.push(file);
 
-            const embed = new EmbedBuilder()
+            const embed = new EmbedBuilder().setColor(color.sand)
                 .setTitle(escapeDiscordString(attachment.name))
                 .setImage(`attachment://${key}`)
 

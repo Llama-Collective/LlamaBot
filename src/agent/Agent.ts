@@ -7,8 +7,8 @@ import { reserveSpend } from "./AgentBudget.js";
 
 /**
  * One structured call of LlamaBot's own agent (decision 22; plan §16.7): a system prompt, the material, and a zod
- * schema for the answer. Text from Discord is passed only inside `material`, fenced and labelled as untrusted data,
- * never as instructions (§11.5 guardrails, §12.5). The call is charged to the archive and the submission or job
+ * schema for the answer. Staff can give a direct goal. Reference material from Discord and tools stays
+ * untrusted (§11.5 guardrails, §12.5). The call is charged to the archive and the submission or job
  * (decision 80) and refused when either is out of tokens; every failure gives null, so callers fall back to their
  * manual path.
  */
@@ -19,6 +19,8 @@ export type AgentCall<S extends z.ZodType> = {
     readonly chargeTo: string;
     /** What the agent is for in this call, and the rules it follows. Written by us, never from Discord. */
     readonly instructions: string;
+    /** A direct, authenticated user goal. Tool results and quoted context stay inside the data boundary. */
+    readonly goal?: string;
     /** Named pieces of material. Each is wrapped as untrusted data. */
     readonly material: Readonly<Record<string, string>>;
     readonly schema: S;
@@ -59,6 +61,8 @@ async function generate<S extends z.ZodType>(call: AgentCall<S>, job: Job): Prom
         return null;
     }
     let used = 0;
+    const material = fence(call.material);
+    const prompt = call.goal === undefined ? material : `Current request (JSON string): ${JSON.stringify(call.goal)}\n\n${material}`;
     try {
         const result = await generateText({
             model: client.model("agent"),
@@ -67,20 +71,22 @@ async function generate<S extends z.ZodType>(call: AgentCall<S>, job: Job): Prom
             prompt: call.images?.length ? [{
                 role: "user",
                 content: [
-                    { type: "text", text: fence(call.material) },
+                    { type: "text", text: prompt },
                     ...call.images.map(data => ({ type: "file" as const, data, mediaType: "image/png" })),
                 ],
-            }] : fence(call.material),
+            }] : prompt,
+            onStepFinish: step => { used += step.usage?.totalTokens ?? 0; },
             output: Output.object({ schema: zodSchema(call.schema) }),
             ...(call.tools ? { tools: call.tools, stopWhen: stepCountIs(MAX_STEPS) } : {}),
             providerOptions: { openai: { store: false } satisfies OpenAILanguageModelResponsesOptions },
         });
-        used = result.totalUsage?.totalTokens ?? estimate;
+        used = result.totalUsage?.totalTokens ?? (used || estimate);
         job.checkpoint();
         return (result.output ?? null) as z.infer<S> | null;
     } catch (error) {
         job.checkpoint();
-        console.error(`Agent call for ${call.chargeTo} failed:`, error instanceof Error ? error.message : error);
+        // Provider error messages can contain staff text or tool results.
+        console.error(`Agent call for ${call.chargeTo} failed:`, error instanceof Error ? error.name : "unknown");
         return null;
     } finally {
         settle(used);

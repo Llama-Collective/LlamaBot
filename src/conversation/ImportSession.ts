@@ -1,3 +1,5 @@
+import { importTools } from "./ImportTools.js";
+import type { ImportPlan } from "../staff/AgentTools.js";
 import { ChannelType, MessageFlags, type ButtonInteraction, type Message } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Button } from "../interface/Button.js";
@@ -119,7 +121,7 @@ const artAllowed = (message: Message<true>) => {
     return !!me && canIllustrate(message.channel.permissionsFor(me));
 };
 
-async function exchange(session: Session, message: Message<true>, body: string, step: Step | undefined, update: Update, initial = false) {
+async function exchange(session: Session, message: Message<true>, body: string, step: Step | undefined, update: Update, initial = false, prepared?: ImportPlan) {
     const { job, origin } = session;
     const holder = job.holder;
     const confirmation = stamp(message);
@@ -157,7 +159,7 @@ async function exchange(session: Session, message: Message<true>, body: string, 
             if (!initial && session.scanned.length) await checkRange(holder, message, session.range);
             if (!step) {
                 job.progress("Clarifying the preview");
-                step = await clarify(holder, (session.question ? "Your last question: " + session.question + "\nEditor reply: " : "") + body, currentPage(session), session.page * PER_PAGE + 1);
+                step = await clarify(holder, (session.question ? "Your last question: " + session.question + "\nEditor reply: " : "") + body, currentPage(session), session.page * PER_PAGE + 1, importTools(session,message));
             }
             job.checkpoint();
             session.question = undefined;
@@ -178,6 +180,15 @@ async function exchange(session: Session, message: Message<true>, body: string, 
                     }
                     if (session.created || session.reused) {
                         throw new ConversationError("Some groups are already submitted. Finish or cancel this plan before rescanning. Your drafts will be kept.");
+                    }
+                    if (initial && prepared) {
+                        await unchanged(message, origin);
+                        await checkRange(holder,message,range);
+                        session.scanned = prepared.scanned;
+                        regroup(session, prepared.grouping);
+                        notice = session.posts.length ? "Does each group belong in one submission?" :
+                            "No eligible messages found. Check the source or include legacy bot posts.";
+                        break;
                     }
                     if (initial && /^(?:import|import help|help (?:me|us) (?:make|create) (?:a )?submission|(?:start|begin) (?:an )?import)[.!?]*$/i.test(body.trim())) {
                         notice = "";
@@ -247,7 +258,7 @@ async function exchange(session: Session, message: Message<true>, body: string, 
     }
 }
 
-export async function handleImport(holder: GuildHolder, message: Message<true>, body: string, fallback?: Range, title?: string) {
+export async function handleImport(holder: GuildHolder, message: Message<true>, body: string, fallback?: Range, title?: string, prepared?: ImportPlan) {
     const sessions = active.get(holder) ?? new Map<string, Session>();
     active.set(holder, sessions);
     const handle = key(message.channelId, message.author.id);
@@ -265,6 +276,7 @@ export async function handleImport(holder: GuildHolder, message: Message<true>, 
         }
     };
     if (session) {
+        if (prepared) return; // A new preview cannot replace someone’s open selection.
         const step = importStep(body);
         if (session.busy) {
             if (step?.kind === "cancel" && await freshStaff(holder, session.origin.by)) session.job.stop();
@@ -280,7 +292,7 @@ export async function handleImport(holder: GuildHolder, message: Message<true>, 
     if (lookup(holder, message.channelId, message.author.id)) return; // another request won during the role check
     let range: ImportRange;
     try {
-        range = importRange(holder, message, body, message.id, fallback);
+        range = prepared?.range ?? importRange(holder, message, body, message.id, fallback);
     } catch (error) {
         await update(simple(error instanceof ConversationError ? error.message : "Check your source and try again."));
         return;
@@ -292,7 +304,7 @@ export async function handleImport(holder: GuildHolder, message: Message<true>, 
         override: title && safeTitle(title), busy: true,
     };
     sessions.set(handle, session);
-    await exchange(session, message, body, { kind: "rescan" }, update, true);
+    await exchange(session, message, body, { kind: "rescan" }, update, true, prepared);
 }
 
 export class ImportButton implements Button<string> {

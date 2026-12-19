@@ -21,7 +21,7 @@ export function draftInputs(text: string) {
     const chunks = splitText(text,3900);
     const shown = chunks.slice(0,5);
     if (!shown.length) shown.push("");
-    if (shown.length < 5 && shown.at(-1)!.length > 3000) shown.push("");
+    if (shown.length === 1 || shown.length < 5 && shown.at(-1)!.length > 3000) shown.push("");
     return {shown, remaining:chunks.slice(5).join("")};
 }
 
@@ -51,7 +51,7 @@ export class EditRevisionModal implements Modal {
         for (const [i, value] of shown.entries()) {
             const label = !value ? "Continue here if needed" : shown.length > 1 ? `Markdown · ${i+1} of ${shown.length}` : "Markdown";
             const field = new TextInputBuilder().setCustomId(`input${i+1}`).setStyle(TextInputStyle.Paragraph)
-                .setMaxLength(4000).setRequired(shown.length === 1);
+                .setMaxLength(4000).setRequired(i === 0 && shown.length === 2 && !shown[1]);
             if (value) field.setValue(value);
             modal.addLabelComponents(new LabelBuilder().setLabel(label).setTextInputComponent(field));
         }

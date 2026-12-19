@@ -1,7 +1,18 @@
 import {
-    ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, EmbedBuilder,
-    MessageFlags, PermissionFlagsBits as P, SectionBuilder, SeparatorBuilder, TextDisplayBuilder, ThumbnailBuilder,
-    type MessageActionRowComponentBuilder, type RepliableInteraction,
+    ActionRowBuilder,
+    AttachmentBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    ContainerBuilder,
+    EmbedBuilder,
+    MessageFlags,
+    PermissionFlagsBits as P,
+    SectionBuilder,
+    SeparatorBuilder,
+    TextDisplayBuilder,
+    ThumbnailBuilder,
+    type MessageActionRowComponentBuilder,
+    type RepliableInteraction,
 } from "discord.js";
 import { MAX_DISPLAY_TEXT, MAX_COMPONENTS, splitText } from "../review/MessagePacking.js";
 import { truncateStringWithEllipsis } from "../utils/StringUtils.js";
@@ -32,7 +43,7 @@ export type Page = {
 };
 
 export function clip(text: string, limit: number): string {
-    return truncateStringWithEllipsis(text,limit,"…");
+    return truncateStringWithEllipsis(text, limit, "…");
 }
 export const count = (n: number, noun: string, plural = noun + "s") => `${n.toLocaleString("en-US")} ${n === 1 ? noun : plural}`;
 
@@ -55,7 +66,8 @@ async function icon(pose: Pose | undefined, show: boolean) {
     const name = `llamabot-${pose}.png`;
     const description = illustrations[pose];
     return {
-        url: "attachment://" + name, description,
+        url: "attachment://" + name,
+        description,
         file: new AttachmentBuilder(bytes, { name, description }),
     };
 }
@@ -78,20 +90,31 @@ export function buttons(...controls: ButtonBuilder[]) {
 /** Budget both text and nested components. The decision controls follow the last part of their own item. */
 export function sectionPages(sections: readonly Section[], perPage: number, budget = 3300): Section[][] {
     const pages: Section[][] = [[]];
-    let used = 0, nodes = 0;
+    let used = 0,
+        nodes = 0;
     for (const section of sections) {
         const heading = section.label ? `**${section.label}**\n` : "";
         const parts = splitText(heading + section.text, budget);
         for (const [index, text] of parts.entries()) {
             const last = index === parts.length - 1;
-            const part: Section = parts.length === 1 && (section.label?.length ?? 0) <= 160 ? section :
-                {text, divide:section.divide, action:last ? section.action : undefined, controls:last ? section.controls : undefined};
+            const part: Section =
+                parts.length === 1 && (section.label?.length ?? 0) <= 160
+                    ? section
+                    : {
+                          text,
+                          divide: section.divide,
+                          action: last ? section.action : undefined,
+                          controls: last ? section.controls : undefined,
+                      };
             const cost = (part.action ? 4 : 2) + (part.controls ? part.controls.components.length + 1 : 0);
             if (pages.at(-1)!.length >= perPage || used + text.length > budget || nodes + cost > MAX_COMPONENTS - 9) {
-                pages.push([]); used = 0; nodes = 0;
+                pages.push([]);
+                used = 0;
+                nodes = 0;
             }
             pages.at(-1)!.push(part);
-            used += text.length; nodes += cost;
+            used += text.length;
+            nodes += cost;
         }
     }
     return pages;
@@ -108,30 +131,39 @@ const divider = () => new SeparatorBuilder().setDivider(true);
 export async function page(model: Page, showArt = false) {
     const container = new ContainerBuilder().setAccentColor(color[model.tone ?? "teal"]);
     const art = await icon(model.pose, showArt);
-    const sections = (model.sections ?? []).filter(section => section.text || section.label);
+    const sections = (model.sections ?? []).filter((section) => section.text || section.label);
     const footer = model.footer && clip(model.footer, 260);
     const header = [
         model.context && `-# ${clip(model.context, 90)}`,
         `## ${clip(model.title, 160)}`,
         model.description && clip(model.description, sections.length ? 1000 : 3200),
-    ].filter(Boolean).join("\n");
+    ]
+        .filter(Boolean)
+        .join("\n");
     if (art) {
-        container.addSectionComponents(new SectionBuilder().addTextDisplayComponents(display(header))
-            .setThumbnailAccessory(new ThumbnailBuilder().setURL(art.url).setDescription(art.description)));
+        container.addSectionComponents(
+            new SectionBuilder()
+                .addTextDisplayComponents(display(header))
+                .setThumbnailAccessory(new ThumbnailBuilder().setURL(art.url).setDescription(art.description))
+        );
     } else container.addTextDisplayComponents(display(header));
 
     let left = MAX_DISPLAY_TEXT - 10 - header.length - (footer?.length ?? 0);
-    const values = sections.map(section => [section.label && `**${clip(section.label,160)}**`,section.text].filter(Boolean).join("\n"));
-    let needed = values.reduce((total,value) => total + value.length,0);
+    const values = sections.map((section) =>
+        [section.label && `**${clip(section.label, 160)}**`, section.text].filter(Boolean).join("\n")
+    );
+    let needed = values.reduce((total, value) => total + value.length, 0);
     for (const [i, section] of sections.entries()) {
         const value = values[i];
         const size = needed <= left ? value.length : Math.floor(left / (sections.length - i));
-        const text = display(clip(value,size));
+        const text = display(clip(value, size));
         left -= text.data.content!.length;
         needed -= value.length;
         if (section.divide ?? (i === 0 || !!section.action)) container.addSeparatorComponents(divider());
         if (section.action) {
-            container.addSectionComponents(new SectionBuilder().addTextDisplayComponents(text).setButtonAccessory(section.action));
+            container.addSectionComponents(
+                new SectionBuilder().addTextDisplayComponents(text).setButtonAccessory(section.action)
+            );
         } else container.addTextDisplayComponents(text);
         if (section.controls) container.addActionRowComponents(section.controls);
     }
@@ -148,7 +180,8 @@ export async function page(model: Page, showArt = false) {
 export type Screen = Awaited<ReturnType<typeof page>>;
 
 export const privateScreen = (screen: Screen) => ({
-    ...screen, flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral] as const,
+    ...screen,
+    flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral] as const,
 });
 
 /** Use a follow-up when a menu reset or another private response already acknowledged the interaction. */

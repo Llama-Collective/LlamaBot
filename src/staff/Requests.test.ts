@@ -1,9 +1,8 @@
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fakeGuild } from "../testing/FakeGuild.js";
 import { RequestError, rule, StaffFields, type Task } from "./Actions.js";
-import { interpret, looksLikeTool, staffRequest } from "./Requests.js";
+import { looksLikeTool, staffRequest } from "./Requests.js";
 
 const gid = "1500000000000000001", tid = "1500000000000000002", uid = "1500000000000000003";
 const target = `<#${tid}>`, user = `<@${uid}>`;
@@ -72,27 +71,4 @@ test("no destructive bulk verbs, crossed guilds, invented arguments or unbounded
     assert.equal(fields.getInteger("limit"), 0);
     assert.equal(fields.getString("constructor"), null);
     assert.throws(() => fields.getString("category", true), RequestError);
-});
-
-test("the model can select a view or propose an assignment to an explicit member, and cannot fabricate a target or approve writes", async t => {
-    const holder = fakeGuild(["staffAssistant"], gid);
-    t.mock.method(console, "error", () => {});
-    const answers = [
-        { view: "queue", filter: "unassigned" }, { view: "assign", filter: "all", user: uid },
-        { view: "handoff", filter: "all", target: uid }, { view: "retract", filter: "all" },
-    ];
-    Object.assign(holder, { getBot: () => ({ models: { client: () => ({ model: () => ({
-        specificationVersion: "v4", modelId: "examples", provider: "test", supportedUrls: {},
-        doGenerate: async () => ({
-            content: [{ type: "text", text: JSON.stringify(answers.shift()) }],
-            finishReason: { raw: "stop", unified: "stop" }, warnings: [],
-            usage: { inputTokens: { total: 1 }, outputTokens: { total: 1 } },
-        }),
-    }) }) } }) });
-    assert.deepEqual(await interpret(holder, "which submissions could use someone to look after them"), { action: "queue", filter: "unassigned" });
-    assert.equal(await interpret(holder, "can someone be put on this review"), null);
-    const hand = await interpret(holder, `I need ${user} to take over the review of ${link}`);
-    assert.deepEqual(hand, { action: "handoff", user: uid, target: tid });
-    assert.equal(await interpret(holder, "which task should I do for this submission"), null);
-    assert.equal(answers.length, 0);
 });

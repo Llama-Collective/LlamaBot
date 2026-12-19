@@ -1,3 +1,4 @@
+import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, ButtonBuilder, ButtonInteraction, ButtonStyle, EmbedBuilder, Snowflake } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
@@ -71,10 +72,10 @@ export class SkipDescriptionButton implements Button {
                 throw new Error('Skipped attachment is null when it should not be.');
             }
 
-            const embed = new EmbedBuilder();
+            const embed = new EmbedBuilder().setColor(color.sand);
 
             embed.setTitle(truncateFileName(escapeDiscordString(nextAttachment.name), 256))
-                .setDescription(getAttachmentDescriptionForMenus(nextAttachment) || 'No description');
+                .setDescription(clip(getAttachmentDescriptionForMenus(nextAttachment) || 'No description',4096));
 
             if (isAttachmentImage(nextAttachment)) {
                 embed.setThumbnail(nextAttachment.url);

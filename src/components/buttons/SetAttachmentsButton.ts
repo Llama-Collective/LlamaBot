@@ -28,17 +28,11 @@ export class SetAttachmentsButton implements Button {
 
 
         const config = submission.getConfigManager();
-        // Once both are set, images have a button of their own ("Change Images"), so this changes attachments only.
-        if (config.getConfig(SubmissionConfigs.ATTACHMENTS) !== null && config.getConfig(SubmissionConfigs.IMAGES) !== null) {
-            await SetAttachmentsMenu.sendAttachmentsMenuAndButton(submission, interaction);
-            return;
-        }
-        // Setting them the first time: images, then attachments.
-        const shouldAlsoAskAttachments = config.getConfig(SubmissionConfigs.IMAGES) !== null;
-        await SetImagesMenu.sendImagesMenuAndButton(submission, interaction);
-        if (shouldAlsoAskAttachments) {
+        // The current checklist step already tells the person which picker will open.
+        if (config.getConfig(SubmissionConfigs.IMAGES) === null) {
+            await SetImagesMenu.sendImagesMenuAndButton(submission, interaction);
+        } else {
             await SetAttachmentsMenu.sendAttachmentsMenuAndButton(submission, interaction);
         }
-
     }
 }

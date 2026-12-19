@@ -20,14 +20,23 @@ function safeLink(value: string | undefined): string | undefined {
         const url = new URL(value);
         if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
         return url.href.replaceAll("(", "%28").replaceAll(")", "%29");
-    } catch { return; }
+    } catch {
+        return;
+    }
 }
 
 const nameOf = (file: Attachment) => escapeMarkdown(clip((file.name || "File").replace(/[\n\r[\]]/g, " "), 64));
 export function fileInfo(file: Attachment): string {
-    return sessionFileText(file, true) || [file.litematic?.size ?? file.schematic?.size,
-        file.litematic?.version ?? file.schematic?.version,
-        file.wdls?.length ? count(file.wdls.length, "world") : file.wdl?.version].filter(Boolean).join("  ·  ");
+    return (
+        sessionFileText(file, true) ||
+        [
+            file.litematic?.size ?? file.schematic?.size,
+            file.litematic?.version ?? file.schematic?.version,
+            file.wdls?.length ? count(file.wdls.length, "world") : file.wdl?.version,
+        ]
+            .filter(Boolean)
+            .join("  ·  ")
+    );
 }
 
 /** Keep masked links whole. Open files always lists the full selection, including long URLs. */
@@ -48,32 +57,42 @@ export function fileSummary(files: Attachment[], budget: number, limit: number):
     return lines.join("\n     ");
 }
 
-export function submissionFilesButton() { return button(filesId.write("open"), "Open files"); }
+export function submissionFilesButton() {
+    return button(filesId.write("open"), "Open files");
+}
 
 /** Read-only and available to everyone in the submission thread. Refresh expiring CDN links on demand. */
 export async function submissionFilesPage(submission: Submission, requested = 0): Promise<Page> {
     const cfg = submission.getConfigManager();
-    const images = cfg.getConfig(C.IMAGES) ?? [], files = cfg.getConfig(C.ATTACHMENTS) ?? [];
+    const images = cfg.getConfig(C.IMAGES) ?? [],
+        files = cfg.getConfig(C.ATTACHMENTS) ?? [];
     const selected = [...files, ...images];
     if (!selected.length) return { title: "No files selected", tone: "muted" };
     const pages = Math.ceil(selected.length / PER_PAGE);
     const current = Math.max(0, Math.min(requested, pages - 1));
     const start = current * PER_PAGE;
     const group = selected.slice(start, start + PER_PAGE);
-    const urls = group.map(file => safeLink(file.url) ?? "");
+    const urls = group.map((file) => safeLink(file.url) ?? "");
     const links = await refreshAttachments(urls, submission.getGuildHolder().getBot()).catch(() => urls);
     const controls = [];
     if (current > 0) controls.push(button(filesId.write(String(current - 1)), "Previous"));
     if (current + 1 < pages) controls.push(button(filesId.write(String(current + 1)), "Next"));
     return {
-        title: [files.length && count(files.length,"file"), images.length && count(images.length,"image")].filter(Boolean).join("  ·  "),
+        title: [files.length && count(files.length, "file"), images.length && count(images.length, "image")]
+            .filter(Boolean)
+            .join("  ·  "),
         sections: group.map((file, i) => {
             const url = safeLink(links[i]);
             const label = nameOf(file);
             const kind = start + i >= files.length ? "Image" : "Attachment";
             const info = [fileInfo(file) || kind, file.size && formatSize(file.size)].filter(Boolean).join("  ·  ");
-            const action = url && url.length <= 512 ? new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url)
-                .setLabel(file.canDownload && kind !== "Image" ? "Download" : "Open") : undefined;
+            const action =
+                url && url.length <= 512
+                    ? new ButtonBuilder()
+                          .setStyle(ButtonStyle.Link)
+                          .setURL(url)
+                          .setLabel(file.canDownload && kind !== "Image" ? "Download" : "Open")
+                    : undefined;
             // Keep long masked links separate from the metadata so Discord never receives a partial URL.
             const fallback = !action ? (url && url.length < 660 ? `[Open](${url})` : "Link unavailable") : "";
             const detail = file.description ? escapeMarkdown(clip(file.description, 180)) : "";
@@ -86,8 +105,12 @@ export async function submissionFilesPage(submission: Submission, requested = 0)
 
 export class SubmissionFilesButton implements Button<string> {
     readonly customId = filesId;
-    getID() { return filesId.id; }
-    getBuilder() { return submissionFilesButton(); }
+    getID() {
+        return filesId.id;
+    }
+    getBuilder() {
+        return submissionFilesButton();
+    }
     async execute(holder: GuildHolder, interaction: ButtonInteraction, value: string) {
         const submission = await withSubmission(holder, interaction, null);
         if (!submission) return;

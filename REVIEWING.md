@@ -36,7 +36,7 @@ or the budget is exhausted, the first draft uses excerpts you can edit.
 
 ## Import a legacy archive
 
-In a staff channel, send **@LlamaBot import #legacy from the beginning**.
+In a staff channel, try **@LlamaBot, can you bring in #legacy from the beginning and group each design with its updates?**
 Use the real Discord channel or forum mention. You can also ask in the source
 channel itself. The bot reads back to the first accessible message, excluding
 new messages that arrive after your request. A forum includes active and archived
@@ -52,8 +52,10 @@ message links in the same channel. Each source must be in this server.
 
 Reply directly to LlamaBot’s **latest preview**. The editor who started the import
 controls it. The numbered links open the first message of each proposed draft.
-The bot can ask for clarification. You can also give precise directions without
-a model.
+The bot can ask for clarification, search other groups by title, or read earlier
+messages in your selection. For example, “Does the last group describe a new
+design or a fix for the one above it?” You can also give precise directions
+without a model.
 
 | What to do | Reply |
 | --- | --- |
@@ -77,40 +79,55 @@ submissions stay in the forum. Retrying the same selection reuses the saved thre
 links. Grouping posts differently can produce new submissions, so check the numbered
 links first. An import never publishes, endorses or removes source messages.
 
-## Ask LlamaBot from another channel
+## Ask LlamaBot
 
-Use **@LlamaBot help** in a channel the bot can read and answer in. The request
-itself is visible in that channel. The button opens a private response. To work on
-a submission elsewhere, include a mention of its thread or its Discord link. The
-current archive post link also works. Choose one target at a time.
+Mention **@LlamaBot** anywhere it can read and answer. Ask in your own words.
+The bot can check several sources, ask a question and keep track of a short
+exchange. Reply to its latest message or mention it again in the same channel.
 
-| Need | Example |
+**Mentions are answered in the channel.** Use `/llama ask` for a private exchange,
+including staff notes and administrator-only details. Use it again in the same
+channel to follow up. The bot keeps three recent turns for up to ten minutes.
+Private and public exchanges stay separate. `/llama help` opens the shortcuts.
+
+| Goal | Try asking |
 | --- | --- |
-| See the queue | `@LlamaBot show my assignments` or `@LlamaBot review queue filter:unassigned category:IS` |
-| Manage work | `@LlamaBot workload`, `@LlamaBot set my capacity to 3` or `@LlamaBot digest on` |
-| Check a submission | `@LlamaBot status #hopper-sorter`, `@LlamaBot files #hopper-sorter` or `@LlamaBot testing record #hopper-sorter` |
-| Check an import’s evidence | `@LlamaBot sources #hopper-sorter` shows the messages you can still access. Use `page:2` to continue. |
-| Assign or hand off | `@LlamaBot assign #hopper-sorter to @Alex` or `@LlamaBot hand off #hopper-sorter to the next available editor` |
-| Ask for an edit | `@LlamaBot suggest a shorter description for #hopper-sorter`. Check the proposal in the submission panel. |
-| Make a decision | `@LlamaBot hold #hopper-sorter because the overflow test failed`, `@LlamaBot unhold #hopper-sorter` or `@LlamaBot endorse #hopper-sorter` |
-| Check an archive | `@LlamaBot search for hopper clocks`, `@LlamaBot health`, `@LlamaBot refresh health` or `@LlamaBot guide show IS` |
-| Control testing | `@LlamaBot freeze Crea #hopper-sorter` or `@LlamaBot unfreeze Crea #hopper-sorter`. `@LlamaBot Crea publish #hopper-sorter` opens the timeline choices. |
-| Inspect work | `@LlamaBot jobs`, `@LlamaBot recent jobs` or `@LlamaBot status J1234ABC` |
-| Stop work | `@LlamaBot cancel J1234ABC` for one of your jobs. Use the private list to stop another person’s job if you have moderation permission. |
+| Pick a review | “Which unassigned design has waited the longest? Check its draft and tell me who has room to review it.” |
+| Catch up | “What’s blocking #hopper-sorter? Compare the discussion with its Crea record.” |
+| Find earlier evidence | “Look farther back for the first mention of the reset delay. Link me to the original message.” |
+| Check an import | “Was this part of the old archive? Show which messages the draft cites.” |
+| Hand off | “Could you ask the next available editor to take over #hopper-sorter?” |
+| Improve a draft | “Please shorten the description of #hopper-sorter and credit @Alex.” |
+| Make a decision | “Put #hopper-sorter on hold because the overflow test failed.” |
+| Inspect work | “What am I waiting on?” Then reply “Can we stop that import?” |
 
-A staff change needs your confirmation within ten minutes. The bot rechecks your
-role, access in the target channel and the original request. A changed draft or
-assignment invalidates the preview. Publication still leaves a receipt in the
-submission thread. Ordinary questions and requests from members keep their usual
-chat and submission behavior.
+Use Discord’s picker or a message link to identify a different channel, thread or
+published post. History lookup can page before the starting context, search for
+a phrase or go back to the beginning. Only explicitly linked rooms in this
+server are available to staff outside the current room. The bot checks both
+access and the audience of the response. Ask in the source or use `/llama ask`
+when a wider channel would reveal a restricted discussion.
 
-Job details are private. Staff can inspect work in channels they can read.
-Administrator jobs require administrator access. A cancellation leaves completed
-work in place. A post already being written can finish. Operations that cannot
-safely pause during a repository change show as locked. Job history is temporary.
-Stopping a Crea archive copy ends LlamaBot’s wait or download. An export already
-started in Crea may finish there. The bot checks the publication and timeline
-choice again before committing a downloaded session.
+**Only the requester can confirm a change.** Check the target, reason and editor.
+The buttons expire in ten minutes. An edit to your original request, draft or
+assignment invalidates the preview. Permissions are checked again on the click.
+An edit suggestion is reviewed separately under **More** on the submission.
+Publishing still leaves a receipt in the submission thread.
+
+### Jobs
+
+Ask in the channel for current work, or use **/llama jobs** for a private list
+with active, personal and recent views. Each job shows its progress and ID.
+Administrator work and restricted sources stay out of public lists. Choose
+**Cancel** on a job you own. Moderators can stop other eligible jobs. If the
+model is offline, an explicit request to cancel one of your own jobs by ID
+can stop it immediately.
+
+A cancellation leaves completed work in place. A post already being written
+can finish. Some repository changes lock cancellation until they finish.
+Stopping a Crea archive copy ends LlamaBot’s wait or download. An export
+already started in Crea may finish there. The bot checks the publication
+and timeline choice again before committing a downloaded session.
 
 ## Removal limits
 
@@ -141,10 +158,19 @@ in 15 minutes. There is no bulk deletion tool for legacy imports.
 
 ## Edit the draft
 
-Each submission has one draft. Use **Edit Submission** on the draft or **Edit post**
-in the panel. Saving updates the same message. **View post** opens the draft privately.
-**Since you looked** highlights changes to the text, new files and feedback. You can
-still preview an AI edit before accepting it.
+The pinned checklist shows completed choices, the next action and what’s left.
+Open an image or file by name, or choose **Open files** for the whole selection
+with fresh Discord links. The draft, original discussion and published post
+are linked when available.
+
+Use **Edit draft** on the draft or **More → Edit post** on the panel. **More**
+also has **Rename**, **Change images**, **Change attachments** and review tools.
+**View post** opens a private copy. **Since you looked** highlights the edits,
+new files and feedback. You can review an AI edit before accepting it.
+
+Saving updates the same draft. If it spans several dialogs, choose
+**Continue editing** until you reach the last part. The intermediate text
+is temporary and expires after one hour.
 
 If someone else saves first, reopen the draft. Your private reply includes your
 unsaved Markdown so you can copy the parts you still want. Old History, Restore and
@@ -178,11 +204,11 @@ in the staff channel. It puts submissions waiting at least seven days first.
 
 | Task | In Discord |
 | --- | --- |
-| Volunteer for a review | Choose **unassigned** in `/review queue` and select a draft. You can also press **Editor** in a submission and choose **Claim this review**. |
+| Volunteer for a review | Choose **unassigned** in `/review queue` and press **Claim** beside a draft. You can also press **More → Editor** in a submission and choose **Claim this review**. |
 | See your work | Use `/review queue filter:assigned`. Work that needs attention appears before work waiting for authors. |
 | Focus on one area | Add a channel code such as `category:IS`. Use `page:2` to continue. |
 | Catch up | Open the submission's **Since you looked** view and check its latest draft. The panel shows whether the assigned editor has seen it. |
-| Hand off a review | In the thread, press **Editor**. Pick another editor or the next available one. Use `/review editor action:handoff editor:@Alex note:Check overflow with a full chest` to include a staff note. |
+| Hand off a review | In the thread, press **More → Editor**. Pick another editor or the next available one. Use `/review editor action:handoff editor:@Alex note:Check overflow with a full chest` to include a staff note. |
 | Give a review back | Use `/review editor action:release`. It stays unassigned until someone takes it. |
 | Check the team's load | Use `/review workload` to see capacity, stuck reviews, changed drafts and first looks. |
 | Pause new work | Use `/review capacity limit:0`. Existing reviews stay yours. Set a positive limit to resume or `limit:-1` to remove the ceiling. |

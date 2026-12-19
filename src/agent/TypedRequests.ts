@@ -52,11 +52,21 @@ function memberIsStaff(member: GuildMember, submission: Submission, sysAdmin: st
 
 export async function readRequest(submission: Submission, message: Message, botId: Snowflake, privileged: boolean,
     recheck?: (fresh: Submission) => Promise<void>): Promise<number> {
-    const holder = submission.getGuildHolder();
-    const config = submission.getConfigManager();
     const text = message.content.replaceAll(`<@!${botId}>`, "").replaceAll(`<@${botId}>`, "").trim();
     if (text.length === 0) return 0;
     const mentioned = [...message.mentions.users.values()].filter(user => user.id !== botId && !user.bot);
+    return readInstruction(submission, {
+        text, mentioned, actor:message.author.id, message:message.channelId === submission.getId() ? message.id : undefined,
+    },privileged,recheck);
+}
+
+export type EditInstruction = { text:string; mentioned:{id:string;displayName:string}[]; actor:string; message?:string };
+
+export async function readInstruction(submission:Submission, input:EditInstruction, privileged:boolean,
+    recheck?:(fresh:Submission) => Promise<void>):Promise<number> {
+    const {text,mentioned} = input;
+    const holder = submission.getGuildHolder();
+    const config = submission.getConfigManager();
     const authors = config.getConfig(SubmissionConfigs.AUTHORS) ?? [];
     const refs = await holder.getRepositoryManager().getChannelReferences();
     const currentChannelId = config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
@@ -124,8 +134,8 @@ export async function readRequest(submission: Submission, message: Message, botI
     await onFreshSubmission(submission, async fresh => {
         await recheck?.(fresh);
         currentJob(holder)?.checkpoint();
-        const head: PendingHead = { forUser: message.author.id, requestedBy: message.author.id, summary: "",
-            ...(message.channelId === fresh.getId() ? { sourceMessageId: message.id } : {}) };
+        const head: PendingHead = { forUser: input.actor, requestedBy: input.actor, summary: "",
+            ...(input.message ? { sourceMessageId: input.message } : {}) };
         for (const { payload, summary } of proposals) {
             if (payload.kind === "edit" && payload.baseRevisionId !== fresh.getRevisionsManager().getCurrentRevision()?.id) continue;
             addPending(fresh, { ...head, summary: oneLine(summary, 16) }, payload);

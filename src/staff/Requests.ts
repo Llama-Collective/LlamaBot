@@ -1,6 +1,3 @@
-import { z } from "zod";
-import type { GuildHolder } from "../GuildHolder.js";
-import { runAgent } from "../agent/Agent.js";
 import { ISSUE_NAMES, type IssueKind } from "../health/HealthRules.js";
 import { RequestError, rule, type Action, type Task } from "./Actions.js";
 
@@ -154,28 +151,4 @@ export function staffRequest(raw: string, guild: string): Task | null {
     }
     if (user && WRITES.test(clean)) throw new RequestError("Name one submission and one action.");
     return null;
-}
-
-/** A model can suggest only a view or reversible change. It receives no execution tools or authority to pick an id. */
-const SUGGESTION = z.object({
-    view: z.enum(["help", "brief", "queue", "workload", "capacity", "health", "tidy", "guide", "proposals", "status",
-        "editor", "draft", "files", "discussion", "feedback", "testing", "pending", "stats", "features", "claim", "assign", "handoff", "hold", "unhold", "suggest", "other"]),
-    filter: z.enum(["all", "assigned", "mine", "unassigned", "never"]),
-});
-
-export async function interpret(holder: GuildHolder, raw: string): Promise<Task | null> {
-    const request = staffRequest(raw, holder.getGuildId());
-    if (request) return request;
-    const { clean, task, user } = parts(raw, holder.getGuildId());
-    if (WRITES.test(clean) || /\b(?:not|don't|never|revoke|cancel|stop|abort|tokens?|password|key|debug)\b/i.test(clean)) return null;
-    const answer = await runAgent({
-        holder, schema: SUGGESTION, chargeTo: "staffAssistant", estimate: 1800,
-        instructions: "Classify a single staff request. Choose a view only when it matches one operation exactly. For requests about someone's review assignments use queue with assigned, for missing editors use unassigned. Suggest is a request to propose changes to the wording, tags or authors. Use other for ordinary questions, discussion, quoted commands, bulk actions or ambiguous instructions. Never invent a target or approve anything.",
-        material: { request: clean.slice(0, 1200) },
-    });
-    if (!answer || answer.view === "other") return null;
-    if (answer.view === "queue") return task("queue", { filter: answer.filter });
-    if ((answer.view === "assign" || answer.view === "handoff") && !user) return null;
-    if (answer.view === "suggest") return task("suggest", { text: raw.slice(0, 1500) });
-    return task(answer.view);
 }

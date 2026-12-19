@@ -1,4 +1,5 @@
-import { offerStaffTool } from "../staff/Assistant.js";
+import { agentQuestion, recall } from "../staff/AgentContext.js";
+import { offerStaffTool, staffMention } from "../staff/Assistant.js";
 import { memberIsStaff } from "../permissions/Permissions.js";
 import { handleImport, importFollowup } from "../conversation/ImportSession.js";
 import { wantsImport } from "../conversation/ImportRequests.js";
@@ -111,20 +112,32 @@ export class GuildEvents {
         const staff = isFeatureOn(this.guildHolder, "staffAssistant");
         if ((staff || conversations) && !message.webhookId && !message.messageSnapshots?.size && message.inGuild()) {
             const body = addressed(message);
+            const request = conversations ? conversationRequest(message.content, message.client.user.id, message.guild.members.me?.roles.botRole?.id) : null;
+            const guided = conversations && !!body && wantsImport(body,request,message.channelId);
+            const followup = conversations && importFollowup(this.guildHolder,message,body);
+            const question = staff ? agentQuestion(message, message.reference?.messageId ?
+                recall(this.guildHolder,message.author.id,message.channelId,"mention") : undefined) : null;
+            // Keep existing import confirmations and an explicit quick submission deterministic.
+            // All other direct staff turns can use tools without matching a command pattern.
+            if (staff && question !== null && !followup && (!request || guided) &&
+                (message.member ? memberIsStaff(message.member,this.guildHolder) : await freshStaff(this.guildHolder,message.author.id))) {
+                if (await this.services.antiSpam.handleMessage(message)) return;
+                checkedSpam = true;
+                if (await staffMention(this.guildHolder,message,question)) return;
+            }
             const jobs = body && jobRequest(body);
             if (jobs) {
-                if (!await this.services.antiSpam.handleMessage(message)) await handleJobRequest(this.guildHolder, message, jobs);
+                if (checkedSpam || !await this.services.antiSpam.handleMessage(message)) await handleJobRequest(this.guildHolder, message, jobs);
                 return;
             }
-            const request = conversations ? conversationRequest(message.content, message.client.user.id, message.guild.members.me?.roles.botRole?.id) : null;
-            if (conversations && (importFollowup(this.guildHolder, message, body) || body && wantsImport(body, request, message.channelId))) {
-                if (!await this.services.antiSpam.handleMessage(message)) {
+            if (followup || guided) {
+                if (checkedSpam || !await this.services.antiSpam.handleMessage(message)) {
                     await handleImport(this.guildHolder, message, body ?? message.content, undefined, request?.title);
                 }
                 return;
             }
             if (request) {
-                if (await this.services.antiSpam.handleMessage(message)) return;
+                if (!checkedSpam && await this.services.antiSpam.handleMessage(message)) return;
                 const parent = message.channel.isThread() ? message.channel.parentId : null;
                 const managed = !!parent && (parent === this.guildHolder.getSubmissionsChannelId() ||
                     parent === this.getDictionaryChannelId() || this.isArchiveChannel(parent));
@@ -133,7 +146,7 @@ export class GuildEvents {
                 return;
             }
             if (staff && body !== null && (message.member ? memberIsStaff(message.member, this.guildHolder) : await freshStaff(this.guildHolder, message.author.id))) {
-                if (await this.services.antiSpam.handleMessage(message)) return;
+                if (!checkedSpam && await this.services.antiSpam.handleMessage(message)) return;
                 checkedSpam = true;
                 if (await offerStaffTool(this.guildHolder, message, body)) return;
                 const parent = message.channel.isThread() ? message.channel.parentId : null;

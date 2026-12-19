@@ -13,47 +13,61 @@ import type { Attachment } from "../submissions/Attachment.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 
 type Component = {
-    type: number; content?: string; custom_id?: string; style?: ButtonStyle; url?: string; label?: string;
-    components?: Component[]; accessory?: Component;
+    type: number;
+    content?: string;
+    custom_id?: string;
+    style?: ButtonStyle;
+    url?: string;
+    label?: string;
+    components?: Component[];
+    accessory?: Component;
 };
 type Sample = {
-    components: Component[]; flags?: number; content?: string; allowedMentions: {parse:string[]};
+    components: Component[];
+    flags?: number;
+    content?: string;
+    allowedMentions: { parse: string[] };
     embeds?: { title: string; description?: string; thumbnail?: { url: string }; footer?: unknown }[];
 };
 const flatten = (items: Component[]): Component[] =>
-    items.flatMap(item => [item, ...flatten(item.components ?? []), ...(item.accessory ? [item.accessory] : [])]);
-const samples: Record<string,Sample> = JSON.parse(JSON.stringify(await designExamples()));
-const controls = (sample: Sample) => flatten(sample.components).filter(item => item.custom_id).map(item => item.custom_id);
+    items.flatMap((item) => [item, ...flatten(item.components ?? []), ...(item.accessory ? [item.accessory] : [])]);
+const samples: Record<string, Sample> = JSON.parse(JSON.stringify(await designExamples()));
+const controls = (sample: Sample) =>
+    flatten(sample.components)
+        .filter((item) => item.custom_id)
+        .map((item) => item.custom_id);
 
 test("Discord screens respect component, text, URL and row limits, without extra pings", () => {
     for (const [name, sample] of Object.entries(samples)) {
         assert.deepEqual(sample.allowedMentions.parse, [], name);
         const nodes = flatten(sample.components);
         if (sample.flags === MessageFlags.IsComponentsV2) {
-            assert.equal(sample.content,undefined,name);
-            assert.equal(sample.embeds,undefined,name);
+            assert.equal(sample.content, undefined, name);
+            assert.equal(sample.embeds, undefined, name);
             assert.ok(nodes.length <= 40, name);
-            assert.ok(nodes.reduce((sum,c) => sum + (c.content?.length ?? 0),0) <= 4000, name);
+            assert.ok(nodes.reduce((sum, c) => sum + (c.content?.length ?? 0), 0) <= 4000, name);
         } else {
-            assert.ok(sample.components.length <= 5,name);
+            assert.ok(sample.components.length <= 5, name);
             for (const embed of sample.embeds ?? []) {
-                assert.ok((embed.description?.length ?? 0) <= 4096,name);
-                assert.ok(screenText(embed).length <= 6000,name);
+                assert.ok((embed.description?.length ?? 0) <= 4096, name);
+                assert.ok(screenText(embed).length <= 6000, name);
             }
         }
         const ids = controls(sample);
         assert.equal(new Set(ids).size, ids.length, name);
         for (const node of nodes) {
-            if (node.type === 1) assert.ok(node.components!.length <= 5 && node.components!.length > 0,name);
-            if (node.type === 2 && node.style === ButtonStyle.Link) assert.ok(node.url && node.url.length <= 512,name);
+            if (node.type === 1) assert.ok(node.components!.length <= 5 && node.components!.length > 0, name);
+            if (node.type === 2 && node.style === ButtonStyle.Link) assert.ok(node.url && node.url.length <= 512, name);
             if (node.custom_id) assert.ok(node.custom_id.length <= 100, name);
-            if (node.label) assert.ok(node.label.length <= 80,name);
+            if (node.label) assert.ok(node.label.length <= 80, name);
         }
     }
 });
 
 test("a single short prompt leads a live checklist, with completed choices, file links and a private More menu", () => {
-    const initial = samples["New submission"], choosing = samples["Choosing tags"], review = samples["Submission in review"];
+    const initial = samples["New submission"],
+        choosing = samples["Choosing tags"],
+        review = samples["Submission in review"];
     assert.equal(initial.embeds![0].title, "Who designed this?");
     assert.equal(initial.embeds![0].footer, undefined);
     assert.match(screenText(initial), /→  \*\*Authors\*\*[\s\S]+○  Channel/);
@@ -65,88 +79,108 @@ test("a single short prompt leads a live checklist, with completed choices, file
     assert.match(screenText(review), /timeline.crea.zip[\s\S]+up to tick 3/);
     assert.match(screenText(review), /Current draft/);
     assert.match(screenText(samples["Uploaded session"]), /Original uploads[\s\S]*1 timeline/);
-    assert.deepEqual(controls(review),["test-with-crea-button","p-files|open","p-more"]);
+    assert.deepEqual(controls(review), ["test-with-crea-button", "p-files|open", "p-more"]);
     const all = controls(samples["Post tools"]);
-    for (const id of ["p-edit","p-view","p-since","review-editor","rename-button","set-attachments-button","set-images-button"]) assert.ok(all.includes(id),id);
-    for (const sample of Object.values(samples).filter(s => s.embeds?.some(e => e.description?.includes("Authors")))) {
+    for (const id of [
+        "p-edit",
+        "p-view",
+        "p-since",
+        "review-editor",
+        "rename-button",
+        "set-attachments-button",
+        "set-images-button",
+    ])
+        assert.ok(all.includes(id), id);
+    for (const sample of Object.values(samples).filter((s) => s.embeds?.some((e) => e.description?.includes("Authors")))) {
         assert.ok(sample.components.length <= 1);
         assert.ok(controls(sample).length <= 3);
     }
     assert.ok(controls(samples["Ready to publish"]).includes("publish-button"));
     assert.ok(!controls(samples["On hold"]).includes("publish-button"));
-    assert.match(screenText(samples["Published"]),/Open post/);
+    assert.match(screenText(samples["Published"]), /Open post/);
 });
 
 test("a rejection freezes testing and a retraction leaves it available, with separate illustrations", () => {
-    const rejected = samples["Rejected submission"], retracted = samples["Retracted post"];
-    assert.equal(rejected.embeds![0].thumbnail!.url,"attachment://llamabot-rejected.png");
-    assert.equal(retracted.embeds![0].thumbnail!.url,"attachment://llamabot-retracted.png");
+    const rejected = samples["Rejected submission"],
+        retracted = samples["Retracted post"];
+    assert.equal(rejected.embeds![0].thumbnail!.url, "attachment://llamabot-rejected.png");
+    assert.equal(retracted.embeds![0].thumbnail!.url, "attachment://llamabot-retracted.png");
     assert.ok(!controls(rejected).includes("test-with-crea-button"));
     assert.ok(controls(retracted).includes("test-with-crea-button"));
     assert.ok(!controls(rejected).includes("publish-button"));
     assert.ok(controls(retracted).includes("p-more"));
 });
 
-test("all poses render to small transparent PNGs and the same pose is reused",async () => {
+test("all poses render to small transparent PNGs and the same pose is reused", async () => {
     const results = new Set<string>();
     for (const pose of Object.keys(illustrations) as Pose[]) {
         const bytes = await llamaIcon(pose);
         assert.equal(await llamaIcon(pose), bytes);
         assert.ok(bytes.length < 100_000);
         const data = await sharp(bytes).metadata();
-        assert.equal(data.width,192);
-        assert.equal(data.height,192);
-        assert.equal(data.format,"png");
-        assert.equal(data.hasAlpha,true);
+        assert.equal(data.width, 192);
+        assert.equal(data.height, 192);
+        assert.equal(data.format, "png");
+        assert.equal(data.hasAlpha, true);
         results.add(bytes.toString("base64"));
     }
-    assert.equal(results.size,Object.keys(illustrations).length);
+    assert.equal(results.size, Object.keys(illustrations).length);
 });
 
-test("without Attach Files the content and controls survive and upgrades clear legacy fields only once",async () => {
-    assert.equal(canIllustrate({has: bit => bit === PermissionFlagsBits.AttachFiles}),true);
-    assert.equal(canIllustrate(null),false);
-    const screen = await page({title:"Pick a file",pose:"guide",sections:[{text:"A",action:button("choose","Choose")}]},false);
-    assert.equal(screen.files.length,0);
-    assert.match(screenText(screen),/Choose/);
+test("without Attach Files the content and controls survive and upgrades clear legacy fields only once", async () => {
+    assert.equal(canIllustrate({ has: (bit) => bit === PermissionFlagsBits.AttachFiles }), true);
+    assert.equal(canIllustrate(null), false);
+    const screen = await page(
+        { title: "Pick a file", pose: "guide", sections: [{ text: "A", action: button("choose", "Choose") }] },
+        false
+    );
+    assert.equal(screen.files.length, 0);
+    assert.match(screenText(screen), /Choose/);
     assert.ok(privateScreen(screen).flags.includes(MessageFlags.Ephemeral));
-    assert.deepEqual(replacePage(screen,{flags:{has:() => false}}),{...screen,content:null,embeds:[]});
-    assert.equal(replacePage(screen,{flags:{has:() => true}}),screen);
-    assert.equal(clip("abc🦙def",5),"abc…");
+    assert.deepEqual(replacePage(screen, { flags: { has: () => false } }), { ...screen, content: null, embeds: [] });
+    assert.equal(replacePage(screen, { flags: { has: () => true } }), screen);
+    assert.equal(clip("abc🦙def", 5), "abc…");
 });
 
-test("opening files paginates the entire selection and refreshes expiring Discord links before display",async () => {
+test("opening files paginates the entire selection and refreshes expiring Discord links before display", async () => {
     const expired = "https://cdn.discordapp.com/attachments/100000000000000000/200000000000000000/old.png?ex=00000000";
     const refreshed = expired + "&hm=refresh";
-    const files = Array.from({length:6},(_,i) => ({
-        name:`file-${i}.png`, url: i ? `https://example.invalid/${i}` : expired,
+    const files = Array.from({ length: 6 }, (_, i) => ({
+        name: `file-${i}.png`,
+        url: i ? `https://example.invalid/${i}` : expired,
     })) as Attachment[];
-    const post = async () => ({refreshed_urls:[{original:expired,refreshed}]});
+    const post = async () => ({ refreshed_urls: [{ original: expired, refreshed }] });
     const sub = {
-        getConfigManager: () => ({ getConfig:(key:unknown) => key === C.ATTACHMENTS ? files : [] }),
-        getGuildHolder: () => ({getBot:() => ({client:{rest:{post}}})}),
+        getConfigManager: () => ({ getConfig: (key: unknown) => (key === C.ATTACHMENTS ? files : []) }),
+        getGuildHolder: () => ({ getBot: () => ({ client: { rest: { post } } }) }),
     } as unknown as Submission;
     const first = await submissionFilesPage(sub);
     const target = first.sections![0].action!.toJSON();
     assert.ok("url" in target && target.url === refreshed);
-    assert.equal(first.sections!.length,4);
-    assert.match(first.footer!,/1 of 2/);
-    const last = await submissionFilesPage(sub,999);
-    assert.match(last.footer!,/2 of 2/);
-    assert.match(last.sections!.at(-1)!.label!,/file-5/);
-    assert.doesNotMatch(fileSummary([{...files[0],url:"javascript:void(0)"}],500,1),/javascript/);
-    assert.match(fileSummary(files,10,1),/Open files/);
+    assert.equal(first.sections!.length, 4);
+    assert.match(first.footer!, /1 of 2/);
+    const last = await submissionFilesPage(sub, 999);
+    assert.match(last.footer!, /2 of 2/);
+    assert.match(last.sections!.at(-1)!.label!, /file-5/);
+    assert.doesNotMatch(fileSummary([{ ...files[0], url: "javascript:void(0)" }], 500, 1), /javascript/);
+    assert.match(fileSummary(files, 10, 1), /Open files/);
 });
 
 test("oversized interactive details put a single decision only on the final chunk", async () => {
     const detail = "A sentence with an emoji 🦙.\n".repeat(390);
-    const sections = sectionPages([{text:detail,action:button("accept","Confirm")}],4);
+    const sections = sectionPages([{ text: detail, action: button("accept", "Confirm") }], 4);
     assert.ok(sections.length > 2);
-    assert.equal(sections.flat().map(item => item.text).join(""),detail);
-    assert.equal(sections.flat().filter(item => item.action).length,1);
+    assert.equal(
+        sections
+            .flat()
+            .map((item) => item.text)
+            .join(""),
+        detail
+    );
+    assert.equal(sections.flat().filter((item) => item.action).length, 1);
     assert.ok(sections.at(-1)!.at(-1)!.action);
     for (const chunk of sections) {
-        const message = await page({title:"Review this change",sections:chunk});
+        const message = await page({ title: "Review this change", sections: chunk });
         assert.ok(screenText(message).length <= 4000);
     }
 });

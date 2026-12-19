@@ -15,6 +15,7 @@ import { page } from "../ui/Design.js";
 import { BOT_FEATURES, type BotFeature } from "../features/Features.js";
 
 export async function designExamples(art = true) {
+    const { changePreview } = await import("../staff/Assistant.js");
     const { workloads, workloadPage } = await import("../review/QueueClaims.js");
     const { queuePage } = await import("../review/ReviewQueue.js");
     const { candidatesView } = await import("../candidates/CandidatesView.js");
@@ -32,121 +33,253 @@ export async function designExamples(art = true) {
     const { preview, cancelled } = await import("../conversation/ImportPreview.js");
     const { directNotice } = await import("../notify/DirectNotice.js");
     const holder = fakeGuild(Object.keys(BOT_FEATURES) as BotFeature[]);
-    holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES,["testWithCrea"]);
-    const guild = holder.getGuildId(), me = "100000000000000100", room = "100000000000000101", channel = "100000000000000102";
-    const now = Date.now(), day = 86400000;
+    holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea"]);
+    const guild = holder.getGuildId(),
+        me = "100000000000000100",
+        room = "100000000000000101",
+        channel = "100000000000000102";
+    const now = Date.now(),
+        day = 86400000;
     const channelUrl = `https://discord.com/channels/${guild}/${room}`;
     const user = { id: me, permissions: { has: () => false } } as unknown as GuildMember;
     const activity = new Job(holder, { kind: "Conversation import", owner: me, channel: room });
     const scan = new Job(holder, { kind: "Archive health", channel });
-    scan.progress("Checking references",18,30);
+    scan.progress("Checking references", 18, 30);
     activity.status = "waiting";
     activity.stage = "Choosing source";
-    const rows: BoardRow[] = ["One-bit indicator", "Overflow detector", "Silent item filter"].map((name,i) => ({
-        id: room + i, name, url: channelUrl, category: "RC", turn: "reviewers", involved: [],
-        needsEndorsement: true, reviewed: !!i, suggestions: [], line: "Needs one endorsement", waitingSince: now - (9 - 4*i)*day,
-        claim: {revision:room,stamp:"none:0"},
-        assignment: { id: i === 1 ? me : null, seen: "new", since: i === 1 ? now - day : null },
-    } as BoardRow));
+    const rows: BoardRow[] = ["One-bit indicator", "Overflow detector", "Silent item filter"].map(
+        (name, i) =>
+            ({
+                id: room + i,
+                name,
+                url: channelUrl,
+                category: "RC",
+                turn: "reviewers",
+                involved: [],
+                needsEndorsement: true,
+                reviewed: !!i,
+                suggestions: [],
+                line: "Needs one endorsement",
+                waitingSince: now - (9 - 4 * i) * day,
+                claim: { revision: room, stamp: "none:0" },
+                assignment: { id: i === 1 ? me : null, seen: "new", since: i === 1 ? now - day : null },
+            }) as BoardRow
+    );
     const session: Session = {
-        job: activity, origin: { by: me, id: room, content: "" }, range: { source: channel },
-        scanned: [], posts: [], grouping: "heading", created: 0, reused: 0, page: 0, version: 1, busy: false, prompt: "",
+        job: activity,
+        origin: { by: me, id: room, content: "" },
+        range: { source: channel },
+        scanned: [],
+        posts: [],
+        grouping: "heading",
+        created: 0,
+        reused: 0,
+        page: 0,
+        version: 1,
+        busy: false,
+        prompt: "",
     };
     const data: Record<string, unknown> = {};
-    data["Staff tools"] = await page(staffHome(holder),art);
-    data["Review brief"] = await page(briefPage({
-        rows, now, viewer: me, staffTools: true, assignments: true, guides: ["RC","SS"],
-        charter: "Check the stated version and ask for a repeatable way to confirm the result.",
-    }),art);
-    data["Active jobs"] = await page(jobPage([activity,scan],user,"list",1),art);
-    data["No active jobs"] = await page(jobPage([],user,"list",1),art);
-    data["Choose a source"] = await page(preview(session),art);
-    data["Cancellation"] = await page(cancelled(session),art);
-    session.posts = rows.map((row,i) => ({
-        title: row.name, skip: i === 1, rows: Array.from({length: 4 - i}, (_,j) => ({
-            id: String(BigInt(room) + BigInt(100*i+j)), channel, at: now, digest: "", label: "", files: j ? 0 : 1, device: j === 0,
+    data["Staff tools"] = await page(staffHome(holder), art);
+    data["Review brief"] = await page(
+        briefPage({
+            rows,
+            now,
+            viewer: me,
+            staffTools: true,
+            assignments: true,
+            guides: ["RC", "SS"],
+            charter: "Check the stated version and ask for a repeatable way to confirm the result.",
+        }),
+        art
+    );
+    data["Active jobs"] = await page(jobPage([activity, scan], user, "list", 1), art);
+    data["No active jobs"] = await page(jobPage([], user, "list", 1), art);
+    data["Choose a source"] = await page(preview(session), art);
+    data["Cancellation"] = await page(cancelled(session), art);
+    session.posts = rows.map((row, i) => ({
+        title: row.name,
+        skip: i === 1,
+        rows: Array.from({ length: 4 - i }, (_, j) => ({
+            id: String(BigInt(room) + BigInt(100 * i + j)),
+            channel,
+            at: now,
+            digest: "",
+            label: "",
+            files: j ? 0 : 1,
+            device: j === 0,
         })),
     }));
-    session.scanned = [{channel, rows: session.posts.flatMap(p => p.rows)}];
-    data["Import preview"] = await page(preview(session,"Does each group belong in one submission?"),art);
+    session.scanned = [{ channel, rows: session.posts.flatMap((p) => p.rows) }];
+    data["Import preview"] = await page(preview(session, "Does each group belong in one submission?"), art);
     const config = new ConfigManager("illustration-never-written.json");
-    Object.assign(holder, {getBot: () => ({getCreaGrantKey: () => ({})})});
+    Object.assign(holder, { getBot: () => ({ getCreaGrantKey: () => ({}) }) });
     const thread = { name: rows[0].name, guildId: guild, id: room, ownerId: me };
     let drafted = false;
     const submission = {
-        getId: () => room, getGuildHolder: () => holder, getConfigManager: () => config,
-        getSubmissionChannel: async () => thread, areEndorsersRequired: () => true,
-        getRequiredEndorsementsCount: () => 2, isPublishable: () => [SubmissionStatus.ACCEPTED,SubmissionStatus.WAITING,SubmissionStatus.RETRACTED].includes(config.getConfig(C.STATUS)),
+        getId: () => room,
+        getGuildHolder: () => holder,
+        getConfigManager: () => config,
+        getSubmissionChannel: async () => thread,
+        areEndorsersRequired: () => true,
+        getRequiredEndorsementsCount: () => 2,
+        isPublishable: () =>
+            [SubmissionStatus.ACCEPTED, SubmissionStatus.WAITING, SubmissionStatus.RETRACTED].includes(
+                config.getConfig(C.STATUS)
+            ),
         getRevisionsManager: () => ({
-            getCurrentRevision: () => drafted ? {id:"1"} : null,
-            getRevisionById: async () => ({messageIds:[channel],timestamp:now-day}),
+            getCurrentRevision: () => (drafted ? { id: "1" } : null),
+            getRevisionById: async () => ({ messageIds: [channel], timestamp: now - day }),
         }),
     } as unknown as Submission;
     const panel = async () => (await StarterEmbed.create(submission)).payload(art);
     data["New submission"] = await panel();
-    config.setConfig(C.AUTHORS,[{type: AuthorType.Unknown, username:"Sol"}]);
-    config.setConfig(C.ARCHIVE_CHANNEL_ID,channel);
+    config.setConfig(C.AUTHORS, [{ type: AuthorType.Unknown, username: "Sol" }]);
+    config.setConfig(C.ARCHIVE_CHANNEL_ID, channel);
     const halfway = await panel();
-    config.setConfig(C.STARTER_ZIPS,{ sample: { name:"timeline.crea.zip",summary:"Crea · Light · 1 timeline · up to tick 3" } });
-    config.setConfig(C.TAGS,[{id:"1",name:"Indicator"}]);
+    config.setConfig(C.STARTER_ZIPS, {
+        sample: { name: "timeline.crea.zip", summary: "Crea · Light · 1 timeline · up to tick 3" },
+    });
+    config.setConfig(C.TAGS, [{ id: "1", name: "Indicator" }]);
     const uploaded = await panel();
-    config.setConfig(C.IMAGES,[{ name:"preview.png",url:"https://example.invalid/preview.png",size:15023 }] as never);
-    config.setConfig(C.ATTACHMENTS,[
-        { name: "indicator.litematic", url: "https://example.invalid/indicator.litematic", canDownload: true, size: 412, litematic: { size:"2×2×1" } },
-        { name: "timeline.crea.zip", url: "https://example.invalid/timeline.crea.zip", canDownload: true, size: 1385, creaSessions: [{ shape:"Light",timelines:1,maxTick:3 }] },
+    config.setConfig(C.IMAGES, [{ name: "preview.png", url: "https://example.invalid/preview.png", size: 15023 }] as never);
+    config.setConfig(C.ATTACHMENTS, [
+        {
+            name: "indicator.litematic",
+            url: "https://example.invalid/indicator.litematic",
+            canDownload: true,
+            size: 412,
+            litematic: { size: "2×2×1" },
+        },
+        {
+            name: "timeline.crea.zip",
+            url: "https://example.invalid/timeline.crea.zip",
+            canDownload: true,
+            size: 1385,
+            creaSessions: [{ shape: "Light", timelines: 1, maxTick: 3 }],
+        },
     ] as never);
     drafted = true;
-    const reviewers = ["Rae","Fin"].map((username,i) => ({type: AuthorType.DiscordExternal as const, username, id: room + i, iconURL:""}));
-    config.setConfig(C.ENDORSERS,reviewers.slice(0,1));
-    config.setConfig(C.STATUS,SubmissionStatus.NEED_ENDORSEMENT);
-    config.setConfig(C.ASSIGNED_EDITOR,me);
+    const reviewers = ["Rae", "Fin"].map((username, i) => ({
+        type: AuthorType.DiscordExternal as const,
+        username,
+        id: room + i,
+        iconURL: "",
+    }));
+    config.setConfig(C.ENDORSERS, reviewers.slice(0, 1));
+    config.setConfig(C.STATUS, SubmissionStatus.NEED_ENDORSEMENT);
+    config.setConfig(C.ASSIGNED_EDITOR, me);
     data["Submission in review"] = await panel();
-    data["Post tools"] = await page(reviewDetails(submission,await renderPanelSections(submission), {edit:true,publish:true,staff:true}),art);
-    data["Test with Crea"] = await page(testingPage("https://example.invalid",Math.floor(now/1000)+900),art);
+    data["Post tools"] = await page(
+        reviewDetails(submission, await renderPanelSections(submission), {
+            edit: true,
+            publish: true,
+            staff: true,
+            author: true,
+        }),
+        art
+    );
+    data["Test with Crea"] = await page(testingPage("https://example.invalid", Math.floor(now / 1000) + 900), art);
     config.setConfig(C.ON_HOLD, true);
     config.setConfig(C.HOLD_REASON, "Check whether the lamp still switches off after a chunk reload.");
     const held = await panel();
     config.setConfig(C.ON_HOLD, false);
-    config.setConfig(C.ENDORSERS,reviewers);
-    config.setConfig(C.STATUS,SubmissionStatus.WAITING);
+    config.setConfig(C.ENDORSERS, reviewers);
+    config.setConfig(C.STATUS, SubmissionStatus.WAITING);
     data["Ready to publish"] = await panel();
-    config.setConfig(C.STATUS,SubmissionStatus.REJECTED);
-    config.setConfig(C.REJECTION_REASON,"This duplicates an existing design.");
+    config.setConfig(C.STATUS, SubmissionStatus.REJECTED);
+    config.setConfig(C.REJECTION_REASON, "This duplicates an existing design.");
     data["Rejected submission"] = await panel();
-    config.setConfig(C.STATUS,SubmissionStatus.RETRACTED);
-    config.setConfig(C.RETRACTION_REASON,"An issue was found during the overflow test.");
+    config.setConfig(C.STATUS, SubmissionStatus.RETRACTED);
+    config.setConfig(C.RETRACTION_REASON, "An issue was found during the overflow test.");
     data["Retracted post"] = await panel();
-    data["Assignment DM"] = await directNotice("assignment","You were assigned to review **One-bit indicator**.",channelUrl);
+    data["Assignment DM"] = await directNotice("assignment", "You were assigned to review **One-bit indicator**.", channelUrl);
     data["Choosing tags"] = halfway;
     data["Uploaded session"] = uploaded;
-    data["Open files"] = await page(await submissionFilesPage(submission),art);
+    data["Open files"] = await page(await submissionFilesPage(submission), art);
     data["On hold"] = held;
-    config.setConfig(C.STATUS,SubmissionStatus.ACCEPTED);
-    config.setConfig(C.POST,{ threadURL:channelUrl } as never);
+    config.setConfig(C.STATUS, SubmissionStatus.ACCEPTED);
+    config.setConfig(C.POST, { threadURL: channelUrl } as never);
     data["Published"] = await panel();
-    data["Import examples"] = await page(importGuide(),art);
-    config.setConfig(C.STATUS,SubmissionStatus.NEED_ENDORSEMENT);
-    config.setConfig(C.FEEDBACK,[{
-        id:"feedback1", kind:"question", text:"Does this work when the lamp faces north?", authorId:me,
-        messageId:room, at:now-day, addressedTo:"author", state:"open", source:"person",
-    },{
-        id:"feedback2", kind:"feedback", text:"Include a close-up of the wiring.", authorId:me,
-        messageId:room, at:now-day, addressedTo:"author", state:"resolved", source:"person",
-    }]);
-    config.setConfig(C.PENDING_CHANGES,[{
-        id:"pending1", forUser:me, requestedBy:me, at:now, summary:"Credit both designers",
-        kind:"authors", add:[{type:AuthorType.Unknown, username:"Nova"}], remove:[],
-    }]);
-    config.setConfig(C.CANDIDATES,[{
-        id:"100000000000000101:100000000000000103", messageId:room, authorId:me, authorName:"Alex", at:now, name:"indicator-v2.litematic",
-        url:"https://example.invalid/indicator-v2.litematic", contentType:"application/octet-stream", size:462, kind:"schematic",
-        fromEditor:true, note:"Fixes a missing block in the lamp circuit.",relation:"fix",state:"open",
-    }]);
-    data["Review feedback"] = await page(feedbackPage(submission),art);
-    data["Pending changes"] = await page(await pendingPage(submission,me,true),art);
-    data["Posted files"] = await page(candidatesView(submission,{page:0},true),art);
+    data["Import examples"] = await page(importGuide(), art);
+    config.setConfig(C.STATUS, SubmissionStatus.NEED_ENDORSEMENT);
+    config.setConfig(C.FEEDBACK, [
+        {
+            id: "feedback1",
+            kind: "question",
+            text: "Does this work when the lamp faces north?",
+            authorId: me,
+            messageId: room,
+            at: now - day,
+            addressedTo: "author",
+            state: "open",
+            source: "person",
+        },
+        {
+            id: "feedback2",
+            kind: "feedback",
+            text: "Include a close-up of the wiring.",
+            authorId: me,
+            messageId: room,
+            at: now - day,
+            addressedTo: "author",
+            state: "resolved",
+            source: "person",
+        },
+    ]);
+    config.setConfig(C.PENDING_CHANGES, [
+        {
+            id: "pending1",
+            forUser: me,
+            requestedBy: me,
+            at: now,
+            summary: "Credit both designers",
+            kind: "authors",
+            add: [{ type: AuthorType.Unknown, username: "Nova" }],
+            remove: [],
+        },
+    ]);
+    config.setConfig(C.CANDIDATES, [
+        {
+            id: "100000000000000101:100000000000000103",
+            messageId: room,
+            authorId: me,
+            authorName: "Alex",
+            at: now,
+            name: "indicator-v2.litematic",
+            url: "https://example.invalid/indicator-v2.litematic",
+            contentType: "application/octet-stream",
+            size: 462,
+            kind: "schematic",
+            fromEditor: true,
+            note: "Fixes a missing block in the lamp circuit.",
+            relation: "fix",
+            state: "open",
+        },
+    ]);
+    data["Review feedback"] = await page(feedbackPage(submission), art);
+    data["Pending changes"] = await page(await pendingPage(submission, me, true), art);
+    data["Posted files"] = await page(candidatesView(submission, { page: 0 }, true), art);
     data["Feedback requested"] = await panel();
-    data["Review queue"] = await page(queuePage(rows, {filter:"all", number:1},now,() => true), art);
-    data["Editor workload"] = await page(workloadPage(workloads([me,room+"0",room+"1"],rows,{[me]:3,[room+"0"]:0},now),2,false,1),art);
+    data["Review queue"] = await page(
+        queuePage(rows, { filter: "all", number: 1 }, now, () => true),
+        art
+    );
+    data["Editor workload"] = await page(
+        workloadPage(workloads([me, room + "0", room + "1"], rows, { [me]: 3, [room + "0"]: 0 }, now), 2, false, 1),
+        art
+    );
+    data["Staff confirmation"] = changePreview(
+        { action: "hold", text: "Check whether the reset delay changes after a reload." },
+        { submission, channel: thread as never, manage: true },
+        "sample",
+        me,
+        now + 600_000
+    );
+    data["History lookup"] = {
+        components: [],
+        content: `The original reset delay was **17 ticks**. [See the test notes](${channelUrl}/${channel})`,
+        allowedMentions: { parse: [] },
+    };
     return data;
 }

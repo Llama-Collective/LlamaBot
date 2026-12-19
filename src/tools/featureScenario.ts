@@ -221,7 +221,7 @@ async function main(): Promise<void> {
         const panel = await thread.messages.fetch({ message: sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID)!, force: true });
         const ids = panel.components.flatMap(row => 'components' in row ? row.components.map(component => ('customId' in component ? component.customId : null) ?? '') : []);
         check('the panel has one row of up to three actions', panel.components.length === 1 && ids.length <= 3 && ids.includes("p-more"), ids.join(' '));
-        const details = reviewDetails(submission, await renderPanelSections(submission), { edit:true, publish:true, staff:true });
+        const details = reviewDetails(submission, await renderPanelSections(submission), { edit:true, publish:true, staff:true,author:true });
         const secondary = details.sections?.flatMap(s => s.controls?.toJSON().components.map(c => 'custom_id' in c ? c.custom_id : "") ?? []) ?? [];
         check('More opens Edit post, View post, Rename and the separate file controls', ['p-edit','p-view','rename-button','set-images-button','set-attachments-button'].every(id => secondary.some(button => button === id || button.startsWith(id+"|"))));
         check('More opens Since you looked, Feedback and Pre-review', ['p-since', 'fb-list', 'pr-show'].every(id => secondary.includes(id)));

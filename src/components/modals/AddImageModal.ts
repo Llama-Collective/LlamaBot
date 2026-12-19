@@ -1,3 +1,4 @@
+import { color } from "../../ui/Design.js";
 import { ActionRowBuilder, AttachmentBuilder, EmbedBuilder, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
@@ -193,7 +194,7 @@ export class AddImageModal implements Modal {
         const key = getFileKey(imageObj, 'png');
         const processedPath = safeJoinPath(processedFolder, key)
         const file = new AttachmentBuilder(processedPath);
-        const embed = new EmbedBuilder()
+        const embed = new EmbedBuilder().setColor(color.sand)
             .setTitle(escapeDiscordString(imageObj.name))
             .setImage(`attachment://${key}`)
 

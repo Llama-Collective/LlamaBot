@@ -30,7 +30,9 @@ export function submissionAppearance(status: Status, hold: boolean, locked: bool
 }
 
 type Row = ActionRowBuilder<ButtonBuilder>;
-function row(items: ButtonBuilder[]): Row { return new ActionRowBuilder<ButtonBuilder>().addComponents(...items); }
+function row(items: ButtonBuilder[]): Row {
+    return new ActionRowBuilder<ButtonBuilder>().addComponents(...items);
+}
 function step(label: string, done: boolean, active: boolean, detail?: string) {
     const mark = done ? "✓" : active ? "→" : "○";
     return `${mark}  ${active ? `**${label}**` : label}${detail ? `   ·   ${detail}` : ""}`;
@@ -38,10 +40,20 @@ function step(label: string, done: boolean, active: boolean, detail?: string) {
 
 /** The pinned panel stays an embed so older messages can be redrawn in place. */
 export class StarterEmbed {
-    constructor(private readonly embed: EmbedBuilder, private readonly rows: Row[], private readonly pose?: Pose) {}
-    getEmbed() { return this.embed; }
-    getRow() { return this.rows[0]; }
-    getRows() { return this.rows; }
+    constructor(
+        private readonly embed: EmbedBuilder,
+        private readonly rows: Row[],
+        private readonly pose?: Pose
+    ) {}
+    getEmbed() {
+        return this.embed;
+    }
+    getRow() {
+        return this.rows[0];
+    }
+    getRows() {
+        return this.rows;
+    }
     async payload(art: boolean) {
         const view = await illustrate(EmbedBuilder.from(this.embed), this.pose, art);
         return { ...view, components: this.rows };
@@ -58,7 +70,8 @@ export class StarterEmbed {
         const images = cfg.getConfig(C.IMAGES);
         const files = cfg.getConfig(C.ATTACHMENTS);
         const status = cfg.getConfig(C.STATUS);
-        const held = cfg.getConfig(C.ON_HOLD), locked = cfg.getConfig(C.IS_LOCKED);
+        const held = cfg.getConfig(C.ON_HOLD),
+            locked = cfg.getConfig(C.IS_LOCKED);
         const source = cfg.getConfig(C.CONVERSATION);
         const extras = await renderPanelSections(submission);
         const draft = submission.getRevisionsManager().getCurrentRevision();
@@ -69,29 +82,54 @@ export class StarterEmbed {
         const published = status === Status.ACCEPTED;
         const setup = next !== -1 && !closed && !published;
         const paused = held || locked;
-        const prompts = ["Who designed this?", "Where should it go?", "Which tags fit?", "Which images should appear?", "Which files go with it?"];
+        const prompts = [
+            "Who designed this?",
+            "Where should it go?",
+            "Which tags fit?",
+            "Which images should appear?",
+            "Which files go with it?",
+        ];
         const required = submission.areEndorsersRequired() ? submission.getRequiredEndorsementsCount() : 0;
-        const endorsers = countedEndorsers(cfg.getConfig(C.ENDORSERS), authors,
-            holder.getConfigManager().getConfig(GuildConfigs.SELF_ENDORSEMENT_DISALLOWED));
+        const endorsers = countedEndorsers(
+            cfg.getConfig(C.ENDORSERS),
+            authors,
+            holder.getConfigManager().getConfig(GuildConfigs.SELF_ENDORSEMENT_DISALLOWED)
+        );
         const remaining = Math.max(0, required - endorsers.length);
         const reviewing = !closed && !published && !setup && !paused && !!draft;
         const waitingOnAuthor = reviewing && extras.headline?.startsWith("Waiting for the author:");
-        const title = closed || paused || published ? appearance.label :
-            setup ? prompts[next] : !draft ? "Preparing the draft" :
-            waitingOnAuthor ? "Waiting for the author" :
-            remaining ? `Needs ${count(remaining, "more endorsement")}` : "Ready to publish";
+        const title =
+            closed || paused || published
+                ? appearance.label
+                : setup
+                  ? prompts[next]
+                  : !draft
+                    ? "Preparing the draft"
+                    : waitingOnAuthor
+                      ? "Waiting for the author"
+                      : remaining
+                        ? `Needs ${count(remaining, "more endorsement")}`
+                        : "Ready to publish";
         const embed = card(title, appearance.tone);
         const lines: string[] = [];
-        const reason = status === Status.REJECTED ? cfg.getConfig(C.REJECTION_REASON) :
-            status === Status.RETRACTED ? cfg.getConfig(C.RETRACTION_REASON) :
-            held ? cfg.getConfig(C.HOLD_REASON) : locked ? cfg.getConfig(C.LOCK_REASON) : "";
+        const reason =
+            status === Status.REJECTED
+                ? cfg.getConfig(C.REJECTION_REASON)
+                : status === Status.RETRACTED
+                  ? cfg.getConfig(C.RETRACTION_REASON)
+                  : held
+                    ? cfg.getConfig(C.HOLD_REASON)
+                    : locked
+                      ? cfg.getConfig(C.LOCK_REASON)
+                      : "";
         if (reason) lines.push(escapeMarkdown(clip(reason, 300)), "");
-        if (waitingOnAuthor) lines.push(clip(extras.headline!.replace(/^Waiting for the author: /, ""), 160), "");
+        if (waitingOnAuthor)
+            lines.push(clip(extras.headline!.replace(/^Waiting for the author: /, "").replace(" · since ", " · "), 160), "");
 
         const active = (index: number) => !paused && setup && next === index;
-        const thanks = authors?.filter(author => author.dontDisplay);
-        const credits = authors && getAuthorsString(authors.filter(author => !author.dontDisplay));
-        const tagNames = tags?.map(tag => escapeMarkdown(tag.name)).join(", ");
+        const thanks = authors?.filter((author) => author.dontDisplay);
+        const credits = authors && getAuthorsString(authors.filter((author) => !author.dontDisplay));
+        const tagNames = tags?.map((tag) => escapeMarkdown(tag.name)).join(", ");
         lines.push(step("Authors", authors !== null, active(0), credits ? clip(credits, 220) : undefined));
         if (thanks?.length) lines.push(`     With help from ${clip(getAuthorsString(thanks), 150)}`);
         lines.push(step("Channel", !!archive, active(1), archive ? `<#${archive}>` : undefined));
@@ -99,7 +137,9 @@ export class StarterEmbed {
         lines.push(step("Images", images !== null, active(3), images ? fileSummary(images, 540, 2) : undefined));
         lines.push(step("Files", files !== null, active(4), files ? fileSummary(files, 920, 3) : undefined));
         if (required || endorsers.length) {
-            const names = endorsers.length ? `  ·  ${clip(endorsers.map(person => escapeMarkdown(getAuthorName(person))).join(", "), 160)}` : "";
+            const names = endorsers.length
+                ? `  ·  ${clip(endorsers.map((person) => escapeMarkdown(getAuthorName(person))).join(", "), 160)}`
+                : "";
             const value = required ? `${endorsers.length}/${required}` : String(endorsers.length);
             lines.push(step("Endorsements", remaining === 0, reviewing && remaining > 0 && !waitingOnAuthor, value + names));
         }
@@ -112,41 +152,55 @@ export class StarterEmbed {
 
         const links = [];
         if (draft) {
-            const current = await submission.getRevisionsManager().getRevisionById(draft.id).catch(() => null);
+            const current = await submission
+                .getRevisionsManager()
+                .getRevisionById(draft.id)
+                .catch(() => null);
             const first = current?.messageIds[0];
             if (first) links.push(`[Current draft](https://discord.com/channels/${channel.guildId}/${channel.id}/${first})`);
         }
-        if (source) links.push(`[Original conversation](https://discord.com/channels/${channel.guildId}/${source.channelId}/${source.messages[0]}) · <@${source.requestedBy}>`);
-        const previews = files === null && isFeatureOn(holder,"fileCandidates") ? Object.values(cfg.getConfig(C.STARTER_ZIPS)) : [];
-        if (previews.length) links.push(`[Original uploads](https://discord.com/channels/${channel.guildId}/${channel.id}/${channel.id})`);
+        if (source)
+            links.push(
+                `[Original conversation](https://discord.com/channels/${channel.guildId}/${source.channelId}/${source.messages[0]}) · <@${source.requestedBy}>`
+            );
+        const previews =
+            files === null && isFeatureOn(holder, "fileCandidates") ? Object.values(cfg.getConfig(C.STARTER_ZIPS)) : [];
+        if (previews.length)
+            links.push(`[Original uploads](https://discord.com/channels/${channel.guildId}/${channel.id}/${channel.id})`);
         if (links.length) lines.push("", links.join("  ·  "));
         // Keep the checklist and links ahead of the extra file previews when the description is full.
         for (const file of previews.slice(0, 2)) {
             const preview = `${escapeMarkdown(clip(file.name, 48))}  ·  ${clip(file.summary, 190)}`;
             if (lines.join("\n").length + preview.length < 3800) lines.push(preview);
         }
-        const candidates = panelPart(extras,"candidates")?.lines?.[0];
-        if (candidates) lines.push("",clip(candidates, 265));
+        const candidates = panelPart(extras, "candidates")?.lines?.[0];
+        if (candidates) lines.push("", clip(candidates, 265));
         embed.setDescription(clip(lines.join("\n"), 4096));
 
         const testing = TestWithCreaButton.shown(holder);
         const record = testing && cfg.getConfig(C.CREA_RECORD);
-        const activity = (closed ? [] : ["pending","assignment","archive-alt"])
-            .flatMap(id => panelPart(extras,id)?.lines?.slice(0,1) ?? []).map(value => clip(value,140));
+        const activity = (closed ? [] : ["pending", "assignment", "archive-alt"])
+            .flatMap((id) => panelPart(extras, id)?.lines?.slice(0, 1) ?? [])
+            .map((value) => clip(value, 140));
         if (record && record.people > 0) {
-            activity.push(`[Crea tests](${recordLink(record.id)})  ·  ${count(record.people,"participant")}  ·  ${count(record.conversations,"conversation")}`);
+            activity.push(
+                `[Crea tests](${recordLink(record.id)})  ·  ${count(record.people, "participant")}  ·  ${count(record.conversations, "conversation")}`
+            );
         }
-        const notes = ["feedback","prereview"].flatMap(id => panelPart(extras,id)?.buttons ?? [])
-            .flatMap(b => "label" in b.data && b.data.label ? [b.data.label] : []);
-        if (notes.length && !closed) activity.push(notes.join("  ·  "));
+        const notes = ["feedback", "prereview"]
+            .flatMap((id) => panelPart(extras, id)?.buttons ?? [])
+            .flatMap((b) => ("label" in b.data && b.data.label ? [b.data.label] : []));
+        if (notes.length && !closed && !waitingOnAuthor) activity.push(notes.join("  ·  "));
         if (activity.length) embed.addFields({ name: "Review", value: clip(activity.join("\n"), 915) });
 
         // One compact public row. Detailed controls are rebuilt for the person who asks for More.
         const actions: ButtonBuilder[] = [];
         const primary = setup ? setupButtons(submission).at(-1) : undefined;
-        const pending = panelPart(extras,"pending")?.buttons?.[0];
+        const pending = panelPart(extras, "pending")?.buttons?.[0];
         if (status === Status.REJECTED) {
-            const view = panelPart(extras,"panel-actions")?.buttons?.find(b => "custom_id" in b.data && b.data.custom_id === PanelIds.viewButton.write());
+            const view = panelPart(extras, "panel-actions")?.buttons?.find(
+                (b) => "custom_id" in b.data && b.data.custom_id === PanelIds.viewButton.write()
+            );
             if (view) actions.push(view);
         } else if (primary) actions.push(primary);
         else if (pending) actions.push(pending);
@@ -154,6 +208,10 @@ export class StarterEmbed {
         else if (draft && testing) actions.push(new TestWithCreaButton().getBuilder());
         if (files?.length || images?.length) actions.push(submissionFilesButton());
         if (status !== Status.REJECTED) actions.push(new ReviewDetailsButton().getBuilder());
-        return new StarterEmbed(embed, actions.length ? [row(actions)] : [], setup && next === 0 && !paused ? "curious" : appearance.pose);
+        return new StarterEmbed(
+            embed,
+            actions.length ? [row(actions)] : [],
+            setup && next === 0 && !paused ? "curious" : appearance.pose
+        );
     }
 }

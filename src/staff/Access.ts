@@ -1,3 +1,4 @@
+import { compatibleAudience } from "../conversation/ConversationAccess.js";
 import { ChannelType, PermissionFlagsBits as P, type GuildMember, type Message } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { memberIsStaff } from "../permissions/Permissions.js";
@@ -31,4 +32,21 @@ export async function canRead(holder: GuildHolder, member: GuildMember, channelI
     return !!channel && channel.guildId === holder.getGuildId() &&
         (!channel.isThread() || channel.type !== ChannelType.PrivateThread || channel.members.cache.has(member.id) || member.permissions.has(P.ManageThreads)) &&
         !!channel.permissionsFor(member)?.has(P.ViewChannel | P.ReadMessageHistory);
+}
+
+/** Sharing a thread in its own room is safe. Otherwise compare the source and destination audiences,
+ * including the parent forums and the private-thread boundary. A member's own access is not enough. */
+export async function mayShare(holder:GuildHolder, sourceId:string, where:string) {
+    if (sourceId === where) return true;
+    const guild = holder.getGuild();
+    const channel = (id:string) => guild.channels.fetch(id,{force:true}).catch(() => null);
+    const [original, destination] = await Promise.all([channel(sourceId),channel(where)]);
+    if (!original || !destination || original.guildId !== holder.getGuildId() || destination.guildId !== holder.getGuildId() ||
+        original.type === ChannelType.PrivateThread) return false;
+    const source = original.isThread() ? original.parentId && await channel(original.parentId) : original;
+    const room = destination.isThread() ? destination.parentId && await channel(destination.parentId) : destination;
+    if (!source || !room || source.isThread() || room.isThread() || source.guildId !== room.guildId) return false;
+    if (source.id === room.id) return true;
+    if (!source.permissionOverwrites?.cache || !room.permissionOverwrites?.cache || !guild.roles?.everyone) return false;
+    return compatibleAudience(source,room);
 }

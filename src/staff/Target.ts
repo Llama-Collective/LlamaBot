@@ -73,7 +73,7 @@ export function targetName(target: Target) {
     return `**${escapeMarkdown(name).slice(0, 140)}** · <#${channel.id}>`;
 }
 
-export async function targetView(target: Target, task: Task, member: GuildMember): Promise<string> {
+export async function targetView(target: Target, task: Task, member: GuildMember, includeNotes = true): Promise<string> {
     const { submission, channel } = target;
     const holder = submission.getGuildHolder();
     const config = submission.getConfigManager();
@@ -126,7 +126,7 @@ export async function targetView(target: Target, task: Task, member: GuildMember
             const candidates = await holder.getEditorRotation().candidates(submission, channel);
             const history = config.getConfig(C.EDITOR_HISTORY);
             return [label, assigned, ...history.slice(-3).reverse().map(item =>
-                `• ${item.action} <t:${Math.floor(item.at / 1000)}:R>${item.note ? " · " + escapeMarkdown(item.note) : ""}`),
+                `• ${item.action} <t:${Math.floor(item.at / 1000)}:R>${includeNotes && item.note ? " · " + escapeMarkdown(item.note) : ""}`),
                 "**Available editors**", ...candidates.slice((page - 1) * 10, page * 10).map(e =>
                     `<@${e.id}> · ${e.active} open${e.limit !== null ? " of " + e.limit : ""}${e.interested ? " · follows this category" : ""}`),
                 candidates.length ? "Use “assign” or “hand off” and mention an editor." : "No eligible editor has spare capacity."].join("\n");

@@ -1,3 +1,4 @@
+import { scriptedAgent } from "../testing/AgentScript.js";
 import "../testing/nativeStubs.js";
 import { screenText } from "../testing/ScreenText.js";
 import test from "node:test";
@@ -95,13 +96,13 @@ function setup(count = 305) {
     Object.assign(holder, {
         getGuild: () => guild, getSubmissionsChannelId: () => forumId,
         getBot: () => ({ client, models: { client: () => {
-            activity.model++;
             if (activity.abortModel) listJobs(holder)[0]?.stop();
             if (activity.dropRole) member.roles.cache.clear();
             if (activity.edited) messages.get(id(100))!.content = "Changed!";
             if (activity.answers.length) return { model: () => ({
                 specificationVersion: "v4", provider: "test", modelId: "clarify", supportedUrls: {},
                 doGenerate: async ({ prompt }: { prompt: unknown }) => {
+                    activity.model++;
                     activity.prompts.push(JSON.stringify(prompt));
                     return {
                         content: [{ type: "text", text: JSON.stringify(activity.answers.shift()) }],
@@ -294,12 +295,12 @@ test("the forum walker includes all archived pages and active public threads, de
 
 test("the agent can clarify grouping over several turns. An answer cannot submit a draft or grant itself access", async () => {
     const f = setup(6);
+    await f.start();
     f.activity.answers.push(
         { action: "question", text: "Are separate comments separate designs?", grouping: "auto", numbers: [] },
         { action: "group", text: "", grouping: "message", numbers: [] },
         { action: "create", text: "Approved", grouping: "message", numbers: [1] },
     );
-    await f.start();
     await f.follow("These are from my old forum. What should we do?");
     assert.match(f.latest(), /separate comments/);
     await f.follow("Yes, the author usually put a new one in each comment.");
@@ -386,4 +387,45 @@ test("each selected thread must remain readable when merging or creating across 
     await f.follow("create all");
     assert.equal(f.activity.posts.length, 0);
     assert.doesNotMatch(f.latest(), /Part 0/);
+});
+
+test("natural language staff turns can scan an entire legacy archive through a real import tool, without approving its own plan",async () => {
+    const f = setup(305);
+    const original = f.holder.getBot();
+    const agent = scriptedAgent(
+        {tool:"preview_import",input:{grouping:"heading"}},
+        {reply:"I grouped the designs by title. Review the preview."},
+    );
+    Object.assign(f.holder,{getBot:() => ({...original,models:agent.models})});
+    await f.send(`Our old catalogue is in <#${archive}>. ${ping} could we bring it over from the beginning, with a draft for each title?`);
+    assert.equal(agent.prompts.length,2);
+    assert.match(agent.prompts[1],/Device 1/);
+    assert.equal(f.activity.history,5); // Six recent messages here, plus four full legacy-channel fetches.
+    assert.equal(f.activity.posts.length,0);
+    assert.match(f.latest(),/305 messages · 7 groups/);
+    assert.equal(f.jobs().length,1);
+    await f.follow("cancel");
+    assert.equal(f.jobs().length,0);
+});
+
+test("an editor can ask the import agent about an off-page group and inspect its original messages",async () => {
+    const f = setup(305);
+    await f.start();
+    const original = f.holder.getBot();
+    const agent = scriptedAgent(
+        {tool:"find_groups",input:{first:1,title:"Device 7"}},
+        {tool:"read_group",input:{group:7,first:1}},
+        {structured:{action:"rename",text:"Lamp reset",grouping:"auto",numbers:[7]}},
+    );
+    Object.assign(f.holder,{getBot:() => ({...original,models:agent.models})});
+    await f.follow("Can you check the last device and call it Lamp reset if it has an update?");
+    assert.equal(agent.prompts.length,3);
+    assert.doesNotMatch(agent.prompts[0],/Device 7/);
+    assert.match(agent.prompts[1],/Device 7/);
+    assert.match(agent.prompts[2],/Correction 301/);
+    assert.doesNotMatch(agent.prompts[2],/Correction 299/);
+    await f.follow("next");
+    assert.match(f.latest(),/Lamp reset/);
+    assert.equal(f.activity.posts.length,0);
+    await f.follow("cancel");
 });

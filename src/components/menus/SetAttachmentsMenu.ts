@@ -1,3 +1,4 @@
+import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, ButtonInteraction, EmbedBuilder, Interaction, MessageFlags, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
 import { changeReply, changesArePrivate } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
@@ -129,9 +130,9 @@ export class SetAttachmentsMenu implements Menu {
                 const skipAllButton = new SkipDescriptionButton().getBuilder(false, nextAttachment.id, identifier, true);
                 row.addComponents(skipAllButton);
             }
-            const embed = new EmbedBuilder()
+            const embed = new EmbedBuilder().setColor(color.sand)
                 .setTitle(truncateFileName(escapeDiscordString(nextAttachment.name), 256))
-                .setDescription(getAttachmentDescriptionForMenus(nextAttachment) || 'No description');
+                .setDescription(clip(getAttachmentDescriptionForMenus(nextAttachment) || 'No description',4096));
 
             // check if image is a png/jpg/jpeg/gif and add as embed image
             if (isAttachmentImage(nextAttachment)) {

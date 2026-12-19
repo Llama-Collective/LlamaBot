@@ -1,3 +1,4 @@
+import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, Snowflake, TextInputBuilder, TextInputStyle } from "discord.js";
 import { postActivity } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
@@ -149,10 +150,10 @@ export class AttachmentInfoModal implements Modal {
                 const row = new ActionRowBuilder().addComponents(askButton, skipButton);
 
 
-                const embed = new EmbedBuilder();
+                const embed = new EmbedBuilder().setColor(color.sand);
 
                 embed.setTitle(truncateFileName(escapeDiscordString(nextAttachment.name), 256))
-                    .setDescription(getAttachmentDescriptionForMenus(nextAttachment) || 'No description');
+                    .setDescription(clip(getAttachmentDescriptionForMenus(nextAttachment) || 'No description',4096));
 
                 if (isAttachmentImage(nextAttachment)) {
                     embed.setThumbnail(nextAttachment.url);

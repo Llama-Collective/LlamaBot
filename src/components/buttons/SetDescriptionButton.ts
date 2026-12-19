@@ -18,7 +18,7 @@ export class SetDescriptionButton implements Button {
     getBuilder(attachmentName: string, isImage: boolean, id: Snowflake, taskID: string): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write({ isImage, attachmentId: id, taskId: taskID }))
-            .setLabel(truncateStringWithEllipsis(taskID.length > 0 ? `Set info: ${attachmentName}` : `Edit info: ${attachmentName}` , 80))
+            .setLabel(truncateStringWithEllipsis(taskID.length > 0 ? "Add details" : `Edit ${attachmentName}` , 80))
             .setStyle(taskID.length > 0 ? ButtonStyle.Primary : ButtonStyle.Secondary);
     }
 
