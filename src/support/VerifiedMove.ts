@@ -107,7 +107,7 @@ export async function copyMove(holder: GuildHolder, job: Job, user: string, from
                     username: original.author.displayName || original.author.username,
                     avatarURL: original.author.displayAvatarURL(), content, allowedMentions: noPings,
                     files: end ? [...original.attachments.values()].map(a => ({
-                        attachment: a.url, name: a.name, description: a.description ?? undefined,
+                        attachment: a.url, size: a.size, name: a.name, description: a.description ?? undefined,
                     })) : undefined,
                     flags: MessageFlags.SuppressNotifications,
                 }).catch(() => null);
@@ -133,7 +133,7 @@ async function fresh(channel: GuildTextBasedChannel, saved: Stamp) {
 }
 
 /**
- * The only exception to the removal limit. A move never consumes an arbitrary list of message ids.
+ * The only staff exception to the removal limit. A move never consumes an arbitrary list of message ids.
  * Confirm requires all parts at the destination, undo requires the exact original at the source.
  */
 export async function finishMove(holder: GuildHolder, interaction: ButtonInteraction, undo: boolean): Promise<void> {

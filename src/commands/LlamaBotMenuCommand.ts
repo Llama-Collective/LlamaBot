@@ -1,3 +1,4 @@
+import { discordUrl } from "../ui/DiscordLimits.js";
 import { embedGroups } from "../ui/Messages.js";
 import { color } from "../ui/Colors.js";
 import {
@@ -67,10 +68,10 @@ async function lookupEmbeds(guildHolder: GuildHolder, content: string): Promise<
         if (!entry) continue;
         const embed = new EmbedBuilder()
             .setTitle(truncateStringWithEllipsis(term.term || entry.terms[0] || "Term", 256))
-            .setDescription(truncateStringWithEllipsis(transformOutputWithReferencesForDiscord(entry.definition, entry.references), 1000))
+            .setDescription(truncateStringWithEllipsis(transformOutputWithReferencesForDiscord(entry.definition, entry.references) || "No definition yet.", 1000))
             .setColor(color.teal);
         const url = entry.statusURL || entry.threadURL;
-        if (url) embed.setURL(url);
+        if (url && discordUrl(url)) embed.setURL(url);
         embeds.push(embed);
     }
     return embeds.slice(0, 10);

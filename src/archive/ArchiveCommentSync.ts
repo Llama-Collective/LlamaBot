@@ -1,3 +1,4 @@
+import { discordMedia } from "../ui/DiscordLimits.js";
 import { color } from "../ui/Colors.js";
 import fs from "fs/promises";
 import { EmbedBuilder, Message, MessageFlags, PartialMessage } from "discord.js";
@@ -158,10 +159,10 @@ export class ArchiveCommentSync {
                                 .setURL(message.url)
                                 .setColor(existingComment ? color.waiting : color.ready)
                                 .setAuthor({
-                                    name: getAuthorName(newComment.sender) || 'Unknown Author',
-                                    iconURL: getAuthorIconURL(newComment.sender),
+                                    name: truncateStringWithEllipsis(getAuthorName(newComment.sender) || 'Unknown Author', 256),
+                                    iconURL: discordMedia(getAuthorIconURL(newComment.sender)) ? getAuthorIconURL(newComment.sender) : undefined,
                                 })
-                                .setDescription(newComment.content)
+                                .setDescription(truncateStringWithEllipsis(newComment.content || "File upload", 4096))
                                 .setTimestamp(newComment.timestamp ? new Date(newComment.timestamp) : undefined);
                             if (newComment.attachments.length > 0) {
                                 embed.addFields({
@@ -281,10 +282,10 @@ export class ArchiveCommentSync {
                                 .setTitle(`Comment Deleted`)
                                 .setColor(color.warning)
                                 .setAuthor({
-                                    name: getAuthorName(deletedComment.sender) || 'Unknown Author',
-                                    iconURL: getAuthorIconURL(deletedComment.sender),
+                                    name: truncateStringWithEllipsis(getAuthorName(deletedComment.sender) || 'Unknown Author', 256),
+                                    iconURL: discordMedia(getAuthorIconURL(deletedComment.sender)) ? getAuthorIconURL(deletedComment.sender) : undefined,
                                 })
-                                .setDescription(deletedComment.content || "(No content)")
+                                .setDescription(truncateStringWithEllipsis(deletedComment.content || "File upload", 4096))
                                 .setTimestamp();
                             if (deletedComment.attachments.length > 0) {
                                 embed.addFields({

@@ -15,6 +15,7 @@ import {
     type RepliableInteraction,
 } from "discord.js";
 import { MAX_DISPLAY_TEXT, MAX_COMPONENTS, splitText } from "../review/MessagePacking.js";
+import { BUTTON_LABEL, BUTTONS_PER_ROW, checkText, CUSTOM_ID, requireLimit } from "./DiscordLimits.js";
 import { truncateStringWithEllipsis } from "../utils/StringUtils.js";
 import { illustrations, llamaIcon, type Pose } from "./Llama.js";
 
@@ -80,10 +81,14 @@ export async function illustrate(embed: EmbedBuilder, pose: Pose | undefined, sh
 }
 
 export function button(id: string, text: string, style: ButtonStyle = ButtonStyle.Secondary) {
-    return new ButtonBuilder().setCustomId(id).setLabel(clip(text, 80)).setStyle(style);
+    checkText(id, CUSTOM_ID, "The action identifier");
+    const label = clip(text, BUTTON_LABEL);
+    checkText(label, BUTTON_LABEL, "The button label");
+    return new ButtonBuilder().setCustomId(id).setLabel(label).setStyle(style);
 }
 
 export function buttons(...controls: ButtonBuilder[]) {
+    requireLimit(controls.length && controls.length <= BUTTONS_PER_ROW, "Choose between one and five buttons for each row.");
     return new ActionRowBuilder<ButtonBuilder>().addComponents(...controls);
 }
 
@@ -130,9 +135,19 @@ const divider = () => new SeparatorBuilder().setDivider(true);
  */
 export async function page(model: Page, showArt = false) {
     const container = new ContainerBuilder().setAccentColor(color[model.tone ?? "teal"]);
-    const art = await icon(model.pose, showArt);
     const sections = (model.sections ?? []).filter((section) => section.text || section.label);
     const footer = model.footer && clip(model.footer, 260);
+    // Count the container, heading, accessories and each nested control. Decoration can give
+    // up its space before an actual item or its action has to move to a separate page.
+    const rowCost = (row?: Controls) => (row ? 1 + row.components.length : 0);
+    const required =
+        2 +
+        (footer ? 1 : 0) +
+        sections.reduce((total, s) => total + (s.action ? 3 : 1) + rowCost(s.controls), 0) +
+        (model.controls ?? []).reduce((total, row) => total + rowCost(row), 0);
+    requireLimit(required <= MAX_COMPONENTS, "This page has too many controls. Choose a smaller group.");
+    const art = await icon(model.pose, showArt && required + 2 <= MAX_COMPONENTS);
+    let room = MAX_COMPONENTS - required - (art ? 2 : 0);
     const header = [
         model.context && `-# ${clip(model.context, 90)}`,
         `## ${clip(model.title, 160)}`,
@@ -159,7 +174,10 @@ export async function page(model: Page, showArt = false) {
         const text = display(clip(value, size));
         left -= text.data.content!.length;
         needed -= value.length;
-        if (section.divide ?? (i === 0 || !!section.action)) container.addSeparatorComponents(divider());
+        if (room > 0 && (section.divide ?? (i === 0 || !!section.action))) {
+            container.addSeparatorComponents(divider());
+            room--;
+        }
         if (section.action) {
             container.addSectionComponents(
                 new SectionBuilder().addTextDisplayComponents(text).setButtonAccessory(section.action)

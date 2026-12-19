@@ -1,3 +1,4 @@
+import { editMessage } from "../ui/Outbound.js";
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
@@ -95,7 +96,7 @@ export class GetPostsByCommand implements Command {
                     message = await interaction.reply({ content: '...' });
                 }
                 if (message) {
-                    await message.edit({ content: chunk });
+                    await editMessage(message, { content: chunk });
                 }
             }
         } else {

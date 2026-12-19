@@ -1,3 +1,4 @@
+import { editMessage } from "../ui/Outbound.js";
 import { reviewCreaPublish } from "../crea/CreaPublishReview.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -474,8 +475,7 @@ export class StaffToolButton implements Button<string> {
                 await interaction.editReply({ content: "Working…", embeds: [], components: [], allowedMentions: noPings });
             await perform(holder, interaction, ticket, checked);
             if (shared)
-                await interaction.message
-                    .edit({
+                await editMessage(interaction.message, {
                         content: ticket.plan
                             ? `Settings updated for <@${ticket.actor}>.`
                             : `${rule(ticket.task.action).label} · Confirmed by <@${ticket.actor}>`,
@@ -488,8 +488,7 @@ export class StaffToolButton implements Button<string> {
             const known = error instanceof RequestError || error instanceof RemovalDenied || error instanceof JobStopped;
             if (!known) console.warn("Staff tool failed", ticket.task.action, error instanceof Error ? error.name : "unknown");
             if (shared)
-                await interaction.message
-                    .edit({ content: "This preview has closed.", embeds: [], components: [], allowedMentions: noPings })
+                await editMessage(interaction.message, { content: "This preview has closed.", embeds: [], components: [], allowedMentions: noPings })
                     .catch(() => {});
             await privateText(
                 interaction,

@@ -101,8 +101,8 @@ test("older formats still on messages in Discord read as they always did", () =>
     assert.equal(read(CustomIds.editAuthorButton, "edit-author-btn"), "");
     assert.deepEqual(read(CustomIds.globalTagSelectMenu, "global-tag-select"), { action: "", deleteTag: true });
     assert.deepEqual(read(CustomIds.globalTagModal, "global-tag-modal|edit"), { mode: "edit", originalName: undefined });
-    // A tag name with the separator in it is read up to it, as it always was.
-    assert.deepEqual(read(CustomIds.globalTagModal, "global-tag-modal|edit|A|B"), { mode: "edit", originalName: "A" });
+    // The final field must retain the whole tag, even if another tag has the same prefix.
+    assert.deepEqual(read(CustomIds.globalTagModal, "global-tag-modal|edit|A|B"), { mode: "edit", originalName: "A|B" });
 });
 
 test("ids the bot never wrote are refused", () => {

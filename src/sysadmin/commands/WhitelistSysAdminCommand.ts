@@ -1,3 +1,4 @@
+import { Notifier } from "../../notify/Notifier.js";
 import { Message, Snowflake } from "discord.js";
 import { splitIntoChunks } from "../../utils/Util.js";
 import { SysAdminCommand } from "../SysAdminCommand.js";
@@ -10,7 +11,7 @@ export class WhitelistSysAdminCommand implements SysAdminCommand {
         const subcommand = (args.shift() || "list").toLowerCase();
 
         if (subcommand === "help") {
-            await message.reply(
+            await Notifier.reply("command-output", message,
                 "Whitelist commands:\n" +
                 "- `/whitelist list` (or `/whitelist status`)\n" +
                 "- `/whitelist add <guild_id>`\n" +
@@ -25,7 +26,7 @@ export class WhitelistSysAdminCommand implements SysAdminCommand {
         if (subcommand === "list" || subcommand === "status") {
             const guildIds = context.guildWhitelistManager.getGuildIds();
             if (guildIds.length === 0) {
-                await message.reply("Whitelist is empty. Enforcement is OFF, so all guilds are currently allowed.\nUse `/whitelist add <guild_id>` to enable enforcement.");
+                await Notifier.reply("command-output", message, "Whitelist is empty. Enforcement is OFF, so all guilds are currently allowed.\nUse `/whitelist add <guild_id>` to enable enforcement.");
                 return;
             }
 
@@ -34,9 +35,9 @@ export class WhitelistSysAdminCommand implements SysAdminCommand {
                 return `- ${this.getGuildLabel(context, id)}${isJoined ? " [joined]" : ""}`;
             });
             const chunks = splitIntoChunks(lines.join("\n"), 1800);
-            await message.reply(`Whitelist is ON (${guildIds.length} guild${guildIds.length === 1 ? "" : "s"}):\n${chunks[0]}`);
+            await Notifier.reply("command-output", message, `Whitelist is ON (${guildIds.length} guild${guildIds.length === 1 ? "" : "s"}):\n${chunks[0]}`);
             for (let i = 1; i < chunks.length; i++) {
-                await message.reply(chunks[i]);
+                await Notifier.reply("command-output", message, chunks[i]);
             }
             return;
         }
@@ -44,7 +45,7 @@ export class WhitelistSysAdminCommand implements SysAdminCommand {
         if (subcommand === "add") {
             const guildId = args[0];
             if (!guildId || !this.isValidSnowflake(guildId)) {
-                await message.reply("Usage: `/whitelist add <guild_id>`");
+                await Notifier.reply("command-output", message, "Usage: `/whitelist add <guild_id>`");
                 return;
             }
 
@@ -55,7 +56,7 @@ export class WhitelistSysAdminCommand implements SysAdminCommand {
             if (joined) {
                 await context.setupGuild(joined);
             }
-            await message.reply(
+            await Notifier.reply("command-output", message,
                 `${added ? `Added ${this.getGuildLabel(context, guildId)} to the whitelist.` : `${guildId} is already in the whitelist.`}` +
                 this.getWhitelistMismatchSummary(nonWhitelistedGuilds),
             );
@@ -65,7 +66,7 @@ export class WhitelistSysAdminCommand implements SysAdminCommand {
         if (subcommand === "remove") {
             const guildId = args[0];
             if (!guildId || !this.isValidSnowflake(guildId)) {
-                await message.reply("Usage: `/whitelist remove <guild_id>`");
+                await Notifier.reply("command-output", message, "Usage: `/whitelist remove <guild_id>`");
                 return;
             }
 
@@ -74,7 +75,7 @@ export class WhitelistSysAdminCommand implements SysAdminCommand {
             const disabledNotice = !context.guildWhitelistManager.isEnforced()
                 ? "\nWhitelist is now empty. Enforcement is OFF, so all guilds are allowed."
                 : "";
-            await message.reply(
+            await Notifier.reply("command-output", message,
                 `${removed ? `Removed ${guildId} from the whitelist.` : `${guildId} was not in the whitelist.`}` +
                 disabledNotice +
                 this.getWhitelistMismatchSummary(nonWhitelistedGuilds),
@@ -84,7 +85,7 @@ export class WhitelistSysAdminCommand implements SysAdminCommand {
 
         if (subcommand === "clear") {
             const cleared = await context.guildWhitelistManager.clear();
-            await message.reply(
+            await Notifier.reply("command-output", message,
                 cleared
                     ? "Whitelist cleared. Enforcement is OFF, so all guilds are allowed."
                     : "Whitelist is already empty. Enforcement is OFF, so all guilds are allowed.",
@@ -92,7 +93,7 @@ export class WhitelistSysAdminCommand implements SysAdminCommand {
             return;
         }
 
-        await message.reply("Unknown whitelist command. Use `/whitelist help`.");
+        await Notifier.reply("command-output", message, "Unknown whitelist command. Use `/whitelist help`.");
     }
 
     private isValidSnowflake(input: string): input is Snowflake {

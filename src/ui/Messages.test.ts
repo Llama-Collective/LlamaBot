@@ -1,9 +1,10 @@
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { EmbedBuilder, MessageFlags, type APIEmbed } from "discord.js";
+import { EmbedBuilder, MessageFlags, type APIEmbed, type InteractionReplyOptions } from "discord.js";
 import { embedChars, splitText } from "../review/MessagePacking.js";
-import { embedGroups, privateParts } from "./Messages.js";
+import { embedGroups } from "./Messages.js";
+import { privateAnswer } from "../interaction/Reply.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Revision } from "../submissions/Revision.js";
 
@@ -61,8 +62,13 @@ test("long embeds split at both individual and combined limits, including fields
     assert.equal(flat.filter((embed) => embed.description === "short").length, 27);
 });
 
-test("multiple private messages keep actions only after the complete decision", () => {
-    const parts = privateParts("d".repeat(8100), { components: [], embeds: [{ description: "z".repeat(7000) }] });
+test("multiple private messages keep actions only after the complete decision", async () => {
+    const parts: InteractionReplyOptions[] = [];
+    const record = async (part: InteractionReplyOptions) => parts.push(part);
+    await privateAnswer({ deferred: false, replied: false, reply: record, followUp: record }, "d".repeat(8100), {
+        components: [],
+        embeds: [{ description: "z".repeat(7000) }],
+    });
     assert.equal(parts.length, 5);
     assert.ok(
         parts.every(

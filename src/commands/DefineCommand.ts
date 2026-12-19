@@ -1,3 +1,4 @@
+import { discordUrl } from "../ui/DiscordLimits.js";
 import { color } from "../ui/Colors.js";
 import { AutocompleteInteraction, ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
@@ -124,7 +125,7 @@ export class DefineCommand implements Command {
 
         return definitionSplit.map((definition, index) => {
             const embed = new EmbedBuilder()
-                .setTitle(truncateStringWithEllipsis(closestMatchTerm, 256))
+                .setTitle(truncateStringWithEllipsis(closestMatchTerm || "Dictionary entry", 256))
                 .setDescription(definition)
                 .setColor(color.teal);
 
@@ -132,7 +133,7 @@ export class DefineCommand implements Command {
                 embed.setFooter({ text: `Part ${index + 1} of ${definitionSplit.length}` });
             }
 
-            if (url) {
+            if (url && discordUrl(url)) {
                 embed.setURL(url);
             }
 
@@ -182,7 +183,7 @@ export class DefineCommand implements Command {
         const ranked = await this.getCombinedResults(guildHolder, focused, MIN_RESULTS);
 
         const choices = ranked.slice(0, AUTOCOMPLETE_LIMIT).map(term => ({
-            name: term.terms.join(", ").slice(0, 100),
+            name: term.terms.join(", "),
             value: term.id
         }));
 

@@ -1,7 +1,10 @@
+import { importParts } from "../ui/UploadGroups.js";
+import { checkedForumTags } from "../guild/ForumTags.js";
+import { MAX_THREAD_NAME } from "../ui/DiscordLimits.js";
 import { currentJob } from "../staff/Jobs.js";
 import { Author, AuthorType, DiscordAuthor } from "../submissions/Author.js";
 import { ArchiveEntry } from "./ArchiveEntry.js";
-import { areAuthorsSameStrict, deepClone, getDiscordAuthorsFromIDs, splitIntoChunks } from "../utils/Util.js";
+import { areAuthorsSameStrict, deepClone, getDiscordAuthorsFromIDs, truncateStringWithEllipsis } from "../utils/Util.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { ArchiveChannelReference } from "./RepositoryConfigs.js";
 import { ChannelType, ChatInputCommandInteraction, ForumChannel, GuildForumTag, GuildTextBasedChannel, Message, MessageFlags, Snowflake } from "discord.js";
@@ -419,7 +422,7 @@ export async function importLRSChannelTask(
     if (!existingImportTag) {
         const newTags = submissionsChannel.availableTags.slice();
         newTags.push(importTag);
-        await submissionsChannel.setAvailableTags(newTags);
+        await submissionsChannel.setAvailableTags(checkedForumTags(newTags));
 
         await submissionsChannel.fetch();
     }
@@ -481,13 +484,12 @@ export async function importLRSChannelTask(
                 const attachments = group.messages.flatMap(m => Array.from(m.attachments.values()));
 
                 const content = group.messages.map(m => m.content).join('\n');
-                const splitContent = splitIntoChunks(content, 2000);
+                const splitContent = importParts(content, attachments);
 
                 const newThreadMessage = await Notifier.webhook('import', webhook, {
-                    threadName: group.title,
+                    threadName: truncateStringWithEllipsis(group.title.trim() || "Imported submission", MAX_THREAD_NAME),
                     appliedTags: [importTagId],
-                    content: splitContent[0] || "(no content)",
-                    files: attachments,
+                    ...splitContent[0],
                     flags: [MessageFlags.SuppressNotifications],
                     allowedMentions: { parse: [] },
                     username: group.messages[0].author.username,
@@ -504,7 +506,7 @@ export async function importLRSChannelTask(
                 for (let i = 1; i < splitContent.length; i++) {
                     await Notifier.webhook('import', webhook, {
                         threadId: thread.id,
-                        content: splitContent[i] || "(no content)",
+                        ...splitContent[i],
                         flags: [MessageFlags.SuppressNotifications],
                         allowedMentions: { parse: [] },
                         username: group.messages[0].author.username,
@@ -551,7 +553,7 @@ export async function importACAChannelTask(
     if (!existingImportTag) {
         const newTags = submissionsChannel.availableTags.slice();
         newTags.push(importTag);
-        await submissionsChannel.setAvailableTags(newTags);
+        await submissionsChannel.setAvailableTags(checkedForumTags(newTags));
 
         await submissionsChannel.fetch();
     }
@@ -601,13 +603,12 @@ export async function importACAChannelTask(
                 const threadName = thread.name;
                 const threadStarterAttachments = starterMessage.attachments;
 
-                const contentSplit = splitIntoChunks(starterMessage.content, 2000);
+                const contentSplit = importParts(starterMessage.content, [...threadStarterAttachments.values()]);
 
                 const newThreadMessage = await Notifier.webhook('import', webhook, {
                     threadName: threadName,
                     appliedTags: [importTagId],
-                    content: contentSplit[0],
-                    files: Array.from(threadStarterAttachments.values()),
+                    ...contentSplit[0],
                     flags: [MessageFlags.SuppressNotifications],
                     allowedMentions: { parse: [] },
                     username: starterMessage.author.username,
@@ -640,7 +641,7 @@ export async function importACAChannelTask(
                 for (let i = 1; i < contentSplit.length; i++) {
                     await Notifier.webhook('import', webhook, {
                         threadId: newThread.id,
-                        content: contentSplit[i],
+                        ...contentSplit[i],
                         flags: [MessageFlags.SuppressNotifications],
                         allowedMentions: { parse: [] },
                         username: starterMessage.author.username,
@@ -666,24 +667,11 @@ export async function importACAChannelTask(
                     await message.fetch();
 
                     const messageAttachments = message.attachments;
-                    const messageContentSplit = splitIntoChunks(message.content, 2000);
-
-                    // send first part with attachments
-                    await Notifier.webhook('import', webhook, {
-                        threadId: newThread.id,
-                        content: messageContentSplit[0] || "(no content)",
-                        files: Array.from(messageAttachments.values()),
-                        flags: [MessageFlags.SuppressNotifications],
-                        allowedMentions: { parse: [] },
-                        username: message.author.username,
-                        avatarURL: message.author.displayAvatarURL(),
-                    });
-
-                    // send remaining parts
-                    for (let i = 1; i < messageContentSplit.length; i++) {
+                    const parts = importParts(message.content, [...messageAttachments.values()]);
+                    for (const part of parts) {
                         await Notifier.webhook('import', webhook, {
                             threadId: newThread.id,
-                            content: messageContentSplit[i],
+                            ...part,
                             flags: [MessageFlags.SuppressNotifications],
                             allowedMentions: { parse: [] },
                             username: message.author.username,

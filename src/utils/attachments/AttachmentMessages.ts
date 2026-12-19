@@ -1,7 +1,7 @@
 import type { Attachment } from '../../submissions/Attachment.js'
 import { escapeDiscordString, escapeString, formatSize } from '../StringUtils.js'
 import { sessionFileText } from '../../crea/SessionAttachment.js'
-import { discordAttachmentLink, groupedAttachments, isAttachmentVideo, isAttachmentViewable } from './AttachmentKinds.js'
+import { displayAttachmentLink, groupedAttachments, isAttachmentVideo, isAttachmentViewable } from './AttachmentKinds.js'
 
 /** How attachments are listed: in the submission thread, in the archive post, in menus, and their "View" links. */
 
@@ -79,9 +79,9 @@ export function getAttachmentPostMessage(
 ): string {
     const timestamp = `<t:${Math.floor(attachment.timestamp / 1000)}:s>`;
     const destination = options.uploadedURL || attachment.url;
-    const raw = discordAttachmentLink(destination);
-    const uploadedURL = raw ? escapeDiscordString(attachment.name) : destination;
-    const githubMirror = options.githubLink ? ` [[Github Mirror]](${options.githubLink})` : '';
+    const raw = displayAttachmentLink(destination, attachment.name);
+    const uploadedURL = raw ?? destination;
+    const githubMirror = options.githubLink && options.githubLink !== destination ? ` [[Github Mirror]](${options.githubLink})` : '';
     const viewerLink = viewer(options.githubLink, !!attachment.creaSessions?.length);
 
     let message = '';
@@ -99,26 +99,25 @@ export function getAttachmentPostMessage(
     } else if (attachment.creaSessions?.length) {
         message = `- ${uploadedURL}${viewerLink} · ${sessionFileText(attachment)}, ${timestamp}\n`;
     } else if (attachment.litematic) {
-        message = `- ${uploadedURL}${viewerLink}: MC ${attachment.litematic?.version || "Version Unknown"}, Size ${attachment.litematic?.size || "Unknown"}, ${timestamp}\n`;
+        message = `- ${uploadedURL}${viewerLink} · MC ${attachment.litematic?.version || "Version Unknown"}, Size ${attachment.litematic?.size || "Unknown"}, ${timestamp}\n`;
     } else if (attachment.schematic) {
-        message = `- ${uploadedURL}${viewerLink}: MC ${attachment.schematic?.version || "Version Unknown"}, Size ${attachment.schematic?.size || "Unknown"}, ${timestamp}\n`;
+        message = `- ${uploadedURL}${viewerLink} · MC ${attachment.schematic?.version || "Version Unknown"}, Size ${attachment.schematic?.size || "Unknown"}, ${timestamp}\n`;
     } else if (attachment.wdl) {
-        message = `- ${uploadedURL}${viewerLink}: MC ${attachment.wdl?.version || "Version Unknown"}, ${timestamp}\n`;
+        message = `- ${uploadedURL}${viewerLink} · MC ${attachment.wdl?.version || "Version Unknown"}, ${timestamp}\n`;
     } else if (attachment.image) {
-        message = `- ${uploadedURL}${githubMirror}: Image, ${attachment.image.width}x${attachment.image.height}, ${timestamp}\n`;
+        message = `- ${uploadedURL}${githubMirror} · Image, ${attachment.image.width}x${attachment.image.height}, ${timestamp}\n`;
     } else if (isAttachmentVideo(attachment)) {
         if (attachment.canDownload) {
-            message = `- ${uploadedURL}${githubMirror}: Video, ${timestamp}\n`;
+            message = `- ${uploadedURL}${githubMirror} · Video, ${timestamp}\n`;
         } else {
-        message = raw ? `- ${uploadedURL} · Video\n` : `- [${escapeDiscordString(attachment.name)}](${attachment.url}): Video link\n`;
+            message = raw ? `- ${uploadedURL} · Video\n` : `- [${escapeDiscordString(attachment.name)}](${attachment.url}): Video link\n`;
         }
     } else if (attachment.contentType === 'discord') {
-        message = `- ${uploadedURL}${githubMirror}: Discord attachment, ${timestamp}\n`;
+        message = `- ${uploadedURL}${githubMirror} · Discord attachment, ${timestamp}\n`;
     } else {
-        message = `- ${uploadedURL}${githubMirror}: ContentType ${attachment.contentType}, ${timestamp}\n`;
+        message = `- ${uploadedURL}${githubMirror} · ContentType ${attachment.contentType}, ${timestamp}\n`;
     }
 
-    if (raw) message += raw + "\n";
     if (attachment.description) {
         message += `  - ${attachment.description.trim()}\n`;
     }
@@ -130,9 +129,9 @@ export function getAttachmentSetMessage(attachment: Attachment, options: Attachm
     const timestamp = `<t:${Math.floor(attachment.timestamp / 1000)}:s>`;
     const sizeSuffix = typeof attachment.size === 'number' ? `, ${formatSize(attachment.size)}${attachment.unoptimizedSize && attachment.unoptimizedSize !== attachment.size ? ` (was ${formatSize(attachment.unoptimizedSize)})` : ''}` : '';
     let linkOrName = `[${escapeDiscordString(escapeString(attachment.name))}](${attachment.url})`;
-    const raw = discordAttachmentLink(attachment.url);
+    const raw = displayAttachmentLink(attachment.url, attachment.name);
     if (raw) {
-        linkOrName = escapeDiscordString(attachment.name);
+        linkOrName = raw;
     } else if (attachment.canDownload) {
         // check url name
         let urlName = '';
@@ -170,24 +169,23 @@ export function getAttachmentSetMessage(attachment: Attachment, options: Attachm
     } else if (attachment.creaSessions?.length) {
         message = `- ${linkOrName} · ${sessionFileText(attachment)}${sizeSuffix}, ${timestamp}\n`;
     } else if (attachment.wdl) {
-        message = `- ${linkOrName}: ${attachment.wdl?.error || `MC ${attachment.wdl?.version}`}${sizeSuffix}, ${timestamp}\n`;
+        message = `- ${linkOrName} · ${attachment.wdl?.error || `MC ${attachment.wdl?.version}`}${sizeSuffix}, ${timestamp}\n`;
     } else if (attachment.litematic) {
-        message = `- ${linkOrName}: ${attachment.litematic?.error || `MC ${attachment.litematic?.version}, ${attachment.litematic?.size}`}${sizeSuffix}, ${timestamp}\n`;
+        message = `- ${linkOrName} · ${attachment.litematic?.error || `MC ${attachment.litematic?.version}, ${attachment.litematic?.size}`}${sizeSuffix}, ${timestamp}\n`;
     } else if (attachment.schematic) {
-        message = `- ${linkOrName}: ${attachment.schematic?.error || `MC ${attachment.schematic?.version}, ${attachment.schematic?.size}`}${sizeSuffix}, ${timestamp}\n`;
+        message = `- ${linkOrName} · ${attachment.schematic?.error || `MC ${attachment.schematic?.version}, ${attachment.schematic?.size}`}${sizeSuffix}, ${timestamp}\n`;
     } else if (attachment.image) {
-        message = `- ${linkOrName}: Image ${attachment.image.width}x${attachment.image.height}${sizeSuffix}, ${timestamp}\n`;
+        message = `- ${linkOrName} · Image ${attachment.image.width}x${attachment.image.height}${sizeSuffix}, ${timestamp}\n`;
     } else if (isAttachmentVideo(attachment)) {
-        message = `- ${linkOrName}: Video${sizeSuffix}, ${timestamp}\n`;
+        message = `- ${linkOrName} · Video${sizeSuffix}, ${timestamp}\n`;
     } else if (attachment.contentType === 'mediafire') {
         message = `- [${escapeDiscordString(escapeString(attachment.name))}](${attachment.url}): Mediafire link, ${timestamp}\n`;
     } else if (attachment.contentType === 'discord') {
-        message = `- ${linkOrName}: Discord attachment${sizeSuffix}, ${timestamp}\n`;
+        message = `- ${linkOrName} · Discord attachment${sizeSuffix}, ${timestamp}\n`;
     } else {
-        message = `- ${linkOrName}: ContentType ${attachment.contentType}${sizeSuffix}, ${timestamp}\n`;
+        message = `- ${linkOrName} · ContentType ${attachment.contentType}${sizeSuffix}, ${timestamp}\n`;
     }
 
-    if (raw) message += raw + "\n";
     if (attachment.description) {
         message += `  - ${attachment.description}\n`;
     }

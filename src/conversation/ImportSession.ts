@@ -1,3 +1,4 @@
+import { editMessage } from "../ui/Outbound.js";
 import { importTools } from "./ImportTools.js";
 import type { ImportPlan } from "../staff/AgentTools.js";
 import { ChannelType, MessageFlags, type ButtonInteraction, type Message } from "discord.js";
@@ -136,7 +137,7 @@ async function exchange(session: Session, message: Message<true>, body: string, 
             close(session, "cancelled");
             // A stop from the jobs screen or an expired preview retires its public buttons too.
             const post = session.output;
-            if (post) void page(cancelled(session)).then(result => post.edit(result)).catch(() => {});
+            if (post) void page(cancelled(session)).then(result => editMessage(post, result)).catch(() => {});
         });
     };
     let lastReport = 0;
@@ -266,7 +267,7 @@ export async function handleImport(holder: GuildHolder, message: Message<true>, 
     let progress = session?.output;
     const update: Update = async payload => {
         const view = await page(payload, artAllowed(message));
-        if (progress) await progress.edit(view);
+        if (progress) await editMessage(progress, view);
         else progress = await Notifier.reply("command-output", message, {
             ...view, flags: [MessageFlags.IsComponentsV2, MessageFlags.SuppressNotifications],
         });

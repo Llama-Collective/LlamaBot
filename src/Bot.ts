@@ -16,6 +16,7 @@ import { getMenus } from "./components/menus/index.js";
 import { getModals } from "./components/modals/index.js";
 import { splitCustomId } from "./components/CustomIds.js";
 import { answerEphemeral } from "./interaction/Reply.js";
+import { checkedInteraction, explainLimit } from "./interaction/CheckedInteraction.js";
 import { TempDataStore } from "./utils/TempDataStore.js";
 import { App } from "octokit";
 import { ContextMenuCommand } from "./interface/ContextMenuCommand.js";
@@ -315,7 +316,8 @@ export class Bot {
             }
         });
 
-        this.client.on(Events.InteractionCreate, async (interaction) => {
+        this.client.on(Events.InteractionCreate, async (received) => {
+            const interaction = checkedInteraction(received);
             if (interaction.isAutocomplete()) {
                 if (!interaction.inGuild()) {
                     await interaction.respond([]);
@@ -333,7 +335,7 @@ export class Bot {
                     await command.autocomplete(guildHolder, interaction as AutocompleteInteraction);
                 } catch (error) {
                     console.error(error);
-                    await interaction.respond([]);
+                    if (!interaction.responded) await interaction.respond([]);
                 }
                 return;
             }
@@ -364,6 +366,7 @@ export class Bot {
                         }
                     }, useQueue)
                 } catch (error) {
+                    if (await explainLimit(interaction, error)) return;
                     console.error(error)
                     return answerEphemeral(interaction, 'An error occurred while executing the command.');
                 }
@@ -380,6 +383,7 @@ export class Bot {
                 try {
                     await this.inSubmissionThread(guildHolder, interaction, () => button.execute(guildHolder, interaction, value), !button.queuesTarget)
                 } catch (error) {
+                    if (await explainLimit(interaction, error)) return;
                     console.error(error)
                     return answerEphemeral(interaction, 'An error occurred while executing the button.');
                 }
@@ -396,6 +400,7 @@ export class Bot {
                 try {
                     await this.inSubmissionThread(guildHolder, interaction, () => menu.execute(guildHolder, interaction, value), !menu.queuesTarget)
                 } catch (error) {
+                    if (await explainLimit(interaction, error)) return;
                     console.error(error)
                     return answerEphemeral(interaction, 'An error occurred while executing the menu.');
                 }
@@ -412,6 +417,7 @@ export class Bot {
                 try {
                     await this.inSubmissionThread(guildHolder, interaction, () => modal.execute(guildHolder, interaction, value))
                 } catch (error) {
+                    if (await explainLimit(interaction, error)) return;
                     console.error(error)
                     return answerEphemeral(interaction, 'An error occurred while executing the modal.');
                 }

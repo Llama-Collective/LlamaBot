@@ -27,7 +27,10 @@ export const MEDIA_DESCRIPTION = 1024;
 export const MAX_MENTIONS = 100;
 export const MAX_THREAD_NAME = 100;
 export const MAX_APPLIED_TAGS = 5;
+export const MAX_FORUM_TAGS = 20;
+export const MAX_TAG_NAME = 20;
 export const MAX_REQUEST_BYTES = 25 * 1024 * 1024;
+export const DEFAULT_UPLOAD_BYTES = 20 * 1024 * 1024;
 
 /** Safe for display. Do not include user data, message payloads, URLs or exception text. */
 export class DiscordLimitError extends Error {
@@ -56,7 +59,11 @@ export function editableText(value: string, field: string, max = INPUT_VALUE): s
 }
 
 export function discordUrl(url?: string | null, max = 2048): boolean {
-    return !!url && url.length <= max && /^https?:\/\//i.test(url) && URL.canParse(url);
+    return !!url && url.length <= max && /^https?:\/\//i.test(url) && !/[\u0000-\u0020<>]/.test(url) && URL.canParse(url);
+}
+
+export function discordMedia(value?: string | null): boolean {
+    return discordUrl(value) || (!!value && value.length <= 2048 && /^attachment:\/\/[^\n\r/]+$/.test(value));
 }
 
 export function serialized<T>(source: unknown, name: string): T {
@@ -118,6 +125,7 @@ function isSelect(type: Type): boolean {
 /** Inspect every nested row, accessory and label. A custom ID is unique across the entire message. */
 export function checkComponents(sources: readonly unknown[], mode: "legacy" | "v2" | "modal"): void {
     const modal = mode === "modal";
+    requireLimit(Array.isArray(sources), "This layout is missing its controls.");
     if (modal) count(sources.length, 1, MODAL_FIELDS, "fields per form");
     else if (mode === "legacy") count(sources.length, 0, LEGACY_ROWS, "rows per message");
     const actions = new Set<string>();
@@ -148,6 +156,12 @@ export function checkComponents(sources: readonly unknown[], mode: "legacy" | "v
                     "This input needs a label."
                 );
         }
+        if (modal && parent === Type.Label) {
+            requireLimit(
+                item.type === Type.TextInput || item.type === Type.FileUpload || isSelect(item.type),
+                "Use a text input, menu or file input under this label."
+            );
+        }
         switch (item.type) {
             case Type.ActionRow: {
                 const row = item.components;
@@ -173,6 +187,7 @@ export function checkComponents(sources: readonly unknown[], mode: "legacy" | "v
                     );
                     break;
                 }
+                count(item.style, ButtonStyle.Primary, ButtonStyle.Link, "for this button style");
                 checkText(item.label, BUTTON_LABEL, "The button label", true);
                 requireLimit(item.label || item.emoji, "A button needs a label or emoji.");
                 if (item.style === ButtonStyle.Link) {
@@ -202,6 +217,7 @@ export function checkComponents(sources: readonly unknown[], mode: "legacy" | "v
                 break;
             case Type.TextInput: {
                 requireLimit(modal && !!parent, "A text input needs a form.");
+                count(item.style, 1, 2, "for this input style");
                 checkText(item.custom_id, CUSTOM_ID, "The input identifier");
                 checkText(item.label, MODAL_LABEL, "The input label", parent === Type.Label);
                 checkText(item.placeholder, 100, "The input hint", true);
@@ -239,15 +255,21 @@ export function checkComponents(sources: readonly unknown[], mode: "legacy" | "v
                 break;
             case Type.Thumbnail:
                 requireLimit(parent === Type.Section, "A thumbnail needs a section.");
+                requireLimit(discordMedia(item.media?.url), "This thumbnail needs an image link or an attached file.");
                 checkText(item.description ?? undefined, MEDIA_DESCRIPTION, "The image description", true);
                 break;
             case Type.MediaGallery:
                 count(item.items.length, 1, 10, "items per gallery");
-                for (const media of item.items)
+                for (const media of item.items) {
+                    requireLimit(discordMedia(media.media?.url), "Each gallery image needs a link or an attached file.");
                     checkText(media.description ?? undefined, MEDIA_DESCRIPTION, "The image description", true);
+                }
                 break;
             case Type.File:
-                requireLimit(item.file.url?.startsWith("attachment://"), "A file component needs an attached file.");
+                requireLimit(
+                    item.file?.url?.startsWith("attachment://") && discordMedia(item.file.url),
+                    "A file component needs an attached file."
+                );
                 break;
             case Type.Separator:
                 break;
@@ -262,6 +284,7 @@ export function checkComponents(sources: readonly unknown[], mode: "legacy" | "v
 
 export function checkModal(source: unknown): void {
     const modal = serialized<APIModalInteractionResponseCallbackData>(source, "form");
+    requireLimit(modal && typeof modal === "object", "This form is missing. Reopen it.");
     checkText(modal.title, MODAL_LABEL, "The form title");
     checkText(modal.custom_id, CUSTOM_ID, "The form identifier");
     checkComponents(modal.components, "modal");

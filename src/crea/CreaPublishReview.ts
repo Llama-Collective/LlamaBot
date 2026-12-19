@@ -1,3 +1,4 @@
+import { checkedInteraction } from "../interaction/CheckedInteraction.js";
 import { card } from "../ui/Design.js";
 import { beginTool, type ToolInteraction } from "../interaction/ToolInput.js";
 import { withJob, JobStopped } from "../staff/Jobs.js";
@@ -69,9 +70,9 @@ export async function reviewCreaPublish(guildHolder: GuildHolder, interaction: T
     const ids = { select: `creaPublish~${nonce}~leave`, confirm: `creaPublish~${nonce}~confirm`, all: `creaPublish~${nonce}~all` };
     const suggested = new Set(draft.leaveOut.map(row => row.branch));
     let leaveOut = shown.filter(t => suggested.has(t.branch)).map(t => t.branch);
-    const menu = new StringSelectMenuBuilder().setCustomId(ids.select).setPlaceholder("Timelines to leave out")
+    const menu = shown.length ? new StringSelectMenuBuilder().setCustomId(ids.select).setPlaceholder("Timelines to leave out")
         .setMinValues(0).setMaxValues(shown.length)
-        .addOptions(shown.map(t => ({ value: String(t.branch), ...timelineOption(draft, t.branch), default: suggested.has(t.branch) })));
+        .addOptions(shown.map(t => ({ value: String(t.branch), ...timelineOption(draft, t.branch), default: suggested.has(t.branch) }))) : null;
     const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId(ids.confirm).setLabel("Confirm exclusions").setStyle(ButtonStyle.Primary),
         new ButtonBuilder().setCustomId(ids.all).setLabel("Include all timelines").setStyle(ButtonStyle.Secondary));
@@ -82,13 +83,14 @@ export async function reviewCreaPublish(guildHolder: GuildHolder, interaction: T
     ].filter(Boolean);
     const reply = await interaction.editReply({
         embeds: [card("Which timelines should be left out?", "waiting", lines.join("\n\n"))],
-        components: shown.length > 0 ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu), buttons] : [buttons],
+        components: menu ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu), buttons] : [buttons],
         allowedMentions: { parse: [] },
     });
 
     const collector = reply.createMessageComponentCollector({ time: REVIEW_MS, filter: (i: MessageComponentInteraction) => i.user.id === interaction.user.id && i.customId.startsWith(`creaPublish~${nonce}~`) });
     let settled = false;
-    collector.on("collect", async (component: MessageComponentInteraction) => {
+    collector.on("collect", async (received: MessageComponentInteraction) => {
+        const component = checkedInteraction(received);
         if (settled) return;
         if (component.componentType === ComponentType.StringSelect && component.isStringSelectMenu()) {
             leaveOut = component.values.map(Number);

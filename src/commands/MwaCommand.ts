@@ -1,3 +1,4 @@
+import { editMessage } from "../ui/Outbound.js";
 import { JobStopped } from "../staff/Jobs.js";
 import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, MessageFlags, escapeMarkdown } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
@@ -465,10 +466,10 @@ export class Mwa implements Command {
 
         const chunks = splitIntoChunks(response, 2000);
         const message = await interaction.reply({ content: 'pending...', flags: MessageFlags.SuppressNotifications });
-        await message.edit({ content: chunks[0] });
+        await editMessage(message, { content: chunks[0] });
         for (let i = 1; i < chunks.length; i++) {
             const message = await interaction.followUp({ content: 'pending...', flags: MessageFlags.SuppressNotifications });
-            await message.edit({ content: chunks[i] });
+            await editMessage(message, { content: chunks[i] });
         }
     }
 

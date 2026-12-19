@@ -1,16 +1,29 @@
 import type { Attachment, BaseAttachment } from '../../submissions/Attachment.js'
 import { getFileExtension } from './FileNames.js'
+import { escapeDiscordString, truncateFileName } from '../StringUtils.js'
 
 /** What kind of file an attachment is, and which attachments a list or viewer keeps. */
 
 // Matches both cdn.discordapp.com and media.discordapp.net attachment URLs
 export const DISCORD_ATTACHMENT_REGEX = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/attachments\//;
 
-/** A literal Discord upload URL on its own line lets the client renew the attachment.
+/** A literal Discord upload URL lets the client renew the attachment.
  * Do not wrap it in Markdown, put it behind a button, or change the signed request. */
 export function discordAttachmentLink(value: string | undefined): string | undefined {
     return value && DISCORD_ATTACHMENT_REGEX.test(value) && !/[\s<>\u0000-\u001f]/.test(value) && URL.canParse(value)
         ? value : undefined;
+}
+
+/** Discord displays the original filename as an attachment chip. Name only a changed download beside it. */
+export function displayAttachmentLink(url: string | undefined, name: string): string | undefined {
+    const raw = discordAttachmentLink(url);
+    if (!raw) return;
+    const original = new URL(raw).pathname.split("/").at(-1) ?? "";
+    let decoded = original;
+    try { decoded = decodeURIComponent(original); } catch { /* Preserve a literal percent sign. */ }
+    if (!name || decoded.normalize() === name.normalize()) return raw;
+    const alias = escapeDiscordString(truncateFileName(name.replace(/[\n\r[\]]/g, " "), 120));
+    return `${raw} (${alias})`;
 }
 
 export function isAttachmentImage(attachment: BaseAttachment): boolean {

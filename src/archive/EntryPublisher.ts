@@ -1,3 +1,4 @@
+import { MAX_APPLIED_TAGS, MAX_THREAD_NAME } from "../ui/DiscordLimits.js";
 import { retireOutput } from "../support/RemovalLimits.js";
 import fs from "fs/promises";
 import { ChannelType, ForumLayoutType, GuildTextBasedChannel, MessageFlags, Snowflake } from "discord.js";
@@ -19,7 +20,7 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { PublishCommitMessage } from "../submissions/Publish.js";
 import { analyzeAttachments, deduplicateAttachmentNames, getFileKey, splitFileName } from "../utils/AttachmentUtils.js";
 import { ReferenceType, tagReferencesInAcknowledgements, tagReferencesInSubmissionRecords } from "../utils/ReferenceUtils.js";
-import { deepClone, escapeString, generateCommitMessage, hasAttachmentNameChanged, mergeTwoArraysUnique, reclassifyAuthors, splitCode } from "../utils/Util.js";
+import { deepClone, escapeString, generateCommitMessage, hasAttachmentNameChanged, mergeTwoArraysUnique, reclassifyAuthors, splitCode, truncateStringWithEllipsis } from "../utils/Util.js";
 import { safeJoinPath } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -557,6 +558,9 @@ export class EntryPublisher {
         // Next, create the post
         const messageChunks = await buildPostChunks(this.guildHolder, newEntryData, entryPathPart, branchName, uploadMessage);
 
+        const postName = truncateStringWithEllipsis((newEntryData.code + " " + newEntryData.name).trim(),MAX_THREAD_NAME);
+        const appliedTags = [...new Set(newEntryData.tags.map(tag=>tag.id).filter(id=>
+            archiveChannelDiscord.availableTags.some(tag=>tag.id===id)))].slice(0,MAX_APPLIED_TAGS);
         let wasThreadCreated = false;
         if (!thread) {
             await reportStatus('Creating thread...');
@@ -568,12 +572,12 @@ export class EntryPublisher {
                     content: `Pending...`,
                     flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications]
                 },
-                name: newEntryData.code + ' ' + newEntryData.name,
-                appliedTags: newEntryData.tags.map(tag => tag.id).filter(tagId => archiveChannelDiscord.availableTags.some(t => t.id === tagId)).slice(0, 5),
+                name: postName,
+                appliedTags,
             })
             wasThreadCreated = true;
         } else {
-            await thread.setAppliedTags(newEntryData.tags.map(tag => tag.id).filter(tagId => archiveChannelDiscord.availableTags.some(t => t.id === tagId)).slice(0, 5));
+            await thread.setAppliedTags(appliedTags);
         }
 
         // check if images changed
@@ -615,11 +619,7 @@ export class EntryPublisher {
             newEntryData.reservedCodes.push(newEntryData.code);
         }
 
-        if (newEntryData.name !== thread.name) {
-            await thread.edit({
-                name: newEntryData.code + ' ' + newEntryData.name
-            })
-        }
+        if (postName !== thread.name) await thread.edit({name:postName});
 
         newEntryData.post.continuingMessageIds = await writeThreadMessages(guildHolder, thread, messageChunks, newEntryData.post.continuingMessageIds || [], reportStatus);
 

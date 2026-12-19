@@ -1,4 +1,5 @@
 import { REST, Routes } from 'discord.js'
+import { checkCommands } from './CommandLimits.js'
 import type { Secrets } from '../Bot.js'
 import type { GuildHolder } from '../GuildHolder.js'
 import type { Button } from '../interface/Button.js'
@@ -29,6 +30,7 @@ export async function deployCommands(
         .filter(command => !("isAvailable" in command) || typeof command.isAvailable !== "function" || command.isAvailable(guildHolder))
         .map(command => command.getBuilder(guildHolder).toJSON())
 
+    checkCommands(commands)
     const rest = new REST().setToken(secrets.token)
 
     return rest.put(Routes.applicationGuildCommands(secrets.clientId, guildHolder.getGuildId()), { body: commands })

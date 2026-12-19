@@ -11,10 +11,11 @@ import {
     type MessageMentionOptions,
 } from "discord.js";
 import { MAX_CONTENT, splitText } from "../review/MessagePacking.js";
-import { truncateStringWithEllipsis } from "../utils/StringUtils.js";
+import { formatSize, truncateStringWithEllipsis } from "../utils/StringUtils.js";
 import {
     checkComponents,
     checkText,
+    DEFAULT_UPLOAD_BYTES,
     MAX_APPLIED_TAGS,
     MAX_FILES,
     MAX_MENTIONS,
@@ -42,7 +43,6 @@ type Input = OutboundMessage | MessagePayload;
 type FileLike = NonNullable<Body["files"]>[number];
 export type Delivery = "split" | "single" | "exact";
 const quiet = { parse: [] as never[], repliedUser: false };
-const defaultFileBytes = 20 * 1024 * 1024;
 const shorten = truncateStringWithEllipsis;
 
 export function messageFlags(flags: unknown): number {
@@ -118,7 +118,7 @@ async function prepareFiles(body: Body, fileLimit: number) {
         }
         requireLimit(
             Number.isSafeInteger(size) && size >= 0 && size <= fileLimit,
-            `A file is above the ${Math.floor(fileLimit / 1024 / 1024)} MiB upload limit. Use a smaller file or share a link.`
+            `A file is above the ${formatSize(fileLimit)} upload limit. Use a smaller file or share a link.`
         );
         total += size + 1024 + Buffer.byteLength(JSON.stringify({ name: file.name, description }));
         requireLimit(total <= MAX_REQUEST_BYTES, "These files exceed Discord’s 25 MiB request limit. Send them separately.");
@@ -135,8 +135,6 @@ function plainText(embed: APIEmbed) {
         embed.description,
         ...(embed.fields ?? []).flatMap((field) => [field.name, field.value]),
         embed.footer?.text,
-        embed.image?.url,
-        embed.thumbnail?.url,
     ]
         .filter(Boolean)
         .join("\n");
@@ -163,7 +161,12 @@ function attachedText(body: Body, originals: APIEmbed[]): Body {
  * Preflight all parts before sending the first one. Never duplicate files or actionable controls, relax a
  * mention restriction, or change the target of a button. Archive chunks, moves and draft identities are exact.
  */
-export async function outbound(input: Input, delivery: Delivery, fileLimit = defaultFileBytes): Promise<OutboundMessage[]> {
+export async function outbound(
+    input: Input,
+    delivery: Delivery,
+    fileLimit = DEFAULT_UPLOAD_BYTES,
+    editing = false
+): Promise<OutboundMessage[]> {
     const source = input instanceof MessagePayload ? input.options : input;
     const body: Body = typeof source === "string" ? { content: source } : source;
     const flags = messageFlags(body.flags);
@@ -180,11 +183,27 @@ export async function outbound(input: Input, delivery: Delivery, fileLimit = def
     const originals = body.embeds?.map(readEmbed) ?? [];
     const groups = embedGroups(originals);
     const pieces = splitText(body.content ?? "", MAX_CONTENT).filter((text) => text.trim().length > 0);
+    requireLimit(
+        editing ||
+            pieces.length ||
+            groups.length ||
+            body.files?.length ||
+            body.components?.length ||
+            body.stickers?.length ||
+            body.poll,
+        "This message would be empty. Add some text or a file and try again."
+    );
     const length = Math.max(groups.length, pieces.length, 1);
     const prepare = async (message: Body) => prepareFiles(message, fileLimit);
     if (length === 1) {
         const normalized = groups[0] ?? [];
-        const result = await prepare(isDeepStrictEqual(originals, normalized) ? body : { ...body, embeds: normalized });
+        let next = isDeepStrictEqual(originals, normalized) ? body : { ...body, embeds: normalized };
+        // Discarded whitespace-only chunks must never put an oversized original back on the wire.
+        if (body.content && body.content.length > MAX_CONTENT) {
+            requireLimit(delivery !== "exact", "This post needs a shorter message.");
+            next = { ...next, content: pieces[0] ?? "" };
+        }
+        const result = await prepare(next);
         // A pre-built MessagePayload can contain an already resolved body. Only its checked options are sent.
         if (result === body) return [source];
         return [result];
@@ -210,8 +229,8 @@ export async function outbound(input: Input, delivery: Delivery, fileLimit = def
     return parts;
 }
 
-export async function singleMessage(input: Input, exact = false, fileLimit?: number): Promise<OutboundMessage> {
-    return (await outbound(input, exact ? "exact" : "single", fileLimit))[0];
+export async function singleMessage(input: Input, exact = false, fileLimit?: number, editing = false): Promise<OutboundMessage> {
+    return (await outbound(input, exact ? "exact" : "single", fileLimit, editing))[0];
 }
 
 export async function editMessage<T>(
@@ -219,5 +238,16 @@ export async function editMessage<T>(
     options: MessageEditOptions | string,
     exact = false
 ): Promise<T> {
-    return message.edit((await singleMessage(options, exact)) as MessageEditOptions | string);
+    return message.edit((await singleMessage(options, exact, undefined, true)) as MessageEditOptions | string);
+}
+
+export function editExactMessage<T>(
+    message: { edit(options: MessageEditOptions | string): Promise<T> },
+    options: MessageEditOptions | string
+) {
+    return editMessage(message, options, true);
+}
+
+export async function checkedEdit(options: MessageEditOptions): Promise<MessageEditOptions> {
+    return (await singleMessage(options, true, undefined, true)) as MessageEditOptions;
 }

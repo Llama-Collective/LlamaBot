@@ -1,3 +1,4 @@
+import { checkText, CUSTOM_ID } from "../ui/DiscordLimits.js";
 import type { Snowflake } from "discord.js";
 
 /**
@@ -28,11 +29,19 @@ export function splitCustomId(customId: string): { id: string; args: string[] } 
 
 /** A component with arguments (also used by the bot's own features, whose ids carry a prefix: plan §16.7). */
 export function codec<T>(id: string, write: (value: T) => string[], read: (args: readonly string[]) => T | null): CustomIdCodec<T> {
-    return { id, write: value => [id, ...write(value)].join(CUSTOM_ID_SEPARATOR), read };
+    return {
+        id, read,
+        write(value) {
+            const result = [id, ...write(value)].join(CUSTOM_ID_SEPARATOR);
+            checkText(result, CUSTOM_ID, "The control identifier");
+            return result;
+        },
+    };
 }
 
 /** A component whose custom id is its id alone. Segments after it are ignored, as they always were. */
 export function bare(id: string): CustomIdCodec<void> {
+    checkText(id, CUSTOM_ID, "The control identifier");
     return { id, write: () => id, read: () => undefined };
 }
 
@@ -71,7 +80,7 @@ export const CustomIds = {
     backToCategoryButton: bare("back-to-category-button"),
     banUserButton: one("ban-user-button"),
     confirmAuthorsButton: bare("confirm-authors-button"),
-    /** The author's key (getAuthorKey), cut to 50 characters; a missing key matches no author. */
+    /** The author's key (getAuthorKey), or a compact identifier; a missing key matches no author. */
     editAuthorButton: codec<string>("edit-author-btn", key => [key], args => args[0] ?? ""),
     editAuthorsButton: bare("edit-authors-button"),
     /** The entry id; a missing one is answered "Dictionary entry not found." by the button. */
@@ -134,15 +143,15 @@ export const CustomIds = {
     renameModal: bare("rename-modal"),
     addImageModal: bare("add-image-modal"),
     attachmentInfoModal: attachmentInfo("att-info-mdl"),
-    /** The edited author's key cut to 50 characters, or "" when adding one. */
+    /** The edited author's key or a compact identifier, or "" when adding one. */
     authorModal: codec<string>("author-modal", key => [key], args => args[0] ?? ""),
     dictionaryEditModal: one("dictionaryeditmodal"),
     editRevisionModal: one("edit-revision-modal"),
     factEditModal: one("facteditmodal"),
-    /** A tag name containing the separator is read up to it, as it always was. */
+    /** The tag name is the final field. Keep literal separators so an edit never targets a different tag. */
     globalTagModal: codec<GlobalTagModalArgs>("global-tag-modal",
         value => value.originalName !== undefined ? [value.mode, value.originalName] : [value.mode],
-        args => ({ mode: args[0] ?? "", originalName: args[1] })),
+        args => ({ mode: args[0] ?? "", originalName: args.length>1 ? args.slice(1).join(CUSTOM_ID_SEPARATOR) : undefined })),
     /** Legacy forms have the bare id. Manual announcements carry the edit token, generated ones the full basis. */
     publishAddSummaryModal: codec<string | void>("publish-add-summary-mdl",
         value => value ? [`draft-${value}`] : [],

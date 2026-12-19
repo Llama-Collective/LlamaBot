@@ -26,7 +26,9 @@ test("posts exactly what it is given, on the target itself, and gives back what 
     assert.deepEqual(onMessage.calls, [{ self: message, options: "text" }]);
 
     const onWebhook = recorder(), webhook = { send: onWebhook.record };
-    const upload = { content: "", username: "Someone", threadId: "1400000000000000001" };
+    const upload = { content: "Here is the schematic.", username: "Someone", threadId: "1400000000000000001" };
+    await assert.rejects(Notifier.webhook("upload", webhook, { ...upload, content:"" }), /empty/);
+    assert.equal(onWebhook.calls.length,0);
     assert.equal(await Notifier.webhook("upload", webhook, upload), onWebhook.sent);
     assert.deepEqual(onWebhook.calls, [{ self: webhook, options: upload }]);
 

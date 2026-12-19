@@ -1,3 +1,5 @@
+import { checkedForumTags } from "../guild/ForumTags.js";
+import { MAX_APPLIED_TAGS } from "../ui/DiscordLimits.js";
 import { AnyThreadChannel, ChannelType, ForumChannel, GuildForumTag } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { ConfigManager } from "../config/ConfigManager.js";
@@ -138,7 +140,7 @@ export class ArchiveTagSync {
                 });
 
                 if (changed) {
-                    await forum.setAvailableTags(newTags);
+                    await forum.setAvailableTags(checkedForumTags(newTags));
                 }
 
                 // get new available tags
@@ -190,10 +192,10 @@ export class ArchiveTagSync {
 
                     if (thread) {
 
-                        const newIds = updatedTags.map(t => t.id);
+                        const newIds = [...new Set(updatedTags.map(t => t.id).filter(id => byIdMap.has(id)))];
                         const currentTags = thread.appliedTags;
                         const idsAreSame = newIds.length === currentTags.length && newIds.every(id => currentTags.includes(id));
-                        if (!idsAreSame) {
+                        if (!idsAreSame && newIds.length <= MAX_APPLIED_TAGS) {
 
 
                             const wasArchived = thread.archived;
@@ -257,7 +259,7 @@ export class ArchiveTagSync {
                     continue;
                 }
 
-                await forum.setAvailableTags(newAvailableTags);
+                await forum.setAvailableTags(checkedForumTags(newAvailableTags));
             }
 
         });
@@ -364,7 +366,7 @@ export class ArchiveTagSync {
                     continue;
                 }
 
-                await forum.setAvailableTags(newTags);
+                await forum.setAvailableTags(checkedForumTags(newTags));
                 // get new available tags
                 await forum.fetch();
                 newTags = forum.availableTags;

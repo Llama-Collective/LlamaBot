@@ -33,6 +33,7 @@ import { collectRows } from "./BoardRows.js";
 import { boardRows, boardText, isStuck, type BoardRow } from "./ReviewBoard.js";
 import { reviewEmbed } from "./ReviewPreview.js";
 import { previewChecks } from "../crea/PreviewImage.js";
+import { checkedEdit } from "../ui/Outbound.js";
 import { packBySize, MAX_EMBED_CHARS_PER_MESSAGE } from "./MessagePacking.js";
 import { retireOutput } from "../support/RemovalLimits.js";
 import { decideSuggestion } from "./Suggestions.js";
@@ -222,7 +223,7 @@ async function writeBoard(holder: GuildHolder, channelId: Snowflake): Promise<vo
 /**
  * Preserve the original board link. A missing middle page shifts later messages up a slot so the
  * order in the channel never reverses. Persist each new ID before sending another page. Only known
- * continuations of this exact board are candidates for retirement, through the shared removal guard.
+ * continuations of this exact board are candidates for automatic retirement.
  */
 export async function writePages(
     holder: GuildHolder,
@@ -255,7 +256,7 @@ export async function writePages(
                 break;
             }
             try {
-                await channel.messages.edit(ids[i], page);
+                await channel.messages.edit(ids[i], await checkedEdit(page));
                 break;
             } catch (error) {
                 if ((error as { code?: number })?.code !== RESTJSONErrorCodes.UnknownMessage) throw error;

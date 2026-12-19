@@ -1,3 +1,4 @@
+import { uploadGroups } from "../ui/UploadGroups.js";
 import { ActionRowBuilder, AttachmentBuilder, EmbedBuilder, Message } from "discord.js";
 import { areObjectsIdentical, buildGithubMediaContentURL, buildGithubRawContentURL, escapeString, getAuthorsString, getGithubOwnerAndProject, splitIntoChunks } from "../utils/Util.js";
 import { Attachment } from "../submissions/Attachment.js";
@@ -33,29 +34,21 @@ export class PostEmbed {
     }
 
     public static async createAttachmentUpload(entryFolderPath: string, entryData: ArchiveEntryData): Promise<{ content: string, files: AttachmentBuilder[] }> {
-        const attachments = entryData.attachments;
-        const files = (await Promise.all(attachments.map(async attachment => {
-            if (!attachment.canDownload || !attachment.path) {
-                return null;
-            }
-
-            const key = escapeString(attachment.name);
-            const filePath = safeJoinPath(entryFolderPath, attachment.path);
-
-            // Check file size is less than 8MB
-            const stats = await fs.stat(filePath);
-            if (stats.size > 8 * 1024 * 1024) {
-                return null;
-            }
-
-            const file = new AttachmentBuilder(filePath);
-            file.setName(key);
-            file.setDescription(attachment.description || '');
-            return file;
-        }))).filter(file => file !== null);
+        const uploads = [];
+        for(const attachment of entryData.attachments) {
+            if(!attachment.canDownload || !attachment.path) continue;
+            const path = safeJoinPath(entryFolderPath,attachment.path);
+            const {size} = await fs.stat(path);
+            const file = new AttachmentBuilder(path).setName(escapeString(attachment.name) || "file");
+            if (attachment.description) file.setDescription(attachment.description);
+            uploads.push({file,size});
+        }
+        // An archive stores one upload message ID. Everything else still has the repository mirror.
+        // Retain the existing 8 MiB per-file threshold for archive copies.
+        const {groups} = uploadGroups(uploads,8*1024*1024);
         return {
-            content: `This message contains the files for the submission **${entryData.name}**.`,
-            files: files
+            content: `Files for **${entryData.name}**`,
+            files: (groups[0]??[]).map(item=>item.file),
         }
     }
 
@@ -90,7 +83,7 @@ export class PostEmbed {
             for (const attachment of attachments) {
                 const githubLink = getAttachmentGithubURL(attachment);
                 description += getAttachmentPostMessage(attachment, {
-                    uploadedURL: attachmentURLs.get(attachment.name) || (attachment.creaSessions?.length && githubLink) || attachment.url,
+                    uploadedURL: attachmentURLs.get(attachment.name) || attachmentURLs.get(escapeString(attachment.name)) || (attachment.canDownload && githubLink) || attachment.url,
                     githubLink,
                 });
             }
@@ -183,18 +176,6 @@ export class PostEmbed {
     }
 
     public static async createImageFiles(entryData: ArchiveEntryData, archivePath: string, temp_dir: string, entryPathPart: string, isGalleryView: boolean): Promise<{ files: AttachmentBuilder[], paths: string[] }> {
-        //   try {
-        //             const images = this.config.getConfig(SubmissionConfigs.IMAGES) || [];
-        //             const processedFolder = this.getProcessedImagesFolder();
-        //             const downloadFolder = safeJoinPath(this.folderPath, 'downloaded_images');
-        //             await processImages(images, downloadFolder, processedFolder, false);
-        //             this.imagesProcessing = false;
-        //         } catch (error: any) {
-        //             this.imagesProcessing = false;
-        //             console.error('Error processing images:', error.message);
-        //             throw error;
-        //         }
-        //    }
         const images = entryData.images.filter(i => i.path);
         const paths: string[] = [];
         const files = (await Promise.all(images.map(async (image, i) => {
@@ -215,13 +196,10 @@ export class PostEmbed {
             return file;
         }))).filter(file => file !== null);
 
-        // reverse files
-        //files.reverse();
-        // reverse paths
-        //paths.reverse();
-
+        const sizes = await Promise.all(files.map(async file=>({file,size:(await fs.stat(file.attachment as string)).size})));
+        const {groups}=uploadGroups(sizes);
         return {
-            files: files,
+            files: (groups[0]??[]).map(item=>item.file),
             paths: paths
         }
     }

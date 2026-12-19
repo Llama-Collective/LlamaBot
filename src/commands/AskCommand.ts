@@ -216,7 +216,7 @@ export class AskCommand implements Command {
                         embed.setFooter({ text: `Part ${i + 1} of ${definitionSplit.length}` });
                     }
 
-                    if (url) {
+                    if (url && discordUrl(url)) {
                         embed.setURL(url);
                     }
 
@@ -259,11 +259,11 @@ export class AskCommand implements Command {
 
                 const embed = new EmbedBuilder()
                     .setTitle(truncateStringWithEllipsis(`Channel: ` + channel.name, 256))
-                    .setDescription(truncateStringWithEllipsis(channel.description, 4000))
+                    .setDescription(truncateStringWithEllipsis(channel.description || "No description", 4000))
                     .setColor(color.blue);
 
                 const url = `https://discord.com/channels/${guildHolder.getGuildId()}/${channel.id}`;
-                embed.setURL(url);
+                if (discordUrl(url)) embed.setURL(url);
 
                 embedsAndComponents.push({ embed, components: [] });
             } else if (entry.source === "factbase") {

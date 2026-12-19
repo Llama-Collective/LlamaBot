@@ -1,4 +1,5 @@
-import { privateParts } from "../ui/Messages.js";
+import { privateAnswer } from "./Reply.js";
+import { explainLimit } from "./CheckedInteraction.js";
 import { ActionRowBuilder, Interaction, MessageFlags } from 'discord.js'
 
 /**
@@ -43,19 +44,16 @@ export async function replyReplace(doUpdate: boolean, interaction: Interaction, 
         }
 
     } catch (error: any) {
+        if (interaction.isRepliable() && await explainLimit(interaction,error)) return;
         console.error('Error replying replace:', error);
     }
 }
 
 export async function replyEphemeral(interaction: any, content: string, options = {}) {
     try {
-        let result;
-        for (const [i, message] of privateParts(content, options).entries()) {
-            result = i || interaction.replied || interaction.deferred
-                ? await interaction.followUp(message) : await interaction.reply(message);
-        }
-        return result;
+        return await privateAnswer(interaction,content,options);
     } catch (error: any) {
+        if (await explainLimit(interaction,error)) return null;
         console.error('Error replying ephemeral:', error);
         return null;
     }

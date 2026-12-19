@@ -1,13 +1,37 @@
-import { privateParts } from "../ui/Messages.js";
-import { type InteractionReplyOptions, type RepliableInteraction } from "discord.js";
+import { outbound } from "../ui/Outbound.js";
+import { explainLimit } from "./CheckedInteraction.js";
+import { MessageFlags, type InteractionReplyOptions, type RepliableInteraction } from "discord.js";
 
 /** What answering needs of an interaction; every repliable interaction has it. */
 export type Answerable = {
+    readonly attachmentSizeLimit?: number;
     readonly deferred: boolean;
     readonly replied: boolean;
     reply(options: InteractionReplyOptions): Promise<unknown>;
     followUp(options: InteractionReplyOptions): Promise<unknown>;
 };
+
+/** Validate the whole private answer, including all controls and files, before the first part goes out. */
+export async function privateAnswer(
+    interaction: Answerable,
+    content: string,
+    options: Omit<InteractionReplyOptions, "content" | "flags"> = {}
+) {
+    const messages = await outbound(
+        { allowedMentions: { parse: [] }, ...options, content, flags: MessageFlags.Ephemeral },
+        "split",
+        interaction.attachmentSizeLimit
+    );
+    let result;
+    for (const [index, part] of messages.entries()) {
+        const message = part as InteractionReplyOptions;
+        result =
+            index || interaction.deferred || interaction.replied
+                ? await interaction.followUp(message)
+                : await interaction.reply(message);
+    }
+    return result;
+}
 
 /**
  * Answers the person who acted, privately, and acknowledges the interaction exactly once: the reply when nothing has
@@ -17,14 +41,12 @@ export type Answerable = {
 export async function answerEphemeral(
     interaction: Answerable,
     content: string,
-    options: Omit<InteractionReplyOptions, "content" | "flags"> = {},
+    options: Omit<InteractionReplyOptions, "content" | "flags"> = {}
 ): Promise<void> {
     try {
-        for (const [part, message] of privateParts(content,options).entries()) {
-            if (part || interaction.deferred || interaction.replied) await interaction.followUp(message);
-            else await interaction.reply(message);
-        }
+        await privateAnswer(interaction, content, options);
     } catch (error) {
+        if (await explainLimit(interaction, error)) return;
         console.error("Error answering interaction:", error);
     }
 }

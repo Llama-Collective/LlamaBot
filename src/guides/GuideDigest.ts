@@ -1,3 +1,6 @@
+import { editableText } from "../ui/DiscordLimits.js";
+import { clip } from "../ui/Design.js";
+import { checkedEdit } from "../ui/Outbound.js";
 import { color } from "../ui/Colors.js";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, type ButtonInteraction, type ModalSubmitInteraction } from "discord.js";
 import { codec } from "../components/CustomIds.js";
@@ -28,10 +31,10 @@ const rejectModalId = codec<string>("gd-rm", id => [id], args => args[0] ?? null
 
 function itemEmbed(item: GuideItem, evidence: string, footer?: string): EmbedBuilder {
     const embed = new EmbedBuilder()
-        .setTitle(`${item.kind} · ${item.strength} · ${item.scope.category}`.slice(0, 256))
-        .setDescription(`${item.text}\n\n**Why:** ${item.rationale}${item.newEvidence ? `\n**New since it was rejected:** ${item.newEvidence}` : ""}\n\n**Evidence:**\n${evidence}`.slice(0, 4000))
+        .setTitle(clip(`${item.kind} · ${item.strength} · ${item.scope.category}`, 256))
+        .setDescription(clip(`${item.text}\n\n**Why:** ${item.rationale}${item.newEvidence ? `\n**New since it was rejected:** ${item.newEvidence}` : ""}\n\n**Evidence:**\n${evidence}`, 4000))
         .setColor(item.status === "accepted" ? color.ready : item.status === "rejected" ? color.warning : color.blue);
-    if (footer) embed.setFooter({ text: footer.slice(0, 2048) });
+    if (footer) embed.setFooter({ text: clip(footer, 2048) });
     return embed;
 }
 
@@ -105,7 +108,7 @@ export async function postGuideDigest(holder: GuildHolder, now = Date.now(), dec
                 const last = item.history.at(-1);
                 const label = item.status === "candidate" || item.status === "proposed" ? "Expired"
                     : `${item.status}${last?.by && last.by !== "agent" ? ` by ${last.by}` : ""}`;
-                await channel.messages.edit(previous.messageId, guideReviewMessage(files, item, label)).catch(error => {
+                await channel.messages.edit(previous.messageId, await checkedEdit(guideReviewMessage(files, item, label))).catch(error => {
                     if (error?.code !== 10008) throw error;
                 });
             }
@@ -190,8 +193,8 @@ export class GuideEditModal implements Modal<string> {
     readonly customId = editModalId;
     getID() { return this.customId.id; }
     getBuilder(item: GuideItem): ModalBuilder {
-        const text = new TextInputBuilder().setCustomId("text").setStyle(TextInputStyle.Paragraph).setMaxLength(500).setValue(item.text.slice(0, 500)).setRequired(true);
-        const strength = new TextInputBuilder().setCustomId("strength").setStyle(TextInputStyle.Short).setMaxLength(8).setValue(item.strength).setRequired(true);
+        const text = new TextInputBuilder().setCustomId("text").setStyle(TextInputStyle.Paragraph).setMaxLength(500).setValue(editableText(item.text,"The guide item",500)).setRequired(true);
+        const strength = new TextInputBuilder().setCustomId("strength").setStyle(TextInputStyle.Short).setMaxLength(8).setValue(editableText(item.strength,"The guide strength",8)).setRequired(true);
         return new ModalBuilder().setCustomId(editModalId.write(item.id)).setTitle("Edit and accept")
             .addLabelComponents(
                 new LabelBuilder().setLabel("Item").setTextInputComponent(text),

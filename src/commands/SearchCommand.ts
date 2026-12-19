@@ -230,8 +230,8 @@ export class SearchCommand implements Command {
         const ranked = await this.getCombinedResults(guildHolder, query, MIN_RESULTS);
 
         const choices = ranked.slice(0, AUTOCOMPLETE_LIMIT).map(entry => ({
-            name: `${entry.code} — ${entry.name}`.slice(0, 100),
-            value: entry.code.slice(0, 100),
+            name: `${entry.code} — ${entry.name}`,
+            value: entry.code,
         }));
 
         await interaction.respond(choices);

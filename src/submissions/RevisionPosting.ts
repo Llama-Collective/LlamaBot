@@ -1,3 +1,4 @@
+import { editExactMessage as editMessage } from "../ui/Outbound.js";
 import { retireOutput } from "../support/RemovalLimits.js";
 import { MessageFlags, RESTJSONErrorCodes, SnowflakeUtil, type Message, type Snowflake } from "discord.js";
 import { RevisionEmbed } from "../embed/RevisionEmbed.js";
@@ -79,8 +80,8 @@ async function display(submission: Submission, next: Revision, ids: readonly Sno
             if (message) {
                 const before = { embeds: message.embeds, components: message.components, allowedMentions: { parse: [] } };
                 try {
-                    await message.edit(content);
-                    undo.push(() => message.edit(before));
+                    await editMessage(message, content);
+                    undo.push(() => editMessage(message, before));
                     messageIds.push(message.id);
                     continue;
                 } catch (error) {

@@ -1,3 +1,8 @@
+import { editExactMessage as editMessage } from "../ui/Outbound.js";
+import { uploadGroups } from "../ui/UploadGroups.js";
+import { MAX_FILES } from "../ui/DiscordLimits.js";
+import { MAX_CONTENT } from "../review/MessagePacking.js";
+import { discordAttachmentLink } from "../utils/attachments/AttachmentKinds.js";
 import { retireOutput } from "../support/RemovalLimits.js";
 import fs from "fs/promises";
 import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, EmbedBuilder, ForumThreadChannel, Message, MessageFlags, PermissionFlagsBits, RESTJSONErrorCodes } from "discord.js";
@@ -105,15 +110,15 @@ export async function retirePost(thread: ForumThreadChannel, post: DiscordPostRe
                 "This entry is no longer in the archive. You can still read the discussion below."),
                 "retracted", canIllustrate(permissions));
             // Even a failed file upload must leave the post clearly marked.
-            await starter.edit({ ...design, content: "", components: [] }).catch(() => starter.edit(replacement));
-        } else await starter.edit(replacement);
+            await editMessage(starter, { ...design, content: "", components: [] }).catch(() => editMessage(starter, replacement));
+        } else await editMessage(starter, replacement);
         for (const messageId of new Set(post.continuingMessageIds)) {
             if (messageId === starter.id) continue;
             const message = await ownChunk(thread, messageId);
-            if (message) await message.edit({ ...replacement, content: "See the notice at the start of the thread." });
+            if (message) await editMessage(message, { ...replacement, content: "See the notice at the start of the thread." });
         }
         const prefix = kind === "retracted" ? "[Retracted]" : "[Moved]";
-        await thread.edit({ name: `${prefix} ${thread.name}`.slice(0, 100), locked: true });
+        await thread.edit({ name: truncateStringWithEllipsis(`${prefix} ${thread.name}`,100), locked: true });
     } finally {
         await thread.setArchived(true);
     }
@@ -140,18 +145,20 @@ export async function setThreadImages(
     const temp_dir = safeJoinPath(guildHolder.getGuildFolder(), 'discord-image-temp', entryData.id);
     await fs.mkdir(temp_dir, { recursive: true });
 
-    const files = await PostEmbed.createImageFiles(entryData, archiveFolderPath, temp_dir, entryPathPart, isGalleryView);
-    const initialMessage = await thread.fetchStarterMessage().catch(() => null);
-    if (initialMessage) {
-        await initialMessage.edit({
-            content: firstChunk.content,
-            files: files.files,
-            allowedMentions: { parse: [] }
-        });
+    try {
+        const files = await PostEmbed.createImageFiles(entryData, archiveFolderPath, temp_dir, entryPathPart, isGalleryView);
+        const initialMessage = await thread.fetchStarterMessage().catch(() => null);
+        if (initialMessage) {
+            await editMessage(initialMessage, {
+                content: firstChunk.content,
+                attachments: [],
+                files: files.files,
+                allowedMentions: { parse: [] }
+            });
+        }
+    } finally {
+        await fs.rm(temp_dir, { recursive: true, force: true }).catch(() => { });
     }
-
-    // delete temp files
-    await fs.rm(temp_dir, { recursive: true, force: true }).catch(() => { });
 }
 
 /** Reuse our existing messages and append any extra chunks. Never clear or replay members’ replies. */
@@ -181,7 +188,7 @@ export async function writeThreadMessages(
         const message = i === 0 ? initial : existing[i - 1];
         const flags = chunk.showEmbed ? 0 : MessageFlags.SuppressEmbeds;
         const saved = message
-            ? await message.edit({ ...payload, flags: chunk.showEmbed ? [] : [MessageFlags.SuppressEmbeds] })
+            ? await editMessage(message, { ...payload, flags: chunk.showEmbed ? [] : [MessageFlags.SuppressEmbeds] })
             : await Notifier.send("publish", thread, { ...payload, flags: flags | MessageFlags.SuppressNotifications });
         if (i > 0) ids.push(saved.id);
     }
@@ -217,7 +224,7 @@ export async function postCommentsToThread(
             const author = (await reclassifyAuthors(guildHolder, [comment.sender]))[0];
             comment.sender = author;
 
-            const files: AttachmentBuilder[] = [];
+            const uploads: { file: AttachmentBuilder, size:number, link:string }[] = [];
             if (comment.attachments.length > 0) {
                 for (const attachment of comment.attachments) {
                     if (!attachment.canDownload || !attachment.path || attachment.contentType === 'discord') {
@@ -230,20 +237,27 @@ export async function postCommentsToThread(
                     }
 
                     const attachmentPath = safeJoinPath(entryFolderPath, attachment.path);
-                    if (await fs.access(attachmentPath).then(() => true).catch(() => false)) {
+                    const stat = await fs.stat(attachmentPath).catch(() => null);
+                    if (stat?.isFile()) {
                         const file = new AttachmentBuilder(attachmentPath);
                         file.setName(attachment.name);
                         file.setDescription(attachment.description || '');
-                        files.push(file);
+                        uploads.push({file, size:stat.size, link:discordAttachmentLink(attachment.url) ?? attachment.name});
                     }
                 }
             }
 
-            const commentMessage = await Notifier.webhook('publish', threadWebhook, {
-                content: truncateStringWithEllipsis(comment.content, 2000),
-                username: getAuthorName(author) || 'Unknown Author',
+            // Each mirrored comment has a single identity. Keep the complete body and any
+            // overflow links with it, reserving one slot for long text when necessary.
+            const selected = uploadGroups(uploads).groups[0] ?? [];
+            const body = () => [comment.content,...uploads.filter(u=>!selected.includes(u)).map(u=>u.link)].filter(Boolean).join("\n");
+            if (selected.length===MAX_FILES && body().length>MAX_CONTENT) selected.pop();
+            const commentMessage = await Notifier.webhook('comments', threadWebhook, {
+                content: body() || (selected.length ? "" : "Archived comment without text"),
+                username: truncateStringWithEllipsis(getAuthorName(author)?.trim() || 'Unknown Author',80),
                 avatarURL: getAuthorIconURL(author),
-                files: files,
+                files: selected.map(upload=>upload.file),
+                allowedMentions:{parse:[]},
                 threadId: thread.id,
                 flags: [MessageFlags.SuppressNotifications]
             });

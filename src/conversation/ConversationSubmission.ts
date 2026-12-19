@@ -1,3 +1,4 @@
+import { editMessage } from "../ui/Outbound.js";
 import { noPings } from "../staff/Access.js";
 import { currentJob, JobStopped, withJob } from "../staff/Jobs.js";
 import { MessageFlags, RESTJSONErrorCodes, type ForumThreadChannel, type Message } from "discord.js";
@@ -142,7 +143,7 @@ export function makeConversationSubmission(holder: GuildHolder, selection: Selec
 export async function handleConversationRequest(holder: GuildHolder, message: Message<true>, request: Request, managed: boolean): Promise<Range | null> {
     const originalContent = message.content;
     let progress: Message | undefined;
-    const answer = (content: string) => progress ? progress.edit({ content, allowedMentions: noPings })
+    const answer = (content: string) => progress ? editMessage(progress, { content, allowedMentions: noPings })
         : Notifier.reply("command-output", message, { content, allowedMentions: noPings, flags: [MessageFlags.SuppressNotifications] });
     let receipt: string;
     let range: Range | undefined;

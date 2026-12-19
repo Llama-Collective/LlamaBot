@@ -1,3 +1,4 @@
+import { editMessage } from "../ui/Outbound.js";
 import { discordUrl } from "../ui/DiscordLimits.js";
 import { MAX_EMBED_CHARS_PER_MESSAGE, MAX_FIELDS, MAX_FIELD_VALUE } from "../review/MessagePacking.js";
 import { ChannelType, EmbedBuilder } from "discord.js";
@@ -170,7 +171,7 @@ export class ArchiveLog {
                     const description = embed.data.description ?? '';
                     const earlier = previous.title && previous.title !== embed.data.title ? `\n\n*Earlier in this update:* ${previous.title}` : '';
                     embed.setDescription(truncateStringWithEllipsis(description + earlier, 4000));
-                    await message.edit({ embeds: [embed] });
+                    await editMessage(message, { embeds: [embed] });
                     log[newEntryData.id] = { ...previous, at: now, title: embed.data.title ?? previous.title };
                     state.setConfig(BotStateConfigs.ANNOUNCEMENT_LOG, log);
                     return;

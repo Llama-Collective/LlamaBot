@@ -1,3 +1,5 @@
+import { MAX_APPLIED_TAGS, BUTTON_URL, discordUrl } from "../ui/DiscordLimits.js";
+import { editMessage } from "../ui/Outbound.js";
 import { color } from "../ui/Colors.js";
 import { ActionRowBuilder, AnyThreadChannel, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, Message, MessageFlags, Snowflake } from "discord.js";
 import fs from "fs/promises";
@@ -522,7 +524,7 @@ export class DictionaryManager {
             if (entry.statusMessageID) {
                 const statusMessage = await targetThread.messages.fetch(entry.statusMessageID).catch(() => null);
                 if (statusMessage) {
-                    await statusMessage.edit({ embeds: [embed], components: this.buildStatusComponents(entry) }).catch((e) => {
+                    await editMessage(statusMessage, { embeds: [embed], components: this.buildStatusComponents(entry) }).catch((e) => {
                         console.error("Error editing status message for dictionary entry:", e);
                     });
                     await this.applyStatusTag(entry, targetThread);
@@ -590,10 +592,11 @@ export class DictionaryManager {
 
         // check if website URL is configured
         const websiteURL = this.guildHolder.getConfigManager().getConfig(GuildConfigs.WEBSITE_URL);
-        if (websiteURL && entry.status === DictionaryEntryStatus.APPROVED) {
+        if (websiteURL && discordUrl(websiteURL) && entry.status === DictionaryEntryStatus.APPROVED) {
             const postURLObj = new URL(websiteURL);
             const pathToAdd = `/dictionary/${buildDictionarySlug(entry.id, entry.terms)}`;
             postURLObj.pathname = postURLObj.pathname.endsWith('/') ? postURLObj.pathname.slice(0, -1) + pathToAdd : postURLObj.pathname + pathToAdd;
+            if (!discordUrl(postURLObj.href,BUTTON_URL)) return [row];
             const viewButton = new ButtonBuilder()
                 .setLabel('View on Website')
                 .setStyle(ButtonStyle.Link) // Link button
@@ -781,7 +784,7 @@ export class DictionaryManager {
                 changed = true;
             }
 
-            if (changed) {
+            if (changed && currentTags.size <= MAX_APPLIED_TAGS) {
                 await targetThread.setAppliedTags(Array.from(currentTags)).catch(() => { });
             }
         } finally {
