@@ -8,8 +8,9 @@ Helps manages submissions for discord based archives. The bot currently has the 
 * Github integration: Archives are backed up on a Github repository in a machine readable format
 * Thank you points: Keeps track of when people say "thanks" to another and rewards helpers with a special role
 
-See [Reviewing submissions](REVIEWING.md) for creating drafts from Discord conversations,
-editor assignments, handoffs, workload limits, archive health, testing guides and per-server setup.
+See [Reviewing submissions](REVIEWING.md) for conversation drafts, legacy imports,
+staff mentions, job controls, editor assignments, Crea session uploads, removal limits
+and per-server setup.
 
 ## Choosing colors
 http://storagetech2.org/debug/colorpicker/
@@ -26,4 +27,3 @@ http://storagetech2.org/debug/colorpicker/
 3. Put the GitHub app private key in `key.pem`
 4. Run `npm install` to install dependencies
 5. Run `npm run dev` to start the bot in development mode, or `npm run start` for production mode.
-

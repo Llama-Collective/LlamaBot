@@ -17,9 +17,10 @@ The discussion stays in place. Repeating the request brings back the same link.
 In a text channel, a request without a selection takes up to 20 human messages
 from the past 30 minutes, stopping at a ten-minute gap. In a public thread it takes
 the thread. Choose a specific range in an existing submission, archive or dictionary
-thread. A selection can cover up to 50 human messages within the last 100 Discord
-messages up to its endpoint. You can also paste a same-channel message link after
-`@LlamaBot make a submission from` to choose where to start.
+thread. The quick path covers up to 50 eligible messages within a page of 100
+Discord messages. For a longer selection, LlamaBot shows a preview. You can also
+paste a Discord message link after `@LlamaBot make a submission from` to choose
+where to start.
 
 The bot skips commands, bots, forwarded messages and spoilers. It checks access to
 both places. Private threads are excluded. Restricted channels must have matching
@@ -32,6 +33,106 @@ panel. An uploader is only a candidate for credit. The person who asked for the
 draft gets the checklist and is excluded from editor assignment on that submission.
 The usual endorsement and publishing steps still apply. If the model is unavailable
 or the budget is exhausted, the first draft uses excerpts you can edit.
+
+## Import a legacy archive
+
+In a staff channel, send **@LlamaBot import #legacy from the beginning**.
+Use the real Discord channel or forum mention. You can also ask in the source
+channel itself. The bot reads back to the first accessible message, excluding
+new messages that arrive after your request. A forum includes active and archived
+public threads. Both you and LlamaBot need access. The preview must be safe to
+show in the channel where you ask, so use a staff channel with matching access
+for a restricted source.
+
+To combine individual posts, send `@LlamaBot make a submission from these posts`
+followed by their Discord message links. To select whole public threads, mention
+them together. The preview keeps all sources separate for `import` unless you ask
+to combine them. For a continuous range use `from` and `to` between two ordered
+message links in the same channel. Each source must be in this server.
+
+Reply directly to LlamaBot’s **latest preview**. The editor who started the import
+controls it. The numbered links open the first message of each proposed draft.
+The bot can ask for clarification. You can also give precise directions without
+a model.
+
+| What to do | Reply |
+| --- | --- |
+| Choose a source | Mention a channel, paste two ordered message links from one channel, or say `this channel from the beginning`. |
+| Group a legacy log | `one per title` groups a title and its following messages. Try `one per message`, `one per file`, `by time` or `combine everything`. Each forum thread keeps its own source links. |
+| Read old webhook or bot posts | `include bot posts`. LlamaBot’s own posts stay excluded. Verify the actual designer yourself. |
+| Check more groups | `next`, `previous` or `page 4`. Use the new numbers after regrouping. |
+| Refine the plan | `merge 1 3`, `split 2 at 4` to start the next group at message four, `rename 1 Hopper sorter`, or `undo`. |
+| Narrow the list | `only 2-5`, `skip 3`, `include 3` or `only titles containing hopper`. |
+| Create editable submissions | `create 1, 3`, `create page`, `create all` or the numbered Create button. Skipped groups stay out. |
+| Stop | `cancel`, the Cancel button or `@LlamaBot cancel my import` in another channel. |
+
+Start with one page to check the drafts. A large combined draft can use sampled
+evidence from across the selected range. All selected message IDs remain with the
+draft. The bot checks the selected content again before posting. If you edited the
+source, use `rescan` before creating drafts. Once posts have been created, cancel
+the remaining work and start a fresh scan to choose a new range.
+
+A waiting preview expires after an hour of inactivity or a restart. Completed
+submissions stay in the forum. Retrying the same selection reuses the saved thread
+links. Grouping posts differently can produce new submissions, so check the numbered
+links first. An import never publishes, endorses or removes source messages.
+
+## Ask LlamaBot from another channel
+
+Use **@LlamaBot help** in a channel the bot can read and answer in. The request
+itself is visible in that channel. The button opens a private response. To work on
+a submission elsewhere, include a mention of its thread or its Discord link. The
+current archive post link also works. Choose one target at a time.
+
+| Need | Example |
+| --- | --- |
+| See the queue | `@LlamaBot show my assignments` or `@LlamaBot review queue filter:unassigned category:IS` |
+| Manage work | `@LlamaBot workload`, `@LlamaBot set my capacity to 3` or `@LlamaBot digest on` |
+| Check a submission | `@LlamaBot status #hopper-sorter`, `@LlamaBot files #hopper-sorter` or `@LlamaBot testing record #hopper-sorter` |
+| Check an import’s evidence | `@LlamaBot sources #hopper-sorter` shows the messages you can still access. Use `page:2` to continue. |
+| Assign or hand off | `@LlamaBot assign #hopper-sorter to @Alex` or `@LlamaBot hand off #hopper-sorter to the next available editor` |
+| Ask for an edit | `@LlamaBot suggest a shorter description for #hopper-sorter`. Check the proposal in the submission panel. |
+| Make a decision | `@LlamaBot hold #hopper-sorter because the overflow test failed`, `@LlamaBot unhold #hopper-sorter` or `@LlamaBot endorse #hopper-sorter` |
+| Check an archive | `@LlamaBot search for hopper clocks`, `@LlamaBot health`, `@LlamaBot refresh health` or `@LlamaBot guide show IS` |
+| Control testing | `@LlamaBot freeze Crea #hopper-sorter` or `@LlamaBot unfreeze Crea #hopper-sorter`. `@LlamaBot Crea publish #hopper-sorter` opens the timeline choices. |
+| Inspect work | `@LlamaBot jobs`, `@LlamaBot recent jobs` or `@LlamaBot status J1234ABC` |
+| Stop work | `@LlamaBot cancel J1234ABC` for one of your jobs. Use the private list to stop another person’s job if you have moderation permission. |
+
+A staff change needs your confirmation within ten minutes. The bot rechecks your
+role, access in the target channel and the original request. A changed draft or
+assignment invalidates the preview. Publication still leaves a receipt in the
+submission thread. Ordinary questions and requests from members keep their usual
+chat and submission behavior.
+
+Job details are private. Staff can inspect work in channels they can read.
+Administrator jobs require administrator access. A cancellation leaves completed
+work in place. A post already being written can finish. Operations that cannot
+safely pause during a repository change show as locked. Job history is temporary.
+Stopping a Crea archive copy ends LlamaBot’s wait or download. An export already
+started in Crea may finish there. The bot checks the publication and timeline
+choice again before committing a downloaded session.
+
+## Removal limits
+
+All staff, admins and automated cleanup share a rolling ten-minute allowance per
+server of **five deleted messages and one retraction**. It survives a restart.
+`/deleteconvo` refuses a selection over the limit in full. A failed Discord request
+can still consume its reservation. Timing out spam remains possible even when the
+bot must leave additional messages in place. The assistant has no message deletion
+command. These limits apply to LlamaBot, independent of anyone’s own Discord controls.
+
+A retraction removes the entry from the active archive and marks and closes its
+Discord thread, preserving replies. Deleting a thread directly in Discord leaves
+the archive entry available to republish. Making a post longer never clears its
+discussion.
+
+**Moving a conversation** is the exception. Mark both ends, then run `/moveconvo`
+to another open text channel or public thread with matching readers. You and the bot
+need Manage Messages in both places. LlamaBot also needs Manage Webhooks at the
+destination. Check the copies before clicking **Confirm**. A failed copy blocks
+confirmation. A changed or missing copy keeps the original safe. **Undo** only
+removes verified copies while the original still exists. The private buttons expire
+in 15 minutes. There is no bulk deletion tool for legacy imports.
 
 ## Edit the draft
 
@@ -144,7 +245,10 @@ item in place until a maintainer acts. `/guide charter` sets the criteria and
 6. Enable chat requests with `/mwa setfeature feature:conversationSubmissions enabled:true`.
    The bot needs channel history, forum posting, thread messages and embed permissions.
    Give it Attach Files to copy uploads. Enable `submissionAgent` for checklist suggestions.
+7. Enable staff tools with `/mwa setfeature feature:staffAssistant enabled:true`.
+   The two mention features are independent. Import staff can also use job controls
+   when only `conversationSubmissions` is on.
 
-The optional features start off. The single draft and session upload handling work
-in every archive. Turning an optional feature off preserves its settings. An archive
-using the original rotation keeps it until it enables `editorAssignments`.
+The optional features start off. Single drafts, session upload handling and removal
+limits work in every archive. Turning an optional feature off preserves its settings.
+An archive using the original rotation keeps it until it enables `editorAssignments`.
