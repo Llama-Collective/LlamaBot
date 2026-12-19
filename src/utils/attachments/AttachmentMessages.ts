@@ -5,8 +5,6 @@ import { getAttachmentCategory, isAttachmentVideo, isAttachmentViewable } from '
 /** How attachments are listed: in the submission thread, in the archive post, in menus, and their "View" links. */
 
 const CREA_VIEWER_URL = 'https://crea.llamamc.org/';
-// Unlocks the Crea beta for a single page load; stops working when the beta ends (2026-12-01 05:00 UTC).
-const CREA_TEMP_KEY = 'llamabot-beta';
 const LEGACY_VIEWER_URL = 'https://llamamc.org/renderer?url=';
 // Discord's limit for link URLs; past it, fall back to the shorter legacy renderer link.
 const MAX_VIEWER_URL_LENGTH = 512;
@@ -27,7 +25,6 @@ export function getCreaURL(fileUrl: string): string {
 
     const link = new URL(CREA_VIEWER_URL);
     link.searchParams.set('url', normalizedFileUrl);
-    link.searchParams.set('temp_key', CREA_TEMP_KEY);
 
     if (link.href.length <= MAX_VIEWER_URL_LENGTH) {
         return link.href;

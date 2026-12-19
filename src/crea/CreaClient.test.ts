@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { ChannelType, PermissionFlagsBits } from "discord.js";
 import "../testing/nativeStubs.js";
 
-const { creaRole, grantLink, threadSnapshot } = await import("./CreaClient.js");
+const { CREA_APP_URL, creaRole, grantLink, threadSnapshot } = await import("./CreaClient.js");
+const { getCreaURL } = await import("../utils/attachments/AttachmentMessages.js");
 const { SubmissionConfigs } = await import("../submissions/SubmissionConfigs.js");
 const { GuildConfigs } = await import("../config/GuildConfigs.js");
 
@@ -42,11 +43,23 @@ test("roles follow the bot's own checks, highest first, and everyone else gets n
     assert.equal(creaRole(interaction(STRANGER), submission()), null);
 });
 
-test("the link carries the beta key in the query and the grant only in the fragment", () => {
+test("a testing link adds only a signed grant fragment to the configured Crea address", () => {
     const url = new URL(grantLink("v1.abc.def"));
-    assert.equal(url.searchParams.get("temp_key"), "llamabot-beta");
     assert.equal(url.hash, "#grant=v1.abc.def");
-    assert.ok(!url.search.includes("v1.abc"));
+    url.hash = "";
+    const app = new URL(CREA_APP_URL);
+    app.hash = "";
+    assert.equal(url.href, app.href);
+});
+
+test("a viewer link carries just the encoded file, preserving its own query and spaces", () => {
+    const file = "https://raw.githubusercontent.com/example/archive/main/my sorter.litematic?a=1&b=2";
+    const link = new URL(getCreaURL(file));
+    assert.equal(link.origin, "https://crea.llamamc.org");
+    assert.deepEqual([...link.searchParams], [["url", new URL(file).href]]);
+    assert.equal(link.hash, "");
+    const longFile = `https://example.org/${"a".repeat(490)}.schem`;
+    assert.equal(getCreaURL(longFile), `https://llamamc.org/renderer?url=${longFile}`);
 });
 
 test("a thread snapshot is oldest first, people only, in the fields Crea reads", async () => {

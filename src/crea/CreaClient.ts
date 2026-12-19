@@ -7,9 +7,8 @@ import type { KeyObject } from "crypto";
 import { ChannelType, type AnyThreadChannel, type Message } from "discord.js";
 import { signMessage } from "./CreaGrant.js";
 
-/** Where people open Crea: the beta key gets them past the gate (as "View in Crea" links do); the grant rides in the fragment, which never reaches a server. */
+/** The testing grant stays in the fragment so it is absent from the first page request. */
 export const CREA_APP_URL = process.env.CREA_APP_URL || "https://crea.llamamc.org/";
-const CREA_TEMP_KEY = "llamabot-beta";
 /** Crea's API, for signed messages. */
 export const CREA_API_URL = (process.env.CREA_API_URL || "https://capi.llamamc.org").replace(/\/+$/, "");
 
@@ -21,7 +20,6 @@ export { creaRole, canManageCrea } from "../permissions/Permissions.js";
 
 export function grantLink(token: string): string {
     const url = new URL(CREA_APP_URL);
-    url.searchParams.set("temp_key", CREA_TEMP_KEY);
     url.hash = `grant=${token}`;
     return url.toString();
 }
