@@ -24,7 +24,7 @@ import { Bot } from '../Bot.js';
 import { GuildConfigs } from '../config/GuildConfigs.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
 import { SubmissionStatus } from '../submissions/SubmissionStatus.js';
-import { assertTestGuildOnly, check, cleanupExample, endorseAsBot, finish, openSubmission, testGuild, waitFor } from './scenarioKit.js';
+import { assertTestGuildOnly, check, checkRetiredExample, cleanupExample, endorseAsBot, finish, openSubmission, testGuild, waitFor } from './scenarioKit.js';
 
 async function main(): Promise<void> {
     const [imagePath, litematicPath, mode] = process.argv.slice(2);
@@ -82,11 +82,10 @@ async function main(): Promise<void> {
             await submission.retract();
         });
         check('retracted', config.getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.RETRACTED && !(await repository.findEntryBySubmissionId(submission.getId())));
-        const archivePost = post ? await holder.getGuild().channels.fetch(post.threadId).catch(() => null) : null;
-        check('archive post removed', !archivePost);
+        await checkRetiredExample(holder, post?.threadId);
 
         const folder = submission.getFolderPath();
-        await opened.thread.delete('Automated staging scenario finished');
+        await cleanupExample(holder, opened.thread);
         made.thread = null;
         const gone = await waitFor('the submission folder to be removed', async () => !(await fs.access(folder).then(() => true, () => false)), 30_000);
         check('submission folder removed after the thread was deleted', !!gone);

@@ -17,8 +17,8 @@ function visibility(channel: GuildChannel): string {
 }
 
 /** A public discussion can move into a staff forum. Restricted discussions require the same readers in both places. */
-export function compatibleAudience(source: GuildChannel, forum: ForumChannel): boolean {
-    if (source.guildId !== forum.guildId || ("nsfw" in source && source.nsfw && !forum.nsfw)) return false;
+export function compatibleAudience(source: GuildChannel, forum: GuildChannel): boolean {
+    if (source.guildId !== forum.guildId || ("nsfw" in source && source.nsfw && !("nsfw" in forum && forum.nsfw))) return false;
     if (source.permissionsFor(source.guild.roles.everyone)?.has(READ) &&
         !source.permissionOverwrites.cache.some(rule => (rule.deny.bitfield & READ) !== 0n)) return true;
     return visibility(source) === visibility(forum);

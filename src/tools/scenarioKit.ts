@@ -68,6 +68,32 @@ export async function testGuild(bot: Bot): Promise<GuildHolder> {
     return holder;
 }
 
+/** Test runner only. No application command can clean up threads. Reject human activity in a fixture. */
+async function disposeFixture(holder: GuildHolder, thread: ThreadChannel) {
+    const bot = holder.getBot().client.user?.id;
+    if (!bot || holder.getGuildId() !== TEST_GUILD || thread.guildId !== TEST_GUILD ||
+        thread.ownerId !== bot || !thread.createdTimestamp || Date.now() - thread.createdTimestamp > 2 * 60 * 60_000) {
+        throw new Error("Refusing to clean up an unrelated fixture.");
+    }
+    const messages = await thread.messages.fetch({ limit: 100, cache: false });
+    if (!messages.size || messages.size === 100 || messages.some(message => message.author.id !== bot || !!message.webhookId)) {
+        throw new Error("Preserving a scenario thread with unverified activity.");
+    }
+    await thread.delete("Automated staging scenario cleanup");
+}
+
+export async function checkRetiredExample(holder: GuildHolder, id?: string) {
+    if (!id) throw new Error("Missing example post id.");
+    const thread = await holder.getGuild().channels.fetch(id, { force: true });
+    if (!thread?.isThread() || thread.guildId !== TEST_GUILD || thread.parentId === holder.getSubmissionsChannelId()) {
+        throw new Error("Missing retired test post.");
+    }
+    const starter = await thread.fetchStarterMessage({ force: true });
+    const retired = thread.archived && thread.locked && !!starter?.content.includes("entry was retracted");
+    check("a retraction retires the bot post without deleting its discussion", !!retired);
+    if (retired && thread.name.startsWith("[Retracted] ")) await disposeFixture(holder, thread);
+}
+
 /** If a later check throws, remove only this run's published example before deleting its source thread. */
 export async function cleanupExample(holder: GuildHolder, thread: ThreadChannel): Promise<void> {
     if (holder.getGuildId() !== TEST_GUILD || thread.guildId !== TEST_GUILD || thread.ownerId !== holder.getBot().client.user?.id ||
@@ -75,12 +101,14 @@ export async function cleanupExample(holder: GuildHolder, thread: ThreadChannel)
     if (await holder.getRepositoryManager().findEntryBySubmissionId(thread.id)) {
         const submission = await holder.getSubmissionsManager().getSubmission(thread.id);
         if (!submission) throw new Error("The scenario entry has no submission. Leaving the thread for recovery.");
+        const post = submission.getConfigManager().getConfig(SubmissionConfigs.POST);
         await submission.run(async () => {
             submission.getConfigManager().setConfig(SubmissionConfigs.RETRACTION_REASON, "Automated staging scenario cleanup");
             await submission.retract();
         });
+        await checkRetiredExample(holder, post?.threadId);
     }
-    await thread.delete("Automated staging scenario cleanup");
+    await disposeFixture(holder, thread);
 }
 
 /**

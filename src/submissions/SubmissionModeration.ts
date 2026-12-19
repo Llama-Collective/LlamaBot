@@ -92,10 +92,13 @@ export async function rejectSubmission(submission: Submission, reason: string): 
 
 /** Takes a published submission out of the archive, with the reason. Throws when the retraction fails. */
 export async function retractSubmission(submission: Submission, reason: string): Promise<void> {
-    submission.getConfigManager().setConfig(SubmissionConfigs.RETRACTION_REASON, reason);
-    await submission.retract();
-    submission.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.RETRACTED);
-
-    await submission.statusUpdated();
+    const config = submission.getConfigManager();
+    const previous = config.getConfig(SubmissionConfigs.RETRACTION_REASON);
+    config.setConfig(SubmissionConfigs.RETRACTION_REASON, reason);
+    try { await submission.retract(); }
+    catch (error) {
+        if (isPublished(submission)) config.setConfig(SubmissionConfigs.RETRACTION_REASON, previous);
+        throw error;
+    }
     tellOwner(submission, "retracted");
 }

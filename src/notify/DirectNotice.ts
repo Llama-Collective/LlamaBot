@@ -1,3 +1,4 @@
+import { retireOutput } from "../support/RemovalLimits.js";
 import type { Snowflake } from "discord.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { Submission } from "../submissions/Submission.js";
@@ -73,7 +74,8 @@ async function deleteActionLine(submission: Submission): Promise<void> {
     if (!line) return;
     config.setConfig(SubmissionConfigs.ACTION_LINE, null);
     const channel = await submission.getSubmissionChannel(true).catch(() => null);
-    await channel?.messages.delete(line.messageId).catch(() => { /* already gone */ });
+    const message = await channel?.messages.fetch(line.messageId).catch(() => null);
+    if (message) await retireOutput(submission.getGuildHolder(), message, "This reminder has expired.").catch(() => {});
 }
 
 /**

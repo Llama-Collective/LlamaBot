@@ -1,3 +1,4 @@
+import { RemovalDenied } from "../support/RemovalLimits.js";
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, escapeMarkdown, MessageMentionOptions } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
@@ -250,14 +251,14 @@ export class EditorPowersCommand implements Command {
                 }
                 const reason = interaction.options.getString('reason') || '';
 
-                interaction.deferReply(changeDefer(guildHolder));
+                await interaction.deferReply(changeDefer(guildHolder));
 
                 try {
                     await retractSubmission(submission, reason);
                 } catch (e: any) {
                     console.error(e);
-                    interaction.editReply({
-                        content: `Failed to retract submission: ${e.message || 'Unknown error'}`,
+                    await interaction.editReply({
+                        content: e instanceof RemovalDenied ? e.message : "The retraction could not finish. Check the submission and archive before retrying.",
                     });
                     return;
                 }

@@ -28,7 +28,7 @@ const editor = "150000000000000002";
 const bot = "150000000000000003";
 type Payload = { embeds: unknown[]; components: unknown[] };
 type Posted = Payload & {
-    id: string; author: { id: string };
+    id: string; guildId: string; author: { id: string };
     edit(options: Payload): Promise<Posted>; delete(): Promise<void>;
 };
 
@@ -53,7 +53,7 @@ async function fixture(t: TestContext, panel = false) {
             if (controls.failSend) throw new Error("Send failed");
             const id = String(160000000000000000n + BigInt(++controls.sent));
             const posted: Posted = {
-                id, author: { id: bot }, ...options,
+                id, guildId: holder.getGuildId(), author: { id: bot }, ...options,
                 edit: async next => {
                     if (controls.failEdit === id) throw new Error("Edit failed");
                     return Object.assign(posted, next);
@@ -66,6 +66,7 @@ async function fixture(t: TestContext, panel = false) {
     };
     const submission = new Submission(holder, threadId, folder);
     Object.assign(holder, {
+        getGuildFolder: () => folder, getBot: () => ({ client: channel.client }),
         getGuild: () => ({ channels: { fetch: async () => channel } }),
         getSchemaStyles: () => ({}), getSubmissionsManager: () => ({ getSubmission: async () => submission }),
     });

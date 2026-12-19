@@ -9,12 +9,9 @@ import { updateSubmissionFromEntryData } from "./EntryPublisher.js";
 import { IgnoredUpdates } from "./IgnoredUpdates.js";
 import { IndexManager } from "./IndexManager.js";
 import { errorMessage } from "./GitUtils.js";
-import { Notifier } from "../notify/Notifier.js";
-import { routeNotice } from "../notify/NoticePolicy.js";
-import { tellOwnerOfStatus } from "../notify/DirectNotice.js";
+import { guardedRetraction } from "../support/RemovalLimits.js";
+import { retirePost } from "./ArchivePost.js";
 import type { Submission } from "../submissions/Submission.js";
-import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
-import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { safeJoinPath } from "../utils/SafePath.js";
 
 /** Takes entries out of the archive: retraction by staff, and a post thread deleted in Discord. */
@@ -30,7 +27,7 @@ export class EntryRemoval {
 
     async retractSubmission(submission: Submission, reason: string): Promise<ArchiveEntryData> {
         this.repo.requireGit();
-        const entryData = await this.repo.withRepoLock(async () => {
+        const entryData = await guardedRetraction(this.guildHolder, () => this.repo.withRepoLock(async () => {
             this.ignored.add(submission.getId());
             try {
                 // Find archived entry in all channels
@@ -54,7 +51,7 @@ export class EntryRemoval {
                 await this.repo.commitStaged(`Retracted entry ${entryData.name} (${entryData.code}) from channel ${foundChannel.getData().name} (${foundChannel.getData().code})\nReason: ${reason || 'No reason provided'}`);
 
                 // Now post to discord
-                await this.removeDiscordPost(entryData, submission, reason);
+                await this.retireDiscordPost(entryData, submission);
 
                 // Remove post
                 updateSubmissionFromEntryData(submission, entryData, true);
@@ -68,7 +65,7 @@ export class EntryRemoval {
             } finally {
                 this.ignored.remove(submission.getId());
             }
-        });
+        }));
 
         // Takes the repository lock itself, so it starts once this transaction has released it.
         this.startPostDelete(entryData);
@@ -76,82 +73,11 @@ export class EntryRemoval {
     }
 
     async handlePostThreadDelete(thread: AnyThreadChannel): Promise<void> {
-        const postId = thread.id;
-
-        this.repo.requireGit();
-
-
-        const submissionId = await this.indexManager.getSubmissionIDByPostID(postId);
-        if (!submissionId || this.ignored.has(submissionId)) {
-            return;
-        }
-
-        const deletedEntry = await this.repo.withRepoLock(async (): Promise<ArchiveEntryData | null> => {
-            let deletedEntry: ArchiveEntryData | null = null;
-            try {
-
-                const found = await this.store.findEntryBySubmissionId(submissionId);
-                if (!found) {
-                    return null;
-                }
-
-                const entryPath = found.entry.getFolderPath();
-
-                await this.removeEntryFolder(entryPath);
-
-                found.channel.getData().entries.splice(found.entryIndex, 1);
-                await found.channel.savePrivate();
-                await this.repo.requireGit().add(found.channel.getDataPath());
-                await this.indexManager.deleteSubmissionIDForPostID(postId);
-
-                await this.searchIndex.build();
-
-                // Commit the removal
-                await this.repo.commitStaged(`Force deleted ${found.entry.getData().code} ${found.entry.getData().name} from channel ${found.channel.getData().name} (${found.channel.getData().code})`);
-                deletedEntry = found.entry.getData();
-
-                // check submission
-                try {
-                    const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
-                    if (submission) {
-                        updateSubmissionFromEntryData(submission, found.entry.getData(), true);
-                        submission.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.RETRACTED);
-                        submission.getConfigManager().setConfig(SubmissionConfigs.RETRACTION_REASON, 'Thread deleted');
-
-                        // send message to the user
-                        const channel = await submission.getSubmissionChannel();
-                        if (channel) {
-                            // quietBot: the panel shows the retraction and the owner is told by DM (below).
-                            if (routeNotice(this.guildHolder, 'status', channel.id) === 'post') {
-                                await Notifier.send('status', channel, {
-                                    content: `Notice: The published post has been forcibly retracted because the thread was deleted.`
-                                }).catch((e) => {
-                                    console.error("Error notifying submission of forced retraction:", errorMessage(e));
-                                });
-                            }
-
-                            await submission.save();
-                            await submission.statusUpdated();
-                            await tellOwnerOfStatus(submission, 'retracted');
-                        }
-                    }
-                    this.guildHolder.logRetraction(found.entry.getData(), 'Thread deleted').catch(e => {
-                        console.error("Error logging retraction:", e);
-                    });
-                } catch (e: any) {
-                    console.error("Error updating submission config:", e.message);
-                }
-
-                await this.repo.pushRecorded();
-            } catch (e) {
-                console.error("Error handling post thread delete:", e);
-            }
-            return deletedEntry;
-        });
-
-        if (deletedEntry) {
-            // Takes the repository lock itself, so it starts once this handler has released it.
-            this.startPostDelete(deletedEntry);
+        // A Discord deletion is never authority to remove an archive entry. Republishing can
+        // restore the post from Git. Keep the old index as a lookup for links to missing threads.
+        const submissionId = await this.indexManager.getSubmissionIDByPostID(thread.id);
+        if (submissionId && !this.ignored.has(submissionId)) {
+            console.warn(`Archive thread ${thread.id} was deleted. Kept submission ${submissionId} published. Republish to restore the post.`);
         }
     }
 
@@ -195,7 +121,7 @@ export class EntryRemoval {
         });
     }
 
-    private async removeDiscordPost(entryData: ArchiveEntryData, submission: Submission, reason?: string): Promise<void> {
+    private async retireDiscordPost(entryData: ArchiveEntryData, submission: Submission): Promise<void> {
         if (!entryData.post) {
             return; // No post to remove
         }
@@ -210,8 +136,9 @@ export class EntryRemoval {
             return; // Thread not found in publish forum
         }
 
-        await thread.delete(reason || 'No reason provided').catch(e => {
-            console.error("Error deleting thread:", e);
+        if (thread.parentId !== publishForumId) return;
+        await retirePost(thread, entryData.post, "This entry was retracted. The discussion is preserved.").catch(e => {
+            console.error("Failed to mark the Discord post as retracted:", errorMessage(e));
         });
     }
 }

@@ -1,4 +1,5 @@
-import { ActionRowBuilder, Attachment, ButtonBuilder, ButtonInteraction, EmbedBuilder, GuildTextBasedChannel, Message, MessageFlags, Snowflake, TextBasedChannel } from "discord.js";
+import { MESSAGE_LIMIT, removeMessages } from "./RemovalLimits.js";
+import { ActionRowBuilder, Attachment, ButtonBuilder, ButtonInteraction, EmbedBuilder, Message, MessageFlags, Snowflake } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { NotABotButton } from "../components/buttons/NotABotButton.js";
@@ -88,52 +89,11 @@ export class AntiSpamSystem {
         }
     }
 
-    private async deleteMessageWithRetry(message: Message, context: string): Promise<boolean> {
-        for (let attempt = 1; attempt <= 2; attempt++) {
-            try {
-                await message.delete();
-                return true;
-            } catch (error) {
-                if (attempt === 2) {
-                    console.error(`Failed to delete message ${message.id} (${context}) after retry:`, error);
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private async deleteMessageByRefWithRetry(channel: TextBasedChannel, messageId: Snowflake, context: string): Promise<Message | null> {
-        const msg = await channel.messages.fetch(messageId).catch(() => null);
-        if (!msg) {
-            return null;
-        }
-
-        await this.deleteMessageWithRetry(msg, context);
-        return msg;
-    }
-
-    private async bulkDeleteWithFallback(channel: GuildTextBasedChannel, messageIds: Snowflake[], context: string): Promise<number> {
-        if (messageIds.length === 0) {
-            return 0;
-        }
-
-        try {
-            const deleted = await channel.bulkDelete(messageIds, true);
-            return deleted.size;
-        } catch (error) {
-            console.error(`Bulk delete failed in ${context}, retrying individually:`, error);
-        }
-
-        let deletedCount = 0;
-        for (const messageId of messageIds) {
-            const deletedMessage = await this.deleteMessageByRefWithRetry(channel, messageId, `${context} fallback`);
-            if (deletedMessage) {
-                deletedCount++;
-            }
-        }
-
-        return deletedCount;
+    private async removeIfAllowed(message: Message, context: string): Promise<boolean> {
+        return removeMessages(this.guildHolder, [message]).then(count => count === 1, () => {
+            console.warn("Skipped message removal in", context);
+            return false;
+        });
     }
 
     /**
@@ -248,7 +208,7 @@ export class AntiSpamSystem {
                         currentPendingUser.messageRefs.add(this.getMessageRef(followUpMessage));
                         currentPendingUser.followUpMessageId = followUpMessage.id;
                     } else {
-                        await this.deleteMessageWithRetry(followUpMessage, 'spam check follow-up cleanup');
+                        await this.removeIfAllowed(followUpMessage, 'spam check follow-up cleanup');
                     }
                 }
             }
@@ -309,7 +269,7 @@ export class AntiSpamSystem {
         });
 
         if (interaction.user.id === userID) {
-            await this.deleteMessageWithRetry(interaction.message as Message, 'verification prompt cleanup');
+            await this.removeIfAllowed(interaction.message as Message, 'verification prompt cleanup');
         }
 
         if (pendingUser && pendingUser.followUpMessageId) {
@@ -318,7 +278,7 @@ export class AntiSpamSystem {
             if (channel?.isTextBased()) {
                 const followUpMsg = await channel.messages.fetch(pendingUser.followUpMessageId).catch(() => null);
                 if (followUpMsg) {
-                    await this.deleteMessageWithRetry(followUpMsg, 'verification follow-up cleanup');
+                    await this.removeIfAllowed(followUpMsg, 'verification follow-up cleanup');
                 }
             }
         }
@@ -391,7 +351,7 @@ export class AntiSpamSystem {
                     }
                 }
 
-                await this.deleteMessageWithRetry(msg, 'spam timeout cleanup');
+                await this.removeIfAllowed(msg, 'spam timeout cleanup');
             }
 
             userData.messagesToDeleteOnTimeout = [];
@@ -495,7 +455,7 @@ export class AntiSpamSystem {
                 return false;
             }
 
-            await this.deleteMessageWithRetry(message, 'multichannel spam cleanup');
+            await this.removeIfAllowed(message, 'multichannel spam cleanup');
 
             if (pendingSpamUser.state === 'timing_out') {
                 return true;
@@ -540,7 +500,7 @@ export class AntiSpamSystem {
                 return false;
             }
 
-            await this.deleteMessageWithRetry(message, 'pending spam cleanup');
+            await this.removeIfAllowed(message, 'pending spam cleanup');
 
             if (pendingSpamUser.state === 'timing_out') {
                 return true;
@@ -571,7 +531,7 @@ export class AntiSpamSystem {
         if (userData.attachmentsAllowedState === AttachmentsState.WARNED) {
             const pendingUser = this.getOrCreatePendingSpamUser(message.author.id);
             pendingUser.messageRefs.add(this.getMessageRef(message));
-            await this.deleteMessageWithRetry(message, 'warned spam cleanup');
+            await this.removeIfAllowed(message, 'warned spam cleanup');
             await this.timeoutUserForSpam(userData);
             return true;
         }
@@ -623,20 +583,22 @@ export class AntiSpamSystem {
                 return true;
             }
 
-            await this.deleteMessageWithRetry(message, 'honeypot trigger');
-
-            let deletedMessages = 1;
-            await guild.channels.cache.reduce(async (acc, channel) => {
-                await acc;
-                if (channel.isTextBased() && !channel.isThread()) {
-                    const fetchedMessages = await channel.messages.fetch({ limit: 100 });
-                    const userMessages = fetchedMessages.filter(m => m.author.id === message.author.id && m.createdAt > new Date(Date.now() - 60 * 60 * 1000));
-                    const messagesToDelete = userMessages.map(m => m.id);
-                    if (messagesToDelete.length > 0) {
-                        deletedMessages += await this.bulkDeleteWithFallback(channel, messagesToDelete, `honeypot cleanup in channel ${channel.id}`);
-                    }
+            let deletedMessages = Number(await this.removeIfAllowed(message, 'honeypot trigger'));
+            // A timeout can still stop spam after the shared removal allowance runs out.
+            if (deletedMessages) {
+                for (const channel of guild.channels.cache.values()) {
+                    if (deletedMessages >= MESSAGE_LIMIT) break;
+                    if (!channel.isTextBased() || channel.isThread()) continue;
+                    const fetched = await channel.messages.fetch({ limit: 100, cache: false }).catch(() => null);
+                    if (!fetched) continue;
+                    const candidates = [...fetched.values()].filter(m => m.id !== message.id && m.author.id === message.author.id &&
+                        m.createdTimestamp > Date.now() - 60 * 60_000 && !m.hasThread).slice(0, MESSAGE_LIMIT - deletedMessages);
+                    if (!candidates.length) continue;
+                    const removed = await removeMessages(this.guildHolder, candidates).catch(() => 0);
+                    deletedMessages += removed;
+                    if (removed !== candidates.length) break;
                 }
-            }, Promise.resolve()).catch(console.error);
+            }
 
             const embed = new EmbedBuilder()
                 .setColor(0xFF0000)

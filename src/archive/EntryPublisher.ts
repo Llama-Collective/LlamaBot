@@ -1,3 +1,4 @@
+import { retireOutput } from "../support/RemovalLimits.js";
 import fs from "fs/promises";
 import { ChannelType, ForumLayoutType, GuildTextBasedChannel, MessageFlags, Snowflake } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -7,7 +8,7 @@ import { ArchiveComment, getCommentsFilePath, readCommentsFile } from "./Archive
 import { ArchiveRepository } from "./ArchiveRepository.js";
 import { ArchiveSearchIndex } from "./ArchiveSearchIndex.js";
 import { ArchiveStore } from "./ArchiveStore.js";
-import { buildPostChunks, deletePostThread, postCommentsToThread, ReportStatus, setThreadImages, writeThreadMessages } from "./ArchivePost.js";
+import { buildPostChunks, retirePost, postCommentsToThread, ReportStatus, setThreadImages, writeThreadMessages } from "./ArchivePost.js";
 import { DictionaryManager } from "./DictionaryManager.js";
 import { IgnoredUpdates } from "./IgnoredUpdates.js";
 import { IndexManager } from "./IndexManager.js";
@@ -298,6 +299,16 @@ export class EntryPublisher {
             }
 
             await this.repo.commitAndPush(commitMessage);
+            const old = oldEntryData?.post, current = newEntryData.post;
+            if (old?.threadId && current?.threadId && old.threadId !== current.threadId) {
+                const guild = this.guildHolder.getGuild();
+                const forum = await guild.channels.fetch(old.forumId).catch(() => null);
+                if (forum?.type === ChannelType.GuildForum) {
+                    const previous = await forum.threads.fetch(old.threadId).catch(() => null);
+                    if (previous) await retirePost(previous, old, `This entry moved to ${current.threadURL}. The discussion is preserved.`)
+                        .catch(error => console.error("Could not mark the previous post as moved:", error));
+                }
+            }
             return result;
         }).finally(async () => {
             if (figures) await fs.rm(figures.folder, { recursive: true, force: true }).catch(error => console.warn("Figure cleanup failed:", error));
@@ -419,28 +430,15 @@ export class EntryPublisher {
                 await existing.channel.savePrivate();
                 await git.add(existing.channel.getDataPath());
 
-                // Also remove old discord post if it exists
-                const post = existing.entry.getData().post;
-                if (post) {
-                    if (await deletePostThread(guildHolder.getGuild(), post, 'Entry moved to a different channel')) {
-                        wasArchived = true;
-                    }
-                }
-            } else {
-                if (!forceNew) { // no problem
-                    const post = existing.entry.getData().post;
-                    if (post) {
-                        newEntryData.post = deepClone(post);
-                    }
-                } else {
-                    // If requested to force new post, remove old post if it exists
-                    const post = existing.entry.getData().post;
-                    if (post) {
-                        if (await deletePostThread(guildHolder.getGuild(), post, 'Entry updated with forceNew, creating a new post')) {
-                            wasArchived = true;
-                        }
-                    }
-                }
+            }
+            const post = existing.entry.getData().post;
+            if (post && isSameChannel && !forceNew) {
+                newEntryData.post = deepClone(post);
+            } else if (post) {
+                // The replacement must be working and committed before we retire the old post.
+                newEntryData.post = { forumId: archiveChannelId, threadId: "", threadURL: "", continuingMessageIds: [], uploadMessageId: "" };
+                const old = await guildHolder.getGuild().channels.fetch(post.threadId).catch(() => null);
+                wasArchived = !!old?.isThread() && !!old.archived;
             }
         }
 
@@ -522,7 +520,7 @@ export class EntryPublisher {
         if (postData && postData.uploadMessageId && postData.uploadMessageId !== newEntryData.post.uploadMessageId) {
             const oldUploadMessage = await uploadChannel.messages.fetch(postData.uploadMessageId).catch(() => null);
             if (oldUploadMessage) {
-                await oldUploadMessage.delete().catch((e) => {
+                await retireOutput(guildHolder, oldUploadMessage, "This upload has been superseded.").catch((e) => {
                     console.error("Failed to delete old upload message:", e);
                 });
             }
@@ -623,10 +621,9 @@ export class EntryPublisher {
             })
         }
 
-        const written = await writeThreadMessages(thread, messageChunks, newEntryData.post.continuingMessageIds || [], reportStatus);
-        newEntryData.post.continuingMessageIds = written.continuingMessageIds;
+        newEntryData.post.continuingMessageIds = await writeThreadMessages(guildHolder, thread, messageChunks, newEntryData.post.continuingMessageIds || [], reportStatus);
 
-        if (wasThreadCreated || written.refreshed) { // check if there are comments to post
+        if (wasThreadCreated) { // check if there are comments to post
             await postCommentsToThread(this.guildHolder, thread, comments, entryFolderPath, reportStatus, async () => {
                 await writeFileAtomic(commentsFile, JSON.stringify(comments, null, 2));
                 await git.add(commentsFile);

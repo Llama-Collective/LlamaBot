@@ -1,4 +1,5 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, MessageFlags, Message, Snowflake, Collection } from "discord.js";
+import { MESSAGE_LIMIT, removeMessages, RemovalDenied } from "../support/RemovalLimits.js";
+import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, MessageFlags, PermissionFlagsBits as P } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { replyEphemeral } from "../utils/Util.js";
@@ -12,7 +13,7 @@ export class BulkDeleteCommand implements Command {
     getBuilder(_guildHolder: GuildHolder): SlashCommandBuilder {
         const data = new SlashCommandBuilder()
         data.setName(this.getID())
-            .setDescription('Deletes the conversation')
+            .setDescription(`Remove up to ${MESSAGE_LIMIT} marked messages. All staff share a ten-minute limit.`)
             .setContexts(InteractionContextType.Guild);
         return data;
     }
@@ -47,86 +48,34 @@ export class BulkDeleteCommand implements Command {
             return;
         }
 
-        const currentChannel = await guildHolder.getGuild().channels.fetch(interaction.channelId).catch(() => null);
-
-        if (!currentChannel || !currentChannel.isTextBased() || currentChannel.isVoiceBased()) {
-            await replyEphemeral(interaction, 'This command can only be used in a text channel or thread.');
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const guild = guildHolder.getGuild();
+        const channel = await guild.channels.fetch(interaction.channelId, { force: true }).catch(() => null);
+        const member = await guild.members.fetch({ user: interaction.user.id, force: true }).catch(() => null);
+        const access = P.ViewChannel | P.ReadMessageHistory | P.ManageMessages;
+        if (!channel || channel.guildId !== guild.id || !channel.isTextBased() || channel.isVoiceBased() ||
+            !member || !channel.permissionsFor(member)?.has(access) || !guild.members.me || !channel.permissionsFor(guild.members.me)?.has(access)) {
+            await interaction.editReply("We both need Manage Messages and access to read this channel.");
             return;
         }
-
-        // user must have manage messages permission in both channels
-        const member = await guildHolder.getGuild().members.fetch(interaction.user.id).catch(() => null);
-        if (!member) {
-            await replyEphemeral(interaction, 'Could not fetch your member data.');
+        const start = BigInt(data.startMessageId), end = BigInt(data.endMessageId);
+        if (start > end) {
+            await interaction.editReply("Mark the start before the end.");
             return;
         }
-
-        if (!currentChannel.permissionsFor(member).has('ManageMessages')) {
-            await replyEphemeral(interaction, 'You need the Manage Messages permission in the current channel to use this command.');
+        // Read exactly one more than fits, including the last marker. Never truncate a larger selection.
+        const page = await channel.messages.fetch({ before: String(end + 1n), limit: MESSAGE_LIMIT + 1, cache: false });
+        const selected = [...page.values()].filter(msg => BigInt(msg.id) >= start && BigInt(msg.id) <= end);
+        if (selected.length > MESSAGE_LIMIT || !selected.some(m => m.id === String(start)) || !selected.some(m => m.id === String(end))) {
+            await interaction.editReply(`Choose at most ${MESSAGE_LIMIT} messages with both markers intact. Nothing was deleted.`);
             return;
         }
-
-        // start message must be after or same as end message
-        const startMessage = await currentChannel.messages.fetch(data.startMessageId).catch(() => null);
-        const endMessage = await currentChannel.messages.fetch(data.endMessageId).catch(() => null);
-        if (!startMessage || !endMessage) {
-            await replyEphemeral(interaction, 'Could not find the start or end message. They may have been deleted.');
-            return;
+        try {
+            const removed = await removeMessages(guildHolder, selected);
+            removeMoveConvoData(guildHolder.getBot(), interaction.user.id, interaction.channelId);
+            await interaction.editReply(`Deleted ${removed} of ${selected.length} marked messages.`);
+        } catch (error) {
+            await interaction.editReply(error instanceof RemovalDenied ? error.message : "The deletion could not finish. Check the channel.");
         }
-
-        if (startMessage.createdTimestamp > endMessage.createdTimestamp) {
-            await replyEphemeral(interaction, 'The start message must be before or the same as the end message.');
-            return;
-        }
-
-        const origMessage = await interaction.reply({
-            content: `Deleting messages...`,
-            flags: [MessageFlags.SuppressNotifications]
-        });
-
-        // Fetch messages between start and end, inclusive
-        let messagesToMove: Message[] = [];
-        let lastId: string | undefined = undefined;
-        l0: while (true) {
-            const fetched: Collection<Snowflake, Message> = await currentChannel.messages.fetch({
-                limit: 100,
-                before: lastId,
-            });
-
-            if (fetched.size === 0) {
-                break l0;
-            }
-
-            for (const msg of fetched.values()) {
-                if (msg.createdTimestamp > endMessage.createdTimestamp) {
-                    continue;
-                }
-                if (msg.createdTimestamp < startMessage.createdTimestamp) {
-                    break l0;
-                }
-                if (msg.createdTimestamp <= endMessage.createdTimestamp) {
-                    messagesToMove.push(msg);
-                }
-            }
-            lastId = fetched.last()?.id;
-
-            break; // limit to 100 for now, antinuke
-        }
-
-       
-        // Delete messages
-        for (const msg of messagesToMove) {
-            await msg.delete().catch(() => { });
-        }
-
-        removeMoveConvoData(guildHolder.getBot(), interaction.user.id, interaction.channelId);
-
-        const summary = `Deleted ${messagesToMove.length} messages from ${currentChannel.url}`;
-      
-        await origMessage.edit({
-            content: summary,
-        }).catch((e) => {
-            console.error('Error sending confirmation message:', e);
-        });
     }
 }

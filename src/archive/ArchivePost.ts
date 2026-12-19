@@ -1,5 +1,6 @@
+import { retireOutput } from "../support/RemovalLimits.js";
 import fs from "fs/promises";
-import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ChannelType, EmbedBuilder, ForumThreadChannel, Guild, Message, MessageFlags } from "discord.js";
+import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, EmbedBuilder, ForumThreadChannel, Message, MessageFlags, RESTJSONErrorCodes } from "discord.js";
 import { isFeatureOn } from "../features/Features.js";
 import { ReportButton } from "../health/ProblemReport.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -87,24 +88,35 @@ export async function buildPostChunks(
     return messageChunks;
 }
 
-/**
- * Deletes the thread of a post, if its forum and thread still exist. Returns whether the thread was archived. A
- * failed delete is thrown.
- */
-export async function deletePostThread(guild: Guild, post: DiscordPostReference, reason: string): Promise<boolean> {
-    let wasArchived = false;
-    const publishForumId = post.forumId;
-    const publishForum = await guild.channels.fetch(publishForumId).catch(() => null);
-    if (publishForum && publishForum.type === ChannelType.GuildForum) {
-        const thread = await publishForum.threads.fetch(post.threadId).catch(() => null);
-        if (thread) {
-            if (thread.archived) {
-                wasArchived = true;
-            }
-            await thread.delete(reason);
-        }
+/** Edit only our own published chunks. Never sweep a discussion or remove a thread with it. */
+export async function retirePost(thread: ForumThreadChannel, post: DiscordPostReference, notice: string): Promise<void> {
+    if (thread.parentId !== post.forumId || thread.id !== post.threadId || thread.ownerId !== thread.client.user.id) {
+        throw new Error("The archive post does not belong to this bot.");
     }
-    return wasArchived;
+    const starter = await thread.fetchStarterMessage({ force: true });
+    if (!starter || starter.author.id !== thread.client.user.id || starter.webhookId) throw new Error("Missing bot post.");
+    if (thread.archived) await thread.setArchived(false);
+    try {
+        const replacement = { content: notice, components: [], attachments: [], embeds: [], allowedMentions: { parse: [] } };
+        await starter.edit(replacement);
+        for (const messageId of new Set(post.continuingMessageIds)) {
+            if (messageId === starter.id) continue;
+            const message = await ownChunk(thread, messageId);
+            if (message) await message.edit({ ...replacement, content: "See the notice at the start of the thread." });
+        }
+        const prefix = notice.includes("retracted") ? "[Retracted]" : "[Moved]";
+        await thread.edit({ name: `${prefix} ${thread.name}`.slice(0, 100), locked: true });
+    } finally {
+        await thread.setArchived(true);
+    }
+}
+
+async function ownChunk(thread: ForumThreadChannel, id: string): Promise<Message | null> {
+    const message = await thread.messages.fetch(id).catch(error => {
+        if (error.code === RESTJSONErrorCodes.UnknownMessage) return null;
+        throw error;
+    });
+    return message && !message.webhookId && message.author.id === thread.client.user.id && message.id !== thread.id ? message : null;
 }
 
 /** Replaces the starter message's images (and its text with the first chunk). */
@@ -134,104 +146,45 @@ export async function setThreadImages(
     await fs.rm(temp_dir, { recursive: true, force: true }).catch(() => { });
 }
 
-/**
- * Writes the chunks into the thread: the starter message holds the first, and one continuing message each of the
- * rest, reusing `continuingMessageIds`. If more messages are needed than exist, every message after the starter is
- * deleted first (so the order stays right) and all are sent again. Returns the continuing message ids and whether
- * the thread was cleared.
- */
+/** Reuse our existing messages and append any extra chunks. Never clear or replay members’ replies. */
 export async function writeThreadMessages(
+    holder: GuildHolder,
     thread: ForumThreadChannel,
     messageChunks: PostChunk[],
     existingContinuingMessageIds: string[],
     reportStatus: ReportStatus,
-): Promise<{ continuingMessageIds: string[], refreshed: boolean }> {
-    const initialMessage = await thread.fetchStarterMessage().catch(() => null);
-    if (!initialMessage) {
-        throw new Error('Initial message not found in thread');
+): Promise<string[]> {
+    const initial = await thread.fetchStarterMessage();
+    if (!initial || initial.author.id !== thread.client.user.id || initial.webhookId || !messageChunks.length) {
+        throw new Error("Missing bot post or archive content.");
     }
-
-    // Detect if thread needs to be refreshed
-    let continuingMessageIds = existingContinuingMessageIds;
-    const shouldRefreshThread = (messageChunks.length > 1 + continuingMessageIds.length);
-    if (shouldRefreshThread) {
-        await reportStatus('Clearing old thread messages...');
-        // Delete all previous messages in the thread that are not part of the continuing messages
-        for (let i = 0; i < 100; i++) {
-            const messages = await thread.messages.fetch({ limit: 100 });
-            let deletedCount = 0;
-            for (const message of messages.values()) {
-                if (message.id !== initialMessage.id) {
-                    await message.delete();
-                    deletedCount++;
-                }
-            }
-            if (deletedCount === 0) {
-                break; // No more messages to delete
-            }
-        }
-        continuingMessageIds = []; // Reset continuing message IDs to force re-creation
+    await reportStatus("Updating thread contents...");
+    const existing: Message[] = [];
+    for (const id of new Set(existingContinuingMessageIds)) {
+        const message = await ownChunk(thread, id);
+        if (message) existing.push(message);
     }
-
-
-    await reportStatus('Updating thread contents...');
-
-    // Delete excess messages if they exist
-    if (continuingMessageIds.length > messageChunks.length - 1) {
-        const excessMessageIds = continuingMessageIds.slice(messageChunks.length - 1);
-        for (const messageId of excessMessageIds) {
-            try {
-                const messageInstance = await thread.messages.fetch(messageId).catch(() => null);
-                if (messageInstance) {
-                    await messageInstance.delete();
-                }
-            } catch (e: any) {
-                console.error(`Error deleting message ${messageId} in thread ${thread.id}:`, e.message);
-            }
-        }
-        continuingMessageIds.splice(messageChunks.length - 1); // Keep only the messages that are still needed
+    const ids: string[] = [];
+    for (const [i, chunk] of messageChunks.entries()) {
+        const payload = {
+            content: chunk.content, embeds: chunk.embeds, allowedMentions: { parse: [] },
+            components: i === 0 && chunk.report ? [new ActionRowBuilder<ButtonBuilder>().addComponents(new ReportButton().getBuilder())] : [],
+        };
+        const message = i === 0 ? initial : existing[i - 1];
+        const flags = chunk.showEmbed ? 0 : MessageFlags.SuppressEmbeds;
+        const saved = message
+            ? await message.edit({ ...payload, flags: chunk.showEmbed ? [] : [MessageFlags.SuppressEmbeds] })
+            : await Notifier.send("publish", thread, { ...payload, flags: flags | MessageFlags.SuppressNotifications });
+        if (i > 0) ids.push(saved.id);
     }
-
-    // Create new messages if needed
-    for (let i = continuingMessageIds.length; i < messageChunks.length - 1; i++) {
-        const message = await Notifier.send('publish', thread, {
-            content: 'Pending...',
-            flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications],
-        });
-        continuingMessageIds.push(message.id);
+    for (const extra of existing.slice(ids.length)) {
+        await retireOutput(holder, extra, "See the updated post above.");
     }
-
-    // Update the initial message with the first chunk
-    if (messageChunks.length > 0) {
-        await initialMessage.edit({
-            content: messageChunks[0].content,
-            components: messageChunks[0].report ? [new ActionRowBuilder<ButtonBuilder>().addComponents(new ReportButton().getBuilder())] : [],
-            flags: messageChunks[0].showEmbed ? [] : [MessageFlags.SuppressEmbeds],
-            embeds: messageChunks[0].embeds,
-            allowedMentions: { parse: [] }
-        });
-    }
-
-    // If there are more chunks, send them as separate messages
-    for (let i = 1; i < messageChunks.length; i++) {
-        const messageId = continuingMessageIds[i - 1];
-        const message = await thread.messages.fetch(messageId).catch(() => null);
-        if (!message) {
-            throw new Error(`Message with ID ${messageId} not found in thread ${thread.id}`);
-        }
-        await message.edit({
-            content: messageChunks[i].content,
-            flags: messageChunks[i].showEmbed ? [] : [MessageFlags.SuppressEmbeds],
-            embeds: messageChunks[i].embeds,
-            allowedMentions: { parse: [] }
-        });
-    }
-
-    return { continuingMessageIds, refreshed: shouldRefreshThread };
+    return ids;
 }
 
 /**
- * Posts the entry's archived comments into a new or cleared thread through a temporary webhook (in each sender's
+ * Posts the entry's archived comments into a new thread through a temporary webhook (in each sender's
  * name), records each comment's new message id, then calls `saveComments` before the webhook is deleted.
  */
 export async function postCommentsToThread(

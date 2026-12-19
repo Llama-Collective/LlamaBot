@@ -3,7 +3,7 @@ import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { SysAdmin } from "../Bot.js";
 import { replyEphemeral, splitIntoChunks, truncateStringWithEllipsis } from "../utils/Util.js";
-import { deleteACAImportThreadsTask, importACAChannelTask, importLRSChannelTask } from "../archive/Tasks.js";
+import { importACAChannelTask, importLRSChannelTask } from "../archive/Tasks.js";
 import { SetTemplateModal } from "../components/modals/SetTemplateModal.js";
 import { Author, AuthorType } from "../submissions/Author.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -55,11 +55,6 @@ export class DebugCommand implements Command {
                             .setRequired(true)
                             .addChannelTypes(ChannelType.GuildText)
                     )
-            )
-            .addSubcommand(sub =>
-                sub
-                    .setName('deleteaca')
-                    .setDescription('Delete all ACA import threads from the submissions forum')
             )
             .addSubcommand(sub =>
                 sub
@@ -241,9 +236,6 @@ export class DebugCommand implements Command {
             case 'importlrs':
                 await this.handleImportLRS(guildHolder, interaction);
                 break;
-            case 'deleteaca':
-                await this.handleDeleteACA(guildHolder, interaction);
-                break;
             case 'settemplate':
                 await this.handleSetTemplate(guildHolder, interaction);
                 break;
@@ -382,16 +374,6 @@ export class DebugCommand implements Command {
             await setStatus('LRS import complete.');
         } catch (error: any) {
             await interaction.editReply({ content: `Import failed: ${error?.message || 'Unknown error'}` });
-        }
-    }
-
-    private async handleDeleteACA(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
-        await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
-        try {
-            const deleted = await deleteACAImportThreadsTask(guildHolder, interaction);
-            await interaction.editReply({ content: `Deleted ${deleted} ACA import thread${deleted === 1 ? '' : 's'}.` });
-        } catch (error: any) {
-            await interaction.editReply({ content: `Delete failed: ${error?.message || 'Unknown error'}` });
         }
     }
 

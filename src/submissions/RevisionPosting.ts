@@ -1,3 +1,4 @@
+import { retireOutput } from "../support/RemovalLimits.js";
 import { MessageFlags, RESTJSONErrorCodes, SnowflakeUtil, type Message, type Snowflake } from "discord.js";
 import { RevisionEmbed } from "../embed/RevisionEmbed.js";
 import { Notifier } from "../notify/Notifier.js";
@@ -87,7 +88,7 @@ async function display(submission: Submission, next: Revision, ids: readonly Sno
                 }
             }
             const sent = await Notifier.send("revision", channel, { ...content, flags: [MessageFlags.SuppressNotifications] });
-            undo.push(() => sent.delete());
+            undo.push(() => retireOutput(submission.getGuildHolder(), sent, "Draft edit cancelled."));
             messageIds.push(sent.id);
         }
     } catch (error) {
@@ -99,7 +100,7 @@ async function display(submission: Submission, next: Revision, ids: readonly Sno
         rollback,
         async finish() {
             for (const extra of existing.slice(embeds.length)) {
-                await extra.delete().catch(error => {
+                await retireOutput(submission.getGuildHolder(), extra, "See the current draft above.").catch(error => {
                     if (!missingMessage(error)) console.error("Failed to remove a surplus draft message:", error);
                 });
             }

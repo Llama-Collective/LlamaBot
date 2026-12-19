@@ -32,7 +32,7 @@ import { copyRepositoryOf, publishesToCrea } from '../crea/CreaPublishing.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
 import { SubmissionStatus } from '../submissions/SubmissionStatus.js';
 import { safeJoinPath } from '../utils/SafePath.js';
-import { assertTestGuildOnly, check, endorseAsBot, finish, openSubmission, testGuild, waitFor } from './scenarioKit.js';
+import { assertTestGuildOnly, check, checkRetiredExample, cleanupExample, endorseAsBot, finish, openSubmission, testGuild, waitFor } from './scenarioKit.js';
 
 /** The public API the driver reaches from outside the server. */
 const PUBLIC_API = 'https://capi.llamamc.org';
@@ -139,12 +139,14 @@ async function publish(bot: Bot, grantsFile: string, driverFile: string): Promis
         const pushError = (holder.getRepositoryManager() as unknown as { getLastPushError?: () => unknown }).getLastPushError?.();
         check('pushed to the remote', !pushError, pushError ? JSON.stringify(pushError) : '');
     } finally {
+        const post = config.getConfig(SubmissionConfigs.POST);
         await submission.run(async () => {
             config.setConfig(SubmissionConfigs.RETRACTION_REASON, 'Automated Crea scenario');
             if (config.getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.ACCEPTED) await submission.retract();
         });
         const thread = await holder.getGuild().channels.fetch(grants.thread).catch(() => null);
-        if (thread) await thread.delete('Automated Crea scenario finished').catch(() => { });
+        if (post?.threadId) await checkRetiredExample(holder, post.threadId);
+        if (thread?.isThread()) await cleanupExample(holder, thread);
         check('retracted and the thread deleted', config.getConfig(SubmissionConfigs.STATUS) !== SubmissionStatus.ACCEPTED);
     }
 }

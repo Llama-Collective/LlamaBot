@@ -43,7 +43,7 @@ import { changeFacts, draftAnnouncement } from '../announce/AnnouncementDraft.js
 import { checkDraft } from '../announce/AnnouncementCheck.js';
 import { checkConversation } from './conversationScenario.js';
 import { checkArchivedSession, checkSessionPreview, sessionFixture } from './sessionAttachmentScenario.js';
-import { assertTestGuildOnly, check, cleanupExample, endorseAsBot, fillSubmission, finish, startSubmission, testGuild, waitFor } from './scenarioKit.js';
+import { assertTestGuildOnly, check, checkRetiredExample, cleanupExample, endorseAsBot, fillSubmission, finish, startSubmission, testGuild, waitFor } from './scenarioKit.js';
 
 const FEATURES: BotFeature[] = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements', 'reviewBoard', 'editorAssignments', 'archiveHealth', 'testingGuides', 'conversationSubmissions'];
 
@@ -335,6 +335,7 @@ async function main(): Promise<void> {
             await submission.retract();
         });
         check('retracted', sconfig.getConfig(SubmissionConfigs.STATUS) === 'retracted');
+        await checkRetiredExample(holder, postId);
         const afterRetraction = await scanHealth(holder);
         check('the retracted example leaves no health or cleanup items', !!afterRetraction &&
             !afterRetraction.issues.some(issue => issue.id === submission.getId()) &&
