@@ -38,13 +38,19 @@ async function review(holder: GuildHolder, interaction: RepliableInteraction) {
 
 function change(submission: Submission, interaction: RepliableInteraction, action: ManualAction, target?: string, note?: string, expected?: string) {
     const manage = isModerator(interaction) || isAdmin(interaction);
-    return submission.getGuildHolder().getEditorRotation().change(submission, { action, by: interaction.user.id, target, note, manage, expected });
+    // Earlier menus carried only the assignment stamp. Pin an older menu or slash command to the draft at invocation.
+    const [stamp, token] = expected?.split("/") ?? [];
+    const expectedDraft = token === "none" ? null : token ?? submission.getRevisionsManager().getCurrentRevision()?.id ?? null;
+    return submission.getGuildHolder().getEditorRotation().change(submission, {
+        action, by: interaction.user.id, target, note, manage, expected: stamp, expectedDraft,
+    });
 }
 
 async function showEditors(holder: GuildHolder, interaction: ButtonInteraction | ChatInputCommandInteraction, submission: Submission) {
     const config = submission.getConfigManager();
     const current = config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR);
     const history = config.getConfig(SubmissionConfigs.EDITOR_HISTORY);
+    const draft = submission.getRevisionsManager().getCurrentRevision()?.id ?? "none";
     const lines = [current ? `**Assigned to <@${current}>**` : "**No editor assigned**"];
     for (const event of history.slice(-3).reverse()) {
         const actor = event.by === "bot" ? "LlamaBot" : `<@${event.by}>`;
@@ -63,7 +69,7 @@ async function showEditors(holder: GuildHolder, interaction: ButtonInteraction |
             const mayClaim = interaction.inCachedGuild() && isEditor(interaction, holder)
                 && holder.getEditorRotation().canReview(submission, channel, interaction.member);
             const others = choices.filter(choice => choice.id !== interaction.user.id || !!current);
-            const menu = new EditorMenu().getBuilder(assignmentStamp(current, history), current, others, mayClaim);
+            const menu = new EditorMenu().getBuilder(`${assignmentStamp(current, history)}/${draft}`, current, others, mayClaim);
             if (menu.options.length) components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
             if (!others.length) lines.push("No other editors are available for a handoff.");
             else lines.push("Editors are listed by open workload, then category interest and time since their last assignment.");
@@ -100,7 +106,7 @@ export class EditorMenu implements Menu<string> {
             menu.addOptions({
                 label: `${current ? "Hand off to" : "Assign"} ${editor.name}`.slice(0, 100),
                 description: `${load} open${editor.interested ? " · subscribed to this category" : ""}`,
-                value: `assign:${editor.id}`,
+                value: `${current ? "handoff" : "assign"}:${editor.id}`,
             });
         }
         return menu;

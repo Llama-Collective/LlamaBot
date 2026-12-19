@@ -14,7 +14,7 @@ import { WorkQueue } from "../utils/WorkQueue.js";
 const { SubmissionConfigs } = await import("../submissions/SubmissionConfigs.js");
 const { EditorRotation } = await import("./EditorRotation.js");
 const { ReviewCommand } = await import("../commands/ReviewCommand.js");
-const { EditorMenu } = await import("../review/AssignmentControls.js");
+const { EditorButton, EditorMenu } = await import("../review/AssignmentControls.js");
 const { QueueClaimMenu, claimControls, workloads } = await import("../review/QueueClaims.js");
 const { collectRows } = await import("../review/BoardRows.js");
 
@@ -209,6 +209,49 @@ test("a private queue offers only volunteer work and rechecks drafts, access and
     await action("b", 2);
     assert.equal(third.owner(), "");
     assert.deepEqual(sent, []);
+});
+
+test("an editor's menu expires after a draft edit, including a change while choosing the next reviewer", async () => {
+    const { holder, review, members, rotation, sent } = fixture();
+    const item = review("150000000000000001");
+    await rotation.change(item.submission, { action: "claim", by: "a", manage: false });
+    let stamp = "", reply = "";
+    const control = new EditorMenu();
+    const caller = {
+        channelId: item.submission.getId(), member: members.get("a"), user: { id: "a" },
+        inCachedGuild: () => true, inGuild: () => true, memberPermissions: { has: () => false },
+        deferReply: async () => {}, deferUpdate: async () => {},
+    };
+    await new EditorButton().execute(holder, {
+        ...caller, editReply: async (message: { components: { components: { toJSON(): { custom_id: string; options: { value: string }[] } }[] }[] }) => {
+            const data = message.components[0].components[0].toJSON();
+            assert.ok(data.options.some(option => option.value === "handoff:b"));
+            stamp = data.custom_id.split("|")[1];
+        },
+    } as unknown as import("discord.js").ButtonInteraction);
+    assert.equal(stamp, `a:1/${item.revision.id}`);
+    item.revision.id = "150000000000000042";
+    const click = (value: string) => control.execute(holder, {
+        ...caller, values: ["handoff:b"], editReply: async (message: { content: string }) => { reply = message.content; },
+    } as unknown as AnySelectMenuInteraction, value);
+    await click(stamp);
+    assert.match(reply, /draft changed/);
+    const candidates = rotation.candidates.bind(rotation);
+    rotation.candidates = async (submission, channel) => {
+        const choices = await candidates(submission, channel);
+        item.revision.id = "150000000000000043";
+        return choices;
+    };
+    reply = "";
+    await click(`a:1/${item.revision.id}`);
+    assert.match(reply, /draft changed/);
+    assert.equal(item.owner(), "a");
+    assert.deepEqual(sent, []);
+    rotation.candidates = candidates;
+    await click(`a:1/${item.revision.id}`);
+    assert.equal(item.owner(), "b");
+    assert.equal(item.fields.getConfig(SubmissionConfigs.EDITOR_HISTORY).at(-1)?.action, "handoff");
+    assert.deepEqual(sent, ["b"]);
 });
 
 test("team workload distinguishes open, changed, waiting and stuck work without counting roles twice", async () => {

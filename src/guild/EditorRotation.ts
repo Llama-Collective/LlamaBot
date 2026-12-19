@@ -131,6 +131,13 @@ export class EditorRotation {
         const history = config.getConfig(SubmissionConfigs.EDITOR_HISTORY);
         const problem = assignmentProblem(request, current, history);
         if (problem) return problem;
+        const draftChanged = () => {
+            if (!("expectedDraft" in request) || request.expectedDraft === undefined) return false;
+            const manager = submission.getRevisionsManager();
+            return manager.isUpdating || (manager.getCurrentRevision()?.id ?? null) !== request.expectedDraft;
+        };
+        const stale = "The draft changed. Open Editor or /review queue again.";
+        if (draftChanged()) return stale;
         const open = () => isOpenStatus(config.getConfig(SubmissionConfigs.STATUS));
         if (request.action === "closed" ? open() || !current : !open()) return "This submission is no longer open for review.";
         const automatic = holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED);
@@ -164,6 +171,8 @@ export class EditorRotation {
             }
         }
         if (!isFeatureOn(holder, "editorAssignments") || (request.action !== "closed" && !open())) return "This review is no longer available.";
+        // Checking another editor's eligibility may have outlasted the interaction queue's wait limit.
+        if (draftChanged()) return stale;
         if (request.action === "automatic" && !needsAutomatic()) return "No automatic assignment needed.";
         if (request.action === "ineligible" && !holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED)) next = null;
         if (config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR) !== current ||

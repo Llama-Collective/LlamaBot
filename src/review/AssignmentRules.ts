@@ -39,7 +39,8 @@ export function assignmentLine(view: AssignmentView): string {
 
 export type EditorRequest =
     | { action: "automatic" | "ineligible" | "closed"; by: "bot" }
-    | { action: "claim" | "assign" | "handoff" | "release"; by: Snowflake; target?: Snowflake; note?: string; manage: boolean; expected?: string };
+    | { action: "claim" | "assign" | "handoff" | "release"; by: Snowflake; target?: Snowflake; note?: string;
+        manage: boolean; expected?: string; expectedDraft?: Snowflake | null };
 
 /** A private menu is valid only while the same person still has the same assignment. */
 export function assignmentStamp(editor: string, history: readonly EditorChange[]): string {

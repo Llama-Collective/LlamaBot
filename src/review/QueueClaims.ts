@@ -48,7 +48,7 @@ export class QueueClaimMenu implements Menu<void> {
             if (submission.getRevisionsManager().getCurrentRevision()?.id !== revision ||
                 (turn.turn !== "reviewers" && turn.turn !== "editor")) return stale;
             const outcome = await holder.getEditorRotation().change(submission, {
-                action: "claim", by: interaction.user.id, expected: stamp, manage: false,
+                action: "claim", by: interaction.user.id, expected: stamp, expectedDraft: revision, manage: false,
             });
             return `${outcome}\n[Open the submission](https://discord.com/channels/${holder.getGuildId()}/${id})`;
         }) : stale;
