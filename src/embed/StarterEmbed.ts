@@ -3,7 +3,6 @@ import { PublishButton } from "../components/buttons/PublishButton.js";
 import { TestWithCreaButton } from "../components/buttons/TestWithCreaButton.js";
 import { cachedFinding, type CreaFinding } from "../crea/CreaRecord.js";
 import { testingField } from "../crea/TestingField.js";
-import { cachedTestingCredits, creditLine, type TestingCredits } from "../crea/TestingCredits.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { countedEndorsers } from "../submissions/SubmissionRules.js";
 import { AuthorType, type Author } from "../submissions/Author.js";
@@ -73,7 +72,7 @@ export class StarterEmbed {
         return { ...view, components: this.rows };
     }
 
-    static async create(submission: Submission, sections?: PanelExtras, balance?: TestingCredits | null, finding?: CreaFinding): Promise<StarterEmbed> {
+    static async create(submission: Submission, sections?: PanelExtras, finding?: CreaFinding): Promise<StarterEmbed> {
         const cfg = submission.getConfigManager();
         const channel = await submission.getSubmissionChannel();
         if (!channel) throw new Error("Submission channel not found");
@@ -210,13 +209,6 @@ export class StarterEmbed {
             .map((value) => clip(value, 140));
         const feedback = focus && { name: "Open feedback", value: clip(focus, 1024) };
         let room = MAX_EMBED_CHARS_PER_MESSAGE - embed.length - (feedback ? feedback.name.length + feedback.value.length : 0);
-        if (testing && draft && status !== Status.REJECTED) {
-            const footer = creditLine(balance === undefined ? cachedTestingCredits(submission) : balance);
-            if (footer && footer.length <= room) {
-                embed.setFooter({ text: footer });
-                room -= footer.length;
-            }
-        }
         if (activity.length) {
             const value = clip(activity.join("\n"), Math.min(780, room - "Review".length));
             embed.addFields({ name: "Review", value });

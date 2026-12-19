@@ -81,16 +81,6 @@ export function refreshTestingCredits(submission: Submission, force = false): Pr
         entry.value = value;
         entry.until = Date.now() + (value ? 30_000 : 10_000);
         entry.pending = undefined;
-        const text = creditLine(value);
-        if (text !== creditLine(previous?.value) && submission.getConfigManager().getConfig(C.STATUS_MESSAGE_ID)) {
-            void import("../submissions/sections/LastLooked.js").then(({ schedulePanelRedraw }) => {
-                schedulePanelRedraw(submission, (message) =>
-                    cache.get(id) === entry && message.author.id === message.client.user.id &&
-                    message.embeds[0]?.footer?.text !== text && testingEnabled(holder) &&
-                    submission.getConfigManager().getConfig(C.STATUS) !== SubmissionStatus.REJECTED
-                );
-            }).catch(() => console.warn("Could not refresh the Crea credit line."));
-        }
         return value;
     })();
     return entry.pending;

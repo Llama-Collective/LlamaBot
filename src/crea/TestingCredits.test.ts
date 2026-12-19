@@ -59,7 +59,7 @@ test("credit labels distinguish an empty pool, a freeze and an unavailable balan
     assert.deepEqual(creditsOf({ ...shared, state: "closed" }), { state: "closed" });
 });
 
-test("restart restores only existing open test panels and refreshes the old credit footer without posting", async t => {
+test("restart restores only existing open test records and caches credits without redrawing the panel", async t => {
     const { holder, cfg, submission } = fixture();
     const folder = await fs.mkdtemp(path.join(process.cwd(), ".test-panels-"));
     t.after(() => fs.rm(folder, { recursive: true, force: true }));
@@ -106,7 +106,7 @@ test("restart restores only existing open test panels and refreshes the old cred
     await import("../submissions/sections/LastLooked.js");
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(requests, ["record/" + room, "balance/" + room]);
-    assert.equal(draws, 1);
+    assert.equal(draws, 0);
     assert.equal(cachedTestingCredits(submission)?.state, "open");
 });
 

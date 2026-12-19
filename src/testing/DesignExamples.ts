@@ -136,7 +136,7 @@ export async function designExamples(art = true) {
         }),
     } as unknown as Submission;
     const balance = { state: "open", submission: 200 } as const;
-    const panel = async () => (await StarterEmbed.create(submission, undefined, balance)).payload(art);
+    const panel = async () => (await StarterEmbed.create(submission)).payload(art);
     data["New submission"] = await panel();
     config.setConfig(C.PENDING_CHANGES, [
         {
@@ -523,7 +523,7 @@ export async function designExamples(art = true) {
     config.setConfig(C.CREA_RECORD, { id: "AAAAAAAAAAAAAAAAAAAAAA", people: 1, conversations: 0, timelines: 1, lastActivity: now });
     data["Crea · Manual session"] = await panel();
     config.setConfig(C.CREA_RECORD, { id: "AAAAAAAAAAAAAAAAAAAAAA", people: 2, conversations: 1, timelines: 2, lastActivity: now });
-    data["Crea · Assistant findings"] = await (await StarterEmbed.create(submission, undefined, balance, {
+    data["Crea · Assistant findings"] = await (await StarterEmbed.create(submission, undefined, {
         at: now, tried: "Switched the lever on and off.", observed: "The lamp lit at tick 4 and went dark at tick 19.",
         next: "Move the lever to the other side.", tester: "Alex", revision: "1", conversation: "example",
     })).payload(art);
