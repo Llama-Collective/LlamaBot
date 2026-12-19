@@ -76,6 +76,28 @@ test('commitAndPush commits everything staged with a multi-line message, and req
 
     // Nothing staged: no commit.
     assert.equal(await manager.withRepoLock(() => manager.commitAndPush('nothing')), false);
+    await assert.rejects(manager.withRepoLock(() => manager.commitAndPush('missing file', path.join(archive, 'missing.json'))));
+});
+
+test('a guide decision commits the item and rendered Markdown together to the local archive remote', async () => {
+    const { root, manager, remote } = await setup();
+    await manager.init();
+    const { changeGuides } = await import('../guides/GuideStore.js');
+    const { fakeGuild } = await import('../testing/FakeGuild.js');
+    const holder = fakeGuild(['testingGuides']);
+    Object.assign(holder, { getRepositoryManager: () => manager, getGuildFolder: () => path.join(root, 'guild') });
+    await changeGuides(holder, 'add a check', files => {
+        files.items.push({
+            id: 'g-check', scope: { category: 'IS' }, kind: 'check', strength: 'should', text: 'Check the output chest.',
+            evidence: [], rationale: 'A maintainer added this.', status: 'accepted', history: [{ by: 'editor', action: 'added', at: 1 }],
+        });
+        return true;
+    });
+    const revision = (await git(remote, 'rev-parse', manager.getBranchName())).trim();
+    assert.match(await git(remote, 'show', `${revision}:guides/IS.md`), /Check the output chest/);
+    const saved = JSON.parse(await git(remote, 'show', `${revision}:guides/items.json`));
+    assert.equal(saved[0].history[0].by, 'editor');
+    assert.equal(manager.getLastPushError(), null);
 });
 
 test('a failed push is recorded redacted, logged once, and retried by the next transaction', async (t) => {

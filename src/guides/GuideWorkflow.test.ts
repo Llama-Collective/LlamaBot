@@ -1,0 +1,220 @@
+import "../testing/nativeStubs.js";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import type { ButtonInteraction, ChatInputCommandInteraction } from "discord.js";
+import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
+import { ConfigManager } from "../config/ConfigManager.js";
+import { GuildConfigs } from "../config/GuildConfigs.js";
+import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import { fakeGuild } from "../testing/FakeGuild.js";
+import { WorkQueue } from "../utils/WorkQueue.js";
+import { GuideBotState } from "./GuideState.js";
+import type { GuideItem } from "./GuideTypes.js";
+
+const { ArchiveEntry } = await import("../archive/ArchiveEntry.js");
+const { SubmissionConfigs } = await import("../submissions/SubmissionConfigs.js");
+const { checkedObservations, guideRecord } = await import("./GuideEvidence.js");
+const { changeGuides, readGuides } = await import("./GuideStore.js");
+const { guideAgentIfDue, runGuideAgent } = await import("./GuideAgent.js");
+const { GuideAcceptButton, guideReviewMessage, postGuideDigest } = await import("./GuideDigest.js");
+const { GuideCommand } = await import("../commands/GuideCommand.js");
+const { guideContext } = await import("../agent/PreReviewRules.js");
+
+const finding = "The hopper jammed when its output chest was full.";
+const advice = "Check the filter when the output chest is full.";
+const now = Date.now();
+
+async function fixture(t: TestContext) {
+    const holder = fakeGuild(["testingGuides"]);
+    const folder = await fs.mkdtemp(path.join(process.cwd(), "test-guides-"));
+    t.after(() => fs.rm(folder, { recursive: true, force: true }));
+    const id = "150000000000000001";
+    const channel = { id: "150000000000000002", code: "IS", name: "Item sorters", description: "", category: "Storage", path: "IS", position: 1 };
+    const entry = new ArchiveEntry({
+        id, name: "Sorter", code: "IS001", post: { threadId: "post" }, updatedAt: 42,
+    } as ArchiveEntryData, path.join(folder, "archive", "IS", "IS001"));
+    const config = new ConfigManager(path.join(folder, "submission.json"));
+    config.setConfig(SubmissionConfigs.POST, entry.getData().post!);
+    config.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.ACCEPTED);
+    config.setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, channel.id);
+    config.setConfig(SubmissionConfigs.FEEDBACK, [{
+        id: "reader", text: finding, authorId: "person", messageId: "post", at: 42, kind: "feedback",
+        report: true, source: "person", addressedTo: "author", state: "open",
+    }]);
+    const revision = { id: "150000000000000004", summary: "first draft" };
+    const submission = {
+        getId: () => id, getConfigManager: () => config, getGuildHolder: () => holder,
+        getRevisionsManager: () => ({
+            getCurrentRevision: () => revision, getRevisionsList: () => [revision], getRevisionById: async () => revision,
+        }),
+    };
+    const commits: string[] = [];
+    const lock = new WorkQueue();
+    const repo = {
+        withRepoLock: lock.run.bind(lock), getChannelReferences: async () => [channel],
+        iterateAllEntries: async (work: (...args: unknown[]) => Promise<void>) => work(entry, {}, channel),
+        findEntryBySubmissionId: async () => ({ entry, channelRef: channel }),
+        commitAndPush: async (message: string, paths: string[]) => {
+            assert.ok(paths.every(file => file.startsWith(path.join(folder, "archive", "guides"))));
+            commits.push(message);
+            return true;
+        },
+    };
+    const messages: string[] = [], edits: string[] = [], prompts: string[] = [];
+    const controls = { model: true, deliveryFailure: false, charterPasses: true, duringCall: () => {} };
+    const staff = {
+        id: "staff", isSendable: () => true,
+        send: async (options: unknown) => {
+            if (controls.deliveryFailure) throw new Error("offline");
+            messages.push(JSON.stringify(options));
+            return { id: String(messages.length) };
+        },
+        messages: { edit: async (_id: string, options: unknown) => { edits.push(JSON.stringify(options)); } },
+    };
+    const model = {
+        specificationVersion: "v4", provider: "test", modelId: "guide-test", supportedUrls: {},
+        doGenerate: async (options: { prompt: unknown }) => {
+            const prompt = JSON.stringify(options.prompt);
+            prompts.push(prompt);
+            controls.duringCall();
+            const answer = prompt.includes("Find direct evidence") ? { observations: [
+                { source: 0, quote: finding }, { source: 0, quote: "Invented a new issue" },
+            ] } : prompt.includes("Independently check") ? { supported: controls.charterPasses ? [0] : [] }
+                : { proposals: [{
+                    kind: "check", text: advice, rationale: "A full chest jammed a hopper.", strength: "should",
+                    evidence: [prompt.match(/o-[a-f0-9]{24}/)?.[0] ?? "bad"], conflictWith: null, newEvidence: "",
+                }] };
+            return {
+                content: [{ type: "text", text: JSON.stringify(answer) }], warnings: [], finishReason: { unified: "stop", raw: "stop" },
+                usage: { inputTokens: { total: 50, noCache: 50, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 30, text: 30, reasoning: 0 } },
+            };
+        },
+    };
+    const state = new ConfigManager(path.join(folder, "bot_state.json"));
+    Object.assign(holder, {
+        getGuildFolder: () => folder, getRepositoryManager: () => repo, getBotState: () => state,
+        getBot: () => ({ models: { client: () => controls.model ? { model: () => model } : null } }),
+        getGuild: () => ({ channels: { fetch: async () => staff } }),
+        getSubmissionsManager: () => ({ getSubmission: async () => submission, cachedSubmission: () => submission }),
+    });
+    holder.getConfigManager().setConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID, staff.id);
+    const replies: string[] = [];
+    const click = (admin = true) => ({
+        user: { id: "maintainer" }, member: { roles: { cache: new Map() } }, inCachedGuild: () => true, inGuild: () => true,
+        memberPermissions: { has: () => admin }, deferReply: async () => {}, editReply: async (options: unknown) => replies.push(JSON.stringify(options)),
+        reply: async (options: unknown) => replies.push(JSON.stringify(options)),
+    } as unknown as ButtonInteraction);
+    return { holder, folder, config, id, channel, entry, commits, controls, prompts, messages, edits, state, click, replies };
+}
+
+test("mining, charter check, delivery and concurrent approvals produce one accepted, versioned item", async t => {
+    const f = await fixture(t);
+    const { holder, messages, commits, prompts, edits } = f;
+    const first = runGuideAgent(holder, now);
+    assert.equal(runGuideAgent(holder, now), first);
+    assert.deepEqual(await first, { observations: 1, proposals: 1, incomplete: false });
+    assert.equal(prompts.length, 3);
+    assert.equal(messages.length, 1);
+    assert.match(messages[0], /feedback reader/);
+    assert.doesNotMatch(messages[0], /Invented/);
+    const pending = await readGuides(holder);
+    const proposal = pending.items[0];
+    assert.equal(proposal.status, "proposed");
+    assert.deepEqual(guideContext(pending.items, "IS", []), []);
+    assert.equal(commits.length, 1);
+    await guideAgentIfDue(holder, now + 100);
+    assert.equal(messages.length, 1);
+    assert.equal(prompts.length, 3);
+    const button = new GuideAcceptButton();
+    await button.execute(holder, f.click(false), proposal.id);
+    assert.equal(commits.length, 1);
+    await Promise.all([button.execute(holder, f.click(), proposal.id), button.execute(holder, f.click(), proposal.id)]);
+    assert.equal(commits.length, 2);
+    assert.equal(edits.length, 1);
+    assert.match(edits[0], /"components":\[\]/);
+    assert.ok(f.replies.some(text => text.includes("no longer available")));
+    const accepted = await readGuides(holder);
+    assert.equal(accepted.items[0].status, "accepted");
+    assert.equal(accepted.items[0].history.at(-1)?.by, "maintainer");
+    assert.equal(guideContext(accepted.items, "IS", [])[0].id, proposal.id);
+    assert.match(await fs.readFile(path.join(f.folder, "archive", "guides", "IS.md"), "utf8"), /Check the filter/);
+    await runGuideAgent(holder, now + 200);
+    assert.equal(prompts.filter(line => line.includes("Find direct evidence")).length, 1);
+    assert.equal((await readGuides(holder)).observations.length, 1);
+});
+
+test("an unavailable model leaves evidence eligible for a retry and a failed charter check never publishes an item", async t => {
+    const f = await fixture(t);
+    f.controls.model = false;
+    assert.equal((await runGuideAgent(f.holder, now)).incomplete, true);
+    assert.equal(f.state.getConfig(GuideBotState.GUIDES)?.mined[f.id], undefined);
+    assert.equal(f.commits.length, 0);
+    f.controls.model = true;
+    f.controls.charterPasses = false;
+    await guideAgentIfDue(f.holder, now + 1);
+    const files = await readGuides(f.holder);
+    assert.equal(files.observations.length, 1);
+    assert.equal(files.items.length, 0);
+    assert.equal(f.messages.length, 0);
+});
+
+test("a delivery failure retries the same committed proposal without drafting more or sending twice", async t => {
+    const f = await fixture(t);
+    f.controls.deliveryFailure = true;
+    await assert.rejects(runGuideAgent(f.holder, now), /offline/);
+    assert.equal(f.commits.length, 1);
+    f.controls.deliveryFailure = false;
+    await Promise.all([guideAgentIfDue(f.holder, now + 100), postGuideDigest(f.holder)]);
+    assert.equal(f.messages.length, 1);
+    assert.equal(f.prompts.length, 3);
+});
+
+test("a stale or foreign record, a fabricated quotation and an expired button cannot change a guide", async t => {
+    const f = await fixture(t);
+    const submission = (await f.holder.getSubmissionsManager().getSubmission(f.id))!;
+    const rec = (await guideRecord(f.holder, submission, f.entry, f.channel))!;
+    assert.equal(await guideRecord(fakeGuild(["testingGuides"]), submission, f.entry, f.channel), null);
+    assert.deepEqual(checkedObservations(rec, { observations: [
+        { source: 0, quote: "It passed every variation." }, { source: 23, quote: finding },
+    ] }, now), []);
+    f.controls.duringCall = () => f.config.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.RETRACTED);
+    assert.equal((await runGuideAgent(f.holder, now)).observations, 0);
+    assert.equal(f.commits.length, 0);
+    const expired: GuideItem = {
+        id: "old", kind: "check", scope: { category: "IS" }, strength: "should", text: advice, rationale: "Full output",
+        status: "proposed", history: [], expiresAt: now - 100, evidence: [],
+    };
+    const conflict = { ...expired, id: "flag", conflictWith: "known", expiresAt: now + 10_000 };
+    await changeGuides(f.holder, "seed", files => { files.items.push(expired, conflict); return true; });
+    const button = new GuideAcceptButton();
+    await button.execute(f.holder, f.click(), expired.id);
+    await button.execute(f.holder, f.click(), conflict.id);
+    const files = await readGuides(f.holder);
+    assert.equal(guideReviewMessage(files, conflict).components[0].components.length, 1);
+    assert.ok(files.items.every(item => item.status === "proposed"));
+    assert.equal(f.commits.length, 1);
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, []);
+    await button.execute(f.holder, f.click(), conflict.id);
+    assert.match(f.replies.at(-1)!, /turned off/);
+    await runGuideAgent(f.holder);
+    assert.equal(f.commits.length, 1);
+});
+
+test("a maintainer can review privately without a digest channel and cannot invent a category", async t => {
+    const f = await fixture(t);
+    f.holder.getConfigManager().setConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID, "");
+    const command = new GuideCommand();
+    assert.ok(command.getBuilder(f.holder).toJSON().options);
+    await runGuideAgent(f.holder);
+    const action = (sub: string, category: string) => ({
+        ...f.click(), options: { getSubcommand: () => sub, getString: () => category, getInteger: () => 1 },
+    } as unknown as ChatInputCommandInteraction);
+    await command.execute(f.holder, action("review", "IS"));
+    assert.equal(f.messages.length, 0);
+    assert.match(f.replies.at(-1)!, /gd-a/);
+    await command.execute(f.holder, action("add", "other"));
+    assert.match(f.replies.at(-1)!, /archive channel code/);
+    assert.equal(f.commits.length, 1);
+});

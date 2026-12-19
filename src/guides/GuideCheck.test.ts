@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { citationsExist, expireProposals, proposalProblem, renderGuide, selectProposals, similarity, type ProposalDraft } from "./GuideCheck.js";
 import type { GuideItem, GuideObservation } from "./GuideTypes.js";
+import { GUIDE_RUN_INTERVAL_MS } from "./GuideTypes.js";
 
 const obs = (id: string): GuideObservation => ({ id, at: 0, category: "IS", submissionId: "1", text: "x", cites: [{ feedbackId: "f" }] });
 const item = (over: Partial<GuideItem>): GuideItem => ({ id: "g1", kind: "check", text: "State the overflow behaviour of the sorter", strength: "should", scope: { category: "IS" }, rationale: "", evidence: ["o1"], status: "accepted", history: [], ...over });
@@ -48,4 +49,37 @@ test("unreviewed proposals expire back to candidates, and only accepted items ar
     assert.match(text, /# Testing guide: Item sorters/);
     assert.match(text, /- \*\*must\*\*: Test every rotation <!-- x -->/);
     assert.doesNotMatch(text, /Hidden/);
+});
+
+test("new evidence must be in the item's category, unique and newer than an expired suggestion", () => {
+    const observations = [obs("a"), obs("b"), { ...obs("c"), category: "other" }];
+    const expired = item({ status: "candidate", evidence: ["a"] });
+    assert.match(proposalProblem(draft({ evidence: ["c"] }), [], observations)!, /do not exist/);
+    assert.match(proposalProblem(draft({ evidence: ["a", "a"] }), [], observations)!, /repeats evidence/);
+    assert.match(proposalProblem(draft({ text: expired.text, evidence: ["a"] }), [expired], observations)!, /without new evidence/);
+    assert.equal(proposalProblem(draft({ text: expired.text, evidence: ["b"], newEvidence: "Second design" }), [expired], observations), null);
+});
+
+test("the weekly cap includes decisions already made, even if staff runs the agent repeatedly", () => {
+    const now = 4 * GUIDE_RUN_INTERVAL_MS;
+    const items = [0, 1, 2].map(i => item({ id: String(i), status: "rejected", history: [
+        { at: now - 10, by: "agent", action: "proposed" }, { at: now - 1, by: "editor", action: "rejected" },
+    ] }));
+    assert.equal(selectProposals([draft({})], items, [obs("o1")], now).length, 0);
+    assert.equal(selectProposals([draft({})], items, [obs("o1")], now + GUIDE_RUN_INTERVAL_MS).length, 1);
+});
+
+test("a conflict can flag a locked item only with fresh evidence and cannot be repeated", () => {
+    const observations = [obs("o1"), obs("o2")];
+    const locked = item({ locked: true });
+    const conflict = draft({ conflictWith: locked.id, evidence: ["o2"] });
+    assert.equal(proposalProblem(conflict, [locked], observations), null);
+    assert.match(proposalProblem({ ...conflict, evidence: ["o1"] }, [locked], observations)!, /no new evidence/);
+    assert.match(proposalProblem(conflict, [locked, item({ ...conflict, id: "flag", status: "rejected" })], observations)!, /already flagged/);
+    assert.equal(citationsExist({ submissionId: "1", cites: [{ timeline: 0 }] }, () => ({
+        timelines: new Set([0]), feedbackIds: new Set(), revisionIds: new Set(),
+    })), true);
+    assert.equal(citationsExist({ submissionId: "1", cites: [{ timeline: 1 }] }, () => ({
+        timelines: new Set([0]), feedbackIds: new Set(), revisionIds: new Set(),
+    })), false);
 });

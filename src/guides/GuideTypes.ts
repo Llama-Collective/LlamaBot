@@ -38,6 +38,8 @@ export type GuideItem = {
     expiresAt?: number;
     /** For a re-proposal of a rejected item: what is new (§5.5.4). */
     newEvidence?: string;
+    /** A conflict alerts maintainers. It cannot replace or retire the accepted item it references. */
+    conflictWith?: string;
     history: GuideHistoryEntry[];
 };
 
@@ -49,7 +51,7 @@ export type GuideObservation = {
     submissionId: Snowflake;
     text: string;
     /** Record ids the observation cites; each is checked to exist before it is kept. */
-    cites: { feedbackId?: string; revisionId?: Snowflake }[];
+    cites: { feedbackId?: string; revisionId?: Snowflake; timeline?: number; reviewId?: string }[];
 };
 
 /** The guides of one archive as stored in its repository. */

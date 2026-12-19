@@ -1,151 +1,203 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
 import { z } from "zod";
 import { runAgent } from "../agent/Agent.js";
+import type { ArchiveEntry } from "../archive/ArchiveEntry.js";
+import type { ArchiveChannelReference } from "../archive/RepositoryConfigs.js";
+import { CREA_FOLDER, CREA_INDEX_FILE } from "../crea/CreaPublish.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
-import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
-import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
-import { citationsExist, expireProposals, proposalExpiry, selectProposals, type ProposalDraft, type RecordLookup } from "./GuideCheck.js";
+import { safeJoinPath } from "../utils/SafePath.js";
+import { expireProposals, proposalExpiry, selectProposals, type ProposalDraft } from "./GuideCheck.js";
 import { postGuideDigest } from "./GuideDigest.js";
+import { guideRecord, mineGuideRecord, type GuideRecord } from "./GuideEvidence.js";
 import { changeGuides, readGuides } from "./GuideStore.js";
 import { GuideBotState } from "./GuideState.js";
-import { GUIDE_RUN_INTERVAL_MS, type GuideItem, type GuideObservation } from "./GuideTypes.js";
+import { GUIDE_RUN_INTERVAL_MS, type GuideFiles, type GuideObservation } from "./GuideTypes.js";
 
-/**
- * The guide agent (plan §5.4–5.5; decisions 24, 25, 89–92), the third agent, separate from LlamaBot's submission agent
- * and Crea's assistant. Once a week per archive: step 1 mines observations from accepted submissions not yet mined
- * (factual, each citing record ids that are checked to exist); step 2 drafts a few proposed items per category from
- * the observations, the accepted, rejected and locked items and the charter. Proposals are reviewed one press at a
- * time in the digest. It reads only this archive's submissions (decision 27).
- */
-
-const OBSERVATIONS = z.object({
-    observations: z.array(z.object({
-        text: z.string().describe("One factual sentence about what happened in testing or review, e.g. 'the west rotation jammed; fixed in a later revision', 'an editor asked for the overflow behaviour'. No names of people."),
-        feedbackIds: z.array(z.string()).describe("Ids of the feedback items it rests on, from the material."),
-        revisionIds: z.array(z.string()).describe("Ids of the revisions it rests on, from the material."),
-    })).describe("At most 6 observations useful for testing future submissions of this kind; none when nothing is useful."),
-});
+/** One job per archive, regardless of whether a maintainer and the weekly task ask at the same time. */
+type GuideResult = { observations: number; proposals: number; incomplete: boolean };
+const running = new WeakMap<GuildHolder, Promise<GuideResult>>();
+const batchLimit = 20;
 
 const PROPOSALS = z.object({
     proposals: z.array(z.object({
         kind: z.enum(["test-set", "procedure", "check", "pitfall", "limit"]),
-        text: z.string().describe("The item as a reader would follow it, one or two sentences."),
+        text: z.string().describe("One or two practical sentences. For a conflict, describe only the contradiction."),
         strength: z.enum(["must", "should", "consider"]),
         rationale: z.string().describe("Why, in one sentence, from the observations."),
-        evidence: z.array(z.string()).describe("Observation ids it rests on."),
-        newEvidence: z.string().describe("Only when it repeats a rejected item: what is new since. Else empty."),
-        charterOk: z.boolean().describe("Whether it obeys every rule of the charter."),
-    })).describe("At most 3 items for this category, strongest evidence first; none when the evidence does not support any."),
+        evidence: z.array(z.string()).describe("Ids of the supporting observations in this category."),
+        newEvidence: z.string().describe("Only for a previously rejected or expired item. What changed? Otherwise empty."),
+        conflictWith: z.string().nullable().describe("Only for evidence contradicting an accepted item, its id. Otherwise null."),
+    })),
+});
+const CHARTER_CHECK = z.object({
+    supported: z.array(z.number().int()).describe("Zero-based indices of items that meet all charter rules and are supported by the cited observations."),
 });
 
-/** Runs the weekly job when it is due (called from the guild's daily tasks). */
+/** Only the archive's categories and their own evidence reach these two calls. A second pass checks charter and support. */
+export async function draftGuideItems(holder: GuildHolder, channel: ArchiveChannelReference, files: GuideFiles, now = Date.now()): Promise<ProposalDraft[] | null> {
+    if (!isFeatureOn(holder, "testingGuides")) return null;
+    const code = channel.code;
+    const items = files.items.filter(item => item.scope.category === code);
+    const observations = files.observations.filter(observation => observation.category === code).sort((a, b) => b.at - a.at).slice(0, 50);
+    if (!observations.length) return [];
+    const context = {
+        category: `${channel.name} (${code}) — ${channel.description}`,
+        charter: files.charter,
+        observations: observations.map(row => `[${row.id}] submission ${row.submissionId} (${Object.keys(row.cites[0] ?? {}).join(", ")}): ${row.text}`).join("\n"),
+        existing: items.slice(-70).reverse().map(item =>
+            `[${item.id}] ${item.status}${item.locked ? " (locked)" : ""} ${item.text} ${item.reason ?? ""} (evidence ${item.evidence.join(", ")})`).join("\n") || "(none)",
+    };
+    const answer = await runAgent({
+        holder, chargeTo: "guides", schema: PROPOSALS, estimate: 12_000,
+        instructions: "Draft at most three practical testing guide items for this Minecraft archive category. Apply its charter as review criteria. Require specific cited observations. Distinguish questions from results. Never name people or include links. Return an empty list if nothing is supported. Do not repeat accepted, retired or proposed items. Only revisit rejected or expired items with new evidence and say what changed. Flag a conflict with an accepted item by its id, never change it or override a lock.",
+        material: context,
+    });
+    if (!answer || !isFeatureOn(holder, "testingGuides")) return null;
+    const drafts: ProposalDraft[] = answer.proposals.slice(0, 6).map(proposal => ({
+        kind: proposal.kind, text: proposal.text.trim().slice(0, 500), strength: proposal.strength,
+        scope: { category: code }, rationale: proposal.rationale.trim().slice(0, 500), evidence: proposal.evidence.slice(0, 6),
+        ...(proposal.newEvidence.trim() ? { newEvidence: proposal.newEvidence.trim().slice(0, 300) } : {}),
+        ...(proposal.conflictWith ? { conflictWith: proposal.conflictWith } : {}),
+    }));
+    const kept = selectProposals(drafts, items, observations, now);
+    if (!kept.length) return [];
+    const checked = await runAgent({
+        holder, chargeTo: "guides", schema: CHARTER_CHECK, estimate: 10_000,
+        instructions: "Independently check the proposed Minecraft testing guide items. Keep only items that obey every criterion of the supplied charter and accurately cite supporting observations. Reject invented outcomes, names of people, duplicate or disguised rewrites of existing items, and changes to locked items. A conflict may only flag contradicting new evidence for a human. If unsure, omit the item. No additional evidence threshold beyond the charter.",
+        material: { ...context, proposals: JSON.stringify(kept.map((draft, index) => ({ index, ...draft }))) },
+    });
+    if (!checked) return null;
+    return kept.filter((_, i) => checked.supported.includes(i));
+}
+
+/** Cheap change detector for entries outside the live submission cache. New reports and Crea exports count too. */
+async function marker(holder: GuildHolder, entry: ArchiveEntry): Promise<string> {
+    const data = entry.getData();
+    const stamp = async (path: string) => {
+        const stat = await fs.stat(path).catch(() => null);
+        return stat ? [stat.ino, stat.mtimeMs, stat.size] : null;
+    };
+    const file = await stamp(safeJoinPath(holder.getGuildFolder(), "submissions", data.id, "submission.json"));
+    const index = await stamp(safeJoinPath(entry.getFolderPath(), CREA_FOLDER, CREA_INDEX_FILE));
+    return JSON.stringify([data.post?.threadId, data.updatedAt, data.code, file, index]);
+}
+
 export async function guideAgentIfDue(holder: GuildHolder, now = Date.now()): Promise<void> {
     if (!isFeatureOn(holder, "testingGuides")) return;
     const state = holder.getBotState().getConfig(GuideBotState.GUIDES);
-    if (state && now - state.lastRunAt < GUIDE_RUN_INTERVAL_MS) return;
+    if (state && now - state.lastRunAt < GUIDE_RUN_INTERVAL_MS) {
+        // Retry only unsent messages. A transient failure need not wait a week.
+        await postGuideDigest(holder, now);
+        return;
+    }
     await runGuideAgent(holder, now);
 }
 
-/** One run: expire, mine, propose, commit, post the digest. */
-export async function runGuideAgent(holder: GuildHolder, now = Date.now()): Promise<{ observations: number; proposals: number }> {
+export function runGuideAgent(holder: GuildHolder, now = Date.now()): Promise<GuideResult> {
+    const active = running.get(holder);
+    if (active) return active;
+    const job = run(holder, now).finally(() => running.delete(holder));
+    running.set(holder, job);
+    return job;
+}
+
+async function run(holder: GuildHolder, now: number): Promise<GuideResult> {
+    const enabled = () => isFeatureOn(holder, "testingGuides");
+    const stopped = { observations: 0, proposals: 0, incomplete: true };
+    if (!enabled()) return stopped;
     const botState = holder.getBotState();
-    const state = botState.getConfig(GuideBotState.GUIDES) ?? { lastRunAt: 0, mined: {}, digest: {} };
-    state.lastRunAt = now;
-    botState.setConfig(GuideBotState.GUIDES, state);
-
-    const channels = await holder.getRepositoryManager().getChannelReferences();
+    const prior = botState.getConfig(GuideBotState.GUIDES);
+    const repo = holder.getRepositoryManager();
     const manager = holder.getSubmissionsManager();
-    const fresh: GuideObservation[] = [];
-    const records = new Map<string, { feedbackIds: Set<string>; revisionIds: Set<string> }>();
-    const lookup: RecordLookup = id => records.get(id) ?? null;
-    let mined = 0;
-    for (const id of await manager.getSubmissionsList()) {
-        if (mined >= 20) break; // a bounded run; the rest wait for next week
-        const submission = await manager.getSubmission(id).catch(() => null);
-        if (!submission) continue;
-        const config = submission.getConfigManager();
-        if (config.getConfig(SubmissionConfigs.STATUS) !== SubmissionStatus.ACCEPTED) continue;
-        const current = submission.getRevisionsManager().getCurrentRevision()?.id ?? "";
-        if (state.mined[id] === current) continue;
-        const channel = channels.find(candidate => candidate.id === config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID));
-        if (!channel) continue;
-        const feedback = config.getConfig(SubmissionConfigs.FEEDBACK);
-        const revisions = [];
-        for (const ref of submission.getRevisionsManager().getRevisionsList()) {
-            const revision = await submission.getRevisionsManager().getRevisionById(ref.id);
-            if (revision) revisions.push({ id: revision.id, when: new Date(revision.timestamp).toISOString().slice(0, 10), summary: revision.summary ?? "", source: revision.source ?? "" });
-        }
-        records.set(id, { feedbackIds: new Set(feedback.map(item => item.id)), revisionIds: new Set(revisions.map(revision => revision.id)) });
-        mined++;
-        state.mined[id] = current;
-        if (feedback.length === 0 && revisions.length < 2) continue;
-        const crea = config.getConfig(SubmissionConfigs.CREA_RECORD);
-        const answer = await runAgent({
-            holder,
-            chargeTo: "guides",
-            instructions: "You read the record of one accepted submission to a Minecraft technical archive and note what future testers of this kind of device can learn: what was tested, which checks found real problems (failures later fixed in a revision), what editors asked for, which variations mattered. Cite the feedback and revision ids you rely on. Only facts from the material; never name people.",
-            material: {
-                category: `${channel.name} (${channel.code}): ${channel.description}`,
-                submission: config.getConfig(SubmissionConfigs.NAME),
-                feedback: feedback.map(item => `[${item.id}] ${item.kind} (${item.state}): ${item.text}${item.resolution?.revisionId ? ` — resolved by revision ${item.resolution.revisionId}` : ""}`).join("\n") || "(none)",
-                revisions: revisions.map(revision => `[${revision.id}] ${revision.when} ${revision.source}: ${revision.summary}`).join("\n"),
-                crea: crea && crea.people > 0 ? `Tested in Crea by ${crea.people} people.` : "(not tested in Crea)",
-            },
-            schema: OBSERVATIONS,
-            estimate: 10_000,
-        });
-        for (const observation of answer?.observations ?? []) {
-            const candidate: GuideObservation = {
-                id: `o-${randomUUID().slice(0, 8)}`,
-                at: now,
-                category: channel.code,
-                submissionId: id,
-                text: observation.text.slice(0, 400),
-                cites: [...observation.feedbackIds.map(feedbackId => ({ feedbackId })), ...observation.revisionIds.map(revisionId => ({ revisionId }))],
-            };
-            if (citationsExist(candidate, lookup)) fresh.push(candidate);
-        }
-    }
-    botState.setConfig(GuideBotState.GUIDES, state);
-
     const existing = await readGuides(holder);
-    const observations = [...existing.observations, ...fresh];
-    const drafts: ProposalDraft[] = [];
-    for (const code of new Set(observations.map(observation => observation.category))) {
-        const channel = channels.find(candidate => candidate.code === code);
-        const pool = observations.filter(observation => observation.category === code);
-        const items = existing.items.filter(item => item.scope.category === code);
-        const answer = await runAgent({
-            holder,
-            chargeTo: "guides",
-            instructions: "You maintain a testing guide for one category of a Minecraft technical archive. From the observations, propose at most three items (a test set, procedure, check, pitfall or limit) that the evidence supports. Follow the charter. Never re-propose a rejected item unless there is new evidence, and then say what is new. Never propose changing a locked item. Do not repeat accepted or proposed items.",
-            material: {
-                category: channel ? `${channel.name} (${channel.code}): ${channel.description}` : code,
-                charter: existing.charter,
-                observations: pool.map(observation => `[${observation.id}] ${observation.text}`).join("\n"),
-                accepted: items.filter(item => item.status === "accepted").map(item => `[${item.id}]${item.locked ? " (locked)" : ""} ${item.text}`).join("\n") || "(none)",
-                proposed: items.filter(item => item.status === "proposed").map(item => `[${item.id}] ${item.text}`).join("\n") || "(none)",
-                rejected: items.filter(item => item.status === "rejected").map(item => `[${item.id}] ${item.text} — rejected: ${item.reason ?? ""} (evidence ${item.evidence.join(", ")})`).join("\n") || "(none)",
-            },
-            schema: PROPOSALS,
-            estimate: 10_000,
-        });
-        for (const proposal of answer?.proposals ?? []) {
-            if (!proposal.charterOk) continue; // a proposal that breaks the charter never reaches the queue (§5.5.3)
-            drafts.push({ kind: proposal.kind, text: proposal.text.slice(0, 500), strength: proposal.strength, scope: { category: code }, rationale: proposal.rationale.slice(0, 500), evidence: proposal.evidence, ...(proposal.newEvidence ? { newEvidence: proposal.newEvidence.slice(0, 300) } : {}) });
+    const candidates: { entry: ArchiveEntry; channel: ArchiveChannelReference; stamp: string }[] = [];
+    const live = new Map<string, string>();
+    const mined: Record<string, string> = {};
+    await repo.iterateAllEntries(async (entry, _ref, channel) => {
+        const { id, post } = entry.getData();
+        if (!post?.threadId || !/^\d+$/.test(id)) return;
+        live.set(id, channel.code);
+        const stamp = await marker(holder, entry);
+        if (prior?.mined[id]?.startsWith(stamp + "/")) {
+            mined[id] = prior.mined[id];
+            if (!manager.cachedSubmission(id)) return;
         }
+        candidates.push({ entry, channel, stamp });
+    });
+    // Begin with new publications, then changed records. No model calls hold the repository lock.
+    candidates.sort((a, b) => Number(!!prior?.mined[a.entry.getData().id]) - Number(!!prior?.mined[b.entry.getData().id]) ||
+        b.entry.getData().updatedAt - a.entry.getData().updatedAt);
+    const completed = new Map<string, { record: GuideRecord; stamp: string; observations: GuideObservation[] }>();
+    let incomplete = false;
+    for (const { entry, channel, stamp } of candidates) {
+        if (!enabled()) return stopped;
+        if (completed.size >= batchLimit) break;
+        const id = entry.getData().id;
+        const submission = await manager.getSubmission(id);
+        if (!submission) continue;
+        const record = await guideRecord(holder, submission, entry, channel);
+        if (!record || prior?.mined[id] === `${stamp}/${record.fingerprint}`) continue;
+        const observations = await mineGuideRecord(holder, record, now);
+        if (!observations) {
+            incomplete = true;
+            break;
+        }
+        completed.set(id, { record, stamp, observations });
+    }
+    const fresh = [...completed.values()].flatMap(row => row.observations)
+        .filter(row => !existing.observations.some(old => old.id === row.id));
+    const observations = [...existing.observations, ...fresh].filter(row => live.get(row.submissionId) === row.category);
+    const drafts: ProposalDraft[] = [];
+    for (const channel of await repo.getChannelReferences()) {
+        if (!enabled()) return stopped;
+        if (!observations.some(row => row.category === channel.code)) continue;
+        const items = await draftGuideItems(holder, channel, { ...existing, observations }, now);
+        if (!items) {
+            incomplete = true;
+            break;
+        }
+        drafts.push(...items);
     }
 
-    let proposed: GuideItem[] = [];
-    await changeGuides(holder, `weekly run: ${fresh.length} observations`, files => {
+    let added = 0, proposed = 0;
+    await changeGuides(holder, "weekly evidence and proposals", async files => {
         const expired = expireProposals(files.items, now);
-        files.observations.push(...fresh);
-        const kept = selectProposals(drafts, files.items, files.observations);
-        proposed = kept.map(draft => ({ id: `g-${randomUUID().slice(0, 8)}`, ...draft, status: "proposed", expiresAt: proposalExpiry(now), history: [{ at: now, by: "agent", action: "proposed" }] }));
-        files.items.push(...proposed);
-        return fresh.length > 0 || proposed.length > 0 || expired.length > 0;
+        // A decision made while a model was working wins. The next run can draft against the new rules.
+        const sameContext = files.charter === existing.charter && !expired.length && JSON.stringify(files.items) === JSON.stringify(existing.items);
+        if (!sameContext) incomplete = true;
+        for (const [id, { record, stamp, observations }] of completed) {
+            const current = await repo.findEntryBySubmissionId(id);
+            const submission = current && await manager.getSubmission(id);
+            const refreshed = current && submission && await guideRecord(holder, submission, current.entry, current.channelRef);
+            if (refreshed?.fingerprint !== record.fingerprint) {
+                incomplete = true;
+                continue;
+            }
+            mined[id] = `${stamp}/${record.fingerprint}`;
+            for (const observation of observations) {
+                if (files.observations.some(item => item.id === observation.id)) continue;
+                files.observations.push(observation);
+                added++;
+            }
+        }
+        const current = files.observations.filter(row => live.get(row.submissionId) === row.category);
+        for (const draft of sameContext ? selectProposals(drafts, files.items, current, now) : []) {
+            files.items.push({
+                id: `g-${randomUUID().slice(0, 12)}`, ...draft, status: "proposed",
+                expiresAt: proposalExpiry(now), history: [{ at: now, by: "agent", action: "proposed" }],
+            });
+            proposed++;
+        }
+        return !!(added || proposed || expired.length);
     });
-    await postGuideDigest(holder, proposed).catch(error => console.error("Failed to post the guide digest:", error));
-    return { observations: fresh.length, proposals: proposed.length };
+    if (!enabled()) return stopped;
+    botState.setConfig(GuideBotState.GUIDES, {
+        lastRunAt: incomplete ? 0 : now, mined,
+        digest: botState.getConfig(GuideBotState.GUIDES)?.digest ?? {},
+    });
+    await botState.saveConfig();
+    await postGuideDigest(holder, now);
+    return { observations: added, proposals: proposed, incomplete };
 }

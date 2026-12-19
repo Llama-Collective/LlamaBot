@@ -140,7 +140,8 @@ export class ArchiveRepository {
     async commitAndPush(message: string, paths?: string | string[]): Promise<boolean> {
         this.assertLockHeld('RepositoryManager.commitAndPush');
         if (paths !== undefined) {
-            await this.add(paths);
+            // These are the transaction's required files. Report a failed add before recording a decision as saved.
+            await this.requireGit().add(paths);
         }
         const committed = await this.commitStaged(message);
         if (committed || this.lastPushError) {

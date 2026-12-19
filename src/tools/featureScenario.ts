@@ -18,6 +18,12 @@ import { confirmAltText, imageFields, imageVersion } from '../health/AltText.js'
 import { cdnLinks } from '../health/Figures.js';
 import { reportProblem } from '../health/ProblemReport.js';
 import { scanHealth } from '../health/ArchiveHealth.js';
+import { draftGuideItems } from '../guides/GuideAgent.js';
+import { guideRecord, mineGuideRecord } from '../guides/GuideEvidence.js';
+import { guideReviewMessage } from '../guides/GuideDigest.js';
+import { readGuides } from '../guides/GuideStore.js';
+import type { GuideItem } from '../guides/GuideTypes.js';
+import { guideContext } from '../agent/PreReviewRules.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
 import { postRevision } from '../submissions/RevisionPosting.js';
 import { runMessageHooks } from '../submissions/SubmissionHooks.js';
@@ -36,7 +42,7 @@ import { checkDraft } from '../announce/AnnouncementCheck.js';
 import { changeFacts } from '../announce/AnnouncementDraft.js';
 import { assertTestGuildOnly, check, endorseAsBot, fillSubmission, finish, startSubmission, testGuild, waitFor } from './scenarioKit.js';
 
-const FEATURES: BotFeature[] = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements', 'reviewBoard', 'editorAssignments', 'archiveHealth'];
+const FEATURES: BotFeature[] = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements', 'reviewBoard', 'editorAssignments', 'archiveHealth', 'testingGuides'];
 
 async function botMessages(thread: ThreadChannel, botId: string): Promise<Message[]> {
     const fetched = await thread.messages.fetch({ limit: 100 });
@@ -245,6 +251,28 @@ async function main(): Promise<void> {
         const hasReports = (text: string) => text.includes('Archive health') && text.includes('reported problem');
         check('the report appears on the same board and in the digest', healthBoard.id === board.id &&
             hasReports(healthBoard.embeds[0]?.description ?? '') && hasReports(await digestText(holder, [], Date.now())));
+
+        // L10: the same two production steps in preview, so a synthetic finding never becomes a real guide or digest.
+        const storedGuides = await readGuides(holder);
+        const record = current && await guideRecord(holder, submission, current.entry, current.channelRef);
+        const observations = record && await mineGuideRecord(holder, record);
+        const cited = observations?.find(row => row.cites.some(cite => cite.feedbackId === reportId));
+        check('(model) guide evidence quotes the actual reader report', !!cited && descriptionOfTest.includes(cited.text));
+        const preview = { charter: storedGuides.charter, observations: observations ?? [], items: [] };
+        const items = current && await draftGuideItems(holder, current.channelRef, preview);
+        check('(model) proposed guide items cite only real observations and respect the category limit', !!items?.length && items.length <= 3 &&
+            items.every(item => item.scope.category === current?.channelRef.code && item.evidence.length > 0 &&
+                item.evidence.every(id => preview.observations.some(observation => observation.id === id))));
+        if (items?.length) {
+            const item: GuideItem = { ...items[0], id: 'preview', status: 'proposed', history: [] };
+            const review = guideReviewMessage(preview, item);
+            const controls = review.components[0].toJSON().components.map(component => 'custom_id' in component && component.custom_id);
+            check('guide review shows the citations and all three decisions', ['gd-a', 'gd-e', 'gd-r'].every(id => controls.includes(`${id}|preview`)) &&
+                review.embeds[0].toJSON().description?.includes(submission.getId()) === true);
+            check('only a human-accepted item can enter pre-review', guideContext([item], item.scope.category, []).length === 0 &&
+                guideContext([{ ...item, status: 'accepted' }], item.scope.category, [])[0]?.id === item.id);
+        }
+        check('the example did not change the shared guide', JSON.stringify(await readGuides(holder)) === JSON.stringify(storedGuides));
 
         // Clean up.
         await submission.run(async () => {

@@ -1,5 +1,6 @@
 import fs from "fs/promises";
 import type { GuildHolder } from "../GuildHolder.js";
+import { isFeatureOn } from "../features/Features.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
 import { safeJoinPath } from "../utils/SafePath.js";
 import { renderGuide } from "./GuideCheck.js";
@@ -46,7 +47,7 @@ export async function changeGuides(holder: GuildHolder, message: string, change:
     const repository = holder.getRepositoryManager();
     return repository.withRepoLock(async () => {
         const files = await readGuides(holder);
-        if (!(await change(files))) return files;
+        if (!isFeatureOn(holder, "testingGuides") || !(await change(files))) return files;
         const base = folder(holder);
         await fs.mkdir(base, { recursive: true });
         const paths: string[] = [];
@@ -63,10 +64,10 @@ export async function changeGuides(holder: GuildHolder, message: string, change:
         for (const code of categories) {
             const channel = channels.find(candidate => candidate.code === code);
             if (!/^[A-Za-z0-9_-]{1,32}$/.test(code)) continue;
-            await write(`${code}.md`, renderGuide(channel?.name ?? code, files.items.filter(item => item.scope.category === code)));
+            const filename = code.toLowerCase() === "charter" ? `category-${code}.md` : `${code}.md`;
+            await write(filename, renderGuide(channel?.name ?? code, files.items.filter(item => item.scope.category === code)));
         }
-        await repository.add(paths);
-        await repository.commitAndPush(`Guides: ${message}`).catch(error => console.error("Failed to push the guides:", error));
+        await repository.commitAndPush(`Guides: ${message}`, paths);
         return files;
     });
 }

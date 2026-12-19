@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { ChatInputCommandInteraction, InteractionContextType, LabelBuilder, ModalBuilder, ModalSubmitInteraction, SlashCommandBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
+import { ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, SlashCommandBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
 import { bare } from "../components/CustomIds.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { isGuideMaintainer } from "../guides/GuideAccess.js";
 import { runGuideAgent } from "../guides/GuideAgent.js";
 import { renderGuide } from "../guides/GuideCheck.js";
+import { guideReviewMessage, reviewable } from "../guides/GuideDigest.js";
 import { changeGuides, readGuides } from "../guides/GuideStore.js";
 import type { GuideItem } from "../guides/GuideTypes.js";
 import type { Command } from "../interface/Command.js";
@@ -29,14 +30,18 @@ export class GuideCommand implements Command {
     getBuilder(_guildHolder: GuildHolder): SlashCommandBuilder {
         const builder = new SlashCommandBuilder().setName(this.getID()).setDescription("The archive's testing guides").setContexts(InteractionContextType.Guild);
         builder.addSubcommand(sub => sub.setName("show").setDescription("Show the testing guide of an archive channel")
-            .addStringOption(option => option.setName("category").setDescription("The archive channel's code").setRequired(true)));
+            .addStringOption(option => option.setName("category").setDescription("The archive channel's code").setRequired(true))
+            .addIntegerOption(option => option.setName("page").setDescription("Page of accepted items").setMinValue(1)));
+        builder.addSubcommand(sub => sub.setName("review").setDescription("Review a proposed guide item with its evidence (maintainers)")
+            .addStringOption(option => option.setName("category").setDescription("Only proposals for this archive channel code"))
+            .addIntegerOption(option => option.setName("page").setDescription("One proposal per page, oldest first").setMinValue(1)));
         builder.addSubcommand(sub => sub.setName("add").setDescription("Add an item by hand (maintainers)")
             .addStringOption(option => option.setName("category").setDescription("The archive channel's code").setRequired(true))
             .addStringOption(option => option.setName("kind").setDescription("What kind of item").setRequired(true)
                 .addChoices(...["test-set", "procedure", "check", "pitfall", "limit"].map(value => ({ name: value, value }))))
             .addStringOption(option => option.setName("strength").setDescription("How strong").setRequired(true)
                 .addChoices(...["must", "should", "consider"].map(value => ({ name: value, value }))))
-            .addStringOption(option => option.setName("text").setDescription("The item").setRequired(true).setMaxLength(500)));
+            .addStringOption(option => option.setName("text").setDescription("The item").setRequired(true).setMinLength(10).setMaxLength(500)));
         builder.addSubcommand(sub => sub.setName("charter").setDescription("Show or change the guide charter (maintainers change it)"));
         builder.addSubcommand(sub => sub.setName("lock").setDescription("Lock an item so the agent never proposes changing it (maintainers)")
             .addStringOption(option => option.setName("item").setDescription("The item's id").setRequired(true)));
@@ -50,18 +55,27 @@ export class GuideCommand implements Command {
     }
 
     async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
+        if (!this.isAvailable(guildHolder)) return answerEphemeral(interaction, "Testing guides are turned off in this archive.");
         const sub = interaction.options.getSubcommand();
         if (sub === "show") {
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
             const code = interaction.options.getString("category", true).trim().toUpperCase();
             const channels = await guildHolder.getRepositoryManager().getChannelReferences();
             const channel = channels.find(candidate => candidate.code.toUpperCase() === code);
+            if (!channel) return void await interaction.editReply("Use an archive channel code from this server.");
             const files = await readGuides(guildHolder);
-            const text = renderGuide(channel?.name ?? code, files.items.filter(item => item.scope.category.toUpperCase() === code));
-            await answerEphemeral(interaction, text.slice(0, 1990));
+            const items = files.items.filter(item => item.status === "accepted" && item.scope.category === channel.code);
+            const page = interaction.options.getInteger("page") ?? 1;
+            const pages = Math.max(1, Math.ceil(items.length / 6));
+            if (page > pages) return void await interaction.editReply("No more accepted items on this page.");
+            const text = renderGuide(channel.name, items.slice((page - 1) * 6, page * 6)).replace(/<!-- ([\w-]+) -->/g, "· \x60$1\x60");
+            const embed = new EmbedBuilder().setDescription(text.slice(0, 4096)).setFooter({ text: `${code} · Page ${page} of ${pages}` });
+            await interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
             return;
         }
         if (sub === "charter" && !isGuideMaintainer(interaction, guildHolder)) {
-            await answerEphemeral(interaction, (await readGuides(guildHolder)).charter.slice(0, 1990));
+            const charter = (await readGuides(guildHolder)).charter;
+            await answerEphemeral(interaction, "Testing guide charter", { embeds: [new EmbedBuilder().setDescription(charter.slice(0, 4096) || "Empty charter")] });
             return;
         }
         if (!isGuideMaintainer(interaction, guildHolder)) {
@@ -72,23 +86,37 @@ export class GuideCommand implements Command {
             await interaction.showModal(new GuideCharterModal().getBuilder((await readGuides(guildHolder)).charter));
             return;
         }
-        if (sub === "run") {
-            await interaction.deferReply({ flags: 64 });
-            const result = await runGuideAgent(guildHolder);
-            await answerEphemeral(interaction, `The guide agent noted ${result.observations} observations and proposed ${result.proposals} items.`);
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        if (sub === "review") {
+            const code = interaction.options.getString("category")?.trim().toUpperCase();
+            const page = interaction.options.getInteger("page") ?? 1;
+            const files = await readGuides(guildHolder);
+            const proposals = files.items.filter(item => reviewable(item) && (!code || item.scope.category.toUpperCase() === code));
+            const item = proposals[page - 1];
+            if (!item) return void await interaction.editReply(page > 1 ? "No more proposals on this page." : "No guide proposals awaiting review.");
+            await interaction.editReply({ content: `Proposal ${page} of ${proposals.length}`, ...guideReviewMessage(files, item) });
             return;
         }
-        await interaction.deferReply({ flags: 64 });
+        if (sub === "run") {
+            const result = await runGuideAgent(guildHolder);
+            const retry = result.incomplete ? " Some records or drafts need another pass. You can still add items by hand." : "";
+            await interaction.editReply(`The guide agent noted ${result.observations} observations and proposed ${result.proposals} items.${retry} Review them with /guide review.`);
+            return;
+        }
         const now = Date.now();
         const by = interaction.user.id;
         let outcome = "Nothing changed: no such item, or it is not in a state that allows it.";
         if (sub === "add") {
-            const code = interaction.options.getString("category", true).trim().toUpperCase();
+            const input = interaction.options.getString("category", true).trim().toUpperCase();
+            const code = (await guildHolder.getRepositoryManager().getChannelReferences()).find(channel => channel.code.toUpperCase() === input)?.code;
+            if (!code) return void await interaction.editReply("Use an archive channel code from this server.");
+            const text = interaction.options.getString("text", true).trim();
+            if (text.length < 10) return void await interaction.editReply("An item needs at least ten characters.");
             const item: GuideItem = {
                 id: `g-${randomUUID().slice(0, 8)}`,
                 kind: interaction.options.getString("kind", true) as GuideItem["kind"],
                 strength: interaction.options.getString("strength", true) as GuideItem["strength"],
-                text: interaction.options.getString("text", true).trim(),
+                text,
                 scope: { category: code },
                 rationale: "Added by a maintainer.",
                 evidence: [],
@@ -118,7 +146,7 @@ export class GuideCommand implements Command {
                 return false;
             });
         }
-        await answerEphemeral(interaction, outcome);
+        await interaction.editReply({ content: outcome, allowedMentions: { parse: [] } });
     }
 }
 
@@ -131,13 +159,15 @@ export class GuideCharterModal implements Modal<void> {
         return new ModalBuilder().setCustomId(this.customId.write()).setTitle("Guide charter").addLabelComponents(new LabelBuilder().setLabel("What belongs in this archive's guides").setTextInputComponent(text));
     }
     async execute(holder: GuildHolder, interaction: ModalSubmitInteraction): Promise<void> {
+        if (!isFeatureOn(holder, "testingGuides")) return answerEphemeral(interaction, "Testing guides are turned off in this archive.");
         if (!isGuideMaintainer(interaction, holder)) {
             await answerEphemeral(interaction, "Only the archive's editors and guide maintainers change the charter.");
             return;
         }
         const charter = interaction.fields.getTextInputValue("charter").trim();
-        await interaction.deferReply({ flags: 64 });
+        if (!charter) return answerEphemeral(interaction, "The charter cannot be empty.");
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         await changeGuides(holder, "charter changed", files => { files.charter = charter; return true; });
-        await answerEphemeral(interaction, "Charter saved.");
+        await interaction.editReply("Charter saved.");
     }
 }

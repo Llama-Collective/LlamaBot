@@ -1,6 +1,8 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, LabelBuilder, ModalBuilder, TextInputBuilder, TextInputStyle, type ButtonInteraction, type ModalSubmitInteraction } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, type ButtonInteraction, type ModalSubmitInteraction } from "discord.js";
 import { codec } from "../components/CustomIds.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
+import { isFeatureOn } from "../features/Features.js";
+import { WorkQueue } from "../utils/WorkQueue.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Button } from "../interface/Button.js";
 import type { Modal } from "../interface/Modal.js";
@@ -9,7 +11,7 @@ import { Notifier } from "../notify/Notifier.js";
 import { isGuideMaintainer } from "./GuideAccess.js";
 import { GuideBotState } from "./GuideState.js";
 import { changeGuides, readGuides } from "./GuideStore.js";
-import type { GuideItem } from "./GuideTypes.js";
+import type { GuideFiles, GuideItem } from "./GuideTypes.js";
 
 /**
  * The weekly guide digest (decision 91): one message per proposed item in the guide digest channel, with Accept, Edit
@@ -32,7 +34,12 @@ function itemEmbed(item: GuideItem, evidence: string, footer?: string): EmbedBui
     return embed;
 }
 
-function buttons(itemId: string): ActionRowBuilder<ButtonBuilder> {
+function buttons(item: GuideItem): ActionRowBuilder<ButtonBuilder> {
+    const itemId = item.id;
+    if (item.conflictWith) {
+        return new ActionRowBuilder<ButtonBuilder>().addComponents(
+            new ButtonBuilder().setCustomId(rejectId.write(itemId)).setLabel("Dismiss conflict with a reason").setStyle(ButtonStyle.Secondary));
+    }
     return new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId(decide.write(itemId)).setLabel("Accept").setStyle(ButtonStyle.Success),
         new ButtonBuilder().setCustomId(editId.write(itemId)).setLabel("Edit").setStyle(ButtonStyle.Secondary),
@@ -40,56 +47,97 @@ function buttons(itemId: string): ActionRowBuilder<ButtonBuilder> {
     );
 }
 
-/** The evidence of an item as lines linking to the submissions' threads. */
-async function evidenceText(holder: GuildHolder, item: GuideItem): Promise<string> {
-    const files = await readGuides(holder);
+/** Both the shared digest and /guide review use the same evidence and buttons. */
+export function reviewable(item: GuideItem, now = Date.now()): boolean {
+    return item.status === "proposed" && (item.expiresAt === undefined || item.expiresAt > now);
+}
+
+export function guideReviewMessage(files: GuideFiles, item: GuideItem, footer?: string) {
     const lines = item.evidence.map(id => {
         const observation = files.observations.find(candidate => candidate.id === id);
         if (!observation) return `- ${id}`;
-        return `- ${observation.text} (<#${observation.submissionId}>)`;
+        const citations = observation.cites.flatMap(cite => [
+            cite.feedbackId && `feedback ${cite.feedbackId}`, cite.revisionId && `revision ${cite.revisionId}`,
+            cite.timeline !== undefined && `timeline ${cite.timeline}`, cite.reviewId && "pre-review",
+        ].filter(Boolean));
+        return `- ${observation.text} (<#${observation.submissionId}> · ${citations.join(", ")})`;
     });
-    return lines.join("\n") || "(none)";
-}
-
-/** Posts one message per new proposal in the guide digest channel; nothing when no channel is set. */
-export async function postGuideDigest(holder: GuildHolder, proposed: readonly GuideItem[]): Promise<void> {
-    if (proposed.length === 0) return;
-    const channelId = holder.getConfigManager().getConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID);
-    if (!channelId) return;
-    const channel = await holder.getGuild().channels.fetch(channelId).catch(() => null);
-    if (!channel || !channel.isSendable()) return;
-    const state = holder.getBotState().getConfig(GuideBotState.GUIDES) ?? { lastRunAt: Date.now(), mined: {}, digest: {} };
-    for (const item of proposed) {
-        const sent = await Notifier.send("digest", channel, { embeds: [itemEmbed(item, await evidenceText(holder, item), "Proposed by the guide agent. Unreviewed proposals return to the candidates after four weeks.")], components: [buttons(item.id)], allowedMentions: { parse: [] } });
-        state.digest[item.id] = { channelId: channel.id, messageId: sent.id };
+    if (item.conflictWith) {
+        const current = files.items.find(candidate => candidate.id === item.conflictWith);
+        lines.unshift(`**Possible conflict with ${item.conflictWith}** — ${current?.text ?? "See the accepted guide."}\nThe accepted item stays in place. A maintainer can retire it separately.`);
     }
-    holder.getBotState().setConfig(GuideBotState.GUIDES, state);
+    const label = footer ?? `${item.id} · Proposed by the guide agent. Expires after four weeks.`;
+    return {
+        embeds: [itemEmbed(item, lines.join("\n") || "(none)", label)],
+        components: footer ? [] : [buttons(item)],
+        allowedMentions: { parse: [] as never[] },
+    };
 }
 
-/** Applies a maintainer's decision to one item and updates its digest message. */
-async function applyDecision(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction, itemId: string, change: (item: GuideItem) => string): Promise<void> {
-    let decided: GuideItem | null = null;
+const deliveries = new WeakMap<GuildHolder, WorkQueue>();
+
+/** A retry sends only unsent items. Update old messages after a decision or expiry, even if made through /guide review. */
+export async function postGuideDigest(holder: GuildHolder, now = Date.now(), decisionsOnly = false): Promise<void> {
+    const channelId = holder.getConfigManager().getConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID);
+    if (!channelId || !isFeatureOn(holder, "testingGuides")) return;
+    const queue = deliveries.get(holder) ?? new WorkQueue();
+    deliveries.set(holder, queue);
+    await queue.run(async () => {
+        const files = await readGuides(holder);
+        const state = holder.getBotState();
+        const read = () => state.getConfig(GuideBotState.GUIDES) ?? { lastRunAt: 0, mined: {}, digest: {} };
+        if (!files.items.some(item => reviewable(item, now) || read().digest[item.id])) return;
+        const channel = await holder.getGuild().channels.fetch(channelId);
+        if (!channel?.isSendable()) return;
+        for (const item of files.items) {
+            if (!isFeatureOn(holder, "testingGuides") || holder.getConfigManager().getConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID) !== channelId) return;
+            const previous = read().digest[item.id];
+            const open = reviewable(item, now);
+            if (open && (previous?.channelId === channel.id || decisionsOnly)) continue;
+            if (!open && previous?.channelId !== channel.id) continue;
+            let messageId: string | undefined;
+            if (open) {
+                const sent = await Notifier.send("digest", channel, guideReviewMessage(files, item));
+                messageId = sent.id;
+            } else {
+                const last = item.history.at(-1);
+                const label = item.status === "candidate" || item.status === "proposed" ? "Expired"
+                    : `${item.status}${last?.by && last.by !== "agent" ? ` by ${last.by}` : ""}`;
+                await channel.messages.edit(previous.messageId, guideReviewMessage(files, item, label)).catch(error => {
+                    if (error?.code !== 10008) throw error;
+                });
+            }
+            const updated = read();
+            if (messageId) updated.digest[item.id] = { channelId: channel.id, messageId };
+            else delete updated.digest[item.id];
+            state.setConfig(GuideBotState.GUIDES, updated);
+            await state.saveConfig();
+        }
+    });
+}
+
+async function applyDecision(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction, itemId: string,
+    change: (item: GuideItem) => string, allowConflict = false): Promise<void> {
+    const privateView = interaction.message?.flags.has(MessageFlags.Ephemeral);
+    if (privateView && (interaction.isButton() || interaction.isFromMessage())) await interaction.deferUpdate();
+    else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     let label = "";
     await changeGuides(holder, `decision on ${itemId}`, files => {
         const item = files.items.find(candidate => candidate.id === itemId);
-        if (!item || item.status !== "proposed") return false;
+        if (!item || !reviewable(item) || (item.conflictWith && !allowConflict)) return false;
         label = change(item);
-        decided = item;
         return true;
     });
-    const item = decided as GuideItem | null;
-    if (!item) {
-        await answerEphemeral(interaction, "That proposal was already decided or has expired.");
-        return;
-    }
-    await answerEphemeral(interaction, `${label}.`);
-    const message = interaction.message;
-    if (message) {
-        await message.edit({ embeds: [itemEmbed(item, await evidenceText(holder, item), `${label} by ${interaction.user.username}.`)], components: [] }).catch(() => { });
-    }
+    const content = label ? `${label}.` : "That proposal has expired or is no longer available for this action.";
+    await interaction.editReply({ content, components: [], embeds: [], allowedMentions: { parse: [] } });
+    await postGuideDigest(holder, Date.now(), true).catch(error => console.error("Guide digest update failed:", error));
 }
 
 async function guard(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction): Promise<boolean> {
+    if (!isFeatureOn(holder, "testingGuides")) {
+        await answerEphemeral(interaction, "Testing guides are turned off in this archive.");
+        return false;
+    }
     if (isGuideMaintainer(interaction, holder)) return true;
     await answerEphemeral(interaction, "Only the archive's editors and guide maintainers decide guide items.");
     return false;
@@ -117,7 +165,7 @@ export class GuideEditButton implements Button<string> {
     async execute(holder: GuildHolder, interaction: ButtonInteraction, itemId: string): Promise<void> {
         if (!(await guard(holder, interaction))) return;
         const item = (await readGuides(holder)).items.find(candidate => candidate.id === itemId);
-        if (!item || item.status !== "proposed") {
+        if (!item || item.conflictWith || !reviewable(item)) {
             await answerEphemeral(interaction, "That proposal was already decided or has expired.");
             return;
         }
@@ -178,12 +226,13 @@ export class GuideRejectModal implements Modal<string> {
     async execute(holder: GuildHolder, interaction: ModalSubmitInteraction, itemId: string): Promise<void> {
         if (!(await guard(holder, interaction))) return;
         const reason = interaction.fields.getTextInputValue("reason").trim();
+        if (!reason) return answerEphemeral(interaction, "Give a reason before rejecting an item.");
         await applyDecision(holder, interaction, itemId, item => {
             item.status = "rejected";
             item.reason = reason;
             delete item.expiresAt;
             item.history.push({ at: Date.now(), by: interaction.user.id, action: "rejected", note: reason });
-            return "Rejected";
-        });
+            return item.conflictWith ? "Conflict dismissed" : "Rejected";
+        }, true);
     }
 }
