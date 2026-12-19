@@ -189,7 +189,7 @@ export class ArchiveChannelSetup {
                         throw new Error(`Entry ${oldEntryRef.code} not found in repository`);
                     }
                     entry.getData().code = newEntryRef.code;
-                    entry.getData().reservedCodes = mergeTwoArraysUnique(entry.getData().reservedCodes || [], [newEntryRef.code]);
+                    entry.getData().reservedCodes = mergeTwoArraysUnique(entry.getData().reservedCodes || [], [oldEntryCode, newEntryRef.code]);
 
                     // Rename attachment files
                     if (oldEntryCode !== newEntryRef.code) {

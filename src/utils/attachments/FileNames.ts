@@ -67,7 +67,11 @@ export function deduplicateAttachmentNames<T extends BaseAttachment>(attachments
     const results: T[] = [];
     const used = new Set<string>();
     for (const attachment of attachments) {
-        const dest = splitFileName(attachment.name);
+        // Legacy selections may still have the name of the original ZIP. Normalize before
+        // collision handling so the mod's name and the site's path have the same extension.
+        const session = attachment.canDownload && "creaSessions" in attachment &&
+            Array.isArray(attachment.creaSessions) && attachment.creaSessions.length > 0;
+        const dest = splitFileName(session ? sessionFileName(attachment.name) : attachment.name);
         let ext = escapeString(dest.ext);
         if (!attachment.canDownload) {
             ext = 'url';

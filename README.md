@@ -12,6 +12,9 @@ See [Reviewing submissions](REVIEWING.md) for conversation drafts, legacy import
 staff mentions, job controls, editor assignments, Crea session uploads, removal limits
 and per-server setup.
 
+See [the published archive format](ARCHIVE_FORMAT.md) for the website and Minecraft
+mod compatibility rules, including uploaded saves and separate testing exports.
+
 ## Choosing colors
 http://storagetech2.org/debug/colorpicker/
 

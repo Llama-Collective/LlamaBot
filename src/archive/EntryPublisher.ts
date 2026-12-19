@@ -4,7 +4,7 @@ import fs from "fs/promises";
 import { ChannelType, ForumLayoutType, GuildTextBasedChannel, MessageFlags, Snowflake } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { ArchiveChannel, ArchiveEntryReference } from "./ArchiveChannel.js";
-import { ArchiveEntry, ArchiveEntryData } from "./ArchiveEntry.js";
+import { ArchiveEntry, ArchiveEntryData, entryHistory, entryTimes } from "./ArchiveEntry.js";
 import { ArchiveComment, getCommentsFilePath, readCommentsFile } from "./ArchiveComments.js";
 import { ArchiveRepository } from "./ArchiveRepository.js";
 import { ArchiveSearchIndex } from "./ArchiveSearchIndex.js";
@@ -45,13 +45,12 @@ export type EntryUpdate = { oldEntryData?: ArchiveEntryData, newEntryData: Archi
 export function updateSubmissionFromEntryData(submission: Submission, entryData?: ArchiveEntryData, removed: boolean = false): void {
     const submissionConfig = submission.getConfigManager();
     submissionConfig.setConfig(SubmissionConfigs.POST, removed ? null : (entryData?.post || null));
-    const pastThreadsPost = entryData?.pastPostThreadIds || [];
+    const history = entryHistory(entryData);
     const pastThreadsSubmission = submissionConfig.getConfig(SubmissionConfigs.PAST_POST_THREAD_IDS);
-    const merged = mergeTwoArraysUnique(pastThreadsSubmission, pastThreadsPost);
+    const merged = mergeTwoArraysUnique(pastThreadsSubmission, history.threads);
     submissionConfig.setConfig(SubmissionConfigs.PAST_POST_THREAD_IDS, merged);
     const pastReservedCodes = submissionConfig.getConfig(SubmissionConfigs.RESERVED_CODES);
-    const reservedCodesFromEntry = entryData?.reservedCodes || [];
-    const mergedCodes = mergeTwoArraysUnique(pastReservedCodes, reservedCodesFromEntry);
+    const mergedCodes = mergeTwoArraysUnique(pastReservedCodes, history.codes);
     submissionConfig.setConfig(SubmissionConfigs.RESERVED_CODES, mergedCodes);
 }
 
@@ -402,7 +401,8 @@ export class EntryPublisher {
         }
 
         if (existing) {
-            newEntryData.archivedAt = existing.entry.getData().archivedAt;
+            const prior = existing.entry.getData();
+            newEntryData.archivedAt = entryTimes(prior).archivedAt ?? newEntryData.archivedAt;
         }
 
         const entryFolderPath = safeJoinPath(channelPath, entryRef.path);
@@ -607,17 +607,9 @@ export class EntryPublisher {
         newEntryData.post.threadId = thread.id;
         newEntryData.post.threadURL = thread.url;
 
-        newEntryData.pastPostThreadIds = mergeTwoArraysUnique(existing ? existing.entry.getData().pastPostThreadIds : [], newEntryData.pastPostThreadIds);
-
-        if (!newEntryData.pastPostThreadIds.includes(thread.id)) {
-            newEntryData.pastPostThreadIds.push(thread.id);
-        }
-
-        newEntryData.reservedCodes = mergeTwoArraysUnique(existing ? existing.entry.getData().reservedCodes : [], newEntryData.reservedCodes);
-
-        if (!newEntryData.reservedCodes.includes(newEntryData.code)) {
-            newEntryData.reservedCodes.push(newEntryData.code);
-        }
+        const previous = entryHistory(existingData), current = entryHistory(newEntryData);
+        newEntryData.pastPostThreadIds = mergeTwoArraysUnique(previous.threads, current.threads);
+        newEntryData.reservedCodes = mergeTwoArraysUnique(previous.codes, current.codes);
 
         if (postName !== thread.name) await thread.edit({name:postName});
 

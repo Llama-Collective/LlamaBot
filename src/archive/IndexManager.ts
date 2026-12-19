@@ -2,7 +2,7 @@ import fs from "fs/promises";
 import { ChannelType, Snowflake } from "discord.js";
 import { buildDictionaryIndex, DictionaryAhoIndexEntry, DictionaryIndexEntry, DictionaryTermIndex, MarkdownCharacterRegex } from "../utils/ReferenceUtils.js";
 import { ArchiveChannel, ArchiveEntryReference } from "./ArchiveChannel.js";
-import { ArchiveEntry } from "./ArchiveEntry.js";
+import { ArchiveEntry, entryHistory } from "./ArchiveEntry.js";
 import { DictionaryManager, DictionaryEntryStatus } from "./DictionaryManager.js";
 import type { RepositoryManager } from "./RepositoryManager.js";
 import { ArchiveChannelReference } from "./RepositoryConfigs.js";
@@ -248,15 +248,9 @@ export class IndexManager {
             const data = entry.getData();
             if (!data.post) return;
            
-            data.pastPostThreadIds.forEach(threadId => {
-                threadToId.set(threadId, data.id);
-            });
-        
-            data.reservedCodes.forEach(code => {
-                codeToId.set(code.toUpperCase(), data.id);
-            });
-
-            codeToId.set(data.code.toUpperCase(), data.id);
+            const history = entryHistory(data);
+            for (const thread of history.threads) threadToId.set(thread, data.id);
+            for (const code of history.codes) codeToId.set(code.toUpperCase(), data.id);
 
             idToData.set(data.id, {
                 name: data.name,

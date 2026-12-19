@@ -50,7 +50,8 @@ them together. The preview keeps all sources separate for `import` unless you as
 to combine them. For a continuous range use `from` and `to` between two ordered
 message links in the same channel. Each source must be in this server.
 
-Reply directly to LlamaBot’s **latest preview**. The editor who started the import
+Reply to LlamaBot’s **latest preview** and mention **@LlamaBot** in the message.
+The editor who started the import
 controls it. The numbered links open the first message of each proposed draft.
 The bot can ask for clarification, search other groups by title, or read earlier
 messages in your selection. For example, “Does the last group describe a new
@@ -83,7 +84,8 @@ links first. An import never publishes, endorses or removes source messages.
 
 Mention **@LlamaBot** anywhere it can read and answer. Ask in your own words.
 The bot can check several sources, ask a question and keep track of a short
-exchange. Reply to its latest message or mention it again in the same channel.
+exchange. Mention **@LlamaBot** on each turn, including when you reply to a message.
+You can still use Discord replies just to point someone to an earlier discussion.
 
 **Mentions are answered in the channel.** Use `/llama ask` for a private exchange,
 including staff notes and administrator-only details. Use it again in the same
@@ -112,7 +114,8 @@ when a wider channel would reveal a restricted discussion.
 **Only the requester can confirm a change.** Check the target, reason and editor.
 The buttons expire in ten minutes. An edit to your original request, draft or
 assignment invalidates the preview. Permissions are checked again on the click.
-An edit suggestion is reviewed separately under **More** on the submission.
+For a short rewrite, compare the two passages and choose **Apply edit** or **Discard**.
+Larger proposed changes are under **More → Review** on the submission.
 Publishing still leaves a receipt in the submission thread.
 
 ### Jobs
@@ -192,8 +195,9 @@ in parentheses next to the original.
 Choose **Open files** for the full list and file details. The draft, original
 discussion and published post are linked when available.
 
-When you upload files in a reply, LlamaBot asks once in the thread whether
-to include them. **Choose files** shows just that batch. You can compare,
+When a credited author uploads files in a reply, LlamaBot asks once in the thread
+whether to include them. Other uploads go quietly to **More → Posted files**.
+**Choose files** shows just that batch. You can compare,
 add, replace or dismiss files individually. **Leave out** skips the remaining
 files in that batch. Your original message stays, and the question disappears
 when the last decision is saved. Only people who can edit the post can decide.
@@ -204,9 +208,9 @@ quiet bot’s daily message limit stay available under **More → Posted files**
 message and its uploads. Confirm fills only unanswered items. Discard leaves
 all choices alone. Choosing an empty list counts as an answer.
 
-Use **Edit draft** on the draft or **More → Edit post** on the panel. **More**
-also has **Rename**, **Change images**, **Change attachments** and review tools.
-**View post** opens a private copy. **Since you looked** highlights the edits,
+Use **More → Edit text** on the panel. **More** also has **Rename**, **Change images**,
+**Change attachments** and review tools. **View post** opens a private copy.
+**Since you looked** under Review highlights the edits,
 new files and feedback. You can review an AI edit before accepting it.
 
 Saving updates the same draft. If it spans several dialogs, choose
@@ -237,6 +241,25 @@ from Discord and drop it into Crea. Published entries have an **Open in Crea** l
 to the archive copy. Review saved sessions for private material before sharing them.
 The entire download goes into the archive.
 
+## Test with Crea
+
+Testing is optional. Choose **More → Optional testing → Test with Crea** and open
+your personal link yourself. Keep it private. The credit line shows how much AI
+credit remains for this submission. A manual test does not require an AI request.
+
+Your work joins the submission’s shared testing record under your Discord name.
+Use **Testing record** to inspect the saved activity. When the Crea assistant
+reports a test, **View evidence** opens the supporting result and reply. Check
+what it tried, what happened and the next check. An earlier draft may have used
+different files. Opening a session alone tells reviewers nothing about a pass.
+
+The uploaded ZIP and the shared test stay independent. Adding or replacing a ZIP
+changes the draft’s downloads. An editor can review which test timelines to
+include using `/crea publish`. Only the confirmed export goes in the archive’s
+separate `crea/` directory. See [the archive layout](ARCHIVE_FORMAT.md).
+
+## Preview images
+
 For Discord previews, Crea reads the selected PNG from the submission’s
 existing processed images. A link lets its holder view one image and remains
 valid across a rename. Replacing or removing the image, rejecting the submission
@@ -256,6 +279,10 @@ card shows the selected preview, designer, tags and file details when available.
 Open the title to visit the thread or go directly to **Draft** or **Checklist**.
 A bold age marks a wait of a week or more. **Open queue** lists every page. **My reviews** includes assignments waiting on authors, and **Workload**
 shows who has room to take a review. These controls depend on the enabled features.
+For a single submission use **Assign editor** or **Manage editor** directly on
+the card. With several cards, choose the submission from the menu on that page.
+The private picker shows eligible editors and their open work. Opening it makes
+no assignment. Authors cannot claim their own submissions.
 If suggestions are waiting, choose one in the menu to check its evidence.
 **More suggestions** opens the next page for you without changing the shared board.
 

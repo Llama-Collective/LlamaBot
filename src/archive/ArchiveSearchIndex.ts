@@ -1,7 +1,7 @@
 import { ConfigManager } from "../config/ConfigManager.js";
 import { RepositoryConfigs } from "./RepositoryConfigs.js";
 import { ArchiveChannel } from "./ArchiveChannel.js";
-import { ArchiveEntry, ArchiveEntryData } from "./ArchiveEntry.js";
+import { ArchiveEntry, ArchiveEntryData, entryHistory, entryTimes } from "./ArchiveEntry.js";
 import { ArchiveRepository } from "./ArchiveRepository.js";
 import { ArchiveStore } from "./ArchiveStore.js";
 import { EmbeddingIndex, WantedDocument } from "./EmbeddingIndex.js";
@@ -94,7 +94,8 @@ export class ArchiveSearchIndex {
 
 
                 const currentCode = entryData.code;
-                const pastCodes = entryData.reservedCodes.filter(code => code !== currentCode);
+                const pastCodes = entryHistory(entryData).codes.filter(code => code !== currentCode);
+                const { archivedAt, updatedAt } = entryTimes(entryData);
                 entries.push({
                     id: entryData.id,
                     codes: [currentCode, ...pastCodes],
@@ -102,16 +103,16 @@ export class ArchiveSearchIndex {
                     authors: authorIndexes,
                     tags: tagIndexes,
                     path: entryRef.path,
-                    archived_at: entryData.archivedAt,
-                    updated_at: entryData.updatedAt,
+                    archived_at: archivedAt,
+                    updated_at: updatedAt,
                     main_image_path: entryData.images.length > 0 ? entryData.images[0].path || null : null
                 });
 
-                if (entryData.updatedAt > latestUpdate) {
-                    latestUpdate = entryData.updatedAt;
+                if (updatedAt > latestUpdate) {
+                    latestUpdate = updatedAt;
                 }
 
-                wanted.push({ identifier: currentCode, updatedAt: entryData.updatedAt, source: entryPath });
+                wanted.push({ identifier: currentCode, updatedAt, source: entryPath });
             }
 
             // map categories
@@ -171,7 +172,7 @@ export class ArchiveSearchIndex {
                     lines.push('Authors: ' + entryData.authors.map(a => getAuthorName(a)).join(','));
                     lines.push('')
                     lines.push(transformOutputWithReferencesForEmbeddings(postToMarkdown(entryData.records, entryData.styles, persistentIndex.schemaStyles), entryData.references));
-                    return { identifier: entryData.code, updatedAt: entryData.updatedAt, text: lines.join('\n') };
+                    return { identifier: entryData.code, updatedAt: entryTimes(entryData).updatedAt, text: lines.join('\n') };
                 });
             },
             onEmbedError: (e) => {
