@@ -143,6 +143,9 @@ export const CustomIds = {
     globalTagModal: codec<GlobalTagModalArgs>("global-tag-modal",
         value => value.originalName !== undefined ? [value.mode, value.originalName] : [value.mode],
         args => ({ mode: args[0] ?? "", originalName: args[1] })),
-    publishAddSummaryModal: bare("publish-add-summary-mdl"),
+    /** Older/manual forms have the bare id. A drafted announcement also carries the version it describes. */
+    publishAddSummaryModal: codec<string | void>("publish-add-summary-mdl",
+        value => value ? [`draft-${value}`] : [],
+        args => args[0]?.startsWith("draft-") ? (/^draft-[0-9a-f]{16}$/.test(args[0]) ? args[0].slice(6) : null) : undefined),
     setTemplateModal: bare("set-template-modal"),
 } as const;

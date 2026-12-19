@@ -51,8 +51,8 @@ export function compareFiles(before: readonly FileFacts[], after: readonly FileF
 }
 
 /** A digest of the facts: a draft made for other facts is stale. */
-export function factsBasis(facts: ChangeFacts, revisionId: string | null): string {
-    return createHash("sha256").update(JSON.stringify({ facts, revisionId })).digest("hex").slice(0, 16);
+export function factsBasis(facts: ChangeFacts, revisionId: string | null, metadata?: unknown): string {
+    return createHash("sha256").update(JSON.stringify({ facts, revisionId, metadata })).digest("hex").slice(0, 16);
 }
 
 export type DraftAnswer = {

@@ -1,16 +1,15 @@
-import { publishedAnnouncement } from "../../submissions/Publish.js";
-import { LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
+import { publishFromInteraction } from "../../interaction/PublishSubmission.js";
+import { LabelBuilder, ModalBuilder, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
 import type { AnnouncementDraft } from "../../submissions/SubmissionState.js";
 import { isFeatureOn } from "../../features/Features.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
-import { canPublishSubmission, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
-import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
+import { canPublishSubmission, replyEphemeral } from "../../utils/Util.js";
 import { PublishCommitMessage } from "../../submissions/Publish.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds } from "../CustomIds.js";
 
-export class PublishAddSummaryModal implements Modal {
+export class PublishAddSummaryModal implements Modal<string | void> {
     readonly customId = CustomIds.publishAddSummaryModal;
 
     getID(): string {
@@ -25,7 +24,7 @@ export class PublishAddSummaryModal implements Modal {
     getBuilder(draft?: AnnouncementDraft): ModalBuilder {
 
         const modal = new ModalBuilder()
-            .setCustomId(this.customId.write())
+            .setCustomId(this.customId.write(draft?.basis))
             .setTitle('Changelog Summary');
 
         const titleInput = new TextInputBuilder()
@@ -73,7 +72,7 @@ export class PublishAddSummaryModal implements Modal {
         return modal
     }
 
-    async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction): Promise<void> {
+    async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, basis?: string | void): Promise<void> {
 
         const submission = await withSubmission(guildHolder, interaction, canPublishSubmission);
         if (!submission) return;
@@ -97,44 +96,6 @@ export class PublishAddSummaryModal implements Modal {
         } catch {
             silent = false; // the modal had no choice (no draft)
         }
-        // A quiet archive keeps publishing's progress and result to the person publishing (§11.2 rule 3).
-        const quiet = isFeatureOn(guildHolder, "quietBot");
-
-        const msg = quiet ? null : await interaction.reply({
-            content: `<@${interaction.user.id}> initiated publishing!`,
-        });
-        if (quiet) await interaction.reply({ content: 'Publishing…', flags: MessageFlags.Ephemeral });
-
-        try {
-            await submission.publish(silent, false, false, publishMessage, async (status: string) => {
-                if (msg) await msg.edit({ content: `<@${interaction.user.id}> initiated publishing!\nStatus: ${status}` });
-                else await interaction.editReply({ content: `Publishing…\nStatus: ${status}` });
-            });
-        } catch (e: any) {
-            console.error(e);
-            await interaction.followUp({
-                content: `Failed to publish submission because of error: ${e.message}`,
-                ...(quiet ? { flags: MessageFlags.Ephemeral } : {}),
-            });
-            return;
-        }
-
-        if (msg) await msg.delete().catch(() => { });
-
-        const url = submission.getConfigManager().getConfig(SubmissionConfigs.POST)?.threadURL;
-        const isLocked = submission.getConfigManager().getConfig(SubmissionConfigs.IS_LOCKED);
-
-
-        // await interaction.followUp({
-        //     content: `Submission published successfully! ${url}` + (isLocked ? `\nNote: The submission has been locked to prevent republishing. Please contact an editor/endorser if it needs to be republished.` : ''),
-        // });
-
-        // Every publish is announced in the submission's thread (statement 54), a quiet archive's and a git-only one
-        // included: only the progress above is kept to the person publishing.
-        await interaction.followUp({
-            content: truncateStringWithEllipsis(publishedAnnouncement(interaction.user.id, silent, url, isLocked, publishMessage), 2000),
-            ...(quiet ? { allowedMentions: { parse: [] } } : {}),
-        });
-
+        await publishFromInteraction(submission, interaction, { silent, details: publishMessage, ...(basis ? { basis } : {}) });
     }
 }

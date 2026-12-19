@@ -1,4 +1,6 @@
 import { onFreshSubmission } from "../agent/PendingStore.js";
+import { CREA_VERSION } from "../agent/PreReviewRules.js";
+import { feedbackFor } from "../agent/FeedbackAccess.js";
 import { z } from "zod";
 import { runAgent } from "../agent/Agent.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -40,9 +42,9 @@ function authorKey(author: Author): string {
 }
 
 /** What changed between the published entry (if any) and the submission as it is now. */
-export async function changeFacts(submission: Submission): Promise<{ facts: ChangeFacts; old: ArchiveEntryData | null }> {
+export async function changeFacts(submission: Submission): Promise<{ facts: ChangeFacts; old: ArchiveEntryData | null; basis: string }> {
     const config = submission.getConfigManager();
-    const found = await submission.getGuildHolder().getRepositoryManager().findEntryBySubmissionId(submission.getId()).catch(() => null);
+    const found = await submission.getGuildHolder().getRepositoryManager().findEntryBySubmissionId(submission.getId());
     const old = found ? found.entry.getData() : null;
     const revisionRef = submission.getRevisionsManager().getCurrentRevision();
     const revision = revisionRef ? await submission.getRevisionsManager().getRevisionById(revisionRef.id) : null;
@@ -51,45 +53,46 @@ export async function changeFacts(submission: Submission): Promise<{ facts: Chan
     const images = (config.getConfig(SubmissionConfigs.IMAGES) ?? []).map(image => image.hash ?? image.name);
     const authors = (config.getConfig(SubmissionConfigs.AUTHORS) ?? []).map(authorKey).sort();
     const tags = (config.getConfig(SubmissionConfigs.TAGS) ?? []).map(tag => tag.name).sort();
+    // A changed section name or "files replaced" alone does not distinguish successive edits to that same section or file.
+    const result = (facts: ChangeFacts) => ({
+        old, facts, basis: factsBasis(facts, revisionRef?.id ?? null, {
+            previous: old?.updatedAt, name: config.getConfig(SubmissionConfigs.NAME), authors, tags, images, attachments,
+            category: config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID),
+        }),
+    });
     if (!old) {
-        return { old: null, facts: { isNew: true, sections: Object.keys(records).sort(), filesAdded: attachments.map(file => file.name).sort(), filesRemoved: [], filesReplaced: [], authorsChanged: false, tagsChanged: false, imagesChanged: false, nameChanged: false } };
+        return result({ isNew: true, sections: Object.keys(records).sort(), filesAdded: attachments.map(file => file.name).sort(), filesRemoved: [], filesReplaced: [], authorsChanged: false, tagsChanged: false, imagesChanged: false, nameChanged: false });
     }
     const files = compareFiles(old.attachments.map(file => ({ name: file.name, hash: file.hash })), attachments);
-    return {
-        old,
-        facts: {
-            isNew: false,
-            sections: changedSections(old.records, records),
-            filesAdded: files.added,
-            filesRemoved: files.removed,
-            filesReplaced: files.replaced,
-            authorsChanged: JSON.stringify(old.authors.map(authorKey).sort()) !== JSON.stringify(authors),
-            tagsChanged: JSON.stringify(old.tags.map(tag => tag.name).sort()) !== JSON.stringify(tags),
-            imagesChanged: JSON.stringify(old.images.map(image => image.hash ?? image.name)) !== JSON.stringify(images),
-            nameChanged: old.name !== config.getConfig(SubmissionConfigs.NAME),
-        },
-    };
+    return result({
+        isNew: false,
+        sections: changedSections(old.records, records),
+        filesAdded: files.added,
+        filesRemoved: files.removed,
+        filesReplaced: files.replaced,
+        authorsChanged: JSON.stringify(old.authors.map(authorKey).sort()) !== JSON.stringify(authors),
+        tagsChanged: JSON.stringify(old.tags.map(tag => tag.name).sort()) !== JSON.stringify(tags),
+        imagesChanged: JSON.stringify(old.images.map(image => image.hash ?? image.name)) !== JSON.stringify(images),
+        nameChanged: old.name !== config.getConfig(SubmissionConfigs.NAME),
+    });
 }
 
 /** The draft for the submission as it is now, when it is still fresh. */
 export async function freshDraft(submission: Submission): Promise<AnnouncementDraft | null> {
     const stored = submission.getConfigManager().getConfig(SubmissionConfigs.ANNOUNCEMENT);
     if (!stored) return null;
-    const { facts } = await changeFacts(submission);
-    return stored.basis === factsBasis(facts, submission.getRevisionsManager().getCurrentRevision()?.id ?? null) ? stored : null;
+    return stored.basis === (await changeFacts(submission)).basis ? stored : null;
 }
 
 /**
  * Drafts (or re-drafts) the announcement and stores it. Returns the stored draft: the agent's when it passed the
- * checks, else a factual one, so publishing always has something to show. Null only where the flag is off.
+ * checks, else a factual one. Null if disabled, deleted or changed while the model was running.
  */
 export async function draftAnnouncement(submission: Submission): Promise<AnnouncementDraft | null> {
     const holder = submission.getGuildHolder();
     if (!isFeatureOn(holder, "aiAnnouncements")) return null;
     const config = submission.getConfigManager();
-    const { facts, old } = await changeFacts(submission);
-    const revisionRef = submission.getRevisionsManager().getCurrentRevision();
-    const basis = factsBasis(facts, revisionRef?.id ?? null);
+    const { facts, old, basis } = await changeFacts(submission);
     const code = old?.code ?? "";
     const prefix = code ? `${code}: ` : "";
     const fallback: AnnouncementDraft = {
@@ -136,12 +139,15 @@ export async function draftAnnouncement(submission: Submission): Promise<Announc
  * Stores the draft on the submission as it is now, in its work queue: the model calls took a while, and the object
  * this started from may have been reloaded meanwhile. Never call it from inside that queue.
  */
-async function storeDraft(submission: Submission, draft: AnnouncementDraft): Promise<AnnouncementDraft> {
+async function storeDraft(submission: Submission, draft: AnnouncementDraft): Promise<AnnouncementDraft | null> {
+    let saved = false;
     await onFreshSubmission(submission, async fresh => {
+        if (!isFeatureOn(fresh.getGuildHolder(), "aiAnnouncements") || (await changeFacts(fresh)).basis !== draft.basis) return;
         fresh.getConfigManager().setConfig(SubmissionConfigs.ANNOUNCEMENT, draft);
         await fresh.save();
+        saved = true;
     });
-    return draft;
+    return saved ? draft : null;
 }
 
 /** Everything the agent reads, as named blocks (each is untrusted data). */
@@ -163,7 +169,7 @@ async function announcementMaterial(submission: Submission, facts: ChangeFacts, 
         const after = JSON.stringify(current?.records[section] ?? null);
         return `## ${section}\nbefore: ${before.slice(0, 3000)}\nafter: ${after.slice(0, 3000)}`;
     });
-    const resolved = config.getConfig(SubmissionConfigs.FEEDBACK).filter(item => item.state === "resolved" && (item.resolvedAt ?? 0) > since);
+    const resolved = feedbackFor(submission).filter(item => item.state === "resolved" && (item.resolvedAt ?? 0) > since);
     const crea = config.getConfig(SubmissionConfigs.CREA_RECORD);
     const attachments = config.getConfig(SubmissionConfigs.ATTACHMENTS) ?? [];
     return {
@@ -176,6 +182,6 @@ async function announcementMaterial(submission: Submission, facts: ChangeFacts, 
         revisions_since_last_publish: lines.join("\n") || "(none recorded)",
         feedback_resolved: resolved.map(item => `- ${item.text}${item.resolution?.note ? ` (${item.resolution.note})` : ""}`).join("\n") || "(none recorded)",
         authors: (config.getConfig(SubmissionConfigs.AUTHORS) ?? []).filter(author => !author.dontDisplay).map(author => (author as AllAuthorPropertiesAccessor).displayName ?? author.username).join(", "),
-        crea_testing: crea && crea.people > 0 ? `Tested in Crea (Java 26.4.1 vanilla) by ${crea.people} people, ${crea.conversations} conversations.` : "(not tested in Crea)",
+        crea_testing: crea && crea.people > 0 ? `Crea activity (Java ${CREA_VERSION} vanilla): ${crea.people} participants, ${crea.conversations} conversations. This establishes no test outcome.` : "(no Crea evidence available)",
     };
 }

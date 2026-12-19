@@ -1,17 +1,18 @@
-import { ButtonBuilder, ButtonInteraction, ButtonStyle } from "discord.js";
+import { ButtonBuilder, ButtonInteraction, ButtonStyle, MessageFlags } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { canPublishSubmission, replyEphemeral } from "../../utils/Util.js";
-import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
+import { publishFromInteraction } from "../../interaction/PublishSubmission.js";
 import { PublishAddSummaryModal } from "../modals/PublishAddSummaryModal.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds } from "../CustomIds.js";
 import { isFeatureOn } from "../../features/Features.js";
 import { announcementOpenRow, openDraftedAnnouncement } from "../../announce/AnnouncementButton.js";
 import { draftAnnouncement, freshDraft } from "../../announce/AnnouncementDraft.js";
-import { MessageFlags } from "discord.js";
 
 export class PublishButton implements Button {
+    // The model runs outside the queue. Saving its result and publishing manually each enter the queue once.
+    readonly queuesTarget = true;
     readonly customId = CustomIds.publishButton;
 
     getID(): string {
@@ -41,47 +42,30 @@ export class PublishButton implements Button {
             // reads the archived entry, so past a second and a half the slower path below is taken.
             const draft = await Promise.race([
                 freshDraft(submission).catch(() => null),
-                new Promise<null>(resolve => setTimeout(() => resolve(null), 1500)),
+                new Promise<null>(resolve => setTimeout(() => resolve(null), 1500).unref()),
             ]);
             if (draft) {
                 await openDraftedAnnouncement(interaction, draft);
                 return;
             }
             await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-            await draftAnnouncement(submission).catch(error => console.error("Failed to draft the announcement:", error));
-            await interaction.editReply({ content: "The announcement is drafted. Read it, change it if you like, and publish.", components: [announcementOpenRow()] });
+            const prepared = await draftAnnouncement(submission).catch(error => console.error("Failed to draft the announcement:", error));
+            const content = prepared ? "Review the announcement, make any changes, then publish." : "No current draft is available. You can enter the announcement manually.";
+            await interaction.editReply({ content, components: [announcementOpenRow()] });
             return;
         }
 
-        const existing = await guildHolder.getRepositoryManager().findEntryBySubmissionId(submission.getId());
-        if (existing) {
-            await interaction.showModal(new PublishAddSummaryModal().getBuilder())
-            return;
-        }
-        
-        const msg = await interaction.reply({
-            content: `<@${interaction.user.id}> initiated publishing!`,
-        });
-
-        try {
-            await submission.publish(false, false, false, undefined, async (status: string) => {
-                await msg.edit({ content: `<@${interaction.user.id}> initiated publishing!\nStatus: ${status}` });
-            });
-        } catch(e: any) {
-            console.error(e);
-            await interaction.followUp({
-                content: `Failed to publish submission because of error: ${e.message}`,
-            });
-            return;
-        }
-
-        await msg.delete().catch(() => { });
-
-        const url = submission.getConfigManager().getConfig(SubmissionConfigs.POST)?.threadURL;
-        const isLocked = submission.getConfigManager().getConfig(SubmissionConfigs.IS_LOCKED);
-        await interaction.followUp({
-            content: `<@!${interaction.user.id}> published the submission! ${url}` + (isLocked ? `\nNote: The submission has been locked to prevent republishing. Please contact an editor/endorser if it needs to be republished.` : ''),
-        });
+        await submission.run(async () => {
+            if (!canPublishSubmission(interaction, submission) || !submission.isPublishable()) {
+                await replyEphemeral(interaction, "This submission is no longer ready to publish.");
+                return;
+            }
+            const existing = await guildHolder.getRepositoryManager().findEntryBySubmissionId(submission.getId());
+            if (existing) {
+                await interaction.showModal(new PublishAddSummaryModal().getBuilder());
+                return;
+            }
+            await publishFromInteraction(submission, interaction);
+        }, 1500);
     }
-
 }

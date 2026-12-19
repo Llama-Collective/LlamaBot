@@ -1,11 +1,11 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, escapeMarkdown, MessageMentionOptions } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
-import { isEditor, isEndorser, isModerator, replyEphemeral, truncateStringWithEllipsis } from "../utils/Util.js";
-import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import { isEditor, isEndorser, isModerator, replyEphemeral } from "../utils/Util.js";
 import { SetTemplateModal } from "../components/modals/SetTemplateModal.js";
 import { retagEverythingTask } from "../archive/Tasks.js";
-import { PublishCommitMessage, publishedAnnouncement } from "../submissions/Publish.js";
+import type { PublishCommitMessage } from "../submissions/Publish.js";
+import { publishFromInteraction } from "../interaction/PublishSubmission.js";
 import { clearEndorsements, holdSubmission, isPublished, lockSubmission, rejectSubmission, releaseHold, retractSubmission, unlockSubmission } from "../submissions/SubmissionModeration.js";
 import { buildArchiveIndex, closeArchivePosts, closeSubmissionThreads, resolveSubmissionForum } from "../guild/ArchiveMaintenance.js";
 import { Notifier } from "../notify/Notifier.js";
@@ -296,29 +296,7 @@ export class EditorPowersCommand implements Command {
                     detailedDescription: detailedMessageRaw,
                 };
 
-                const publishMessage = await interaction.reply({
-                    content: `<@${interaction.user.id}> has initiated publishing this submission...`,
-                });
-
-                try {
-                    await submission.publish(silent, refresh, reprocessImages, messageDetails, async (status: string) => {
-                        await interaction.editReply(status).catch(() => { });
-                    });
-                } catch (e: any) {
-                    console.error(e);
-                    interaction.editReply(`Failed to publish submission: ${e.message || 'Unknown error'}`);
-                    return;
-                }
-                const url = submission.getConfigManager().getConfig(SubmissionConfigs.POST)?.threadURL;
-
-                await publishMessage.delete().catch(() => { });
-
-                const isLocked = submission.getConfigManager().getConfig(SubmissionConfigs.IS_LOCKED);
-
-                await interaction.followUp({
-                    content: truncateStringWithEllipsis(publishedAnnouncement(interaction.user.id, silent, url, isLocked, messageDetails), 2000),
-                    allowedMentions: onlyInvoker(interaction),
-                });
+                await publishFromInteraction(submission, interaction, { silent, refresh, reprocessImages, details: messageDetails });
                 break;
             case 'announce':
                 await interaction.deferReply();
