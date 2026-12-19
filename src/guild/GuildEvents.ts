@@ -9,14 +9,12 @@ import { wantsImport } from "../conversation/ImportRequests.js";
 import { addressed, freshStaff } from "../staff/Access.js";
 import { handleJobRequest, jobRequest } from "../staff/JobControls.js";
 import { AnyThreadChannel, ChannelType, GuildAuditLogsEntry, GuildChannel, GuildMember, Message, PartialGuildMember, PartialMessage, Role, Snowflake } from "discord.js";
-import { removeDraftFiles } from "../crea/TestingFolder.js";
+import { markBoardDirty } from "../review/BoardMessage.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { isFeatureOn } from "../features/Features.js";
 import { conversationRequest } from "../conversation/ConversationRules.js";
 import { forgetConversationThread, handleConversationRequest } from "../conversation/ConversationSubmission.js";
 import type { GuildHolder } from "../GuildHolder.js";
-import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
-import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import type { AntiNukeManager } from "../support/AntiNukeManager.js";
 import type { AntiSpamSystem } from "../support/AntiSpamSystem.js";
 import type { AltAccounts } from "./AltAccounts.js";
@@ -275,16 +273,13 @@ export class GuildEvents {
             forgetConversationThread(this.guildHolder, thread.id);
             const submissions = this.guildHolder.getSubmissionsManager();
             const submissionId = thread.id;
+            markBoardDirty(this.guildHolder, Date.now(), "review");
             try {
-                const submission = await submissions.getSubmission(submissionId);
-                if (submission && submission.canDiscard() && submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) !== SubmissionStatus.ACCEPTED) {
-                    const folder = submission.getFolderPath();
-                    // Forget it first, so no save recreates the folder after it is deleted.
-                    submissions.forgetSubmission(submissionId);
-                    await removeDraftFiles(folder);
-                }
+                await submissions.threadDeleted(submissionId);
             } catch (e) {
                 console.error('Error handling submission thread deletion:', e);
+            } finally {
+                markBoardDirty(this.guildHolder, Date.now(), "review");
             }
         }
 

@@ -1,5 +1,5 @@
 import { lastReviewChange } from "./ReviewChange.js";
-import { SnowflakeUtil } from "discord.js";
+import { RESTJSONErrorCodes, SnowflakeUtil } from "discord.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { feedbackFor } from "../agent/FeedbackAccess.js";
 import { pendingChanges } from "../agent/PendingStore.js";
@@ -15,7 +15,7 @@ import { deriveTurn, type TurnSetting, type TurnSnapshot, type TurnState, type T
  * Reads the snapshot TurnState.deriveTurn needs from a submission (kept apart so TurnState stays pure). Reads only
  * what is stored and the thread's owner, without opening an archived thread.
  */
-export async function readTurnSnapshot(submission: Submission, now: number = Date.now()): Promise<TurnSnapshot> {
+export async function readTurnSnapshot(submission: Submission, now: number = Date.now(), reportDeleted = false): Promise<TurnSnapshot> {
     const config = submission.getConfigManager();
     const holder = submission.getGuildHolder();
     const agent = isFeatureOn(holder, "submissionAgent");
@@ -40,7 +40,10 @@ export async function readTurnSnapshot(submission: Submission, now: number = Dat
     const endorsers = countedEndorsers(config.getConfig(SubmissionConfigs.ENDORSERS), authors, guildConfig.getConfig(GuildConfigs.SELF_ENDORSEMENT_DISALLOWED));
 
     const authorIds = new Set((authors ?? []).filter(author => !author.dontDisplay).filter(isDiscordAuthor).map(author => author.id));
-    const channel = await submission.getSubmissionChannel(true).catch(() => null);
+    const channel = await submission.getSubmissionChannel(true, reportDeleted).catch(error => {
+        if (reportDeleted && error?.code === RESTJSONErrorCodes.UnknownChannel) throw error;
+        return null;
+    });
     const contact = submissionContact(submission, channel?.ownerId);
     if (contact) authorIds.add(contact);
 

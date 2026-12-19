@@ -9,7 +9,7 @@ import { fakeGuild } from "../testing/FakeGuild.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { BotStateConfigs, utcMonth } from "../features/BotState.js";
 import type { SysAdminCommandContext } from "./SysAdminCommandContext.js";
-import { prepareTestingFolder, removeDraftFiles } from "../crea/TestingFolder.js";
+import { prepareTestingFolder } from "../crea/TestingFolder.js";
 
 const { SysAdminCommandHandler } = await import("./SysAdminCommandHandler.js");
 const { archiveSize } = await import("./commands/MonitorSysAdminCommand.js");
@@ -31,7 +31,14 @@ test("a draft owns one testing leaf, skipped by media storage totals and retaine
     await fs.writeFile(path.join(dest, "session"), "saved");
     assert.deepEqual(await manager.getSubmissionsList(), [guild]);
     assert.deepEqual(await archiveSize(root, Date.now() + 5000), { size: 2, files: 1, partial: false });
-    await removeDraftFiles(folder);
+    const submission = await manager.getSubmission(guild);
+    assert.ok(submission);
+    const busy = t.mock.method(submission, "canDiscard", () => false);
+    await manager.threadDeleted(guild);
+    assert.deepEqual(await manager.getSubmissionsList(), []);
+    await fs.access(path.join(folder, "submission.json"));
+    busy.mock.restore();
+    await manager.purgeOldSubmissions();
     assert.deepEqual(await manager.getSubmissionsList(), []);
     assert.equal(await manager.getSubmission(guild), null);
     assert.equal(await fs.readFile(path.join(dest, "session"), "utf8"), "saved");

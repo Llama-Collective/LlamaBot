@@ -1,6 +1,6 @@
 import { withJob } from "../staff/Jobs.js";
 import { runMessageHooks, runStartHooks } from "./SubmissionHooks.js";
-import { AnyThreadChannel, Message, Snowflake, TextThreadChannel } from "discord.js";
+import { AnyThreadChannel, Message, RESTJSONErrorCodes, Snowflake, TextThreadChannel } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
@@ -83,8 +83,11 @@ export class Submission {
         await runStartHooks(this);
     }
 
-    public async getSubmissionChannel(dontUnarchive: boolean = false): Promise<TextThreadChannel | null> {
-        const channel = await this.guildHolder.getGuild().channels.fetch(this.id).catch(() => null);
+    public async getSubmissionChannel(dontUnarchive: boolean = false, reportDeleted = false): Promise<TextThreadChannel | null> {
+        const channel = await this.guildHolder.getGuild().channels.fetch(this.id).catch(error => {
+            if (reportDeleted && error?.code === RESTJSONErrorCodes.UnknownChannel) throw error;
+            return null;
+        });
         if (!channel) {
             return null;
         }

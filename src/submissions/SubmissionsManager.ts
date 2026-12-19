@@ -3,11 +3,16 @@ import { Submission } from "./Submission.js";
 import fs from "fs/promises";
 import { GuildHolder } from "../GuildHolder.js";
 import { fileLeaf, managedDirectory, safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { removeDraftFiles } from "../crea/TestingFolder.js";
+import { SubmissionConfigs } from "./SubmissionConfigs.js";
+import { SubmissionStatus } from "./SubmissionStatus.js";
 
 export class SubmissionsManager {
     private submissions: Map<Snowflake, Submission>;
     private submissionPromises: Map<Snowflake, Promise<void>>;
     private makingPromises = new Map<Snowflake, Promise<Submission>>();
+    private readonly deletedThreads = new Set<Snowflake>();
+    private readonly deletingThreads = new Set<Snowflake>();
     private storagePath: string;
     private guildHolder: GuildHolder;
 
@@ -56,6 +61,25 @@ export class SubmissionsManager {
     forgetSubmission(id: Snowflake) {
         this.submissions.get(id)?.discard()
         this.submissions.delete(id)
+    }
+
+    /** Remove deleted threads from every open-submission list immediately. Let
+     * an active save or publication finish before removing its draft files. */
+    async threadDeleted(id: Snowflake): Promise<void> {
+        this.deletedThreads.add(id);
+        if (this.deletingThreads.has(id)) return;
+        this.deletingThreads.add(id);
+        try {
+            const submission = await (this.makingPromises.get(id) ?? this.getSubmission(id));
+            if (submission && !submission.canDiscard()) return;
+            if (submission && submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) !== SubmissionStatus.ACCEPTED) {
+                this.forgetSubmission(id);
+                await removeDraftFiles(submission.getFolderPath());
+            }
+            this.deletedThreads.delete(id);
+        } finally {
+            this.deletingThreads.delete(id);
+        }
     }
 
     /** Read a live assignment/status without loading, touching or evicting any cached submission. */
@@ -133,13 +157,13 @@ export class SubmissionsManager {
     public async getSubmissionsList(): Promise<Snowflake[]> {
         const folder = this.storagePath;
         try {
-            const files = (await fs.readdir(folder, { withFileTypes: true })).filter(file => file.isDirectory() && /^\d+$/.test(file.name));
+            const files = (await fs.readdir(folder, { withFileTypes: true })).filter(file => file.isDirectory() && /^\d+$/.test(file.name) && !this.deletedThreads.has(file.name));
             // Deleted drafts can retain a Crea test history. Never resurrect them as submissions.
             const submissions: Snowflake[] = [];
             for (let i = 0; i < files.length; i += 32) {
                 const active = await Promise.all(files.slice(i, i + 32).map(file =>
                     fs.lstat(safeJoinPath(folder, file.name, "submission.json")).then(stat => stat.isFile() ? file.name : null, () => null)));
-                for (const id of active) if (id) submissions.push(id);
+                for (const id of active) if (id && !this.deletedThreads.has(id)) submissions.push(id);
             }
             return submissions;
         }
@@ -160,6 +184,9 @@ export class SubmissionsManager {
      * Purges old submissions that have not been accessed in the last 24 hours.
      */
     async purgeOldSubmissions() {
+        for (const id of this.deletedThreads) {
+            await this.threadDeleted(id).catch(error => console.error("Could not finish removing a deleted submission:", error));
+        }
         const now = Date.now()
         const threshold = 1000 * 60 * 60 * 24 // 1 day
 

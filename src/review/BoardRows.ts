@@ -10,6 +10,7 @@ import type { BoardRow } from "./ReviewBoard.js";
 import { readTurnSnapshot } from "./TurnSnapshot.js";
 import { deriveTurn, type TurnSnapshot } from "./TurnState.js";
 import { reviewPreview } from "./ReviewPreview.js";
+import { RESTJSONErrorCodes } from "discord.js";
 
 /** One submission's row. */
 function boardRow(submission: Submission, snapshot: TurnSnapshot, categories: ReadonlyMap<string, string>, previews: boolean): BoardRow {
@@ -64,11 +65,12 @@ export async function collectRows(holder: GuildHolder, now = Date.now(), preview
         const submission = await holder.getSubmissionsManager().getSubmission(id).catch(() => null);
         if (!submission) continue;
         try {
-            const snapshot = await readTurnSnapshot(submission, now);
+            const snapshot = await readTurnSnapshot(submission, now, true);
             rows.push(boardRow(submission, snapshot, categories, previews));
             endorsers.set(id, [...snapshot.endorsersGiven]);
             authors.set(id, [...snapshot.authors]);
         } catch (error) {
+            if ((error as { code?: number })?.code === RESTJSONErrorCodes.UnknownChannel) continue;
             console.error(`Review board: could not read submission ${id}:`, error);
         }
     }

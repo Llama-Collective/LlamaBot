@@ -3,7 +3,7 @@ import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AnySelectMenuInteraction, ChatInputCommandInteraction } from "discord.js";
-import { ChannelType, MessageFlags, PermissionFlagsBits as P, PermissionsBitField } from "discord.js";
+import { ChannelType, MessageFlags, PermissionFlagsBits as P, PermissionsBitField, RESTJSONErrorCodes } from "discord.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { BotStateConfigs } from "../features/BotState.js";
@@ -351,6 +351,17 @@ test("team workload distinguishes open, changed, waiting and stuck work without 
     assert.equal(loads.filter(load => load.id === "a").length, 1);
     assert.deepEqual(loads[0], { id: "a", limit: 3, open: 2, waiting: 1, changed: 1, unseen: 0, stuck: 1 });
     assert.equal(loads.find(load => load.id === "b")?.limit, 0);
+});
+
+test("review lists exclude a missing Discord thread even if its draft remains on disk", async t => {
+    const { holder, review } = fixture();
+    const deleted = review("150000000000000001");
+    const live = review("150000000000000002");
+    t.mock.method(deleted.submission, "getSubmissionChannel", async (_dontUnarchive: boolean, reportDeleted: boolean) => {
+        if (reportDeleted) throw { code: RESTJSONErrorCodes.UnknownChannel };
+        return null;
+    });
+    assert.deepEqual((await collectRows(holder)).rows.map(row => row.id), [live.submission.getId()]);
 });
 
 test("queue pages include all assignments for the selected category, with a private, actionable first page", async () => {
