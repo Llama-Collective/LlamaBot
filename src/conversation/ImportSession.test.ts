@@ -340,3 +340,47 @@ test("a restricted source cannot be previewed in a wider room or imported into a
     assert.doesNotMatch(f.latest(), /Device/);
     assert.equal(f.jobs().length, 0);
 });
+
+test("explicit nonadjacent links and another thread can become one draft without the intervening conversation", async () => {
+    const f = setup(102);
+    const other = f.text(id(800), ChannelType.PublicThread);
+    f.channels.set(other.id, other);
+    f.messages.set(id(900), item(900, other.id, "Another part of the same build"));
+    const url = (channel: string, key: number) => `https://discord.com/channels/${guildId}/${channel}/${id(key)}`;
+    const selection = `${url(archive, 100)} ${url(archive, 201)} ${url(other.id, 900)}`;
+    await f.send(ping + "make a submission from these posts " + selection);
+    assert.match(f.latest(), /3 selected sources.*3 messages · 1 group/);
+    await f.follow("create all");
+    assert.equal(f.activity.sources.length, 1);
+    const source = f.activity.sources[0];
+    assert.deepEqual(source.messages, [id(100), id(201), id(900)]);
+    assert.deepEqual(source.messageChannels, { [id(900)]: other.id });
+    assert.equal(source.channelId, archive);
+    const start = JSON.stringify(f.activity.posts[0]);
+    assert.ok(start.includes(url(archive, 100)) && start.includes(url(other.id, 900)));
+    assert.doesNotMatch(start, /Correction 99 for that/);
+    await f.send(ping + "make a submission from these posts " + selection);
+    await f.follow("create all");
+    assert.equal(f.activity.posts.length, 1);
+    assert.match(f.latest(), /1 reused/);
+});
+
+test("each selected thread must remain readable when merging or creating across sources", async () => {
+    const f = setup(0);
+    const topics = [f.text(id(800), ChannelType.PublicThread), f.text(id(801), ChannelType.PublicThread)];
+    topics.forEach((topic, index) => {
+        f.channels.set(topic.id, topic);
+        for (let i = 0; i < 3; i++) {
+            const row = item(900 + 3 * index + i, topic.id, "Part " + index + " with evidence " + i);
+            f.messages.set(row.id, row);
+        }
+    });
+    await f.send(ping + `import <#${topics[0].id}> and <#${topics[1].id}>`);
+    assert.match(f.latest(), /6 messages · 2 groups/);
+    await f.follow("merge 1 2");
+    assert.match(f.latest(), /6 messages · 1 group/);
+    f.channels.delete(topics[1].id);
+    await f.follow("create all");
+    assert.equal(f.activity.posts.length, 0);
+    assert.doesNotMatch(f.latest(), /Part 0/);
+});

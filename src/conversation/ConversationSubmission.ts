@@ -28,7 +28,7 @@ type Selection = {
 };
 
 function starter(guild: string, source: ConversationSource, draft: ConversationDraft, omitted: number): string {
-    const url = (id: string) => `https://discord.com/channels/${guild}/${source.channelId}/${id}`;
+    const url = (id: string) => `https://discord.com/channels/${guild}/${source.messageChannels?.[id] ?? source.channelId}/${id}`;
     const [first] = source.messages;
     const last = source.messages.at(-1)!;
     const links = first === last ? `[Source](<${url(first)}>)` : `[First](<${url(first)}>) → [last](<${url(last)}>) of ${source.messages.length} messages`;
@@ -100,8 +100,10 @@ export function makeConversationSubmission(holder: GuildHolder, selection: Selec
         const uploads = attach && copied ? copied.uploads : [];
         const contributors = [...new Set(rows.filter(row => !row.relayed).map(row => row.authorId))];
         const uploaders = [...new Set(uploads.map(file => file.by).filter(id => contributors.includes(id)))];
+        const otherChannels = rows.filter(row => row.channelId && row.channelId !== channel);
         const source: ConversationSource = {
             requestedBy: selection.requester, requestId: selection.command, channelId: channel,
+            ...(otherChannels.length ? { messageChannels: Object.fromEntries(otherChannels.map(row => [row.id, row.channelId!])) } : {}),
             messages: rows.map(row => row.id), evidence: draft.evidence, contributors,
             candidates: uploaders.length ? uploaders : contributors.slice(0, 1), uploads,
         };

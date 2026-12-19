@@ -70,31 +70,37 @@ export function checkedDraft(schema: JSONSchema7, messages: readonly SourceMessa
 
 /** Bound each model call. Keep the endpoints and take evidence throughout even a very long selection. */
 export function draftMaterial(rows: readonly SourceMessage[]) {
-    const material = rows.map((row, index) => ({
-        index, text: row.text.slice(0, 1000), uploads: row.files.slice(0, 10).map(file => file.name.slice(0, 120)),
-    }));
-    let transcript = JSON.stringify(material);
-    const sampled = transcript.length > 23_000;
-    if (sampled) {
-        const score = (row: typeof material[number]) =>
-            (row.uploads.length ? 4 : 0) + (/\b(?:correction|fix|update|actually|instead|changed|final|issue|limit|version)\b/i.test(row.text) ? 3 : 0) +
-            (/\d/.test(row.text) ? 1 : 0) + Math.min(row.text.length, 250) / 250;
-        let slots = Math.min(80, material.length);
-        do {
-            const picked = [material[0]];
-            for (let i = 0; i < slots - 2; i++) {
-                const start = 1 + Math.floor(i * (material.length - 2) / (slots - 2));
-                const end = 1 + Math.floor((i + 1) * (material.length - 2) / (slots - 2));
-                picked.push(material.slice(start, end).reduce((best, row) => score(row) >= score(best) ? row : best));
-            }
-            picked.push(material.at(-1)!);
-            transcript = JSON.stringify(picked.map(row => ({
-                ...row, text: row.text.slice(0, Math.min(1000, Math.floor(15_000 / slots))), uploads: row.uploads.slice(0, 2),
-            })));
-            slots = Math.floor(slots * 0.7);
-        } while (transcript.length > 23_000 && slots >= 2);
+    const excerpt = (index: number, length: number, files: number) => ({
+        index, text: rows[index].text.slice(0, length), uploads: rows[index].files.slice(0, files).map(file => file.name.slice(0, 120)),
+    });
+    // Each entry also contains its index, text and upload keys. Avoid constructing a channel-sized JSON string.
+    if (rows.length < 650) {
+        const transcript = JSON.stringify(rows.map((_, i) => excerpt(i, 1000, 10)));
+        if (transcript.length <= 23_000) return { transcript, sampled: rows.some(row => row.text.length > 1000 || row.files.length > 10) };
     }
-    return { transcript, sampled };
+    const score = (row: SourceMessage) =>
+        (row.files.length ? 4 : 0) + (/\b(?:correction|fix|update|actually|instead|changed|final|issue|limit|version)\b/i.test(row.text) ? 3 : 0) +
+        (/\d/.test(row.text) ? 1 : 0) + Math.min(row.text.length, 250) / 250;
+    let slots = Math.min(80, rows.length);
+    while (slots >= 2) {
+        const picked = [0];
+        for (let i = 0; i < slots - 2; i++) {
+            const start = 1 + Math.floor(i * (rows.length - 2) / (slots - 2));
+            const end = 1 + Math.floor((i + 1) * (rows.length - 2) / (slots - 2));
+            let best = start, ranking = score(rows[start]);
+            for (let index = start + 1; index < end; index++) {
+                const current = score(rows[index]);
+                if (current >= ranking) { best = index; ranking = current; }
+            }
+            picked.push(best);
+        }
+        picked.push(rows.length - 1);
+        const limit = Math.min(1000, Math.floor(15_000 / slots));
+        const transcript = JSON.stringify(picked.map(i => excerpt(i, limit, 2)));
+        if (transcript.length <= 23_000) return { transcript, sampled: true };
+        slots = Math.floor(slots * 0.7);
+    }
+    return { transcript: "[]", sampled: true };
 }
 
 /** A model can supply the draft's wording only. No channel, permissions, files, people or actions come from the model. */

@@ -4,7 +4,7 @@ import { ConversationError, safeTitle, type SourceMessage } from "./Conversation
 export type Grouping = "auto" | "together" | "heading" | "message" | "thread" | "device" | "gap";
 export type Reference = {
     id: string; channel: string; at: number; digest: string;
-    label: string; heading?: string; files: number; device: boolean;
+    label: string; heading?: string; files: number; device: boolean; picked?: boolean;
 };
 export type Scanned = { channel: string; name?: string; rows: Reference[] };
 export type ProposedPost = {
@@ -33,12 +33,28 @@ function post(rows: Reference[], title?: string): ProposedPost {
     return { title: safeTitle(title ?? "") || rows[0].label, rows };
 }
 
-/** A category or forum can have many threads. A thread is always a separate provenance boundary. */
+/** Thread boundaries are the default. An explicit merge keeps each message’s own channel. */
 export function groupPosts(sources: readonly Scanned[], grouping: Grouping): ProposedPost[] {
     const groups: ProposedPost[] = [];
+    if (grouping === "together" && sources.length > 1) {
+        const rows = sources.flatMap(source => source.rows).sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
+        return rows.length ? [{ ...post(rows), separate: true }] : [];
+    }
+    if (grouping === "thread") {
+        const byChannel = new Map<string, ProposedPost>();
+        for (const source of sources) {
+            if (!source.rows.length) continue;
+            const existing = byChannel.get(source.channel);
+            if (existing) {
+                existing.separate = true;
+                for (const row of source.rows) existing.rows.push(row);
+            } else byChannel.set(source.channel, post(source.rows.slice(), source.name));
+        }
+        return [...byChannel.values()];
+    }
     for (const { rows, name } of sources) {
         if (!rows.length) continue;
-        let how = grouping;
+        let how: Grouping = grouping;
         if (how === "auto") {
             if (name) how = "thread";
             else if (rows.some(row => row.heading)) how = "heading";
@@ -126,10 +142,10 @@ export function refine(posts: ProposedPost[], change: Change, page: number): voi
     if (selected.some(group => group.receipt)) throw new ConversationError("Edit existing submissions in their own panels.");
     if (change.kind === "merge") {
         if (ids.length < 2) throw new ConversationError("Pick at least two groups to merge.");
-        if (new Set(selected.map(p => p.rows[0].channel)).size > 1) throw new ConversationError("Merge messages within one channel or thread so the source links remain accurate.");
         const rows = selected.flatMap(p => p.rows).sort((a, b) => BigInt(a.id) < BigInt(b.id) ? -1 : 1);
         const merged = post(rows, selected[0].title);
-        merged.separate = ids.at(-1)! - ids[0] + 1 !== ids.length || selected.some(p => p.separate);
+        merged.separate = ids.at(-1)! - ids[0] + 1 !== ids.length || selected.some(p => p.separate) ||
+            rows.some(r => r.picked || r.channel !== rows[0].channel);
         const removed = new Set(selected);
         const rest = posts.filter(p => !removed.has(p));
         rest.splice(ids[0], 0, merged);

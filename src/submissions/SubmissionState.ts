@@ -17,6 +17,8 @@ export type ConversationSource = {
     requestedBy: Snowflake;
     requestId: Snowflake;
     channelId: Snowflake;
+    /** Only needed for a combined import with sources in several threads. */
+    messageChannels?: Record<Snowflake, Snowflake>;
     messages: Snowflake[];
     evidence: Snowflake[];
     contributors: Snowflake[];

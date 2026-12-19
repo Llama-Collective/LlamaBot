@@ -24,7 +24,7 @@ export const available = (post: ProposedPost) => !post.skip && !post.receipt;
 
 const modes: Record<Grouping, string> = {
     auto: "automatic groups", message: "one per message", heading: "title headings",
-    together: "combined by channel", thread: "one per thread", device: "design files", gap: "30-minute gaps",
+    together: "combined selection", thread: "one per thread", device: "design files", gap: "30-minute gaps",
 };
 
 export const guidance = "Reply with “one per title”, “one per message”, “one per file”, “combine everything”, “merge 1 2”, “split 3 at 2”, “rename 1 Sorter”, “skip 4”, “only 2-5”, “undo” or “help”.";
@@ -39,8 +39,9 @@ export function preview(session: Session, notice = "", ended = false) {
     const count = session.scanned.reduce((sum, item) => sum + item.rows.length, 0);
     const guild = job.holder.getGuildId();
     const prior = job.holder.getBotState().getConfig(BotStateConfigs.CONVERSATION_THREADS);
+    const location = range.picks ? `${range.picks.length} selected sources` : `<#${range.source}>`;
     const lines = [
-        `**${ended ? "Import finished" : "Import preview"} · ${job.id}**  <#${range.source}> · ${count} messages · ${posts.length} groups · ${ready} ready`,
+        `**${ended ? "Import finished" : "Import preview"} · ${job.id}**  ${location} · ${count} ${count === 1 ? "message" : "messages"} · ${posts.length} ${posts.length === 1 ? "group" : "groups"} · ${ready} ready`,
         `${modes[grouping]}${range.includeRelays ? " · bot posts included" : ""} · ${summary(session)} · page ${page + 1}/${pages}`,
     ];
     if (notice) lines.push(notice.slice(0, 450));

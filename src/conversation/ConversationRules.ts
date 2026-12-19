@@ -43,7 +43,7 @@ export function conversationRequest(content: string, botId: string, roleId?: str
 }
 
 export type SourceMessage = {
-    id: string; authorId: string; at: number; text: string; relayed?: boolean;
+    id: string; authorId: string; at: number; text: string; relayed?: boolean; channelId?: string;
     files: { id: string; name: string; url: string; size: number; spoiler: boolean }[];
 };
 export type Range = { start?: string; end?: string; count?: number; thread?: boolean };

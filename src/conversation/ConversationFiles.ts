@@ -25,7 +25,7 @@ export function sourceUploads(rows: readonly SourceMessage[], channelId: string)
             count++;
             if (file.spoiler || !DISCORD_ATTACHMENT_REGEX.test(file.url) || file.size <= 0 || !Number.isSafeInteger(file.size)) continue;
             const url = URL.parse(file.url);
-            if (!url || !url.pathname.startsWith(`/attachments/${channelId}/${file.id}/`)) continue;
+            if (!url || !url.pathname.startsWith(`/attachments/${row.channelId ?? channelId}/${file.id}/`)) continue;
             const name = path.basename(file.name).replace(/[^a-z0-9_.-]/gi, "_").replace(/^\.+/, "").slice(-120);
             if ((!DEVICE.test(name) && !MEDIA.test(name)) || /^SPOILER_/i.test(name)) continue;
             eligible.push({ name, by: row.authorId, messageId: row.id, url: file.url, size: file.size });

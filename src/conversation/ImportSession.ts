@@ -6,9 +6,10 @@ import { answerEphemeral } from "../interaction/Reply.js";
 import { Notifier } from "../notify/Notifier.js";
 import { freshStaff, noPings } from "../staff/Access.js";
 import { findJob, Job, JobStopped } from "../staff/Jobs.js";
-import { ConversationError, safeTitle, type Range } from "./ConversationRules.js";
+import { ConversationError, safeTitle, type Range, type SourceMessage } from "./ConversationRules.js";
 import { makeConversationSubmission } from "./ConversationSubmission.js";
-import { importAccess, readGroup, scanHistory, unchanged, type CommandStamp, type ImportRange } from "./ImportHistory.js";
+import type { Destination } from "./ConversationAccess.js";
+import { checkRange, importAccess, readGroup, scanHistory, unchanged, type CommandStamp, type ImportRange } from "./ImportHistory.js";
 import { groupPosts, PER_PAGE, receiptKey, refine, selectedIndices, type Grouping } from "./ImportPlan.js";
 import { available, currentPage, help, importButton, importControl, pageCount, preview, summary, type Session } from "./ImportPreview.js";
 import { clarify, groupingHint, importRange, importStep, type Step } from "./ImportRequests.js";
@@ -35,7 +36,10 @@ export function importFollowup(holder: GuildHolder, message: Message<true>, dire
     const session = lookup(holder, message.channelId, message.author.id);
     if (!session) return false;
     if (message.reference?.messageId) return message.reference.messageId === session.prompt;
-    return !!directed && (!!importStep(directed) || /^import\b/i.test(directed));
+    if (!directed) return false;
+    const step = importStep(directed);
+    if (step?.kind === "source") return /^(?:import\b|use\b|from\b|include\b|exclude\b|this\b|last\b|<#|https?:\/\/)/i.test(directed);
+    return !!step || /^import\b/i.test(directed);
 }
 
 function snapshotLayout(session: Session) {
@@ -65,25 +69,39 @@ async function createDrafts(session: Session, message: Message<true>, confirmati
         await report(`Import ${job.id} · checking group ${index + 1} · ${summary(session)}. Say “cancel my import” to stop after the current draft.`);
         const access = async () => {
             job.checkpoint();
-            const checked = await importAccess(holder, message, channel);
-            if (checked.source.type === ChannelType.GuildForum ||
-                (range.source !== channel && (!checked.source.isThread() || checked.source.parentId !== range.source))) {
-                throw new ConversationError("The source changed. Check the selected channel and try again.");
+            const channels = new Map<string, typeof group.rows>();
+            for (const ref of group.rows) {
+                const list = channels.get(ref.channel) ?? [];
+                list.push(ref);
+                channels.set(ref.channel, list);
             }
+            const byId = new Map<string, SourceMessage>();
+            let destination: Destination | undefined;
+            for (const [key, refs] of channels) {
+                const checked = await importAccess(holder, message, key);
+                const source = checked.source;
+                const allowed = range.picks ? refs.every(ref => range.picks!.some(pick =>
+                    pick.channel === key && (!pick.message || pick.message === ref.id))) :
+                    key === range.source || source.isThread() && source.parentId === range.source;
+                if (!allowed || source.type === ChannelType.GuildForum || destination && destination.forum.id !== checked.destination.forum.id) {
+                    throw new ConversationError("The source changed. Check the selected channels and try again.");
+                }
+                destination = checked.destination;
+                const rows = await readGroup(source, message, range, { ...group, rows: refs }, job);
+                for (const row of rows) byId.set(row.id, row);
+            }
+            if (!destination || byId.size !== group.rows.length) throw new ConversationError("Check the source messages before trying again.");
             await unchanged(message, origin);
             if (confirmation.id !== origin.id) await unchanged(message, confirmation);
             job.checkpoint();
-            return { source: checked.source, destination: checked.destination };
+            return { rows: group.rows.map(ref => byId.get(ref.id)!), destination };
         };
-        const { source, destination } = await access();
-        const rows = await readGroup(source, message, range, group, job);
+        const { rows, destination } = await access();
         const result = await makeConversationSubmission(holder, {
             requester: origin.by, command: origin.id, channel, rows, title: group.title, destination, receiptKey: receiptKey(group),
             range: { start: rows[0].id, end: rows.at(-1)!.id },
             refresh: async () => {
-                const current = await access();
-                await readGroup(current.source, message, range, group, job);
-                return current.destination;
+                return (await access()).destination;
             },
         });
         group.receipt = result.thread.id;
@@ -103,7 +121,7 @@ async function exchange(session: Session, message: Message<true>, body: string, 
     session.version++;
     const show = async (notice: string, finished = false) => {
         job.checkpoint();
-        if (session.scanned.length) await importAccess(holder, message, session.range.source);
+        if (session.scanned.length) await checkRange(holder, message, session.range);
         job.checkpoint();
         await update(preview(session, notice, finished));
         if (finished) close(session, "completed");
@@ -126,7 +144,7 @@ async function exchange(session: Session, message: Message<true>, body: string, 
                 throw new JobStopped();
             }
             if (!initial) await unchanged(message, origin);
-            if (!initial && session.scanned.length) await importAccess(holder, message, session.range.source);
+            if (!initial && session.scanned.length) await checkRange(holder, message, session.range);
             if (!step) {
                 job.progress("Clarifying the preview");
                 step = await clarify(holder, (session.question ? "Your last question: " + session.question + "\nEditor reply: " : "") + body, currentPage(session), session.page * PER_PAGE + 1);

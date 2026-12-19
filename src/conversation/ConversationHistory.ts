@@ -17,7 +17,7 @@ export function snapshot(message: Message): SourceMessage {
 /** Bot or webhook posts are opt-in for legacy archives. They can never become suggested designers. */
 export function eligibleSnapshot(message: Message, botId: string, role?: string | null, includeRelays = false): SourceMessage | null {
     const relayed = !!message.author.bot || !!message.webhookId;
-    if (message.author.id === botId || (relayed && !includeRelays) || message.system || message.messageSnapshots?.size ||
+    if (message.author.id === botId || message.mentions?.repliedUser?.id === botId || (relayed && !includeRelays) || message.system || message.messageSnapshots?.size ||
         (message.type !== MessageType.Default && message.type !== MessageType.Reply) ||
         /^[!/]/.test(message.content.trim()) || conversationRequest(message.content, botId, role) ||
         message.content.includes(`<@${botId}>`) || message.content.includes(`<@!${botId}>`) ||
@@ -25,7 +25,7 @@ export function eligibleSnapshot(message: Message, botId: string, role?: string 
     const row = snapshot(message);
     if (relayed) {
         row.relayed = true;
-        const fields = (message.embeds ?? []).filter(embed => !embed.url && embed.data.type === "rich")
+        const fields = (message.embeds ?? []).filter(embed => !embed.url && embed.data?.type === "rich")
             .flatMap(embed => [embed.title, embed.description, ...embed.fields.map(field => `${field.name} ${field.value}`)]);
         row.text = safeText([row.text, ...fields].filter(Boolean).join(" ")).slice(0, 5000);
     }

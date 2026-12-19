@@ -44,9 +44,14 @@ export function importRange(holder: GuildHolder, message: Message<true>, text: s
         found.some(match => match[1] !== holder.getGuildId())) {
         throw new ConversationError("Use Discord message links from this server only.");
     }
-    const sources = new Set([...found.map(match => match[2]), ...[...text.matchAll(channelMention)].map(match => match[1])]);
-    const endpoints = found.flatMap(match => match[3] ? [match[3]] : []);
-    if (sources.size > 1 || endpoints.length > 2) throw new ConversationError("Choose one channel or forum. Two message links can mark a range in one channel.");
+    const mentions = [...text.matchAll(channelMention)].map(match => match[1]);
+    const sources = new Set([...found.map(match => match[2]), ...mentions]);
+    let endpoints = found.flatMap(match => match[3] ? [match[3]] : []);
+    const multiple = sources.size > 1 || found.length > 2 || (found.length === 2 &&
+        (endpoints.length !== 2 || /\b(?:these|only|individual|specific|linked|separate) (?:messages|posts|links|threads)\b/i.test(text)));
+    if (multiple && (mentions.length && found.length || /\b(?:between|through|until)\b/i.test(text))) {
+        throw new ConversationError("Choose one channel for a range. For individual posts use message links or public thread mentions.");
+    }
     const source = [...sources][0] ?? message.channelId;
     const explicit = text.match(/\b(?:the )?(?:last|past|previous)\s+([\d,]+)\s+(?:messages?|posts?)\b/i);
     if (!explicit && /\b(?:last|past|previous)\s+\S+\s+(?:messages?|posts?)\b/i.test(text)) {
@@ -57,6 +62,18 @@ export function importRange(holder: GuildHolder, message: Message<true>, text: s
     const range: ImportRange = {
         source, ...fallback, includeRelays: /\b(?:including|include|with) (?:the )?(?:old |legacy )?(?:bots?|webhooks?|relays?|bot posts?)\b/i.test(text),
     };
+    if (multiple) {
+        if (explicit || marked || fallback) throw new ConversationError("Choose a single range or a list of links.");
+        const picks = found.length ? found.map(item => ({ channel: item[2], message: item[3] })) :
+            mentions.map(channel => ({ channel, message: undefined }));
+        const keys = new Set(picks.map(pick => pick.channel + "/" + (pick.message ?? "")));
+        if (keys.size !== picks.length || picks.some(pick => (pick.message && BigInt(pick.message) >= BigInt(cutoff)) ||
+            !pick.message && picks.some(other => other.channel === pick.channel && other.message))) {
+            throw new ConversationError("Remove duplicate or overlapping links and choose earlier posts.");
+        }
+        range.picks = picks;
+        endpoints = [];
+    }
     if (Number(!!explicit) + Number(!!endpoints.length) + Number(marked) > 1) throw new ConversationError("Choose either a count, a pair of links or your message markers.");
     if (endpoints.length) {
         range.start = endpoints[0];
