@@ -85,15 +85,15 @@ export class FeedbackActionButton implements Button<FeedbackActionArgs> {
             await answerEphemeral(interaction, "Only the post's authors, endorsers and editors can correct the feedback list.");
             return;
         }
-        const changed = await submission.run(async () => {
-            const config = submission.getConfigManager();
-            const items = config.getConfig(SubmissionConfigs.FEEDBACK);
-            const item = items.find(entry => entry.id === args.id);
-            if (!item || (args.action === "reopen") === (item.state === "open")) return false;
+        // Bot.inSubmissionThread already holds the submission queue for this panel action.
+        const config = submission.getConfigManager();
+        const items = config.getConfig(SubmissionConfigs.FEEDBACK);
+        const item = items.find(entry => entry.id === args.id);
+        const changed = item && (args.action === "reopen") !== (item.state === "open");
+        if (changed) {
             config.setConfig(SubmissionConfigs.FEEDBACK, items.map(entry => entry.id === args.id ? correctItem(entry, args.action, interaction.user.id, Date.now()) : entry));
             await submission.save();
-            return true;
-        });
+        }
         await interaction.update(feedbackMessage(submission));
         if (changed) await submission.statusUpdated().catch(error => console.error("Failed to redraw the panel after a feedback correction:", error));
     }

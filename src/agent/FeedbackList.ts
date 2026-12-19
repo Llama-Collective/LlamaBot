@@ -1,4 +1,4 @@
-import type { Message, Snowflake } from "discord.js";
+import { ChannelType, type Message, type Snowflake } from "discord.js";
 import { z } from "zod";
 import { isFeatureOn } from "../features/Features.js";
 import type { Submission } from "../submissions/Submission.js";
@@ -7,6 +7,7 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { onRevisionPosted, onSubmissionMessage } from "../submissions/SubmissionHooks.js";
 import { postToMarkdown } from "../utils/MarkdownUtils.js";
 import { addSuggestion, suggestionsOn } from "../review/Suggestions.js";
+import { testingTagSuggestion } from "../review/TestingTags.js";
 import { runAgent } from "./Agent.js";
 import { applyFeedbackBatch, type BatchMessage } from "./FeedbackRules.js";
 import { onFreshSubmission } from "./PendingStore.js";
@@ -48,6 +49,11 @@ const ANSWER = z.object({
         toMessageId: z.string(),
         reason: z.string(),
     }).nullable().describe("A long run of consecutive new messages that is not about this submission at all, else null."),
+    testReport: z.object({
+        outcome: z.enum(["working", "broken", "outdated"]),
+        messageId: z.string(),
+        quote: z.string(),
+    }).nullable().describe("Only an explicit first-hand test result for the current build. Quote 8 to 300 characters of the message exactly. Return null for guesses, plans, contradictory evidence or no report."),
 });
 
 const INSTRUCTIONS = `You keep the feedback list of one submission to a Minecraft technical archive, read from its Discord thread.
@@ -115,7 +121,13 @@ export async function runFeedbackBatch(submission: Submission, readBotMessages =
         if (revision && revision.timestamp > feedbackAt && feedbackAt > 0) newRevisions.push(revision);
     }
     if (messages.length === 0 && newRevisions.length === 0) {
-        if (last) await onFreshSubmission(submission, async fresh => { fresh.getConfigManager().setConfig(SubmissionConfigs.LABELLED_UNTIL, last); });
+        if (last) await onFreshSubmission(submission, async fresh => {
+            const fields = fresh.getConfigManager();
+            if ((fields.getConfig(SubmissionConfigs.LABELLED_UNTIL) || thread.id) !== after) return;
+            fields.setConfig(SubmissionConfigs.LABELLED_UNTIL, last);
+            await fresh.save();
+        });
+        if (all.length === BATCH_MESSAGES && last && last !== after) scheduleFeedbackBatch(submission);
         return;
     }
 
@@ -140,9 +152,14 @@ export async function runFeedbackBatch(submission: Submission, readBotMessages =
     });
     if (!answer) return;
 
+    const report = answer.testReport;
+    const evidence = report && messages.find(message => message.id === report.messageId && !message.author.bot);
+    const forumId = config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
+    const forum = evidence && forumId && suggestionsOn(holder) ? await holder.getGuild().channels.fetch(forumId).catch(() => null) : null;
     const batch: BatchMessage[] = messages.map(message => ({ id: message.id, authorId: message.author.id, at: message.createdTimestamp }));
     await onFreshSubmission(submission, async fresh => {
         const freshConfig = fresh.getConfigManager();
+        if (!isFeatureOn(holder, "submissionAgent") || (freshConfig.getConfig(SubmissionConfigs.LABELLED_UNTIL) || thread.id) !== after) return;
         const result = applyFeedbackBatch(
             { items: freshConfig.getConfig(SubmissionConfigs.FEEDBACK), labels: freshConfig.getConfig(SubmissionConfigs.MESSAGE_LABELS) },
             answer,
@@ -152,6 +169,13 @@ export async function runFeedbackBatch(submission: Submission, readBotMessages =
         freshConfig.setConfig(SubmissionConfigs.MESSAGE_LABELS, result.labels);
         if (last) freshConfig.setConfig(SubmissionConfigs.LABELLED_UNTIL, last as Snowflake);
         freshConfig.setConfig(SubmissionConfigs.AGENT, { tokens: 0, ...freshConfig.getConfig(SubmissionConfigs.AGENT), feedbackAt: Date.now() });
+        if (report && evidence && forum?.type === ChannelType.GuildForum && suggestionsOn(holder)
+            && currentData && evidence.createdTimestamp >= currentData.timestamp && result.labels[evidence.id]?.label !== "chatter"
+            && fresh.getRevisionsManager().getCurrentRevision()?.id === currentData.id && freshConfig.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID) === forumId) {
+            const tags = freshConfig.getConfig(SubmissionConfigs.TAGS);
+            const suggestion = tags && testingTagSuggestion(report, evidence, currentData.id, tags.map(tag => tag.name), forum.availableTags.map(tag => tag.name));
+            if (suggestion) addSuggestion(fresh, suggestion);
+        }
         if (result.offTopic && suggestionsOn(fresh.getGuildHolder())) {
             addSuggestion(fresh, {
                 kind: "move",
@@ -163,6 +187,7 @@ export async function runFeedbackBatch(submission: Submission, readBotMessages =
         await fresh.save();
         await fresh.statusUpdated().catch(error => console.error("Failed to redraw the panel after the feedback batch:", error));
     });
+    if (all.length === BATCH_MESSAGES && last && last !== after) scheduleFeedbackBatch(submission);
 }
 
 onSubmissionMessage("agent-feedback", async (submission, message) => {
