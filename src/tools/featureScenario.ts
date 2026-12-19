@@ -35,6 +35,7 @@ import { VERSION_QUESTION_ID } from '../agent/PreReviewRules.js';
 import { addSuggestion, decideSuggestion } from '../review/Suggestions.js';
 import { refreshBoard } from '../review/BoardMessage.js';
 import { collectRows } from '../review/BoardRows.js';
+import { ReviewCommand } from '../commands/ReviewCommand.js';
 import { digestText } from '../review/StaffDigest.js';
 import { RevisionType } from '../submissions/Revision.js';
 import { draftAnnouncement } from '../announce/AnnouncementDraft.js';
@@ -149,6 +150,12 @@ async function main(): Promise<void> {
         const { rows } = await collectRows(holder);
         check('the open submission is a board row', rows.some(row => row.id === submission.getId()), rows.map(row => `${row.name}: ${row.turn}`).join(' | ').slice(0, 200));
         check('with rotation off the review is unassigned', rows.find(row => row.id === submission.getId())?.assignment?.id === null);
+        const ownRow = rows.find(row => row.id === submission.getId());
+        const category = (await holder.getRepositoryManager().getChannelReferences()).find(item => item.id === sconfig.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID));
+        check('the queue shows the archive category and offers claims only when staff can act', !!category && ownRow?.category === category.code &&
+            !!ownRow.claim === (ownRow.turn === 'reviewers' || ownRow.turn === 'editor'));
+        const reviewCommands = new ReviewCommand().getBuilder(holder).toJSON().options ?? [];
+        check('the guild offers assignment, capacity, workload and queue commands', ['editor', 'capacity', 'workload', 'queue'].every(name => reviewCommands.some(option => option.name === name)));
         await submission.run(() => holder.getEditorRotation().change(submission, { action: 'claim', by: botId, manage: true }));
         check('the bot cannot claim its own review', !sconfig.getConfig(SubmissionConfigs.ASSIGNED_EDITOR));
         await refreshBoard(holder, boardChannelId);

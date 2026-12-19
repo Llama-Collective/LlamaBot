@@ -77,6 +77,7 @@ const pageCodec = (name: string) => codec<Page>(name, value => [value.scan, Stri
     args[0] && /^\d+$/.test(args[1]) && Number.isSafeInteger(Number(args[1])) ? { scan: args[0], offset: Number(args[1]) } : null);
 
 export class ResolveReportMenu implements Menu<Page> {
+    readonly queuesTarget = true;
     readonly customId = pageCodec("health-resolve");
     getID() { return this.customId.id; }
     getBuilder(scan: string) {
@@ -91,7 +92,8 @@ export class ResolveReportMenu implements Menu<Page> {
         const submission = matches && await holder.getSubmissionsManager().getSubmission(id);
         let resolved = false;
         if (submission) {
-            const apply = async () => {
+            await submission.run(async () => {
+                if (!isFeatureOn(holder, "archiveHealth")) return;
                 const config = submission.getConfigManager();
                 const items = config.getConfig(SubmissionConfigs.FEEDBACK);
                 if (!items.some(item => item.id === reportId && item.report && item.state === "open")) return;
@@ -100,9 +102,7 @@ export class ResolveReportMenu implements Menu<Page> {
                 if (isFeatureOn(holder, "panel")) schedulePanelRedraw(submission);
                 requestHealthScan(holder);
                 resolved = true;
-            };
-            if (interaction.channelId === id) await apply();
-            else await submission.run(apply);
+            });
         }
         await interaction.editReply({ content: resolved ? "Report resolved." : "The list changed. Open /review health again.", embeds: [], components: [] });
     }
@@ -139,11 +139,12 @@ export const tidyCommand = {
 async function decide(holder: GuildHolder, interaction: ButtonInteraction | AnySelectMenuInteraction, args: Page, selected: number[], accept: boolean) {
     if (!await allowed(holder, interaction, true)) return;
     await interaction.deferUpdate();
-    const result = await decideTidiness(holder, interaction.user.id, interaction.channelId, args.scan, args.offset, selected, accept);
+    const result = await decideTidiness(holder, interaction.user.id, args.scan, args.offset, selected, accept);
     await interaction.editReply({ content: result, embeds: [], components: [], allowedMentions: { parse: [] } });
 }
 
 export class TidyMenu implements Menu<Page> {
+    readonly queuesTarget = true;
     readonly customId = pageCodec("health-tidy");
     getID() { return this.customId.id; }
     getBuilder(page: Page, lines: string[]) {
@@ -158,6 +159,7 @@ export class TidyMenu implements Menu<Page> {
 type Batch = Page & { accept: boolean };
 const wholePage = pageCodec("health-batch");
 export class TidyButton implements Button<Batch> {
+    readonly queuesTarget = true;
     readonly customId = codec<Batch>(wholePage.id, value => [value.scan, String(value.offset), value.accept ? "apply" : "dismiss"], args => {
         const page = wholePage.read(args);
         return page && (args[2] === "apply" || args[2] === "dismiss") ? { ...page, accept: args[2] === "apply" } : null;

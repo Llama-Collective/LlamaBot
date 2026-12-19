@@ -15,6 +15,7 @@ import { isAdmin, isEditor, isModerator } from "../permissions/Permissions.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { isOpenStatus } from "../submissions/SubmissionRules.js";
+import type { EditorChange } from "../submissions/SubmissionState.js";
 import { editorButton, editorButtonId } from "../submissions/sections/AssignmentSection.js";
 import { assignmentStamp, type EditorCandidate, type EditorRequest } from "./AssignmentRules.js";
 import { isStaff } from "./BoardMessage.js";
@@ -22,6 +23,10 @@ import { openSubmissions } from "./OpenSubmissions.js";
 
 type ManualAction = Extract<EditorRequest, { manage: boolean }>["action"];
 const ACTIONS = ["claim", "release", "handoff", "assign"] as const;
+const ACTIVITY: Record<EditorChange["action"], string> = {
+    claim: "claimed", assign: "assigned", handoff: "handed off", release: "released",
+    automatic: "assigned by rotation", ineligible: "editor no longer eligible", closed: "review closed",
+};
 
 async function review(holder: GuildHolder, interaction: RepliableInteraction) {
     if (!isFeatureOn(holder, "editorAssignments") || !isStaff(interaction, holder)) {
@@ -44,19 +49,25 @@ async function showEditors(holder: GuildHolder, interaction: ButtonInteraction |
     for (const event of history.slice(-3).reverse()) {
         const actor = event.by === "bot" ? "LlamaBot" : `<@${event.by}>`;
         const note = event.note ? ` · ${escapeMarkdown(event.note).slice(0, 300)}` : "";
-        lines.push(`<t:${Math.floor(event.at / 1000)}:R> · ${actor} · ${event.action} · ${event.to ? `<@${event.to}>` : "unassigned"}${note}`);
+        const from = event.from && event.from !== event.by ? `<@${event.from}> → ` : "";
+        const to = event.to ? `<@${event.to}>` : "unassigned";
+        lines.push(`<t:${Math.floor(event.at / 1000)}:R> · ${actor} · ${ACTIVITY[event.action]} · ${from}${to}${note}`);
     }
     const components: ActionRowBuilder<StringSelectMenuBuilder>[] = [];
     const canChange = !current || current === interaction.user.id || isModerator(interaction) || isAdmin(interaction);
+    if (current && !canChange) lines.push("The assigned editor or a moderator can hand off this review.");
     if (canChange && isOpenStatus(config.getConfig(SubmissionConfigs.STATUS))) {
         const channel = await submission.getSubmissionChannel(true);
         if (channel) {
             const choices = await holder.getEditorRotation().candidates(submission, channel);
             const mayClaim = interaction.inCachedGuild() && isEditor(interaction, holder)
                 && holder.getEditorRotation().canReview(submission, channel, interaction.member);
-            const menu = new EditorMenu().getBuilder(assignmentStamp(current, history), current, choices.filter(choice => choice.id !== interaction.user.id), mayClaim);
+            const others = choices.filter(choice => choice.id !== interaction.user.id || !!current);
+            const menu = new EditorMenu().getBuilder(assignmentStamp(current, history), current, others, mayClaim);
             if (menu.options.length) components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
-            if (!choices.length) lines.push("No other editors are available for a handoff.");
+            if (!others.length) lines.push("No other editors are available for a handoff.");
+            else lines.push("Editors are listed by open workload, then category interest and time since their last assignment.");
+            if (mayClaim && !current) lines.push("Claiming volunteers you for this draft even if you have paused new assignments.");
             lines.push("Use /review editor to include a staff note. Set your limit with /review capacity.");
         }
     }
@@ -83,7 +94,7 @@ export class EditorMenu implements Menu<string> {
         const menu = new StringSelectMenuBuilder().setCustomId(this.customId.write(stamp)).setPlaceholder("Manage this review…");
         if (!current && mayClaim) menu.addOptions({ label: "Claim this review", value: "claim" });
         if (current) menu.addOptions({ label: "Return to the unassigned queue", value: "release" });
-        if (candidates.length) menu.addOptions({ label: `${current ? "Hand off to" : "Assign"} next available editor`, value: "handoff" });
+        if (current && candidates.length) menu.addOptions({ label: "Hand off to next available editor", value: "handoff" });
         for (const editor of candidates.slice(0, 25 - menu.options.length)) {
             const load = editor.limit === null ? String(editor.active) : `${editor.active}/${editor.limit}`;
             menu.addOptions({
@@ -150,6 +161,6 @@ export const capacityCommand = {
         const dnc = (await holder.getUserManager().getUserData(id))?.doNotContact;
         const availability = limits[id] === 0 ? "New assignments paused." : `Limit: ${limits[id] ?? "unlimited"}.`;
         const contact = dnc ? " Automatic contact is off. Use /togglednc to rejoin rotation." : "";
-        await interaction.editReply(`You have ${count} open review${count === 1 ? "" : "s"}. ${availability}${contact}\nUse /review queue filter:assigned to see your work.`);
+        await interaction.editReply(`You have ${count} open review${count === 1 ? "" : "s"}. ${availability}${contact}\nUse /review queue filter:assigned to see your work. You can always volunteer for one eligible review, even while paused.`);
     },
 };

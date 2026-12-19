@@ -24,8 +24,8 @@ export const FeedbackIds = {
 /** Leave the fifth action row for paging, so even older items can be corrected or reopened. */
 export const FEEDBACK_PAGE = 4;
 
-export function visibleFeedback(items: readonly FeedbackItem[], agent: boolean, reports: boolean): FeedbackItem[] {
-    return items.filter(item => item.report ? reports : agent);
+export function visibleFeedback(items: readonly FeedbackItem[], agent: boolean, reports: boolean, manual = false): FeedbackItem[] {
+    return items.filter(item => item.report ? reports : agent || (manual && item.source === "person"));
 }
 
 export function ageText(at: number, now: number): string {

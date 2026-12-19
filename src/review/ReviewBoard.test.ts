@@ -73,7 +73,7 @@ test("editor filters include owned work waiting for its author and show unassign
         row("c", { assignment: assigned, turn: "editor" }),
         row("d", { assignment: open, turn: "author" }),
     ];
-    assert.deepEqual(boardRows(rows, "assigned", "e", NOW).map(item => item.id), ["a", "c"]);
+    assert.deepEqual(boardRows(rows, "assigned", "e", NOW).map(item => item.id), ["c", "a"]);
     assert.deepEqual(boardRows(rows, "unassigned", "e", NOW).map(item => item.id), ["b"]);
     assert.match(boardText(rows, "assigned", "e", NOW), /draft changed since last look/);
     assert.match(boardText(rows, "all", null, NOW), /1 unassigned/);

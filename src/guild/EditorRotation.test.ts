@@ -1,6 +1,7 @@
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { AnySelectMenuInteraction, ChatInputCommandInteraction } from "discord.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { BotStateConfigs } from "../features/BotState.js";
@@ -14,6 +15,8 @@ const { SubmissionConfigs } = await import("../submissions/SubmissionConfigs.js"
 const { EditorRotation } = await import("./EditorRotation.js");
 const { ReviewCommand } = await import("../commands/ReviewCommand.js");
 const { EditorMenu } = await import("../review/AssignmentControls.js");
+const { QueueClaimMenu, claimControls, workloads } = await import("../review/QueueClaims.js");
+const { collectRows } = await import("../review/BoardRows.js");
 
 function fixture() {
     const holder = fakeGuild(["panel", "reviewBoard", "editorAssignments"]);
@@ -39,6 +42,7 @@ function fixture() {
     Object.assign(holder, {
         getGuild: () => ({ roles: { cache: roles }, members: { fetch: async (id: string) => members.get(id) } }),
         getGuildFolder: () => ".",
+        getRepositoryManager: () => ({ getChannelReferences: async () => [{ id: "sorters", code: "IS" }] }),
         getSubmissionsManager: () => manager,
         getUserSubscriptionManager: () => ({ getSubscribersForChannel: async () => ["b"] }),
         getUserManager: () => ({ getUserData: async (id: string) => ({ doNotContact: id === "dnc" }) }),
@@ -49,6 +53,12 @@ function fixture() {
         const fields = new ConfigManager("unused.json");
         fields.setConfig(SubmissionConfigs.AUTHORS, [{ type: AuthorType.DiscordExternal, username: "author", id: "author", iconURL: "" }]);
         fields.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.NEED_ENDORSEMENT);
+        fields.setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, "sorters");
+        fields.setConfig(SubmissionConfigs.TAGS, []);
+        fields.setConfig(SubmissionConfigs.ATTACHMENTS, []);
+        fields.setConfig(SubmissionConfigs.IMAGES, []);
+        fields.setConfig(SubmissionConfigs.NAME, `Review ${id}`);
+        const revision = { id: "150000000000000040", timestamp: Date.now() - 8 * 86400_000 };
         const channel = {
             ownerId: "owner", permissionsFor: (member: { id: string }) => ({ has: () => member.id !== "inaccessible" }),
         };
@@ -56,15 +66,31 @@ function fixture() {
         const submission = {
             getId: () => id, getConfigManager: () => fields, getGuildHolder: () => holder,
             getSubmissionChannel: async () => channel, save: async () => {},
+            getRevisionsManager: () => ({ getCurrentRevision: () => revision, getRevisionById: async () => revision }),
+            areEndorsersRequired: () => true, getRequiredEndorsementsCount: () => 1,
             run: queue.run.bind(queue),
         } as unknown as Submission;
         submissions.set(id, submission);
-        return { submission, fields, owner: () => fields.getConfig(SubmissionConfigs.ASSIGNED_EDITOR) };
+        return { submission, fields, revision, owner: () => fields.getConfig(SubmissionConfigs.ASSIGNED_EDITOR) };
     }
     return { holder, config, rotation, members, review, sent };
 }
 
 const auto = { action: "automatic", by: "bot" } as const;
+
+test("automatic picks wait for a reviewable submission and skip those already ready to publish", async () => {
+    const { rotation, review, sent } = fixture();
+    const item = review("1");
+    for (const status of [SubmissionStatus.NEW, SubmissionStatus.WAITING]) {
+        item.fields.setConfig(SubmissionConfigs.STATUS, status);
+        await rotation.change(item.submission, auto);
+    }
+    assert.equal(item.owner(), "");
+    assert.deepEqual(sent, []);
+    item.fields.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.NEED_ENDORSEMENT);
+    await rotation.change(item.submission, auto);
+    assert.equal(item.owner(), "b");
+});
 
 test("two simultaneous reviews respect workload, subscriptions, duplicate roles, capacity, authorship and access", async () => {
     const { holder, rotation, review, sent } = fixture();
@@ -141,4 +167,82 @@ test("the menu shows real capacity, fits Discord and stale actions stop after th
     assert.doesNotMatch(JSON.stringify(command.getBuilder(holder).toJSON()), /assigned to me/);
     assert.match(await rotation.change(item.submission, { action: "claim", by: "a", manage: false }), /turned off/);
     assert.equal(item.owner(), "");
+});
+
+test("a private queue offers only volunteer work and rechecks drafts, access and assignment history on selection", async () => {
+    const { holder, review, members, rotation, sent } = fixture();
+    const first = review("150000000000000001"), second = review("150000000000000002");
+    const third = review("150000000000000003");
+    const { rows, authors } = await collectRows(holder);
+    const responder = (user: string) => ({
+        user: { id: user }, member: members.get(user), inCachedGuild: () => true, inGuild: () => true,
+        memberPermissions: { has: () => false },
+    });
+    const controls = (id: string) => claimControls(holder, responder(id) as unknown as ChatInputCommandInteraction, rows, authors, Date.now());
+    assert.equal(controls("author").length, 0);
+    assert.equal(controls("owner").length, 0);
+    const options = controls("a")[0].components[0].toJSON().options;
+    assert.equal(options.length, 3);
+    assert.match(options[0].label, /^IS · Review/);
+    assert.match(options[0].description!, /Stuck/);
+    const menu = new QueueClaimMenu();
+    const replies: string[] = [];
+    function action(id: string, pos: number) {
+        return menu.execute(holder, {
+            ...responder(id), values: [options[pos].value], deferUpdate: async () => {},
+            editReply: async (message: { content: string }) => replies.push(message.content),
+        } as unknown as AnySelectMenuInteraction);
+    }
+    first.revision.id = "150000000000000041";
+    await action("a", 0);
+    assert.match(replies.at(-1)!, /draft or its assignment changed/);
+    assert.equal(first.owner(), "");
+    await action("inaccessible", 1);
+    assert.equal(second.owner(), "");
+    await Promise.all([action("a", 1), action("b", 1)]);
+    assert.equal(second.owner(), "a");
+    assert.equal(second.fields.getConfig(SubmissionConfigs.EDITOR_HISTORY).length, 1);
+    await rotation.change(second.submission, { action: "release", by: "a", manage: false });
+    await action("b", 1);
+    assert.equal(second.owner(), "");
+    third.fields.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.ACCEPTED);
+    await action("b", 2);
+    assert.equal(third.owner(), "");
+    assert.deepEqual(sent, []);
+});
+
+test("team workload distinguishes open, changed, waiting and stuck work without counting roles twice", async () => {
+    const { holder, review, rotation } = fixture();
+    const first = review("150000000000000001"), second = review("150000000000000002");
+    const third = review("150000000000000003");
+    for (const item of [first, second, third]) item.fields.setConfig(SubmissionConfigs.ASSIGNED_EDITOR, "a");
+    first.fields.setConfig(SubmissionConfigs.LAST_LOOKED, { a: { at: Date.now(), revisionId: "previous" } });
+    second.fields.setConfig(SubmissionConfigs.IMAGES, null);
+    third.fields.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.REJECTED);
+    const { rows } = await collectRows(holder);
+    const roster = await rotation.roster();
+    assert.equal(roster.has("bot"), false);
+    const loads = workloads([...roster.keys()], rows, { a: 3, b: 0 }, Date.now());
+    assert.equal(loads.filter(load => load.id === "a").length, 1);
+    assert.deepEqual(loads[0], { id: "a", limit: 3, open: 2, waiting: 1, changed: 1, unseen: 0, stuck: 1 });
+    assert.equal(loads.find(load => load.id === "b")?.limit, 0);
+});
+
+test("queue pages include all assignments for the selected category, with a private, actionable first page", async () => {
+    const { holder, review, members } = fixture();
+    for (let i = 0; i < 12; i++) review(String(150000000000000000n + BigInt(i)));
+    const replies: { embeds: { toJSON(): { title: string; description: string; footer: { text: string } } }[]; components: unknown[] }[] = [];
+    const interaction = {
+        member: members.get("a"), user: { id: "a" }, inCachedGuild: () => true, inGuild: () => true, memberPermissions: { has: () => false },
+        options: { getSubcommand: () => "queue", getInteger: () => 1, getString: (name: string) => name === "category" ? "is" : "all" },
+        deferReply: async () => {}, editReply: async (options: typeof replies[number]) => replies.push(options),
+    } as unknown as ChatInputCommandInteraction;
+    const command = new ReviewCommand();
+    assert.equal(command.usesThreadQueue(interaction), false);
+    await command.execute(holder, interaction);
+    const page = replies[0].embeds[0].toJSON();
+    assert.match(page.footer.text, /12 reviews · Page 1 of 2/);
+    assert.match(page.title, /IS/);
+    assert.match(page.description, /12 unassigned/);
+    assert.equal(replies[0].components.length, 1);
 });

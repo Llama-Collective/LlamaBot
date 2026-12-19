@@ -68,7 +68,7 @@ async function editDraft(holder: GuildHolder, change: Extract<Tidy, { kind: "sec
     await submission.statusUpdated();
 }
 
-async function applyChange(holder: GuildHolder, change: Tidy, editor: string, channelId: string) {
+async function applyChange(holder: GuildHolder, change: Tidy, editor: string) {
     if (change.kind === "dictionary") return proposeTerm(holder, change);
     const repo = holder.getRepositoryManager();
     if (change.kind === "version") {
@@ -84,14 +84,12 @@ async function applyChange(holder: GuildHolder, change: Tidy, editor: string, ch
     }
     const submission = await holder.getSubmissionsManager().getSubmission(change.entryId);
     if (!submission) throw new Error("The submission is no longer available.");
-    const apply = () => editDraft(holder, change, submission, editor);
-    if (channelId === submission.getId()) return apply(); // The dispatcher already holds this queue.
-    return submission.run(apply);
+    return submission.run(() => editDraft(holder, change, submission, editor));
 }
 
 /** One screenful or selected rows. Keep any failed items for the editor, even when others succeeded. */
 export async function decideTidiness(
-    holder: GuildHolder, editor: string, channelId: string, scan: string, offset: number,
+    holder: GuildHolder, editor: string, scan: string, offset: number,
     selection: readonly number[], accept: boolean,
 ): Promise<string> {
     return healthQueue(holder).run(async () => {
@@ -106,7 +104,7 @@ export async function decideTidiness(
         for (const item of items) {
             if (!isFeatureOn(holder, "archiveHealth")) break;
             try {
-                if (accept) await applyChange(holder, item, editor, channelId);
+                if (accept) await applyChange(holder, item, editor);
                 done.add(tidyKey(item));
             } catch (error) {
                 console.error(`Could not apply archive cleanup for ${item.code}:`, error instanceof Error ? error.message : "unknown error");

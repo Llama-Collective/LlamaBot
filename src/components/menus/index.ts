@@ -1,6 +1,7 @@
 import { SetArchiveCategoriesMenu } from "./SetArchiveCategoriesMenu.js";
 import { BoardSuggestionMenu } from "../../review/BoardMessage.js";
 import { EditorMenu } from "../../review/AssignmentControls.js";
+import { QueueClaimMenu } from "../../review/QueueClaims.js";
 import { ResolveReportMenu, TidyMenu } from "../../health/HealthReview.js";
 import { SetArchiveCategoryMenu } from "./SetArchiveCategoryMenu.js";
 import { SetArchiveChannelMenu } from "./SetArchiveChannelMenu.js";
@@ -23,6 +24,7 @@ export function getMenus() {
         new SetArchiveCategoriesMenu(),
         new BoardSuggestionMenu(),
         new EditorMenu(),
+        new QueueClaimMenu(),
         new ResolveReportMenu(),
         new TidyMenu(),
         new SetEndorseRolesMenu(),

@@ -8,7 +8,8 @@ import { withSubmission } from "../interaction/SubmissionGuard.js";
 import { canEditSubmission } from "../permissions/Permissions.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
-import { correctItem, FeedbackIds, FEEDBACK_PAGE, itemLine, listOrder, visibleFeedback, type FeedbackActionArgs } from "./FeedbackDisplay.js";
+import { correctItem, FeedbackIds, FEEDBACK_PAGE, itemLine, listOrder, type FeedbackActionArgs } from "./FeedbackDisplay.js";
+import { feedbackFor } from "./FeedbackAccess.js";
 
 /**
  * The feedback list, for anyone involved (decision 72: kept by the agent, corrected by people): the panel's
@@ -17,9 +18,7 @@ import { correctItem, FeedbackIds, FEEDBACK_PAGE, itemLine, listOrder, visibleFe
  */
 
 function currentFeedback(submission: Submission) {
-    const holder = submission.getGuildHolder();
-    return listOrder(visibleFeedback(submission.getConfigManager().getConfig(SubmissionConfigs.FEEDBACK),
-        isFeatureOn(holder, "submissionAgent"), isFeatureOn(holder, "archiveHealth")));
+    return listOrder(feedbackFor(submission));
 }
 
 function feedbackMessage(submission: Submission, requested = 0, now = Date.now()): InteractionUpdateOptions & { content: string } {
@@ -56,8 +55,8 @@ function feedbackMessage(submission: Submission, requested = 0, now = Date.now()
 }
 
 async function involved(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<Submission | null> {
-    if (!isFeatureOn(guildHolder, "submissionAgent") && !isFeatureOn(guildHolder, "archiveHealth")) {
-        await answerEphemeral(interaction, "The submission agent is not turned on for this archive.");
+    if (!isFeatureOn(guildHolder, "submissionAgent") && !isFeatureOn(guildHolder, "archiveHealth") && !isFeatureOn(guildHolder, "messageMenu")) {
+        await answerEphemeral(interaction, "Feedback is turned off for this archive.");
         return null;
     }
     return withSubmission(guildHolder, interaction, null);

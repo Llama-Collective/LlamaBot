@@ -53,4 +53,6 @@ test("switching off an individual feature also hides old actions belonging to th
     assert.deepEqual(visibleFeedback([base, report], false, true), [report]);
     assert.deepEqual(visibleFeedback([base, report], true, false), [base]);
     assert.deepEqual(visibleFeedback([base, report], false, false), []);
+    const manual = { ...base, source: "person" as const };
+    assert.deepEqual(visibleFeedback([base, manual, report], false, false, true), [manual]);
 });

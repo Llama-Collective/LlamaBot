@@ -19,6 +19,8 @@ import { answerEphemeral } from "../interaction/Reply.js";
  * private; changes are committed to the archive repository.
  */
 export class GuideCommand implements Command {
+    usesThreadQueue() { return false; }
+
     getID(): string {
         return "guide";
     }

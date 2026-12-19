@@ -77,7 +77,7 @@ test("a batch decision applies once across simultaneous editors, preserves text 
     const snapshot = (await scanHealth(holder))!;
     assert.equal(snapshot.pending[0].kind, "version");
     assert.equal(entry.getData().versionRange, undefined);
-    const decisions = await Promise.all(["editor1", "editor2"].map(by => decideTidiness(holder, by, "staff", snapshot.scan, 0, [0], true)));
+    const decisions = await Promise.all(["editor1", "editor2"].map(by => decideTidiness(holder, by, snapshot.scan, 0, [0], true)));
     assert.equal(decisions.filter(text => text.includes("Applied 1")).length, 1);
     assert.equal(commits.length, 1);
     assert.equal(state.getConfig(HEALTH)?.pending.length, 0);
@@ -92,7 +92,7 @@ test("a changed post cannot be tidied from a stale view", async t => {
     const snapshot = (await scanHealth(holder))!;
     entry.getData().updatedAt++;
     t.mock.method(console, "error", () => {});
-    const result = await decideTidiness(holder, "editor", "staff", snapshot.scan, 0, [0], true);
+    const result = await decideTidiness(holder, "editor", snapshot.scan, 0, [0], true);
     assert.match(result, /Still pending/);
     assert.equal(commits.length, 0);
     assert.equal(state.getConfig(HEALTH)?.pending.length, 1);

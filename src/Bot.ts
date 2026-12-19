@@ -353,13 +353,14 @@ export class Bot {
                 if (!command) return
 
                 try {
+                    const useQueue = !interaction.isChatInputCommand() || (command as Command).usesThreadQueue?.(interaction) !== false;
                     await this.inSubmissionThread(guildHolder, interaction, async () => {
                         if (interaction.isContextMenuCommand()) {
                             await (command as ContextMenuCommand).execute(guildHolder, interaction as ContextMenuCommandInteraction)
                         } else {
                             await (command as Command).execute(guildHolder, interaction as ChatInputCommandInteraction)
                         }
-                    })
+                    }, useQueue)
                 } catch (error) {
                     console.error(error)
                     return answerEphemeral(interaction, 'An error occurred while executing the command.');
@@ -375,7 +376,7 @@ export class Bot {
                 }
 
                 try {
-                    await this.inSubmissionThread(guildHolder, interaction, () => button.execute(guildHolder, interaction, value))
+                    await this.inSubmissionThread(guildHolder, interaction, () => button.execute(guildHolder, interaction, value), !button.queuesTarget)
                 } catch (error) {
                     console.error(error)
                     return answerEphemeral(interaction, 'An error occurred while executing the button.');
@@ -391,7 +392,7 @@ export class Bot {
                 }
 
                 try {
-                    await this.inSubmissionThread(guildHolder, interaction, () => menu.execute(guildHolder, interaction, value))
+                    await this.inSubmissionThread(guildHolder, interaction, () => menu.execute(guildHolder, interaction, value), !menu.queuesTarget)
                 } catch (error) {
                     console.error(error)
                     return answerEphemeral(interaction, 'An error occurred while executing the menu.');
@@ -553,7 +554,9 @@ export class Bot {
      * Runs an interaction's handler as work on the submission whose thread it is in, if any (Submission.run): it
      * waits at most 1.5 s for earlier work on that submission, leaving time to answer within Discord's 3 s.
      */
-    private async inSubmissionThread<T>(guildHolder: GuildHolder, interaction: Interaction, handler: () => Promise<T>): Promise<T> {
+    private async inSubmissionThread<T>(guildHolder: GuildHolder, interaction: Interaction, handler: () => Promise<T>, useQueue = true): Promise<T> {
+        // A queue action can point at another thread or at this one. Never take two submission queues or enter one twice.
+        if (!useQueue) return handler();
         const channel = interaction.channel;
         if (channel?.isThread() && channel.parentId === guildHolder.getSubmissionsChannelId()) {
             const submission = await guildHolder.getSubmissionsManager().getSubmission(channel.id);

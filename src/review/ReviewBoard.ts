@@ -16,6 +16,9 @@ export type BoardRow = {
     id: string;
     name: string;
     url: string;
+    category?: string;
+    /** The draft and assignment state offered in the private queue's claim menu. */
+    claim?: { revision: string; stamp: string };
     turn: Turn;
     /** The panel's "what happens next" line. */
     line: string;
@@ -46,6 +49,7 @@ export function boardRows(rows: readonly BoardRow[], filter: BoardFilter, viewer
         .sort((a, b) => {
             const stuckA = isStuck(a, now), stuckB = isStuck(b, now);
             if (stuckA !== stuckB) return stuckA ? -1 : 1;
+            if (filter === "assigned" && (a.turn === "author") !== (b.turn === "author")) return a.turn === "author" ? 1 : -1;
             return (a.waitingSince ?? now) - (b.waitingSince ?? now);
         });
 }
@@ -68,11 +72,12 @@ export function rowLine(row: BoardRow, now: number): string {
     const wait = waited(row.waitingSince, now);
     const assignment = row.assignment ? ` · ${assignmentLine(row.assignment)}` : "";
     const line = row.line.length <= 140 ? row.line : `${row.line.slice(0, 139)}…`;
-    return `• [${name}](${row.url}) · ${line}${wait ? ` · ${wait}` : ""}${assignment}`;
+    const category = row.category ? `${row.category} · ` : "";
+    return `• ${category}[${name}](${row.url}) · ${line}${wait ? ` · ${wait}` : ""}${assignment}`;
 }
 
 /** The board's sections as Markdown lines, cut to fit an embed (4,096 characters). */
-export function boardText(rows: readonly BoardRow[], filter: BoardFilter, viewer: string | null, now: number, extra: readonly { title: string; lines: string[] }[] = [], limit = 4000): string {
+export function boardText(rows: readonly BoardRow[], filter: BoardFilter, viewer: string | null, now: number, extra: readonly { title: string; lines: string[] }[] = [], limit = 4000, unassignedTotal?: number): string {
     const listed = boardRows(rows, filter, viewer, now);
     const groups: [string, BoardRow[]][] = [
         ["Stuck (waiting 7 days or more)", listed.filter(row => isStuck(row, now))],
@@ -94,7 +99,7 @@ export function boardText(rows: readonly BoardRow[], filter: BoardFilter, viewer
     };
     if (listed.length === 0) push(filter === "all" ? "Nothing is waiting on reviewers or editors." : "Nothing matches.");
     if (filter === "all" && listed.some(row => row.assignment)) {
-        const unassigned = listed.filter(row => row.assignment?.id === null).length;
+        const unassigned = unassignedTotal ?? listed.filter(row => row.assignment?.id === null).length;
         push(`${unassigned} unassigned · /review queue filter:assigned for your reviews`);
     }
     for (const [title, group] of groups) {

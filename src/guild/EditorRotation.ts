@@ -11,6 +11,7 @@ import { openSubmissions } from "../review/OpenSubmissions.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { isOpenStatus } from "../submissions/SubmissionRules.js";
+import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import type { EditorChange } from "../submissions/SubmissionState.js";
 import { schedulePanelRedraw } from "../submissions/sections/LastLooked.js";
 import { isDiscordAuthor } from "../utils/AuthorUtils.js";
@@ -75,8 +76,12 @@ export class EditorRotation {
         return !!channel.permissionsFor(member)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]);
     }
 
-    /** The roster is deduplicated across editor roles. A self-claim can be made even when automatic contact is off. */
-    async candidates(submission: Submission, channel: TextThreadChannel, selfClaim?: string): Promise<EditorCandidate[]> {
+    /** Workload and assignment use the same roster, even with overlapping roles. */
+    async roster(): Promise<Map<string, GuildMember>> {
+        return new Map((await this.getEditors()).filter(member => !member.user.bot).map(member => [member.id, member]));
+    }
+
+    async candidates(submission: Submission, channel: TextThreadChannel): Promise<EditorCandidate[]> {
         const holder = this.guildHolder;
         const counts = new Map<string, number>();
         for (const { id, editor } of await openSubmissions(holder)) {
@@ -87,18 +92,15 @@ export class EditorRotation {
         const state = holder.getBotState();
         const capacity = state.getConfig(BotStateConfigs.EDITOR_CAPACITY);
         const last = state.getConfig(BotStateConfigs.LAST_ASSIGNED);
-        const roster = new Map((await this.getEditors()).map(member => [member.id, member]));
+        const roster = await this.roster();
         const editors: EditorCandidate[] = [];
         for (const [id, member] of roster) {
-            if (selfClaim && selfClaim !== id) continue;
             if (id === config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR) || !this.canReview(submission, channel, member)) continue;
-            if (!selfClaim) {
-                const optedOut = await holder.getUserManager().getUserData(id).then(data => data?.doNotContact, () => true);
-                if (optedOut) continue;
-            }
+            const optedOut = await holder.getUserManager().getUserData(id).then(data => data?.doNotContact, () => true);
+            if (optedOut) continue;
             editors.push({
                 id, name: member.displayName, active: counts.get(id) ?? 0,
-                limit: selfClaim ? null : capacity[id] ?? null,
+                limit: capacity[id] ?? null,
                 lastAssigned: last[id] ?? 0, interested: subscribers.has(id),
             });
         }
@@ -131,23 +133,40 @@ export class EditorRotation {
         const open = () => isOpenStatus(config.getConfig(SubmissionConfigs.STATUS));
         if (request.action === "closed" ? open() || !current : !open()) return "This submission is no longer open for review.";
         const automatic = holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED);
-        if (request.action === "automatic" && (!automatic || current || history.at(-1)?.action === "release")) return "No automatic assignment needed.";
+        const needsAutomatic = () => holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED) &&
+            config.getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.NEED_ENDORSEMENT && !current && history.at(-1)?.action !== "release";
+        if (request.action === "automatic" && !needsAutomatic()) return "No automatic assignment needed.";
         if (request.action === "ineligible" && !current) return "Already unassigned.";
         let next: string | null = null;
         const choose = request.action !== "release" && request.action !== "closed" && (request.action !== "ineligible" || automatic);
         if (choose) {
             const channel = await submission.getSubmissionChannel(true);
             if (!channel) return "The submission thread is unavailable.";
-            const self = request.action === "claim" ? request.by : undefined;
-            const target = request.action === "assign" || request.action === "handoff" ? request.target : undefined;
-            const choices = await this.candidates(submission, channel, self);
-            const candidate = target ? choices.find(editor => editor.id === target) : choices[0];
-            next = candidate?.id ?? null;
-            if (!next && request.action !== "ineligible") {
-                return target || self ? "That person is unavailable or ineligible for this review." : "No other eligible editor has capacity. The assignment is unchanged.";
+            if (request.action === "claim") {
+                // Volunteering for one review bypasses automatic contact preferences, never the role or access checks.
+                const member = (await this.roster()).get(request.by);
+                if (!member || !this.canReview(submission, channel, member)) return "You cannot claim this review. Check your editor role, authorship and thread access.";
+                next = request.by;
+            } else {
+                const target = request.action === "assign" || request.action === "handoff" ? request.target : undefined;
+                const choices = await this.candidates(submission, channel);
+                const candidate = target ? choices.find(editor => editor.id === target) : choices[0];
+                next = candidate?.id ?? null;
+                if (candidate) {
+                    const member = (await this.roster()).get(candidate.id);
+                    const limit = holder.getBotState().getConfig(BotStateConfigs.EDITOR_CAPACITY)[candidate.id];
+                    if (!member || !this.canReview(submission, channel, member) || (limit !== undefined && candidate.active >= limit)) next = null;
+                }
+                if (!next && request.action !== "ineligible") {
+                    return target ? "That person is unavailable or ineligible for this review." : "No other eligible editor has capacity. The assignment is unchanged.";
+                }
             }
         }
         if (!isFeatureOn(holder, "editorAssignments") || (request.action !== "closed" && !open())) return "This review is no longer available.";
+        if (request.action === "automatic" && !needsAutomatic()) return "No automatic assignment needed.";
+        if (request.action === "ineligible" && !holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED)) next = null;
+        if (config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR) !== current ||
+            config.getConfig(SubmissionConfigs.EDITOR_HISTORY).length !== history.length) return "The assignment changed. Open Editor again.";
         const at = Date.now();
         const note = "note" in request ? request.note?.trim().slice(0, 300) : "";
         const change: EditorChange = { action: request.action, by: request.by, from: current || null, to: next, at, ...(note ? { note } : {}) };

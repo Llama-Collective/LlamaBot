@@ -1,31 +1,37 @@
 import type { GuildHolder } from "../GuildHolder.js";
+import { feedbackFor } from "../agent/FeedbackAccess.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { openSubmissions } from "./OpenSubmissions.js";
-import { assignmentView } from "./AssignmentRules.js";
+import { assignmentStamp, assignmentView } from "./AssignmentRules.js";
 import type { BoardRow } from "./ReviewBoard.js";
 import { readTurnSnapshot } from "./TurnSnapshot.js";
 import { deriveTurn, type TurnSnapshot } from "./TurnState.js";
 
 /** One submission's row. */
-function boardRow(submission: Submission, snapshot: TurnSnapshot): BoardRow {
+function boardRow(submission: Submission, snapshot: TurnSnapshot, categories: ReadonlyMap<string, string>): BoardRow {
     const config = submission.getConfigManager();
     const turn = deriveTurn(snapshot);
     const authors = new Set(snapshot.authors);
     const assigned = config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR);
-    const feedbackBy = config.getConfig(SubmissionConfigs.FEEDBACK).map(item => item.authorId);
+    const history = config.getConfig(SubmissionConfigs.EDITOR_HISTORY);
+    const assignments = isFeatureOn(submission.getGuildHolder(), "editorAssignments");
+    const feedbackBy = feedbackFor(submission).map(item => item.authorId);
     const lookers = Object.keys(snapshot.lastLooked);
     const involved = [...new Set([...snapshot.endorsersGiven, ...(assigned ? [assigned] : []), ...feedbackBy, ...lookers])];
     const reviewed = snapshot.endorsersGiven.length > 0 || [...feedbackBy, ...lookers].some(id => !authors.has(id) && id !== submission.getGuildHolder().getBot().client.user?.id);
     return {
         id: submission.getId(),
+        category: categories.get(config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID)),
+        claim: assignments && !assigned && snapshot.currentRevision && (turn.turn === "reviewers" || turn.turn === "editor")
+            ? { revision: snapshot.currentRevision.id, stamp: assignmentStamp(assigned, history) } : undefined,
         name: config.getConfig(SubmissionConfigs.NAME) || "Unnamed",
         url: config.getConfig(SubmissionConfigs.SUBMISSION_THREAD_URL) || `https://discord.com/channels/${submission.getGuildHolder().getGuildId()}/${submission.getId()}`,
         turn: turn.turn,
         line: turn.line,
-        assignment: isFeatureOn(submission.getGuildHolder(), "editorAssignments")
-            ? assignmentView(assigned, config.getConfig(SubmissionConfigs.EDITOR_HISTORY), snapshot.lastLooked, snapshot.currentRevision?.id ?? null)
+        assignment: assignments
+            ? assignmentView(assigned, history, snapshot.lastLooked, snapshot.currentRevision?.id ?? null)
             : undefined,
         waitingSince: turn.waitingSince,
         needsEndorsement: snapshot.endorsementsRequired > snapshot.endorsersGiven.length && snapshot.missingSettings.length === 0 && snapshot.currentRevision !== null,
@@ -43,12 +49,19 @@ export async function collectRows(holder: GuildHolder, now = Date.now()): Promis
     const rows: BoardRow[] = [];
     const endorsers = new Map<string, string[]>();
     const authors = new Map<string, string[]>();
-    for (const { id } of await openSubmissions(holder)) {
+    const open = await openSubmissions(holder);
+    if (!open.length) return { rows, endorsers, authors };
+    const channels = await holder.getRepositoryManager().getChannelReferences().catch(error => {
+        console.error("Could not load archive category labels for the board:", error);
+        return [];
+    });
+    const categories = new Map(channels.map(channel => [channel.id, channel.code]));
+    for (const { id } of open) {
         const submission = await holder.getSubmissionsManager().getSubmission(id).catch(() => null);
         if (!submission) continue;
         try {
             const snapshot = await readTurnSnapshot(submission, now);
-            rows.push(boardRow(submission, snapshot));
+            rows.push(boardRow(submission, snapshot, categories));
             endorsers.set(id, [...snapshot.endorsersGiven]);
             authors.set(id, [...snapshot.authors]);
         } catch (error) {

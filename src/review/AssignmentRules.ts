@@ -52,6 +52,7 @@ export function assignmentProblem(request: EditorRequest, current: string, histo
     if (request.expected && request.expected !== assignmentStamp(current, history)) return "The assignment changed. Open Editor again.";
     if (request.action === "claim") return current ? "This review already has an editor." : null;
     if (request.action === "release" && !current) return "This review is already unassigned.";
+    if (request.action === "handoff" && !current) return "There is no current editor. Claim the review or choose an editor with Assign.";
     if (current && current !== request.by && !request.manage) return "Only its editor or a moderator can hand off this review.";
     if (request.action === "assign" && !request.target) return "Choose an editor to assign.";
     if (request.target === current) return "That editor already has this review.";

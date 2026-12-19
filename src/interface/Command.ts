@@ -5,6 +5,8 @@ import { GuildHolder } from "../GuildHolder.js";
  * Command interface for defining discord.js commands.
  */
 export interface Command {
+    /** Archive-wide operations can opt out of locking the thread the command happened to be typed in. */
+    usesThreadQueue?(interaction: ChatInputCommandInteraction): boolean;
     /**
      * Returns the custom ID for the command.
      */

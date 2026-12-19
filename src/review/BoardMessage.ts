@@ -182,6 +182,7 @@ export class BoardSuggestionMenu implements Menu<void> {
 
 /** Accept or Reject, from the private view of one suggestion. */
 export class BoardDecisionButton implements Button<DecisionArgs> {
+    readonly queuesTarget = true;
     readonly customId = BoardIds.decide;
 
     getID(): string {

@@ -4,6 +4,7 @@ import type { GuildHolder } from "../GuildHolder.js";
 import { AltTextButton } from "../health/AltTextView.js";
 import { healthCommand, tidyCommand } from "../health/HealthReview.js";
 import { editorCommand, capacityCommand } from "../review/AssignmentControls.js";
+import { claimControls, workloadCommand } from "../review/QueueClaims.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
 import { Command } from "../interface/Command.js";
@@ -80,6 +81,7 @@ const queue: ReviewSubcommand = {
         .addStringOption(option => option.setName("filter").setDescription("Which submissions").setRequired(false)
             .addChoices({ name: "all", value: "all" }, { name: "mine", value: "mine" }, { name: "never reviewed", value: "never" },
                 ...(isFeatureOn(holder, "editorAssignments") ? [{ name: "assigned to me", value: "assigned" }, { name: "unassigned", value: "unassigned" }] : [])))
+        .addStringOption(option => option.setName("category").setDescription("Only this archive channel code").setMaxLength(32))
         .addIntegerOption(option => option.setName("page").setDescription("Page of reviews").setMinValue(1)),
     async run(guildHolder, interaction) {
         if (!isFeatureOn(guildHolder, "reviewBoard")) {
@@ -93,24 +95,27 @@ const queue: ReviewSubcommand = {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         const filter = (interaction.options.getString("filter") ?? "all") as BoardFilter;
         const now = Date.now();
-        const { rows } = await collectRows(guildHolder, now);
+        const { rows, authors } = await collectRows(guildHolder, now);
+        const category = interaction.options.getString("category")?.trim().toUpperCase();
         const staff = isStaff(guildHolder, interaction);
         const page = interaction.options.getInteger("page") ?? 1;
         const pageSize = 7;
-        const listed = boardRows(rows, filter, interaction.user.id, now);
+        const matching = category ? rows.filter(row => row.category?.toUpperCase() === category) : rows;
+        const listed = boardRows(matching, filter, interaction.user.id, now);
         const shown = listed.slice((page - 1) * pageSize, page * pageSize);
         const visible = staff ? shown : shown.map(row => ({ ...row, suggestions: [] }));
-        const extra = staff && filter === "all" && page === 1 ? await renderBoardSections(guildHolder, now) : [];
-        const text = boardText(visible, filter, interaction.user.id, now, extra);
+        const extra = staff && !category && filter === "all" && page === 1 ? await renderBoardSections(guildHolder, now) : [];
+        const text = boardText(visible, filter, interaction.user.id, now, extra, 4000, listed.filter(row => row.assignment?.id === null).length);
         const titles: Record<BoardFilter, string> = {
             all: "Review queue", mine: "Reviews you joined", never: "Never reviewed",
             assigned: "Assigned to you", unassigned: "Needs an editor",
         };
-        const title = titles[filter] ?? titles.all;
+        const title = (titles[filter] ?? titles.all) + (category ? ` · ${category}` : "");
         const pages = Math.max(1, Math.ceil(listed.length / pageSize));
         const embed = new EmbedBuilder().setTitle(title).setDescription(page > pages ? "No more reviews on this page." : text);
         embed.setFooter({ text: `${listed.length} reviews · Page ${page} of ${pages}` });
-        await interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
+        const components = claimControls(guildHolder, interaction, visible, authors, now);
+        await interaction.editReply({ embeds: [embed], components, allowedMentions: { parse: [] } });
     },
 };
 
@@ -164,7 +169,8 @@ const brief: ReviewSubcommand = {
             const assigned = boardRows(rows, "assigned", interaction.user.id, now);
             lines.push(`**${assigned.length} assigned to you** · /review queue filter:assigned`);
             for (const row of assigned.slice(0, 3)) lines.push(`• [${row.name.replace(/[[\]]/g, "").slice(0, 65)}](${row.url})`);
-            lines.push("Use Editor on a submission to claim or hand off a review. Set a workload limit with /review capacity.");
+            lines.push("Claim work from /review queue filter:unassigned. Use Editor on a submission to hand it off. Set your limit with /review capacity.");
+            if (isStaff(holder, interaction)) lines.push("See the team's open reviews and capacity with /review workload.");
         }
         if (isFeatureOn(holder, "testingGuides")) {
             const guides = await readGuides(holder);
@@ -182,9 +188,14 @@ const SUBCOMMANDS: readonly ReviewSubcommand[] = [
     { ...tidyCommand, feature: "archiveHealth" },
     { ...editorCommand, feature: "editorAssignments" },
     { ...capacityCommand, feature: "editorAssignments" },
+    { ...workloadCommand, feature: "editorAssignments" },
 ];
 
 export class ReviewCommand implements Command {
+    usesThreadQueue(interaction: ChatInputCommandInteraction) {
+        return ["editor", "alt", "quiet"].includes(interaction.options.getSubcommand());
+    }
+
     getID(): string {
         return "review";
     }

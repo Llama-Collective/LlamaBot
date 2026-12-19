@@ -1,5 +1,7 @@
 import { SnowflakeUtil } from "discord.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
+import { feedbackFor } from "../agent/FeedbackAccess.js";
+import { isFeatureOn } from "../features/Features.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { countedEndorsers, hasRequiredSettings } from "../submissions/SubmissionRules.js";
@@ -12,6 +14,8 @@ import { deriveTurn, type TurnSetting, type TurnSnapshot, type TurnState, type T
  */
 export async function readTurnSnapshot(submission: Submission, now: number = Date.now()): Promise<TurnSnapshot> {
     const config = submission.getConfigManager();
+    const holder = submission.getGuildHolder();
+    const agent = isFeatureOn(holder, "submissionAgent");
     const guildConfig = submission.getGuildHolder().getConfigManager();
     const status = config.getConfig(SubmissionConfigs.STATUS) as string as TurnStatus;
     const authors = config.getConfig(SubmissionConfigs.AUTHORS);
@@ -59,9 +63,9 @@ export async function readTurnSnapshot(submission: Submission, now: number = Dat
         endorsementsRequired,
         authors: [...authorIds],
         currentRevision,
-        feedback: config.getConfig(SubmissionConfigs.FEEDBACK).filter(item => item.state === "open"),
-        pendingChanges: config.getConfig(SubmissionConfigs.PENDING_CHANGES),
-        candidates: config.getConfig(SubmissionConfigs.CANDIDATES).filter(candidate => candidate.state === "open"),
+        feedback: feedbackFor(submission).filter(item => item.state === "open"),
+        pendingChanges: agent ? config.getConfig(SubmissionConfigs.PENDING_CHANGES) : [],
+        candidates: isFeatureOn(holder, "fileCandidates") ? config.getConfig(SubmissionConfigs.CANDIDATES).filter(candidate => candidate.state === "open") : [],
         lastLooked: config.getConfig(SubmissionConfigs.LAST_LOOKED),
         now,
     };

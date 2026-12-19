@@ -172,7 +172,8 @@ export async function statusUpdated(submission: Submission) {
                 await rotation.change(submission, { action: "closed", by: "bot" });
             } else if (assigned && (assigned === channel.ownerId || updatedAuthors.some(author => "id" in author && author.id === assigned))) {
                 await rotation.change(submission, { action: "ineligible", by: "bot" });
-            } else if (status === SubmissionStatus.NEW && next && !assigned) {
+            } else if (next === SubmissionStatus.NEED_ENDORSEMENT && !assigned) {
+                // A post already ready for the author to publish does not need a new volunteer.
                 await rotation.change(submission, { action: "automatic", by: "bot" });
             }
         }

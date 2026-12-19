@@ -364,7 +364,7 @@ export const SETTINGS: readonly Setting[] = [
     }),
     booleanSetting({
         name: "editorrotation", label: "Editor rotation enabled", offered: true, config: GuildConfigs.EDITOR_ROTATION_ENABLED,
-        description: "Assign an editor to each new submission in turn",
+        description: "Assign new reviews automatically. With editorAssignments on, use workload and category interest.",
     }),
     booleanSetting({
         name: "selfendorsementdisallowed", label: "Self endorsement disallowed", offered: true, config: GuildConfigs.SELF_ENDORSEMENT_DISALLOWED,

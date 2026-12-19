@@ -6,6 +6,8 @@ import type { CustomIdCodec } from "../components/CustomIds.js";
  * Button interface for defining discord.js select menu components.
  */
 export interface Menu<T = any> {
+    /** This control can target a different submission and acquires the target queue itself. */
+    readonly queuesTarget?: boolean;
 
     /**
      * Returns the custom ID for the menu.
