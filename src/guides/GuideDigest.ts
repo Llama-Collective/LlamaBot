@@ -59,6 +59,7 @@ export function guideReviewMessage(files: GuideFiles, item: GuideItem, footer?: 
         const citations = observation.cites.flatMap(cite => [
             cite.feedbackId && `feedback ${cite.feedbackId}`, cite.revisionId && `revision ${cite.revisionId}`,
             cite.timeline !== undefined && `timeline ${cite.timeline}`, cite.reviewId && "pre-review",
+            cite.postCode && `${cite.postCode} · ${cite.section}`,
         ].filter(Boolean));
         return `- ${observation.text} (<#${observation.submissionId}> · ${citations.join(", ")})`;
     });

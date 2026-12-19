@@ -218,3 +218,16 @@ test("a maintainer can review privately without a digest channel and cannot inve
     assert.match(f.replies.at(-1)!, /archive channel code/);
     assert.equal(f.commits.length, 1);
 });
+
+test("legacy test fixtures provide exact published evidence even without feedback and revision summaries", async t => {
+    const f = await fixture(t);
+    const submission = (await f.holder.getSubmissionsManager().getSubmission(f.id))!;
+    f.config.setConfig(SubmissionConfigs.FEEDBACK, []);
+    f.entry.getData().code = "TG001";
+    const text = "Use a full chest of mixed shulker boxes as input.";
+    f.entry.getData().records = { "test-sets": [text] };
+    const record = (await guideRecord(f.holder, submission, f.entry, f.channel))!;
+    const [obs] = checkedObservations(record, { observations: [{ source: 0, quote: text }] }, now);
+    assert.deepEqual(obs.cites, [{ postCode: "TG001", section: "test-sets" }]);
+    assert.equal(obs.text, text);
+});

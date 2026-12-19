@@ -5,6 +5,7 @@ import type { ArchiveEntry } from "../archive/ArchiveEntry.js";
 import type { ArchiveChannelReference } from "../archive/RepositoryConfigs.js";
 import { publishedIndex } from "../crea/PublishedIndex.js";
 import { isFeatureOn } from "../features/Features.js";
+import { recordText } from "../health/VersionRange.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
@@ -42,12 +43,14 @@ function normalized(text: string): string {
 export function checkedObservations(record: GuideRecord, answer: z.infer<typeof OBSERVATIONS>, now: number): GuideObservation[] {
     const ids = {
         feedbackIds: new Set<string>(), revisionIds: new Set<string>(), timelines: new Set<number>(), reviewIds: new Set<string>(),
+        sections: new Set<string>(),
     };
     for (const { cite } of record.sources) {
         if (cite.feedbackId) ids.feedbackIds.add(cite.feedbackId);
         if (cite.revisionId) ids.revisionIds.add(cite.revisionId);
         if (cite.timeline !== undefined) ids.timelines.add(cite.timeline);
         if (cite.reviewId) ids.reviewIds.add(cite.reviewId);
+        if (cite.postCode && cite.section) ids.sections.add(`${cite.postCode}/${cite.section}`);
     }
     const accepted = new Map<number, GuideObservation>();
     for (const { source, quote } of answer.observations) {
@@ -99,6 +102,20 @@ export async function guideRecord(holder: GuildHolder, submission: Submission, e
     if (review?.reviewedRevisionId === revision) {
         for (const [i, line] of (review.review ?? []).entries()) add("pre-review suggestion", line, { revisionId: revision, reviewId: `${revision}/${i}` });
     }
+    // Pre-agent archives have neither a feedback ledger nor revision summaries. Use only the relevant public
+    // statements, preserving the post code and section. A design claim or procedure alone proves no result.
+    const fixture = /^TG\d+$/i.test(data.code);
+    const testing = /\b(?:tested|testing|measured|verified|failed|fails|breaks|jammed|jams|overflow(?:s|ed)?|rotations?|directional|update order|test sets?)\b/i;
+    let passages = 0;
+    for (const [section, content] of Object.entries(data.records ?? {})) {
+        const explicit = fixture || /^(?:test[- ]?sets?|testing|test[- ]?results?|known[- ]?issues|pitfalls|limitations|negatives)$/i.test(section);
+        if (!explicit && !/^(?:description|notes|features|considerations|compatibility|instructions)(?:$|:)/i.test(section)) continue;
+        const text = normalized(recordText(content));
+        const start = explicit ? 0 : text.search(testing);
+        if (start < 0 || passages >= 8) continue;
+        add(`${fixture ? "archived test fixture" : "published statement"} ${data.code} / ${section}`, text.slice(Math.max(0, start - 250)), { postCode: data.code, section });
+        passages++;
+    }
     for (const id of [...revisionIds].slice(-20).reverse()) {
         const row = await revisions.getRevisionById(id);
         if (row?.summary && row.summary !== "first draft") add("revision summary", row.summary, { revisionId: id });
@@ -116,7 +133,7 @@ export async function mineGuideRecord(holder: GuildHolder, record: GuideRecord, 
     if (!record.sources.length) return [];
     const answer = await runAgent({
         holder, chargeTo: "guides", schema: OBSERVATIONS, estimate: 10_000,
-        instructions: "Find direct evidence useful for future testing of this kind of Minecraft device. Look for observed failures, tests and fixes, useful reviewer questions and important variations. Select exact quotations from the numbered sources. Prefer a complete sentence over an ambiguous fragment. Never name people, include links or turn a suggestion, a session visit or a timeline name into a reported test result.",
+        instructions: "Find direct evidence useful for future testing of this kind of Minecraft device. Look for observed failures, tests and fixes, archived test fixtures, useful reviewer questions and important variations. Select exact quotations from the numbered sources. Prefer a complete sentence over an ambiguous fragment. Never name people, include links or turn a published design claim, a suggestion, a session visit or a timeline name into a reported test result.",
         material: {
             submission: record.description,
             records: record.sources.map(({ label, text }, i) => `[${i}] ${label}: ${text}`).join("\n"),

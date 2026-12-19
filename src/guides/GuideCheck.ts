@@ -11,6 +11,7 @@ import { GUIDE_RUN_INTERVAL_MS, PROPOSAL_LIFETIME_MS, PROPOSALS_PER_CATEGORY } f
 export type RecordLookup = (submissionId: string) => {
     feedbackIds: ReadonlySet<string>; revisionIds: ReadonlySet<string>;
     timelines?: ReadonlySet<number>; reviewIds?: ReadonlySet<string>;
+    sections?: ReadonlySet<string>;
 } | null;
 
 /** Whether every citation of the observation exists in its submission's record (§5.5.2: no invented evidence). */
@@ -22,7 +23,9 @@ export function citationsExist(observation: Pick<GuideObservation, "submissionId
         (cite.revisionId === undefined || record.revisionIds.has(cite.revisionId)) &&
         (cite.timeline === undefined || record.timelines?.has(cite.timeline)) &&
         (cite.reviewId === undefined || record.reviewIds?.has(cite.reviewId)) &&
-        (cite.feedbackId !== undefined || cite.revisionId !== undefined || cite.timeline !== undefined || cite.reviewId !== undefined));
+        ((cite.section === undefined && cite.postCode === undefined) ||
+            (!!cite.section && !!cite.postCode && record.sections?.has(`${cite.postCode}/${cite.section}`))) &&
+        (cite.feedbackId !== undefined || cite.revisionId !== undefined || cite.timeline !== undefined || cite.reviewId !== undefined || !!cite.section));
 }
 
 /** Words of a text, for comparing items regardless of case and punctuation. */
@@ -53,6 +56,11 @@ export function proposalProblem(draft: ProposalDraft, items: readonly GuideItem[
     if (unknown.length) return `cites observations that do not exist: ${unknown.join(", ")}`;
     if (draft.text.trim().length < 10) return "is too short to be an item";
     if (/<@|@everyone|@here|https?:\/\//i.test([draft.text, draft.rationale, draft.newEvidence].join(" "))) return "contains a mention or link";
+    if (!draft.conflictWith && draft.kind === "test-set") {
+        const codes = new Set(draft.text.toUpperCase().match(/\b[A-Z]+\d+\b/g) ?? []);
+        if (!observations.some(row => draft.evidence.includes(row.id) && row.cites.some(cite => cite.postCode && codes.has(cite.postCode.toUpperCase()))))
+            return "a test set must name a cited archived fixture";
+    }
     if (draft.conflictWith) {
         const target = items.find(item => item.id === draft.conflictWith && item.status === "accepted" && item.scope.category === draft.scope.category);
         if (!target) return "conflict does not refer to an accepted item in this category";

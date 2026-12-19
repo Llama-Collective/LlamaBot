@@ -45,7 +45,11 @@ export async function draftGuideItems(holder: GuildHolder, channel: ArchiveChann
     const context = {
         category: `${channel.name} (${code}) — ${channel.description}`,
         charter: files.charter,
-        observations: observations.map(row => `[${row.id}] submission ${row.submissionId} (${Object.keys(row.cites[0] ?? {}).join(", ")}): ${row.text}`).join("\n"),
+        observations: observations.map(row => {
+            const source = row.cites[0];
+            const label = source?.postCode ? `published statement in ${source.postCode}, section ${source.section}` : Object.keys(source ?? {}).join(", ");
+            return `[${row.id}] submission ${row.submissionId} (${label}): ${row.text}`;
+        }).join("\n"),
         existing: items.slice(-70).reverse().map(item =>
             `[${item.id}] ${item.status}${item.locked ? " (locked)" : ""} ${item.text} ${item.reason ?? ""} (evidence ${item.evidence.join(", ")})`).join("\n") || "(none)",
     };
@@ -81,7 +85,7 @@ async function marker(holder: GuildHolder, entry: ArchiveEntry): Promise<string>
     };
     const file = await stamp(safeJoinPath(holder.getGuildFolder(), "submissions", data.id, "submission.json"));
     const index = await stamp(safeJoinPath(entry.getFolderPath(), CREA_FOLDER, CREA_INDEX_FILE));
-    return JSON.stringify([data.post?.threadId, data.updatedAt, data.code, file, index]);
+    return JSON.stringify([2, data.post?.threadId, data.updatedAt, data.code, file, index]);
 }
 
 export async function guideAgentIfDue(holder: GuildHolder, now = Date.now()): Promise<void> {
@@ -127,7 +131,8 @@ async function run(holder: GuildHolder, now: number): Promise<GuideResult> {
         candidates.push({ entry, channel, stamp });
     });
     // Begin with new publications, then changed records. No model calls hold the repository lock.
-    candidates.sort((a, b) => Number(!!prior?.mined[a.entry.getData().id]) - Number(!!prior?.mined[b.entry.getData().id]) ||
+    candidates.sort((a, b) => Number(/^TG\d+$/i.test(b.entry.getData().code)) - Number(/^TG\d+$/i.test(a.entry.getData().code)) ||
+        Number(!!prior?.mined[a.entry.getData().id]) - Number(!!prior?.mined[b.entry.getData().id]) ||
         b.entry.getData().updatedAt - a.entry.getData().updatedAt);
     const completed = new Map<string, { record: GuideRecord; stamp: string; observations: GuideObservation[] }>();
     let incomplete = false;
@@ -138,7 +143,11 @@ async function run(holder: GuildHolder, now: number): Promise<GuideResult> {
         const submission = await manager.getSubmission(id);
         if (!submission) continue;
         const record = await guideRecord(holder, submission, entry, channel);
-        if (!record || prior?.mined[id] === `${stamp}/${record.fingerprint}`) continue;
+        if (!record) continue;
+        if (!record.sources.length || prior?.mined[id]?.endsWith("/" + record.fingerprint)) {
+            mined[id] = `${stamp}/${record.fingerprint}`;
+            continue;
+        }
         const observations = await mineGuideRecord(holder, record, now);
         if (!observations) {
             incomplete = true;

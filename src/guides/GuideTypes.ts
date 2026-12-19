@@ -51,7 +51,7 @@ export type GuideObservation = {
     submissionId: Snowflake;
     text: string;
     /** Record ids the observation cites; each is checked to exist before it is kept. */
-    cites: { feedbackId?: string; revisionId?: Snowflake; timeline?: number; reviewId?: string }[];
+    cites: { feedbackId?: string; revisionId?: Snowflake; timeline?: number; reviewId?: string; postCode?: string; section?: string }[];
 };
 
 /** The guides of one archive as stored in its repository. */
