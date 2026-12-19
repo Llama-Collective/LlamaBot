@@ -75,6 +75,26 @@ test("retractions fail promptly during a change, after restart and after a faile
     assert.equal(changes, 1);
 });
 
+test("a slow change that loses its completion record stays locked even after the original reservation expires", async t => {
+    const f = await fixture(t);
+    const ledger = path.join(f.dir, "removal-retraction.json");
+    const log = t.mock.method(console, "error", () => {});
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const result = await guardedRetraction(f.holder, async () => {
+        t.mock.timers.tick(REMOVAL_WINDOW + 1);
+        // Simulate a write failure after Git has already committed the change.
+        await fs.rename(ledger, ledger + ".before");
+        await fs.mkdir(ledger);
+        return "committed";
+    });
+    assert.equal(result, "committed");
+    assert.equal(log.mock.callCount(), 1);
+    await fs.rmdir(ledger);
+    await fs.rename(ledger + ".before", ledger);
+    await assert.rejects(guardedRetraction(f.fresh(), async () => assert.fail("Second retraction")), /interrupted/);
+    assert.equal(await removeMessages(f.holder, [f.message("1")]), 1);
+});
+
 test("a Discord deletion never removes an archive entry. Repository retraction reserves before it can queue", async t => {
     const f = await fixture(t);
     t.mock.method(console, "warn", () => {});

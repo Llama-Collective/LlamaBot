@@ -26,6 +26,7 @@ async function reserve<T>(holder: GuildHolder, kind: "messages" | "retraction", 
         console.error("Cannot reserve removal allowance:", error);
         throw new RemovalDenied("Cannot check the server’s removal limit. Nothing was removed.");
     });
+    let release = true;
     try {
         let previous: number[];
         try {
@@ -52,11 +53,18 @@ async function reserve<T>(holder: GuildHolder, kind: "messages" | "retraction", 
             return await work();
         } finally {
             // Even a slow transaction leaves a full window after the last change.
-            await writeFileAtomic(file, JSON.stringify([...previous, ...Array(count).fill(Date.now())]));
+            try {
+                await writeFileAtomic(file, JSON.stringify([...previous, ...Array(count).fill(Date.now())]));
+            } catch (error) {
+                // The first reservation may already have expired. Keep the lock for operator
+                // inspection and preserve the actual result of the Discord or Git operation.
+                release = false;
+                console.error("Removal completion time could not be stored. Keeping the removal lock:", lock, error);
+            }
         }
     } finally {
         await handle.close();
-        await fs.unlink(lock);
+        if (release) await fs.unlink(lock);
     }
 }
 
