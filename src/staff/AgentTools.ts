@@ -15,16 +15,17 @@ import { ConversationError } from "../conversation/ConversationRules.js";
 import { groupingHint, importRange } from "../conversation/ImportRequests.js";
 import { scanHistory, unchanged, type ImportRange } from "../conversation/ImportHistory.js";
 import { groupPosts, type Grouping, type Scanned } from "../conversation/ImportPlan.js";
-import { BotStateConfigs } from "../features/BotState.js";
 import { allFeatures, isFeatureOn } from "../features/Features.js";
 import { HEALTH } from "../health/ArchiveHealth.js";
 import { collectRows } from "../review/BoardRows.js";
 import { boardRows } from "../review/ReviewBoard.js";
-import { workloads } from "../review/QueueClaims.js";
+import { teamLimits, workloads } from "../review/QueueClaims.js";
 import { canRead, freshStaff } from "./Access.js";
 import { RequestError, rule, type Task } from "./Actions.js";
 import { AgentContext } from "./AgentContext.js";
 import { modelText } from "../guild/ChatText.js";
+import { preferenceMember } from "../preferences/Preferences.js";
+import { settingsTools } from "../preferences/SettingsTools.js";
 import { mayStop, visibleJobs } from "./JobControls.js";
 import { JobStopped, type Job } from "./Jobs.js";
 import { prepareTarget } from "./Operations.js";
@@ -71,9 +72,6 @@ const proposed = z.object({
         "unfreeze",
         "pool",
         "rotation",
-        "limit",
-        "digest",
-        "dnc",
         "guideLock",
         "guideUnlock",
         "mineGuides",
@@ -85,8 +83,11 @@ const proposed = z.object({
         .max(300)
         .nullable()
         .describe("An exact quote of the requested reason, note, publication text or guide item ID. Otherwise null."),
-    value: z.number().int().nullable().describe("A capacity limit or adjustment to Crea credits. Otherwise null."),
-    enabled: z.boolean().nullable().describe("A requested setting for rotation, digest or do-not-contact. Otherwise null."),
+    value: z.number().int().nullable().describe("An adjustment to Crea credits. Otherwise null."),
+    enabled: z
+        .boolean()
+        .nullable()
+        .describe("Only for explicit server-wide editor rotation. Personal requests use propose_my_setting."),
 });
 
 /** The model can prepare one concrete preview. There is no confirm, delete, publish or write tool. */
@@ -143,12 +144,16 @@ function proposalTask(ctx: AgentContext, args: z.infer<typeof proposed>): Task {
     }
     if (action === "guideLock" || action === "guideUnlock") {
         if (!task.text || !/^g-[a-z0-9-]{1,40}$/i.test(task.text)) throw new RequestError("Please supply the guide item ID.");
-    } else if (action === "limit" || action === "pool") {
-        const [min, max] = action === "limit" ? [-1, 100] : [-1_000_000, 1_000_000];
+    } else if (action === "pool") {
+        const [min, max] = [-1_000_000, 1_000_000];
         if (value === null || value < min || value > max)
             throw new RequestError(`Choose a whole number from ${min} through ${max}.`);
         task.value = value;
-    } else if (["rotation", "digest", "dnc"].includes(action)) {
+    } else if (action === "rotation") {
+        if (/\b(?:me|my|myself)\b/i.test(body) || !/\b(?:server|guild|archive|all editors|everyone)\b/i.test(body))
+            throw new RequestError(
+                "Use propose_my_setting for personal assignments. Changing rotation for everyone needs an explicit server-wide request."
+            );
         if (enabled === null) throw new RequestError("Specify whether this setting should be on or off.");
         task.on = enabled;
     } else if (action === "suggest") {
@@ -181,7 +186,9 @@ export class AgentTools {
         this.job.progress(stage);
         this.steps.push(stage);
         try {
-            const member = await freshStaff(holder, actor);
+            const member = ctx.input.personalOnly
+                ? await preferenceMember(holder, actor, channel)
+                : await freshStaff(holder, actor);
             if (!member || !isFeatureOn(holder, "staffAssistant") || !(await canRead(holder, member, channel))) {
                 throw new RequestError("Staff or channel access has changed.");
             }
@@ -258,9 +265,19 @@ export class AgentTools {
     tools(): ToolSet {
         const { ctx } = this;
         const { holder, actor, channel } = ctx.input;
+        const settings = settingsTools(
+            ctx,
+            (stage, work) => this.run(stage, work),
+            async (preference) => {
+                await this.choose(async () => ({ kind: "task", task: { action: "personal", preference } }));
+            }
+        );
+        if (ctx.input.personalOnly) return settings;
         return {
+            ...settings,
             read_history: tool({
-                description: HISTORY_HELP + " Use null for this room or give the ID of an explicitly linked channel in this server.",
+                description:
+                    HISTORY_HELP + " Use null for this room or give the ID of an explicitly linked channel in this server.",
                 inputSchema: z.object({
                     channel: id.nullable(),
                     ...historyFields,
@@ -445,7 +462,7 @@ export class AgentTools {
                         ctx.check({ action: "workload" });
                         const rows = await this.rows();
                         const members = await holder.getEditorRotation().roster();
-                        const limits = holder.getBotState().getConfig(BotStateConfigs.EDITOR_CAPACITY);
+                        const limits = await teamLimits(holder, members.keys());
                         const loads = workloads([...members.keys()], rows, limits, Date.now());
                         return loads
                             .slice((page - 1) * 15, page * 15)

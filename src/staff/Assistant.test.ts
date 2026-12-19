@@ -7,6 +7,7 @@ import { ChannelType, Collection, MessageType, MessageFlags, PermissionsBitField
     type ButtonInteraction, type MessageReplyOptions, type InteractionReplyOptions } from "discord.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
+import { BotStateConfigs as B } from "../features/BotState.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { ConfigManager } from "../config/ConfigManager.js";
@@ -150,10 +151,10 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
         await button.execute(holder, interaction as unknown as ButtonInteraction, args[0]);
         return answers.at(-1)!;
     };
-    async function ask(body:string) {
+    async function ask(body:string,view="ask") {
         const interaction = {
             guildId, member, channel:channel(here),channelId:here,user:member.user, memberPermissions:member.permissions,
-            options:{getSubcommand:() => "ask",getString:() => body}, isButton:() => false,
+            options:{getSubcommand:() => view,getString:() => body}, isButton:() => false,
             inCachedGuild:()=>true,inGuild:()=>true,deferred:false,replied:false,
             deferReply:async ({flags}:{flags:number}) => {assert.equal(flags,MessageFlags.Ephemeral);interaction.deferred=true;},
             editReply:async (value:Reply|string) => {
@@ -511,6 +512,143 @@ test("ordinary chat continues only in its own room and cannot use a historical s
     assert.match(JSON.stringify(warning),/Only the current speaker/);
     f.state.failMember=true;
     assert.doesNotMatch(JSON.stringify(await read({message:id(-10)})),/lamp timing/);
+});
+
+function settingsFixture(script:ReturnType<typeof scriptedAgent>,staff=true) {
+    const f=fixture(room,script);
+    if(!staff) f.member.roles.cache.clear();
+    const stored=new Map<string,Record<string,unknown>>();
+    const checked:string[]=[];
+    const state=f.holder.getBotState(),config=f.holder.getConfigManager();
+    config.saveConfigOrThrow=async()=>{};
+    state.saveConfigOrThrow=async()=>{};
+    config.setConfig(GuildConfigs.EDITOR_ROTATION_ENABLED,true);
+    state.setConfig(B.EDITOR_CAPACITY,{[actor]:3,[second]:9});
+    Object.assign(f.holder,{
+        getUserManager:()=>({
+            getUserData:async(id:string)=>stored.get(id) ?? null,
+            getOrCreateUserData:async(id:string)=>({...stored.get(id),id}),
+            saveUserData:async(user:{id:string})=>stored.set(user.id,user),
+        }),
+        checkHelper:async(user:{id:string})=>{checked.push(user.id);},
+        getUserSubscriptionManager:()=>({channelsFor:async()=>[]}),
+        getGuildFolder:()=>".",
+        getSubmissionsManager:()=>({getSubmissionsList:async()=>[],cachedSubmission:()=>undefined}),
+    });
+    return {...f,stored,checked,limits:()=>state.getConfig(B.EDITOR_CAPACITY),rotation:()=>config.getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED)};
+}
+
+const mySetting=(setting:string,fields:Record<string,unknown>={})=>({
+    tool:"propose_my_setting",input:{setting,channel:null,enabled:null,limit:null,...fields},
+});
+const readMe={tool:"my_settings",input:{page:1}};
+
+test("personal assignment requests preview, preserve a finite limit, and cannot disable server rotation",async()=>{
+    const agent=scriptedAgent(readMe,mySetting("pause"),{reply:"Check the pause."},mySetting("resume"),{reply:"Resume?"});
+    const f=settingsFixture(agent);
+    f.member.permissions.add(P.Administrator);
+    const confirm=await f.request("I'm busy this month, please take me out of rotation.");
+    assert.match(screenText(f.publicMessages[0]),/Pause new assignments/);
+    assert.match(agent.prompts[1],/limit.*3/);
+    assert.equal(f.limits()[actor],3);
+    await f.click(confirm,second);
+    assert.equal(f.limits()[actor],3);
+    assert.match((await f.click(confirm)).content!,/paused/);
+    assert.deepEqual(f.limits(),{[actor]:0,[second]:9});
+    assert.match((await f.click(confirm)).content!,/expired/);
+    const resume=await f.request("I'm back. Put me on the list again.");
+    assert.match(screenText(f.publicMessages.at(-1)),/3 open reviews/);
+    await f.click(resume);
+    assert.deepEqual(f.limits(),{[actor]:3,[second]:9});
+    assert.ok(f.rotation());
+    assert.equal(f.stored.size,0);
+});
+
+test("a stale setting, removed editor role, and an administrator's personal mention all fail closed",async()=>{
+    for(const cause of ["stale","role","message"]) {
+        const f=settingsFixture(scriptedAgent(mySetting("capacity",{limit:2}),{reply:"Check your limit."}));
+        const change=await f.request("I can take two reviews at once.");
+        if(cause==="stale") f.holder.getBotState().setConfig(B.EDITOR_CAPACITY,{[actor]:4});
+        if(cause==="role") f.member.roles.cache.clear();
+        if(cause==="message") Object.assign(f.state.input!,{editedTimestamp:999});
+        await f.click(change);
+        assert.equal(f.limits()[actor],cause==="stale"?4:3);
+    }
+    const agent=scriptedAgent({tool:"propose_change",input:{...proposal("rotation",null).input,enabled:false}},
+        mySetting("pause"),{reply:"Check your assignments."});
+    const f=settingsFixture(agent);
+    f.member.permissions.add(P.Administrator);
+    const confirm=await f.request("Disable automatic assignment for me");
+    assert.match(agent.prompts[1],/personal assignments/);
+    await f.click(confirm);
+    assert.ok(f.rotation());
+    assert.equal(f.limits()[actor],0);
+});
+
+test("a member has only personal tools and can clarify and change their own contact setting in chat",async()=>{
+    const agent=scriptedAgent(readMe,{reply:"Are you asking about automatic contact?",clarification:true},
+        mySetting("contact",{enabled:false}),{reply:"Check your preference."});
+    const f=settingsFixture(agent,false);
+    f.history.push(post(-1,"other people's messages"));
+    await f.request("I want to change my notifications");
+    assert.deepEqual(agent.available[0].sort(),["my_settings","propose_my_setting"]);
+    assert.doesNotMatch(agent.prompts[1],/other people's messages|thankedCountTotal|llmWarnings/);
+    const confirm=await f.request("Yes, turn that off.",id(90),true);
+    assert.match(agent.prompts[2],/asking about automatic contact/);
+    assert.match(screenText(f.publicMessages.at(-1)),/Turn off automatic contact/);
+    assert.equal(f.stored.size,0);
+    await f.click(confirm,second);
+    assert.equal(f.stored.size,0);
+    await f.click(confirm);
+    assert.equal(f.stored.get(actor)?.doNotContact,true);
+    assert.equal(f.stored.has(second),false);
+    assert.equal(f.state.chat,0);
+});
+
+test("the direct private settings view works without a model call and only offers eligible preferences",async()=>{
+    const agent=scriptedAgent(mySetting("helper",{enabled:false}),{reply:"Review the change."});
+    const f=settingsFixture(agent,false);
+    const view=await f.ask("","settings");
+    assert.match(screenText(view),/Your settings/);
+    assert.doesNotMatch(screenText(view),/Weekly review|open reviews/);
+    assert.equal(agent.prompts.length,0);
+    const proposal=await f.ask("Hide my helper role","settings");
+    assert.match(screenText(proposal),/keep your points/);
+    assert.deepEqual(f.checked,[]);
+    await f.click(control(proposal));
+    assert.equal(f.stored.get(actor)?.disableRole,true);
+    assert.deepEqual(f.checked,[actor]);
+    assert.equal(f.publicMessages.length,0);
+});
+
+test("personal tools reject changes to other members, unrelated forums and ineligible roles",async()=>{
+    for (const [body,choice,reason] of [
+        [`Disable <@${second}>'s helper role`,mySetting("helper",{enabled:false}),/own preferences/],
+        ["Pause my assignments",mySetting("pause"),/Only an editor/],
+        ["Enable my digest",mySetting("digest",{enabled:true}),/endorsers/],
+        ["Subscribe me to this forum",mySetting("subscription",{enabled:true,channel:archive}),/mention the archive forum/],
+        ["Subscribe me to this forum",mySetting("subscription",{enabled:true,channel:"all"}),/explicit choice/],
+    ] as const) {
+        const agent=scriptedAgent(choice,{reply:"I need more information.",clarification:true});
+        const f=settingsFixture(agent,false);
+        await f.request(body);
+        assert.match(agent.prompts[1],reason);
+        assert.equal(f.stored.size,0);
+        assert.equal(f.limits()[actor],3);
+        assert.ok(!f.publicMessages.at(-1)?.components?.length);
+    }
+});
+
+test("the same private ask command gives ordinary members no staff tools or staff memory",async()=>{
+    const agent=scriptedAgent({reply:"Staff discussion details."},readMe,{reply:"Your contact preference is on."});
+    const f=settingsFixture(agent);
+    await f.ask("Tell me about the staff queue");
+    f.member.roles.cache.clear();
+    const mine=await f.ask("Can LlamaBot contact me?");
+    assert.deepEqual(agent.available[1].sort(),["my_settings","propose_my_setting"]);
+    assert.doesNotMatch(agent.prompts[1],/Staff discussion details|staff queue/);
+    assert.match(mine.content!,/preference is on/);
+    assert.equal(f.publicMessages.length,0);
 });
 
 test("public job controls act only for the requester and never include restricted or administrator-only jobs",async () => {

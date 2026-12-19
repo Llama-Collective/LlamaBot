@@ -2,6 +2,7 @@ import type { GuildMember, Message } from "discord.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { asksToBeIgnored, modelText } from "../guild/ChatText.js";
+import { preferenceMember } from "../preferences/Preferences.js";
 import { canRead, freshStaff, admin, mayShare } from "./Access.js";
 import { RequestError, type Task } from "./Actions.js";
 import { checkTask } from "./Operations.js";
@@ -16,7 +17,7 @@ export async function checkAudience(holder: GuildHolder, where: string, scope: S
 }
 
 export const STAFF_TTL = 10 * 60_000;
-export type Surface = "mention" | "private";
+export type Surface = "mention" | "private" | "my-mention" | "my-private";
 export type Scope = {
     channels: string[];
     submissions: string[];
@@ -41,6 +42,8 @@ export type StaffInput = {
     cutoff?: string;
     origin?: Message<true>;
     prior?: Memory;
+    /** A member requesting their settings never receives staff tools, job data or channel history. */
+    personalOnly?: boolean;
 };
 const historyKey = (holder: GuildHolder, actor: string, channel: string, surface: Surface) =>
     `llama-turn:${holder.getGuildId()}:${actor}:${channel}:${surface}`;
@@ -55,7 +58,12 @@ export function recall(holder: GuildHolder, actor: string, channel: string, surf
 export function remember(input: StaffInput, memory: Memory) {
     const { holder, actor, channel, origin } = input;
     const store = holder.getBot().getTempDataStore?.();
-    const key = historyKey(holder, actor, channel, origin ? "mention" : "private");
+    const key = historyKey(
+        holder,
+        actor,
+        channel,
+        input.personalOnly ? (origin ? "my-mention" : "my-private") : origin ? "mention" : "private"
+    );
     const remaining = memory.expires - Date.now();
     if (remaining > 0 && memory.scope.channels.length <= 32) store?.addEntry(key, memory, remaining);
     else store?.removeEntry(key);
@@ -129,6 +137,7 @@ export async function checkScope(holder: GuildHolder, actor: string, channel: st
  * but an implicit reply must not quietly switch to a different target. */
 export async function openContext(input: StaffInput) {
     const { holder, actor, channel, prior, origin } = input;
+    if (input.personalOnly) return new AgentContext(input, await preferenceMember(holder, actor, channel));
     if (prior) {
         try {
             const member = await checkScope(holder, actor, channel, prior.scope);

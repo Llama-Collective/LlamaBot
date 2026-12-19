@@ -6,7 +6,7 @@ import {
     type SlashCommandSubcommandBuilder,
 } from "discord.js";
 import { one } from "../components/CustomIds.js";
-import { BotStateConfigs } from "../features/BotState.js";
+import { capacityOf, setCapacity } from "../preferences/Preferences.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { answerEphemeral } from "../interaction/Reply.js";
@@ -161,17 +161,11 @@ export const capacityCommand = {
         await beginTool(interaction);
         const id = interaction.user.id;
         const limit = options.getInteger("limit");
-        const state = holder.getBotState();
-        const limits = { ...state.getConfig(BotStateConfigs.EDITOR_CAPACITY) };
-        if (limit !== null) {
-            if (limit < 0) delete limits[id];
-            else limits[id] = limit;
-            state.setConfig(BotStateConfigs.EDITOR_CAPACITY, limits);
-            await state.saveConfig();
-        }
+        if (limit !== null) await setCapacity(holder,id,limit);
+        const current=capacityOf(holder,id);
         const count = (await openSubmissions(holder)).filter(item => item.editor === id).length;
         const dnc = (await holder.getUserManager().getUserData(id))?.doNotContact;
-        const availability = limits[id] === 0 ? "New assignments paused." : `Limit: ${limits[id] ?? "unlimited"}.`;
+        const availability = current.limit === 0 ? `New assignments paused. Resume with ${current.resume ? "a limit of "+current.resume : "no limit"}.` : current.limit===null ? "No review limit." : `Limit of ${current.limit}.`;
         const contact = dnc ? " Automatic contact is off. Use /togglednc to rejoin rotation." : "";
         await interaction.editReply(`You have ${count} open review${count === 1 ? "" : "s"}. ${availability}${contact}\nUse /review queue filter:assigned to see your work. You can always volunteer for one eligible review, even while paused.`);
     },

@@ -27,9 +27,10 @@ export function staffHome(holder: GuildHolder): Page {
         sections: [{ text: [
             "“What’s missing from this submission?”",
             reviews && "“Who has room to review the oldest draft?”",
+            isFeatureOn(holder,"editorAssignments") && "“Pause my new assignments.”",
             imports && "“Group the designs in #legacy into drafts.”",
         ].filter(Boolean).join("\n") }],
-        footer: "You’ll review any changes first.",
+        footer: "Review changes before saving. See your preferences with /llama settings.",
         controls: [buttons(...launch)],
     };
 }

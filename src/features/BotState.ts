@@ -42,6 +42,8 @@ export const BotStateConfigs = {
     REVIEW_STATE: new Config<ReviewState | null>("review_state", null, isObjectOrNull),
     /** A missing limit means no ceiling. Zero pauses new assignments. */
     EDITOR_CAPACITY: new Config<Record<string, number>>("editor_capacity", {}),
+    /** Only paused editors with a previous finite limit need a value here. */
+    EDITOR_RESUME_LIMIT: new Config<Record<string, number>>("editor_resume_limit", {}),
     /** Time each editor was last given a review, including work that has since closed. */
     LAST_ASSIGNED: new Config<Record<string, number>>("editor_last_assigned", {}),
     /** A source selection maps to the forum post the bot already created. No conversation text lives here. */

@@ -7,6 +7,7 @@ import { clearAssignmentLine, currentActionState, tellPerson } from "../notify/D
 import { assignmentText } from "../notify/StatusNotices.js";
 import { assignmentProblem, rankEditors, type EditorCandidate, type EditorRequest } from "../review/AssignmentRules.js";
 import { markBoardDirty } from "../review/BoardMessage.js";
+import { acceptsAssignments } from "../review/AssignmentAvailability.js";
 import { openSubmissions } from "../review/OpenSubmissions.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
@@ -52,10 +53,7 @@ export class EditorRotation {
         // filter out editors who have donotcontact true
         const filteredEditors = [];
         for (const editor of editors) {
-            const userData = await this.guildHolder.getUserManager().getUserData(editor.id);
-            if (userData && userData.doNotContact) {
-                continue;
-            }
+            if (!await acceptsAssignments(this.guildHolder,editor.id)) continue;
             filteredEditors.push(editor);
         }
 
@@ -97,8 +95,7 @@ export class EditorRotation {
         const editors: EditorCandidate[] = [];
         for (const [id, member] of roster) {
             if (id === config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR) || !this.canReview(submission, channel, member)) continue;
-            const optedOut = await holder.getUserManager().getUserData(id).then(data => data?.doNotContact, () => true);
-            if (optedOut) continue;
+            if (!await acceptsAssignments(holder,id)) continue;
             editors.push({
                 id, name: member.displayName, active: counts.get(id) ?? 0,
                 limit: capacity[id] ?? null,
@@ -162,8 +159,9 @@ export class EditorRotation {
                 next = candidate?.id ?? null;
                 if (candidate) {
                     const member = (await this.roster()).get(candidate.id);
+                    const available=await acceptsAssignments(holder,candidate.id);
                     const limit = holder.getBotState().getConfig(BotStateConfigs.EDITOR_CAPACITY)[candidate.id];
-                    if (!member || !this.canReview(submission, channel, member) || (limit !== undefined && candidate.active >= limit)) next = null;
+                    if (!available || !member || !this.canReview(submission, channel, member) || (limit !== undefined && candidate.active >= limit)) next = null;
                 }
                 if (!next && request.action !== "ineligible") {
                     return target ? "That person is unavailable or ineligible for this review." : "No other eligible editor has capacity. The assignment is unchanged.";

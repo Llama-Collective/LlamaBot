@@ -11,7 +11,7 @@ import { hasEditorRole } from "../permissions/Permissions.js";
 import { collectRows } from "../review/BoardRows.js";
 import { briefPage } from "../review/Brief.js";
 import { splitText } from "../review/MessagePacking.js";
-import { workloadPage, workloads } from "../review/QueueClaims.js";
+import { teamLimits, workloadPage, workloads } from "../review/QueueClaims.js";
 import { boardRows } from "../review/ReviewBoard.js";
 import { queuePage } from "../review/ReviewQueue.js";
 import { canIllustrate, page, silent, type Page } from "../ui/Design.js";
@@ -129,7 +129,7 @@ export async function publicView(holder: GuildHolder, message: Message<true>, me
     if (action === "brief") return show(briefPage({ rows: visible, now, assignments, staffTools: true, viewer: member.id }));
     if (action === "workload") {
         const roster = await holder.getEditorRotation().roster();
-        const limits = holder.getBotState().getConfig(BotStateConfigs.EDITOR_CAPACITY);
+        const limits = await teamLimits(holder,roster.keys());
         return show(
             workloadPage(
                 workloads([...roster.keys()], visible, limits, now),

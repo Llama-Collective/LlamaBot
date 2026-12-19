@@ -15,6 +15,7 @@ import { page } from "../ui/Design.js";
 import { BOT_FEATURES, type BotFeature } from "../features/Features.js";
 
 export async function designExamples(art = true) {
+    const { settingsPage, preparePreference } = await import("../preferences/Preferences.js");
     const { changePreview } = await import("../staff/Assistant.js");
     const { workloads, workloadPage } = await import("../review/QueueClaims.js");
     const { queuePage } = await import("../review/ReviewQueue.js");
@@ -281,5 +282,26 @@ export async function designExamples(art = true) {
         content: `The original reset delay was **17 ticks**. [See the test notes](${channelUrl}/${channel})`,
         allowedMentions: { parse: [] },
     };
+    data["Your settings"] = await page(
+        settingsPage({
+            assignments: { limit: 3, open: 2, resume: null, rotation: false },
+            digest: true,
+            helper: true,
+            contact: true,
+            subscriptions: [channel],
+        }),
+        art
+    );
+    const setting = { setting: "capacity", limit: 0 } as const;
+    const reviewer = { ...user, roles: { cache: new Set(["editor"]) } } as unknown as GuildMember;
+    holder.getConfigManager().setConfig(GuildConfigs.EDITOR_ROLE_IDS, ["editor"]);
+    data["Pause assignments"] = changePreview(
+        { action: "personal", preference: setting },
+        undefined,
+        "sample",
+        me,
+        now + 600_000,
+        await preparePreference(holder, reviewer, setting)
+    );
     return data;
 }

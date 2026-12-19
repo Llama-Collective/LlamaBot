@@ -145,13 +145,6 @@ export async function archiveOperation(holder: GuildHolder, interaction: ToolInt
         case "post": text = await getPost(holder, task.text!, ((task.page ?? 1) - 1) * 5936); break;
         case "search": text = await searchArchive(holder, task.text!); break;
         case "define": text = await lookupDictionary(holder, task.text!); break;
-        case "dnc": {
-            const user = await holder.getUserManager().getOrCreateUserData(interaction.user.id, interaction.user.username);
-            user.doNotContact = !!task.on;
-            await holder.getUserManager().saveUserData(user);
-            text = task.on ? "Automatic contact is off." : "Automatic contact is on.";
-            break;
-        }
         case "rotation": {
             const setting = findConfigSetting("editorrotation")!;
             const result = await setting.set(String(!!task.on), config, {

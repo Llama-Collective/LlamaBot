@@ -53,6 +53,7 @@ function excerpt(message: Message, limit: number, phrase?: string) {
     return {
         id: message.id,
         by: message.author.id,
+        sentAt: Number.isFinite(message.createdTimestamp) ? new Date(message.createdTimestamp).toISOString() : undefined,
         text,
         files: files.length ? files : undefined,
         url: `https://discord.com/channels/${message.guildId}/${message.channelId}/${message.id}`,

@@ -77,7 +77,8 @@ export function staffRequest(raw: string, guild: string): Task | null {
     const limit = verb.match(/^(?:set )?(?:my |review |my review )?(?:capacity|limit)(?: limit)?(?:\s+to|[:=])?\s*[:=]?\s*(-?\d+)$/);
     if (limit) return task("limit", { value: numeric(limit[1], -1, 100) });
     if (/^(?:pause|stop) (?:my |new )?(?:new )?(?:assignments|reviews)$/.test(verb)) return task("limit", { value: 0 });
-    if (/^(?:resume (?:my )?(?:assignments|reviews)|remove (?:my )?(?:capacity |review )?limit)$/.test(verb)) return task("limit", { value: -1 });
+    if (/^resume (?:my )?(?:assignments|reviews)$/.test(verb)) return task("personal",{preference:{setting:"capacity",limit:"resume"}});
+    if (/^remove (?:my )?(?:capacity |review )?limit$/.test(verb)) return task("limit", { value: -1 });
     if (/^(?:(?:all|open|the|review|my|my review|unassigned|assigned|never reviewed|pending) )?(?:queue|reviews?|submissions?|assignments?)(?: (?:assigned to me|assigned|unassigned|all|mine|never|never reviewed|for me|without an editor))?$/.test(verb) ||
         /^(?:assigned to me|on my plate|waiting (?:on|for) me|unassigned|my work|needs an editor)$/.test(verb)) {
         return task("queue", { filter: /unassigned|needs an editor|without an editor/.test(verb) ? "unassigned" :
@@ -85,6 +86,9 @@ export function staffRequest(raw: string, guild: string): Task | null {
     }
     const toggle = verb.replace(/^turn (on|off) (.+)$/, "$2 $1").replace(/^(enable|disable) (.+)$/, (_, v, field) => field + (v === "enable" ? " on" : " off"))
         .match(/^(?:my )?(?:weekly )?(digest|editor rotation|rotation|auto(?:matic)? assignment|dnc|do not contact)(?: mode:?)?\s*(on|off)$/);
+    if (toggle && /\bmy\b/.test(verb) && /assignment|rotation/.test(toggle[1])) {
+        return task("personal",{preference:{setting:"capacity",limit:toggle[2]==="on"?"resume":0}});
+    }
     if (toggle) return task(toggle[1] === "digest" ? "digest" : /dnc|contact/.test(toggle[1]) ? "dnc" : "rotation", { on: toggle[2] === "on" });
     if (/^(?:(?:refresh|scan|check|run|run a) )?(?:archive )?(?:health|health scan|reports?|broken links?|untested designs|missing files|retests?|reported problems)(?: (?:show[:=]\w+|refresh[:=](?:true|false)))*$/.test(verb)) {
         const show = issue(verb);

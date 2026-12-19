@@ -1,4 +1,5 @@
 import { privateQuestion } from "../staff/Assistant.js";
+import { preferenceMember, profile, settingsPage } from "../preferences/Preferences.js";
 import { InteractionContextType, SlashCommandBuilder, type ChatInputCommandInteraction } from "discord.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -26,6 +27,14 @@ export class LlamaCommand implements Command {
             .setContexts(InteractionContextType.Guild)
             .setDescription("Get help with the archive privately");
         if (isFeatureOn(holder, "staffAssistant")) {
+            command.addSubcommand((sub) =>
+                sub
+                    .setName("settings")
+                    .setDescription("See your preferences or ask to change them")
+                    .addStringOption((option) =>
+                        option.setName("request").setDescription("For example, pause my new assignments").setMaxLength(2000)
+                    )
+            );
             command.addSubcommand((sub) =>
                 sub
                     .setName("ask")
@@ -60,16 +69,28 @@ export class LlamaCommand implements Command {
     }
     async execute(holder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
         await beginTool(interaction);
+        const view = interaction.options.getSubcommand();
+        if (view === "settings" && isFeatureOn(holder, "staffAssistant") && interaction.guildId === holder.getGuildId()) {
+            try {
+                const owner = await preferenceMember(holder, interaction.user.id, interaction.channelId);
+                const request = interaction.options.getString("request")?.trim();
+                if (request) return privateQuestion(holder, interaction, request, true);
+                const data = await profile(holder, owner);
+                await interaction.editReply(await page(settingsPage(data), canIllustrate(interaction.appPermissions)));
+            } catch {
+                await interaction.editReply({ content: "I couldn’t read your settings here. Please try again." });
+            }
+            return;
+        }
         const member = await freshStaff(holder, interaction.user.id);
+        if (view === "ask" && isFeatureOn(holder, "staffAssistant") && interaction.guildId === holder.getGuildId())
+            return privateQuestion(holder, interaction, interaction.options.getString("request", true), !member);
         if (!member || !this.isAvailable(holder) || interaction.guildId !== holder.getGuildId()) {
             await interaction.editReply({ content: "Only current staff can open this view." });
             return;
         }
-        const view = interaction.options.getSubcommand();
         const show = canIllustrate(interaction.appPermissions);
-        if (view === "ask" && isFeatureOn(holder, "staffAssistant")) {
-            await privateQuestion(holder, interaction, interaction.options.getString("request", true));
-        } else if (view === "jobs") {
+        if (view === "jobs") {
             const id = interaction.options.getString("id")?.toUpperCase();
             if (id && !/^J[0-9A-F]{7}$/.test(id)) {
                 await interaction.editReply({ content: "Use the eight-character ID shown on the job, including the J." });

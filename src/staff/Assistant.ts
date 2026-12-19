@@ -16,6 +16,8 @@ import { answerEphemeral } from "../interaction/Reply.js";
 import type { Button } from "../interface/Button.js";
 import { Notifier } from "../notify/Notifier.js";
 import { memberIsStaff } from "../permissions/Permissions.js";
+import { applyPreference, preparePreference, preferenceMember, type PreferencePlan } from "../preferences/Preferences.js";
+import { asPersonalTask } from "../preferences/SettingsTools.js";
 import { RemovalDenied } from "../support/RemovalLimits.js";
 import { canRead, freshStaff, noPings } from "./Access.js";
 import { RequestError, rule, type Task } from "./Actions.js";
@@ -49,6 +51,8 @@ type Ticket = {
     answer?: string;
     jobs?: string;
     task: Task;
+    personalOnly?: boolean;
+    plan?: PreferencePlan;
     panel?: string;
     expected?: string;
     targetId?: string;
@@ -73,6 +77,8 @@ async function respond(holder: GuildHolder, input: StaffInput, interaction?: Too
     const answer = await askStaff(input);
     if (!answer) return false;
     const { context, reply, presentation } = answer;
+    if (input.personalOnly && presentation && (presentation.kind !== "task" || presentation.task.action !== "personal"))
+        throw new RequestError("This request can only change your own preferences.");
     if (origin) {
         const live = await origin.channel.messages.fetch({ message: origin.id, force: true, cache: false }).catch(() => null);
         if (
@@ -98,6 +104,11 @@ async function respond(holder: GuildHolder, input: StaffInput, interaction?: Too
             return true;
         }
     }
+    if (interaction && input.personalOnly && !presentation) {
+        await privateText(interaction, reply);
+        remember(input, context.memory(reply));
+        return true;
+    }
     const task = presentation?.kind === "task" ? presentation.task : { action: "help" as const };
     const id = randomUUID();
     const ticket: Ticket = {
@@ -106,6 +117,7 @@ async function respond(holder: GuildHolder, input: StaffInput, interaction?: Too
         original: origin?.id,
         digest: stamp,
         task,
+        personalOnly: input.personalOnly,
         expires: Date.now() + ttl,
         scope: context.scope,
         ...(presentation?.kind === "task"
@@ -124,15 +136,28 @@ async function respond(holder: GuildHolder, input: StaffInput, interaction?: Too
     return true;
 }
 
-export async function staffMention(holder: GuildHolder, message: Message<true>, body: string): Promise<boolean> {
+export async function staffMention(
+    holder: GuildHolder,
+    message: Message<true>,
+    body: string,
+    personalOnly = false
+): Promise<boolean> {
     if (!holder.getBot().models?.client()) return false;
     const actor = message.author.id,
         channel = message.channelId;
-    const prior = recall(holder, actor, channel, "mention");
+    const prior = recall(holder, actor, channel, personalOnly ? "my-mention" : "mention");
     const continuing = !message.reference?.messageId || message.reference.messageId === prior?.prompt;
     try {
         if ("sendTyping" in message.channel) void message.channel.sendTyping().catch(() => {});
-        return await respond(holder, { holder, actor, channel, body, origin: message, prior: continuing ? prior : undefined });
+        return await respond(holder, {
+            holder,
+            actor,
+            channel,
+            body,
+            personalOnly,
+            origin: message,
+            prior: continuing ? prior : undefined,
+        });
     } catch (error) {
         if (error instanceof JobStopped) return true;
         if (!(error instanceof RequestError))
@@ -141,7 +166,9 @@ export async function staffMention(holder: GuildHolder, message: Message<true>, 
             content:
                 error instanceof RequestError
                     ? error.message
-                    : "I couldn’t finish that request. Check the source and your access, or try /llama ask privately.",
+                    : personalOnly
+                      ? "I couldn’t finish that request. Use /llama settings to check your preferences."
+                      : "I couldn’t finish that request. Check the source and your access, or try /llama ask privately.",
             allowedMentions: silent,
             flags: [MessageFlags.SuppressNotifications],
         }).catch(() => {});
@@ -149,19 +176,26 @@ export async function staffMention(holder: GuildHolder, message: Message<true>, 
     }
 }
 
-export async function privateQuestion(holder: GuildHolder, interaction: ToolInteraction, body: string) {
+export async function privateQuestion(holder: GuildHolder, interaction: ToolInteraction, body: string, personalOnly = false) {
     const actor = interaction.user.id,
         channel = interaction.channelId;
     try {
-        const prior = recall(holder, actor, channel, "private");
-        if (await respond(holder, { holder, actor, channel, body, prior, cutoff: interaction.id }, interaction)) return;
-        const task = staffRequest(body, holder.getGuildId());
+        const prior = recall(holder, actor, channel, personalOnly ? "my-private" : "private");
+        if (await respond(holder, { holder, actor, channel, body, prior, personalOnly, cutoff: interaction.id }, interaction))
+            return;
+        const parsed = staffRequest(body, holder.getGuildId());
+        const task = parsed && asPersonalTask(parsed);
+        if (personalOnly && task?.action !== "personal")
+            return privateText(
+                interaction,
+                "I couldn’t reach the assistant. Run /llama settings without a request to see your preferences."
+            );
         if (!task)
             return privateText(
                 interaction,
                 "I couldn’t reach the assistant. The review commands and /llama jobs are still available."
             );
-        const ticket: Ticket = { actor, channel, task, expires: Date.now() + ttl };
+        const ticket: Ticket = { actor, channel, task, personalOnly, expires: Date.now() + ttl };
         const checked = await check(holder, interaction, ticket);
         if (rule(task.action).change) await review(holder, interaction, ticket, randomUUID(), checked);
         else await perform(holder, interaction, ticket, checked);
@@ -196,8 +230,9 @@ export async function offerStaffTool(holder: GuildHolder, message: Message<true>
     const member = await freshStaff(holder, actor);
     if (!member) return false;
     try {
-        const task = staffRequest(body, holder.getGuildId());
-        if (!task) return false;
+        const parsed = staffRequest(body, holder.getGuildId());
+        if (!parsed) return false;
+        const task = asPersonalTask(parsed);
         const ticket: Ticket = { actor, channel, original: message.id, digest: original, task, expires: Date.now() + ttl };
         const checked = await check(holder, undefined, ticket);
         if (rule(task.action).change) await review(holder, undefined, ticket, randomUUID(), checked);
@@ -220,7 +255,10 @@ async function check(holder: GuildHolder, interaction: ToolInteraction | undefin
                 interaction.guildId !== holder.getGuildId()))
     )
         throw new RequestError(expired);
-    const member = await checkScope(holder, ticket.actor, ticket.channel, ticket.scope);
+    if (ticket.personalOnly && ticket.task.action !== "personal") throw new RequestError(expired);
+    const member = ticket.personalOnly
+        ? await preferenceMember(holder, ticket.actor, ticket.channel)
+        : await checkScope(holder, ticket.actor, ticket.channel, ticket.scope);
     checkTask(holder, member, ticket.task);
     let message: Message<true> | undefined;
     if (ticket.original) {
@@ -263,10 +301,17 @@ async function check(holder: GuildHolder, interaction: ToolInteraction | undefin
 }
 
 /** The bounded note is part of the change the staff member sees. Keep its controls on this same message. */
-export function changePreview(task: Task, target: Target | undefined, token: string, actor: string, expires: number) {
+export function changePreview(
+    task: Task,
+    target: Target | undefined,
+    token: string,
+    actor: string,
+    expires: number,
+    plan?: PreferencePlan
+) {
     const danger = ["retract", "reject", "clear"].includes(task.action);
-    const title = rule(task.action).label;
-    const body = previewChange(task, target);
+    const title = plan?.title ?? rule(task.action).label;
+    const body = plan?.description ?? previewChange(task, target);
     const description = [body, `<@${actor}> can confirm until <t:${Math.floor(expires / 1000)}:t>.`].filter(Boolean).join("\n\n");
     if (description.length > 4096)
         throw new RequestError("The change is too long to preview in full. Please shorten your request.");
@@ -304,7 +349,16 @@ async function review(
                 throw new RequestError("Choose a current member as editor.");
         }
     }
-    const options = changePreview(ticket.task, target, token, ticket.actor, ticket.expires);
+    if (ticket.task.action === "personal") {
+        if (!ticket.task.preference) throw new RequestError("Choose a setting first.");
+        ticket.plan = await preparePreference(
+            holder,
+            member,
+            ticket.task.preference,
+            ticket.original ? ticket.channel : undefined
+        );
+    }
+    const options = changePreview(ticket.task, target, token, ticket.actor, ticket.expires, ticket.plan);
     if (!checked.message && !interaction) throw new RequestError(expired);
     const panel = checked.message
         ? await Notifier.reply("command-output", checked.message, {
@@ -322,6 +376,11 @@ async function review(
 async function perform(holder: GuildHolder, interaction: ToolInteraction, ticket: Ticket, checked: Checked) {
     const { member, target, message } = checked;
     const { task } = ticket;
+    if (task.action === "personal") {
+        if (!interaction.isButton() || !ticket.plan || interaction.user.id !== member.id) throw new RequestError(expired);
+        const result = await applyPreference(holder, member.id, ticket.channel, ticket.plan, !!ticket.original);
+        return privateText(interaction, result);
+    }
     if (ticket.jobs) {
         await interaction.editReply(
             await jobsMessage(holder, member, ticket.jobs, 1, ticket.answer, canIllustrate(interaction.appPermissions))
@@ -417,7 +476,9 @@ export class StaffToolButton implements Button<string> {
             if (shared)
                 await interaction.message
                     .edit({
-                        content: `${rule(ticket.task.action).label} · Confirmed by <@${ticket.actor}>`,
+                        content: ticket.plan
+                            ? `Settings updated for <@${ticket.actor}>.`
+                            : `${rule(ticket.task.action).label} · Confirmed by <@${ticket.actor}>`,
                         components: [],
                         embeds: [],
                         allowedMentions: noPings,

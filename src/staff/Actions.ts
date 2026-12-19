@@ -1,4 +1,5 @@
 import type { Feature } from "../features/Features.js";
+import type { Preference } from "../preferences/Preferences.js";
 import type { ToolFields } from "../interaction/ToolInput.js";
 import type { BoardFilter } from "../review/ReviewBoard.js";
 import type { IssueKind } from "../health/HealthRules.js";
@@ -15,6 +16,7 @@ export const actions = {
     queue: view("Review queue", "reviewBoard"), workload: view("Editor workload", "editorAssignments"),
     capacity: view("My review capacity", "editorAssignments"), limit: setting("Set my review capacity", "editorAssignments"),
     digest: setting("Change my weekly digest", "reviewBoard"),
+    personal: setting("Update my settings"),
     health: view("Archive health", "archiveHealth"), scan: view("Refresh archive health", "archiveHealth"),
     tidy: view("Review cleanup suggestions", "archiveHealth"),
     guide: view("Show testing guide", "testingGuides"), proposals: view("Review guide proposals", "testingGuides"),
@@ -49,6 +51,7 @@ export type Task = {
     target?: string; user?: string;
     category?: string; page?: number; filter?: BoardFilter; issue?: IssueKind;
     value?: number; on?: boolean; text?: string; silent?: boolean;
+    preference?: Preference;
 };
 export class RequestError extends Error {}
 

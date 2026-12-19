@@ -130,6 +130,28 @@ Stopping a Crea archive copy ends LlamaBot’s wait or download. An export
 already started in Crea may finish there. The bot checks the publication
 and timeline choice again before committing a downloaded session.
 
+## Your settings
+
+Ask **@LlamaBot** in your own words. The bot previews one change at a time,
+and only you can confirm it. Mentions and the proposed change are visible
+in the channel. Use **/llama settings** to see your current preferences privately.
+Add a request there or use **/llama ask** to change them privately.
+
+| Try asking | What changes |
+| --- | --- |
+| “I can take up to three open reviews.” | Sets your personal limit. Reviews waiting on authors count too. |
+| “Pause my assignments.” | Keeps your current work and saves your limit for later. You can still volunteer. |
+| “I’m back. Resume my assignments.” | Restores your previous limit. You can also ask to remove the limit. |
+| “Send me a weekly reminder.” | Enables the weekly DM when work is waiting on you. Endorsers and staff can opt in. |
+| “Notify me about new submissions in #redstone-computers.” | Subscribes you to mentions for that archive forum. Use Discord’s channel picker. |
+| “Stop contacting me automatically.” | Excludes you from assignment picks and handoffs. Your subscriptions and weekly digest stay as they are. |
+| “Hide my helper role.” | Keeps your points. Enabling the role again applies the usual eligibility checks. |
+
+Review limits require an editor role. Pausing or resuming assignments leaves
+the server’s rotation switch and your automatic contact preference alone.
+If both settings are blocking new work, check **/llama settings** and change
+each one you want to adjust. Other members cannot change your settings.
+
 ## Removal limits
 
 All staff, admins and automated cleanup share a rolling ten-minute allowance per
@@ -212,7 +234,7 @@ in the staff channel. It puts submissions waiting at least seven days first.
 | Hand off a review | In the thread, press **More → Editor**. Pick another editor or the next available one. Use `/review editor action:handoff editor:@Alex note:Check overflow with a full chest` to include a staff note. |
 | Give a review back | Use `/review editor action:release`. It stays unassigned until someone takes it. |
 | Check the team's load | Use `/review workload` to see capacity, stuck reviews, changed drafts and first looks. |
-| Pause new work | Use `/review capacity limit:0`. Existing reviews stay yours. Set a positive limit to resume or `limit:-1` to remove the ceiling. |
+| Pause new work | Use `/review capacity limit:0`. Ask LlamaBot to resume to restore the previous limit or use `limit:-1` to remove it. |
 | Get a weekly reminder | Use `/review digest mode:on` for a personal DM. Use `mode:off` to stop. |
 
 One editor follows each assigned submission across edits. Assignment records who is
@@ -277,7 +299,8 @@ item in place until a maintainer acts. `/guide charter` sets the criteria and
 6. Enable chat requests with `/mwa setfeature feature:conversationSubmissions enabled:true`.
    The bot needs channel history, forum posting, thread messages and embed permissions.
    Give it Attach Files to copy uploads. Enable `submissionAgent` for checklist suggestions.
-7. Enable staff tools with `/mwa setfeature feature:staffAssistant enabled:true`.
+7. Enable staff tools and personal settings with `/mwa setfeature feature:staffAssistant enabled:true`.
+   Ordinary members can ask about their own settings. Staff tools require a staff role.
    The two mention features are independent. Import staff can also use job controls
    when only `conversationSubmissions` is on.
 

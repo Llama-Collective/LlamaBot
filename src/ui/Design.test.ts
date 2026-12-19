@@ -64,6 +64,12 @@ test("Discord screens respect component, text, URL and row limits, without extra
     }
 });
 
+test("personal settings and assignment previews fit the shared design", () => {
+    assert.match(screenText(samples["Your settings"]), /2 open reviews[\s\S]*Limit 3/);
+    assert.match(screenText(samples["Pause assignments"]), /Your current reviews stay with you/);
+    assert.equal(controls(samples["Pause assignments"]).length, 2);
+});
+
 test("a single short prompt leads a live checklist, with completed choices, file links and a private More menu", () => {
     const initial = samples["New submission"],
         choosing = samples["Choosing tags"],

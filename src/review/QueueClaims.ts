@@ -7,6 +7,7 @@ import {
 import { bare } from "../components/CustomIds.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { BotStateConfigs } from "../features/BotState.js";
+import { acceptsAssignments } from "./AssignmentAvailability.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { answerEphemeral } from "../interaction/Reply.js";
@@ -74,6 +75,13 @@ export function claimControls(holder: GuildHolder, interaction: ToolInteraction,
 
 type Workload = { id: string; limit: number | null; open: number; waiting: number; changed: number; unseen: number; stuck: number };
 
+/** Report a pause without exposing the editor's contact preference or changing the saved cap. */
+export async function teamLimits(holder:GuildHolder,ids:Iterable<string>) {
+    const limits={...holder.getBotState().getConfig(BotStateConfigs.EDITOR_CAPACITY)};
+    for (const id of ids) if (!(await acceptsAssignments(holder,id))) limits[id]=0;
+    return limits;
+}
+
 export function workloads(ids: readonly string[], rows: readonly BoardRow[], limits: Record<string, number>, now: number): Workload[] {
     const byEditor = new Map<string, Workload>();
     for (const id of ids) byEditor.set(id, { id, limit: limits[id] ?? null, open: 0, waiting: 0, changed: 0, unseen: 0, stuck: 0 });
@@ -118,8 +126,8 @@ export const workloadCommand = {
         await beginTool(interaction);
         const now = Date.now();
         const { rows } = await collectRows(holder, now);
-        const limits = holder.getBotState().getConfig(BotStateConfigs.EDITOR_CAPACITY);
         const members = await holder.getEditorRotation().roster();
+        const limits = await teamLimits(holder,members.keys());
         const loads = workloads([...members.keys()], rows, limits, now);
         const page = options.getInteger("page") ?? 1;
         const unassigned = boardRows(rows, "unassigned", null, now).length;

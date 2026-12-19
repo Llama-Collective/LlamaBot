@@ -7,13 +7,13 @@ import type { GuildHolder } from "../GuildHolder.js";
 import { AltTextButton } from "../health/AltTextView.js";
 import { healthCommand, tidyCommand } from "../health/HealthReview.js";
 import { editorCommand, capacityCommand } from "../review/AssignmentControls.js";
+import { setDigest } from "../preferences/Preferences.js";
 import { showQueue } from "../review/ReviewQueue.js";
 import { workloadCommand } from "../review/QueueClaims.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
 import { Command } from "../interface/Command.js";
 import { isAdmin, isEditor, isEndorser, isModerator } from "../permissions/Permissions.js";
-import { GuildConfigs } from "../config/GuildConfigs.js";
 import { collectRows } from "../review/BoardRows.js";
 import type { BoardFilter } from "../review/ReviewBoard.js";
 import { readGuides } from "../guides/GuideStore.js";
@@ -111,9 +111,8 @@ const digest: ReviewSubcommand = {
             return;
         }
         const on = options.getString("mode", true) === "on";
-        const config = guildHolder.getConfigManager();
-        const subscribers = config.getConfig(GuildConfigs.DIGEST_SUBSCRIBERS).filter(id => id !== interaction.user.id);
-        config.setConfig(GuildConfigs.DIGEST_SUBSCRIBERS, on ? [...subscribers, interaction.user.id] : subscribers);
+        await beginTool(interaction);
+        await setDigest(guildHolder,interaction.user.id,on);
         const result = on ? "You will get a weekly DM of the submissions waiting on you. Keep DMs from this server open to receive it."
             : "You will no longer get the weekly digest.";
         if (interaction.deferred) await interaction.editReply({ content: result, components: [] });

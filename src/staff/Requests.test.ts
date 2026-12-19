@@ -21,6 +21,8 @@ test("natural requests and command spelling select the same staff tools, without
         ["please set my capacity to 3", { action: "limit", value: 3 }],
         ["/review capacity limit:-1", { action: "limit", value: -1 }],
         ["pause my assignments", { action: "limit", value: 0 }],
+        ["resume my assignments", { action: "personal", preference:{setting:"capacity",limit:"resume"} }],
+        ["turn off my editor rotation", { action: "personal", preference:{setting:"capacity",limit:0} }],
         ["enable weekly digest", { action: "digest", on: true }],
         ["/review digest mode:off", { action: "digest", on: false }],
         ["turn on editor rotation", { action: "rotation", on: true }],

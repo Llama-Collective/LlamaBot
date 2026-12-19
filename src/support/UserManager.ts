@@ -3,9 +3,12 @@ import { AttachmentsState, UserData } from './UserData.js';
 import { Snowflake } from 'discord.js';
 import { safeJoinPath, safeWorkspacePath } from '../utils/SafePath.js';
 import { writeFileAtomic } from '../utils/AtomicFile.js';
+import { WorkQueue } from '../utils/WorkQueue.js';
 
 export class UserManager {
     private folderPath: string;
+    private readonly writes = new WorkQueue();
+    private readonly updatedPreferences = new Set<string>();
 
     constructor(folderPath: string) {
         this.folderPath = safeWorkspacePath(folderPath);
@@ -64,9 +67,26 @@ export class UserManager {
         return userIds;
     }
 
-    public async saveUserData(userData: UserData): Promise<void> {
-        const userPath = safeJoinPath(this.folderPath, `${userData.id}.json`);
-        await writeFileAtomic(userPath, JSON.stringify(userData, null, 2));
+    /** A preference change may race an older thanks, designer or moderation update. Merge just
+     * the owned fields with the latest record before writing either side. */
+    public async saveUserData(userData: UserData, preference?: "disableRole" | "doNotContact"): Promise<void> {
+        const {id}=userData;
+        const userPath = safeJoinPath(this.folderPath, `${id}.json`);
+        const pending=structuredClone(userData);
+        return this.writes.run(async () => {
+            let next=pending;
+            if (preference || this.updatedPreferences.has(id)) {
+                const current=await this.getUserData(id);
+                if (current && current.id!==id) throw new Error("Inconsistent user record");
+                if (current && preference) next={...current,[preference]:pending[preference]};
+                else if (current) next={...pending,disableRole:current.disableRole,doNotContact:current.doNotContact};
+            }
+            await writeFileAtomic(userPath, JSON.stringify(next, null, 2));
+            if (preference) {
+                this.updatedPreferences.add(id);
+                Object.assign(userData,next);
+            }
+        });
     }
 
 }

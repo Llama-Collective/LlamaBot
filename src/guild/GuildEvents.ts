@@ -1,4 +1,5 @@
 import { agentQuestion, recall } from "../staff/AgentContext.js";
+import { personalTopic } from "../preferences/SettingsTools.js";
 import { offerStaffTool, staffMention } from "../staff/Assistant.js";
 import { memberIsStaff } from "../permissions/Permissions.js";
 import { handleImport, importFollowup } from "../conversation/ImportSession.js";
@@ -115,15 +116,19 @@ export class GuildEvents {
             const request = conversations ? conversationRequest(message.content, message.client.user.id, message.guild.members.me?.roles.botRole?.id) : null;
             const guided = conversations && !!body && wantsImport(body,request,message.channelId);
             const followup = conversations && importFollowup(this.guildHolder,message,body);
-            const question = staff ? agentQuestion(message, message.reference?.messageId ?
+            const self = staff && message.reference?.messageId ? recall(this.guildHolder,message.author.id,message.channelId,"my-mention") : undefined;
+            const selfReply=!!self?.prompt && self.prompt===message.reference?.messageId;
+            const question = staff ? agentQuestion(message, selfReply ? self : message.reference?.messageId ?
                 recall(this.guildHolder,message.author.id,message.channelId,"mention") : undefined) : null;
             // Keep existing import confirmations and an explicit quick submission deterministic.
             // All other direct staff turns can use tools without matching a command pattern.
-            if (staff && question !== null && !followup && (!request || guided) &&
-                (message.member ? memberIsStaff(message.member,this.guildHolder) : await freshStaff(this.guildHolder,message.author.id))) {
-                if (await this.services.antiSpam.handleMessage(message)) return;
-                checkedSpam = true;
-                if (await staffMention(this.guildHolder,message,question)) return;
+            if (staff && question !== null && !followup && (!request || guided)) {
+                const isStaff=message.member ? memberIsStaff(message.member,this.guildHolder) : !!await freshStaff(this.guildHolder,message.author.id);
+                if (isStaff || selfReply || personalTopic(question)) {
+                    if (await this.services.antiSpam.handleMessage(message)) return;
+                    checkedSpam = true;
+                    if (await staffMention(this.guildHolder,message,question,!isStaff || selfReply)) return;
+                }
             }
             const jobs = body && jobRequest(body);
             if (jobs) {
