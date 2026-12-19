@@ -1,225 +1,159 @@
-import { isFeatureOn } from "../features/Features.js";
-import { TestWithCreaButton } from "../components/buttons/TestWithCreaButton.js";
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, escapeMarkdown } from "discord.js";
-import { sessionFileText } from "../crea/SessionAttachment.js";
-import { recordLink } from "../crea/CreaRecord.js";
-import { Submission } from "../submissions/Submission.js";
-import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
-import { SetArchiveChannelButton } from "../components/buttons/SetArchiveChannelButton.js";
-import { SetTagsButton } from "../components/buttons/SetTagsButton.js";
-import { SetAttachmentsButton } from "../components/buttons/SetAttachmentsButton.js";
-import { SetImagesButton } from "../components/buttons/SetImagesButton.js";
-import { RenameButton } from "../components/buttons/RenameButton.js";
-import { SetAuthorsButton } from "../components/buttons/SetAuthorsButton.js";
-import { getAuthorsString } from "../utils/Util.js";
+import { ActionRowBuilder, ButtonBuilder, EmbedBuilder, escapeMarkdown } from "discord.js";
 import { PublishButton } from "../components/buttons/PublishButton.js";
-import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import { TestWithCreaButton } from "../components/buttons/TestWithCreaButton.js";
+import { recordLink } from "../crea/CreaRecord.js";
+import { GuildConfigs } from "../config/GuildConfigs.js";
+import { countedEndorsers } from "../submissions/SubmissionRules.js";
+import { submissionContact } from "../submissions/SubmissionContact.js";
+import { fileSummary, submissionFilesButton } from "../submissions/sections/SubmissionFiles.js";
+import { isFeatureOn } from "../features/Features.js";
 import { renderPanelSections } from "../submissions/PanelSections.js";
+import { PanelIds } from "../submissions/sections/PanelIds.js";
+import { panelPart, ReviewDetailsButton, setupButtons } from "../submissions/sections/ReviewDetails.js";
+import type { Submission } from "../submissions/Submission.js";
+import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
+import { SubmissionStatus as Status } from "../submissions/SubmissionStatus.js";
+import { card, clip, count, illustrate, type Tone } from "../ui/Design.js";
+import type { Pose } from "../ui/Llama.js";
+import { getAuthorName, getAuthorsString } from "../utils/AuthorUtils.js";
 import "../features/featureModules.js";
 
+type Appearance = { label: string; tone: Tone; pose?: Pose };
+export function submissionAppearance(status: Status, hold: boolean, locked: boolean): Appearance {
+    if (status === Status.REJECTED) return { label: "Submission rejected", tone: "warning", pose: "rejected" };
+    if (status === Status.RETRACTED) return { label: "Post retracted", tone: "muted", pose: "retracted" };
+    if (hold || locked) return { label: hold ? "On hold" : "Republishing locked", tone: "waiting" };
+    if (status === Status.ACCEPTED) return { label: "Published", tone: "ready", pose: "done" };
+    if (status === Status.WAITING) return { label: "Ready to publish", tone: "ready", pose: "draft" };
+    if (status === Status.NEED_ENDORSEMENT) return { label: "In review", tone: "blue", pose: "review" };
+    return { label: "Submission", tone: "sand", pose: "draft" };
+}
+
+type Row = ActionRowBuilder<ButtonBuilder>;
+function row(items: ButtonBuilder[]): Row { return new ActionRowBuilder<ButtonBuilder>().addComponents(...items); }
+function step(label: string, done: boolean, active: boolean, detail?: string) {
+    const mark = done ? "✓" : active ? "→" : "○";
+    return `${mark}  ${active ? `**${label}**` : label}${detail ? `   ·   ${detail}` : ""}`;
+}
+
+/** The pinned panel stays an embed so older messages can be redrawn in place. */
 export class StarterEmbed {
-    private embed: EmbedBuilder;
-    private row: ActionRowBuilder<ButtonBuilder>;
-    /** A second row for testing in Crea: a row holds at most five buttons, and the first can be full. */
-    private testRow: ActionRowBuilder<ButtonBuilder> | null;
-    /** The rows of the panel's own actions (plan §16.7), between the steps and testing. */
-    private panelRows: ActionRowBuilder<ButtonBuilder>[];
-
-    constructor(embed: EmbedBuilder, row: ActionRowBuilder<ButtonBuilder>, testRow: ActionRowBuilder<ButtonBuilder> | null = null, panelRows: ActionRowBuilder<ButtonBuilder>[] = []) {
-        this.embed = embed;
-        this.row = row;
-        this.testRow = testRow;
-        this.panelRows = panelRows;
+    constructor(private readonly embed: EmbedBuilder, private readonly rows: Row[], private readonly pose?: Pose) {}
+    getEmbed() { return this.embed; }
+    getRow() { return this.rows[0]; }
+    getRows() { return this.rows; }
+    async payload(art: boolean) {
+        const view = await illustrate(EmbedBuilder.from(this.embed), this.pose, art);
+        return { ...view, components: this.rows };
     }
 
-    public getEmbed(): EmbedBuilder {
-        return this.embed;
-    }
-
-    public getRow(): ActionRowBuilder<ButtonBuilder> {
-        return this.row;
-    }
-
-    /** Every button row of the panel, in order. */
-    public getRows(): ActionRowBuilder<ButtonBuilder>[] {
-        return [this.row, ...this.panelRows, ...(this.testRow ? [this.testRow] : [])];
-    }
-
-    public static async create(submission: Submission): Promise<StarterEmbed> {
-        const configs = submission.getConfigManager();
-        const submissionChannel = await submission.getSubmissionChannel();
-        if (!submissionChannel) {
-            throw new Error('Submission channel not found');
-        }
-        const authors = configs.getConfig(SubmissionConfigs.AUTHORS);
-        const archiveChannelID = configs.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
-        const tags = configs.getConfig(SubmissionConfigs.TAGS);
-        const images = configs.getConfig(SubmissionConfigs.IMAGES);
-        const attachments = configs.getConfig(SubmissionConfigs.ATTACHMENTS);
-        const endorsers = configs.getConfig(SubmissionConfigs.ENDORSERS);
-        const status = configs.getConfig(SubmissionConfigs.STATUS);
-        const requiresEndorsements = submission.areEndorsersRequired();
-        const requiredEndorsementCount = submission.getRequiredEndorsementsCount();
-        const embed = new EmbedBuilder()
-        if (status === SubmissionStatus.ACCEPTED) {
-            embed.setColor('#00ff00')
-        } else if (status === SubmissionStatus.REJECTED) {
-            embed.setColor('#ff0000')
-        } else if (status === SubmissionStatus.RETRACTED) {
-            embed.setColor('#ff8800')
-        } else if (configs.getConfig(SubmissionConfigs.ON_HOLD) || configs.getConfig(SubmissionConfigs.IS_LOCKED)) {
-            embed.setColor('#ffff00')
-        } else {
-            embed.setColor('#0099ff')
-        }
-
-        embed.setTitle('Submission Status')
-
-        const source = configs.getConfig(SubmissionConfigs.CONVERSATION);
-        let description = source
-            ? `From [this conversation](https://discord.com/channels/${submissionChannel.guildId}/${source.channelId}/${source.messages[0]}) · requested by <@${source.requestedBy}>`
-            : 'Thank you for submitting your work! Before we can publish your submission, the following needs to be completed:'
-        description += '\n\n**Submission Progress**\n'
-
-        if (authors !== null) {
-            description += `:white_check_mark: Chose authors: ${getAuthorsString(authors.filter(o => !o.dontDisplay))}\n`
-            const authorsWithoutDisplay = authors.filter(o => o.dontDisplay);
-            if (authorsWithoutDisplay.length > 0) {
-                description += `:white_check_mark: Added acknowledgements: ${getAuthorsString(authorsWithoutDisplay)}\n`
-            }
-
-        } else {
-            description += ':zero: Choose authors\n'
-        }
-
-        if (archiveChannelID) {
-            description += `:white_check_mark: Chose a channel: <#${archiveChannelID}>\n`
-        } else {
-            description += ':one: Choose a channel\n'
-        }
-
-        if (tags !== null) {
-            description += `:white_check_mark: Chose tags: ${tags.length ? tags.map(o => o.name).join(', ') : 'No tags'}\n`
-        } else {
-            description += ':two: Choose tags\n'
-        }
-
-        if (images) {
-            description += `:white_check_mark: Chose image attachments: ${images.length ? images.map(o => o.url).join(' , ') : 'No images'}\n`
-        } else {
-            description += ':three: Choose image attachments\n'
-        }
-
-        if (attachments !== null) {
-            const files = attachments.map(file => {
-                if (file.creaSessions?.length) return `[${escapeMarkdown(file.name)}](${file.url}) · ${sessionFileText(file, true)}`;
-                return file.canDownload ? file.url : (file.url ? `[${file.name}](${file.url})` : file.name);
-            });
-            description += `:white_check_mark: Finalized other attachments: ${files.length ? files.join(' , ') : 'No attachments'}\n`
-        } else {
-            description += ':four: Finalize other attachments\n'
-            if (isFeatureOn(submission.getGuildHolder(), "fileCandidates")) {
-                const previews = Object.values(configs.getConfig(SubmissionConfigs.STARTER_ZIPS));
-                for (const file of previews.slice(0, 3)) description += `- ${escapeMarkdown(file.name.slice(0, 55))} · ${file.summary}\n`;
-                if (previews.length > 3) description += `- ${previews.length - 3} more ZIPs in the file picker\n`;
-            }
-        }
-
-        if (requiresEndorsements) {
-            const endorsementProgress = `${endorsers.length}/${requiredEndorsementCount}`;
-            if (endorsers.length >= requiredEndorsementCount) {
-                description += `:white_check_mark: Endorsed (${endorsementProgress}): ${endorsers.length ? getAuthorsString(endorsers) : 'No endorsers listed'}\n`
-            } else {
-                const outstanding = requiredEndorsementCount - endorsers.length;
-                description += `:five: Obtain endorsements (${endorsementProgress}, need ${outstanding} more)\n`
-            }
-        }
-
-        if (status === SubmissionStatus.WAITING) {
-            description += `:pray: Waiting for <@${source?.requestedBy ?? submissionChannel.ownerId}> to publish the submission\n`
-        } else if (status === SubmissionStatus.ACCEPTED) {
-            description += `:tada: Published at ${submission.getConfigManager().getConfig(SubmissionConfigs.POST)?.threadURL}\n`
-        } else if (status === SubmissionStatus.REJECTED) {
-            description += `:no_entry: The submission was rejected. Reason: ${configs.getConfig(SubmissionConfigs.REJECTION_REASON) || 'No reason provided.'}\n`
-        } else if (status === SubmissionStatus.RETRACTED) {
-            description += `:x: The submission was retracted from the archive. Reason: ${configs.getConfig(SubmissionConfigs.RETRACTION_REASON) || 'No reason provided.'}\n`
-        }
-
-        if (configs.getConfig(SubmissionConfigs.ON_HOLD)) {
-            description += `:pause_button: The submission is currently on hold. Reason: ${configs.getConfig(SubmissionConfigs.HOLD_REASON) || 'No reason provided.'}\n`
-        }
-
-        if (configs.getConfig(SubmissionConfigs.IS_LOCKED)) {
-            description += `:lock: The submission is currently locked from republishing. Reason: ${configs.getConfig(SubmissionConfigs.LOCK_REASON) || 'No reason provided.'}\n`
-        }
-
-        // The Crea record's summary (M4): one line, updated in place when the bot reads the record again.
-        const creaRecord = TestWithCreaButton.shown(submission.getGuildHolder()) ? configs.getConfig(SubmissionConfigs.CREA_RECORD) : null;
-        if (creaRecord !== null && creaRecord.people > 0) {
-            description += `:test_tube: Tested in Crea by ${creaRecord.people} ${creaRecord.people === 1 ? 'person' : 'people'} · ${creaRecord.conversations} conversation${creaRecord.conversations === 1 ? '' : 's'}\n`
-        }
-
-        // The bot's own features (plan §16.7): a line for what happens next, their lines and their buttons.
+    static async create(submission: Submission): Promise<StarterEmbed> {
+        const cfg = submission.getConfigManager();
+        const channel = await submission.getSubmissionChannel();
+        if (!channel) throw new Error("Submission channel not found");
+        const holder = submission.getGuildHolder();
+        const authors = cfg.getConfig(C.AUTHORS);
+        const archive = cfg.getConfig(C.ARCHIVE_CHANNEL_ID);
+        const tags = cfg.getConfig(C.TAGS);
+        const images = cfg.getConfig(C.IMAGES);
+        const files = cfg.getConfig(C.ATTACHMENTS);
+        const status = cfg.getConfig(C.STATUS);
+        const held = cfg.getConfig(C.ON_HOLD), locked = cfg.getConfig(C.IS_LOCKED);
+        const source = cfg.getConfig(C.CONVERSATION);
         const extras = await renderPanelSections(submission);
-        if (extras.headline) description = `**${extras.headline}**\n\n${description}`;
-        if (extras.lines.length > 0) description += `\n${extras.lines.join('\n')}\n`;
+        const draft = submission.getRevisionsManager().getCurrentRevision();
+        const complete = [authors !== null, !!archive, tags !== null, images !== null, files !== null];
+        const next = complete.indexOf(false);
+        const appearance = submissionAppearance(status, held, locked);
+        const closed = status === Status.REJECTED || status === Status.RETRACTED;
+        const published = status === Status.ACCEPTED;
+        const setup = next !== -1 && !closed && !published;
+        const paused = held || locked;
+        const prompts = ["Who designed this?", "Where should it go?", "Which tags fit?", "Which images should appear?", "Which files go with it?"];
+        const required = submission.areEndorsersRequired() ? submission.getRequiredEndorsementsCount() : 0;
+        const endorsers = countedEndorsers(cfg.getConfig(C.ENDORSERS), authors,
+            holder.getConfigManager().getConfig(GuildConfigs.SELF_ENDORSEMENT_DISALLOWED));
+        const remaining = Math.max(0, required - endorsers.length);
+        const reviewing = !closed && !published && !setup && !paused && !!draft;
+        const waitingOnAuthor = reviewing && extras.headline?.startsWith("Waiting for the author:");
+        const title = closed || paused || published ? appearance.label :
+            setup ? prompts[next] : !draft ? "Preparing the draft" :
+            waitingOnAuthor ? "Waiting for the author" :
+            remaining ? `Needs ${count(remaining, "more endorsement")}` : "Ready to publish";
+        const embed = card(title, appearance.tone);
+        const lines: string[] = [];
+        const reason = status === Status.REJECTED ? cfg.getConfig(C.REJECTION_REASON) :
+            status === Status.RETRACTED ? cfg.getConfig(C.RETRACTION_REASON) :
+            held ? cfg.getConfig(C.HOLD_REASON) : locked ? cfg.getConfig(C.LOCK_REASON) : "";
+        if (reason) lines.push(escapeMarkdown(clip(reason, 300)), "");
+        if (waitingOnAuthor) lines.push(clip(extras.headline!.replace(/^Waiting for the author: /, ""), 160), "");
 
-        description += `\nLast updated: <t:${Math.floor(Date.now() / 1000)}:F>`
-
-        // Link to the latest version of the submission
-        const currentRevision = submission.getRevisionsManager().getCurrentRevision();
-        if (currentRevision) {
-            try {
-                // The draft's first message: a draft edited in place keeps its messages, so its id is not the revision's.
-                const currentData = await submission.getRevisionsManager().getRevisionById(currentRevision.id);
-                const message = await submissionChannel.messages.fetch(currentData?.messageIds[0] ?? currentRevision.id);
-                description += `\n\n[View submission draft](${message.url})`
-            } catch (e: any) {
-                //console.error(`Failed to fetch the latest submission draft: ${currentRevision.id} ${e.message}`);
-            }
+        const active = (index: number) => !paused && setup && next === index;
+        const thanks = authors?.filter(author => author.dontDisplay);
+        const credits = authors && getAuthorsString(authors.filter(author => !author.dontDisplay));
+        const tagNames = tags?.map(tag => escapeMarkdown(tag.name)).join(", ");
+        lines.push(step("Authors", authors !== null, active(0), credits ? clip(credits, 220) : undefined));
+        if (thanks?.length) lines.push(`     With help from ${clip(getAuthorsString(thanks), 150)}`);
+        lines.push(step("Channel", !!archive, active(1), archive ? `<#${archive}>` : undefined));
+        lines.push(step("Tags", tags !== null, active(2), tags ? clip(tagNames || "None", 170) : undefined));
+        lines.push(step("Images", images !== null, active(3), images ? fileSummary(images, 540, 2) : undefined));
+        lines.push(step("Files", files !== null, active(4), files ? fileSummary(files, 920, 3) : undefined));
+        if (required || endorsers.length) {
+            const names = endorsers.length ? `  ·  ${clip(endorsers.map(person => escapeMarkdown(getAuthorName(person))).join(", "), 160)}` : "";
+            const value = required ? `${endorsers.length}/${required}` : String(endorsers.length);
+            lines.push(step("Endorsements", remaining === 0, reviewing && remaining > 0 && !waitingOnAuthor, value + names));
         }
+        const publishNow = reviewing && !remaining && !waitingOnAuthor;
+        const post = cfg.getConfig(C.POST);
+        const owner = submissionContact(submission, channel.ownerId);
+        if (published) lines.push(step("Published", true, false, post?.threadURL ? `[Open post](${post.threadURL})` : undefined));
+        else if (status === Status.RETRACTED) lines.push(step("Republish after fixing the issue", false, !paused));
+        else if (!closed) lines.push(step("Publish", false, publishNow, publishNow && owner ? `<@${owner}>` : undefined));
 
-        // An embed's text holds at most 4,096 characters: with the panel's sections it is cut to fit (without them, as
-        // before, a longer one fails and the panel is left as it was).
-        embed.setDescription(isFeatureOn(submission.getGuildHolder(), "panel") && description.length > 4096 ? `${description.slice(0, 4093)}…` : description)
-
-
-        // Post
-
-        const row = new ActionRowBuilder<ButtonBuilder>()
-            .addComponents(new SetAuthorsButton().getBuilder(authors !== null))
-
-        if (authors !== null) {
-            row.addComponents(new SetArchiveChannelButton().getBuilder(!!archiveChannelID))
-
-            if (archiveChannelID) {
-                row.addComponents(new SetTagsButton().getBuilder(tags !== null))
-
-                if (tags !== null) {
-                    // Once both are set, images and attachments are changed apart (statement 53).
-                    if (attachments !== null && images !== null) row.addComponents(new SetImagesButton().getBuilder());
-                    row.addComponents(new SetAttachmentsButton().getBuilder(attachments !== null));
-                }
-            }
+        const links = [];
+        if (draft) {
+            const current = await submission.getRevisionsManager().getRevisionById(draft.id).catch(() => null);
+            const first = current?.messageIds[0];
+            if (first) links.push(`[Current draft](https://discord.com/channels/${channel.guildId}/${channel.id}/${first})`);
         }
-
-        // The second row: what is done to the whole submission. Rename (statement 53) and Publish, then testing in
-        // Crea once the archive turns it on (decision 103) and the submission has a draft to test, and the public
-        // record (M4) once anyone has tested it, readable even after a rejection (decision 53).
-        const testButtons: ButtonBuilder[] = [];
-        if (status !== SubmissionStatus.REJECTED && status !== SubmissionStatus.RETRACTED) testButtons.push(new RenameButton().getBuilder());
-        if (submission.isPublishable()) testButtons.push(new PublishButton().getBuilder(status === SubmissionStatus.ACCEPTED));
-        if (currentRevision && status !== SubmissionStatus.REJECTED && TestWithCreaButton.shown(submission.getGuildHolder())) testButtons.push(new TestWithCreaButton().getBuilder());
-        if (creaRecord !== null && creaRecord.people > 0) testButtons.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Tests").setURL(recordLink(creaRecord.id)));
-        const testRow = testButtons.length > 0 ? new ActionRowBuilder<ButtonBuilder>().addComponents(testButtons) : null;
-
-        // Discord allows five rows of five: the steps, at most three of panel actions, and testing.
-        const panelRows: ActionRowBuilder<ButtonBuilder>[] = [];
-        for (let i = 0; i < extras.buttons.length && panelRows.length < 3; i += 5) {
-            panelRows.push(new ActionRowBuilder<ButtonBuilder>().addComponents(extras.buttons.slice(i, i + 5)));
+        if (source) links.push(`[Original conversation](https://discord.com/channels/${channel.guildId}/${source.channelId}/${source.messages[0]}) · <@${source.requestedBy}>`);
+        const previews = files === null && isFeatureOn(holder,"fileCandidates") ? Object.values(cfg.getConfig(C.STARTER_ZIPS)) : [];
+        if (previews.length) links.push(`[Original uploads](https://discord.com/channels/${channel.guildId}/${channel.id}/${channel.id})`);
+        if (links.length) lines.push("", links.join("  ·  "));
+        // Keep the checklist and links ahead of the extra file previews when the description is full.
+        for (const file of previews.slice(0, 2)) {
+            const preview = `${escapeMarkdown(clip(file.name, 48))}  ·  ${clip(file.summary, 190)}`;
+            if (lines.join("\n").length + preview.length < 3800) lines.push(preview);
         }
+        const candidates = panelPart(extras,"candidates")?.lines?.[0];
+        if (candidates) lines.push("",clip(candidates, 265));
+        embed.setDescription(clip(lines.join("\n"), 4096));
 
-        return new StarterEmbed(embed, row, testRow, panelRows);
+        const testing = TestWithCreaButton.shown(holder);
+        const record = testing && cfg.getConfig(C.CREA_RECORD);
+        const activity = (closed ? [] : ["pending","assignment","archive-alt"])
+            .flatMap(id => panelPart(extras,id)?.lines?.slice(0,1) ?? []).map(value => clip(value,140));
+        if (record && record.people > 0) {
+            activity.push(`[Crea tests](${recordLink(record.id)})  ·  ${count(record.people,"participant")}  ·  ${count(record.conversations,"conversation")}`);
+        }
+        const notes = ["feedback","prereview"].flatMap(id => panelPart(extras,id)?.buttons ?? [])
+            .flatMap(b => "label" in b.data && b.data.label ? [b.data.label] : []);
+        if (notes.length && !closed) activity.push(notes.join("  ·  "));
+        if (activity.length) embed.addFields({ name: "Review", value: clip(activity.join("\n"), 915) });
+
+        // One compact public row. Detailed controls are rebuilt for the person who asks for More.
+        const actions: ButtonBuilder[] = [];
+        const primary = setup ? setupButtons(submission).at(-1) : undefined;
+        const pending = panelPart(extras,"pending")?.buttons?.[0];
+        if (status === Status.REJECTED) {
+            const view = panelPart(extras,"panel-actions")?.buttons?.find(b => "custom_id" in b.data && b.data.custom_id === PanelIds.viewButton.write());
+            if (view) actions.push(view);
+        } else if (primary) actions.push(primary);
+        else if (pending) actions.push(pending);
+        else if (publishNow && submission.isPublishable()) actions.push(new PublishButton().getBuilder(false));
+        else if (draft && testing) actions.push(new TestWithCreaButton().getBuilder());
+        if (files?.length || images?.length) actions.push(submissionFilesButton());
+        if (status !== Status.REJECTED) actions.push(new ReviewDetailsButton().getBuilder());
+        return new StarterEmbed(embed, actions.length ? [row(actions)] : [], setup && next === 0 && !paused ? "curious" : appearance.pose);
     }
-
 }

@@ -24,6 +24,8 @@ import { guideReviewMessage } from '../guides/GuideDigest.js';
 import { readGuides } from '../guides/GuideStore.js';
 import type { GuideItem } from '../guides/GuideTypes.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
+import { renderPanelSections } from "../submissions/PanelSections.js";
+import { reviewDetails } from "../submissions/sections/ReviewDetails.js";
 import { DraftChanged } from '../submissions/RevisionManager.js';
 import { saveDraft } from '../submissions/RevisionPosting.js';
 import { runMessageHooks } from '../submissions/SubmissionHooks.js';
@@ -218,10 +220,14 @@ async function main(): Promise<void> {
         // L3: the panel shows whose turn it is and its actions.
         const panel = await thread.messages.fetch({ message: sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID)!, force: true });
         const ids = panel.components.flatMap(row => 'components' in row ? row.components.map(component => ('customId' in component ? component.customId : null) ?? '') : []);
-        check('the panel has Edit post, View post, Since you looked, Feedback, Pre-review and Rename', ['p-edit', 'p-view', 'p-since', 'fb-list', 'pr-show', 'rename-button'].every(id => ids.some(customId => customId === id || customId.startsWith(`${id}|`))), ids.join(' '));
-        check('the panel offers editor assignment and alt text review', ids.includes('review-editor') && ids.includes('health-alt'));
+        check('the panel has one row of up to three actions', panel.components.length === 1 && ids.length <= 3 && ids.includes("p-more"), ids.join(' '));
+        const details = reviewDetails(submission, await renderPanelSections(submission), { edit:true, publish:true, staff:true });
+        const secondary = details.sections?.flatMap(s => s.controls?.toJSON().components.map(c => 'custom_id' in c ? c.custom_id : "") ?? []) ?? [];
+        check('More opens Edit post, View post, Rename and the separate file controls', ['p-edit','p-view','rename-button','set-images-button','set-attachments-button'].every(id => secondary.some(button => button === id || button.startsWith(id+"|"))));
+        check('More opens Since you looked, Feedback and Pre-review', ['p-since', 'fb-list', 'pr-show'].every(id => secondary.includes(id)));
+        check('More offers editor assignment and alt text review', secondary.includes('review-editor') && secondary.includes('health-alt'));
         const description = panel.embeds[0]?.description ?? '';
-        check('the panel says what happens next and lists the posted file', description.startsWith('**') && /sorter\\?_v2\.litematic/.test(description), description.split('\n')[0]);
+        check('the panel says what happens next and lists the posted file', !!panel.embeds[0]?.title && description.includes('✓  Authors') && ids.includes('p-files|open') && /sorter\\?_v2\.litematic/.test(description), description.split('\n')[0]);
 
         // L2: ready to publish posts no status message; the owner (the bot: its DM fails) gets one short line instead.
         await endorseAsBot(bot, holder, submission);

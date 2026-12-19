@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { EmbedBuilder, GuildMember, Message, MessageFlags, Snowflake } from "discord.js";
 import { generateText } from "ai";
 import { OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
@@ -15,7 +16,7 @@ const THANKS_FOOTER = { text: `Thank a helpful member by saying "thanks" in a re
 /** The reply to someone thanking the bot itself. */
 function thankedTheBotEmbed(): EmbedBuilder {
     return new EmbedBuilder()
-        .setColor(0x00FF00) // Green color for thank you message
+        .setColor(color.ready)
         .setTitle(`Thank you too!`)
         .setDescription(`We appreciate your gratitude, but as a large language model, I am not a person so I cannot give you points.`)
         .setFooter(THANKS_FOOTER);
@@ -101,7 +102,7 @@ export class ThanksService {
         // Check if the sender and receiver are the same
         if (thanksSenderID === thanksReceiverID) {
             const embed = new EmbedBuilder()
-                .setColor(0x00FF00) // Green color for thank you message
+                .setColor(color.ready)
                 .setTitle(`Good Job!`)
                 .setDescription(`Self-appreciation is great, but we won't give you a point for it. :heart:`)
                 .setFooter(THANKS_FOOTER);
@@ -159,7 +160,7 @@ export class ThanksService {
         if (config.getConfig(GuildConfigs.ACKNOWLEDGE_THANKS)) {
             if (this.speaks(message)) {
                 const embed = new EmbedBuilder()
-                    .setColor(0x00FF00) // Green color for thank you message
+                    .setColor(color.ready)
                     .setTitle(`Point Received!`)
                     .setDescription(`<@${thanksSenderID}> gave a point to <@${thanksReceiverID}>!`)
                     .setFooter(THANKS_FOOTER);

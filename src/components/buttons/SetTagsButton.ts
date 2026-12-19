@@ -16,7 +16,7 @@ export class SetTagsButton implements Button {
     getBuilder(isSet: boolean): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel(isSet ? "Change Tags" : "Set Tags")
+            .setLabel(isSet ? "Change tags" : "Choose tags")
             .setStyle(isSet ? ButtonStyle.Secondary : ButtonStyle.Primary);
     }
 

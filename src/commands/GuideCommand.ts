@@ -1,6 +1,9 @@
+import { card } from "../ui/Design.js";
+import { sendEmbeds } from "../submissions/sections/PanelViews.js";
+import { splitText } from "../review/MessagePacking.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import { randomUUID } from "node:crypto";
-import { ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, SlashCommandBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
+import { ChatInputCommandInteraction, InteractionContextType, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, SlashCommandBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
 import { bare } from "../components/CustomIds.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -76,13 +79,15 @@ export class GuideCommand implements Command {
             const pages = Math.max(1, Math.ceil(items.length / 6));
             if (page > pages) return void await interaction.editReply("No more accepted items on this page.");
             const text = renderGuide(channel.name, items.slice((page - 1) * 6, page * 6)).replace(/<!-- ([\w-]+) -->/g, "· \x60$1\x60");
-            const embed = new EmbedBuilder().setDescription(text.slice(0, 4096)).setFooter({ text: `${code} · Page ${page} of ${pages}` });
-            await interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
+            const body = text.replace(/^# .*\n/,"").trim();
+            const embeds = splitText(body,4096).map(part => card(`Testing guide · ${channel.name}`, "sand", part));
+            if (pages > 1) embeds.at(-1)?.setFooter({ text: `${code} · Page ${page} of ${pages}` });
+            await sendEmbeds(interaction, embeds);
             return;
         }
         if (sub === "charter" && !isGuideMaintainer(interaction, guildHolder)) {
             const charter = (await readGuides(guildHolder)).charter;
-            await answerEphemeral(interaction, "Testing guide charter", { embeds: [new EmbedBuilder().setDescription(charter.slice(0, 4096) || "Empty charter")] });
+            await sendEmbeds(interaction, splitText(charter || "Empty charter",4096).map(part => card("Testing charter","sand",part)));
             return;
         }
         if (!isGuideMaintainer(interaction, guildHolder)) {

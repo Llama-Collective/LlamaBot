@@ -269,7 +269,7 @@ export class SetAttachmentsMenu implements Menu {
             }
 
             rows.push(secondRow);
-            await replyReplace(useUpdate, interaction, `Choose schematics, Crea sessions, world downloads or other attachments. ZIPs are identified by their contents. Upload any missing files here and press Refresh.`, rows);
+            await replyReplace(useUpdate, interaction, `**Which files go with it?**\nI’ll check ZIPs for Crea sessions and world downloads. Choose **Refresh** after uploading.`, rows);
         } else {
             const row = new ActionRowBuilder().addComponents(new RefreshListButton().getBuilder(false), new AddAttachmentButton().getBuilder());
             if (attachments === null) {
@@ -278,7 +278,7 @@ export class SetAttachmentsMenu implements Menu {
                 row.addComponents(new EditInfoMultipleButton().getBuilder(false));
             }
 
-            await replyReplace(useUpdate, interaction, `No attachments found! Upload attachments to this channel first and then press the refresh button below.`, [
+            await replyReplace(useUpdate, interaction, `Upload a file here and choose **Refresh**, or select **No files**.`, [
                 row as any
             ])
         }

@@ -17,7 +17,7 @@ export class AddAttachmentButton implements Button {
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel('Add Attachment Not In List')
+            .setLabel('Add file')
             .setStyle(ButtonStyle.Primary)
     }
 

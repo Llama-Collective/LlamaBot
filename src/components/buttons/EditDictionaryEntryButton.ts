@@ -17,7 +17,7 @@ export class EditDictionaryEntryButton implements Button {
     getBuilder(entryId: string, isApproved: boolean): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write(entryId))
-            .setLabel('Edit Entry')
+            .setLabel('Edit entry')
             .setStyle(isApproved ? ButtonStyle.Secondary : ButtonStyle.Primary);
     }
 

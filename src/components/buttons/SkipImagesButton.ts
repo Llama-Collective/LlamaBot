@@ -18,7 +18,7 @@ export class SkipImagesButton implements Button {
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel('Skip Images')
+            .setLabel('No images')
             .setStyle(ButtonStyle.Danger);
     }
 

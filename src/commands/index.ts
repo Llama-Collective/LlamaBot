@@ -29,6 +29,7 @@ import { JoinDiscordCommand } from "./JoinDiscordCommand.js";
 import { AskCommand } from "./AskCommand.js";
 import { TokenCommand } from "./TokenCommand.js";
 import { ReviewCommand } from "./ReviewCommand.js";
+import { LlamaCommand } from "./LlamaCommand.js";
 export function getCommands() {
     const Commands = [
         new Mwa(),
@@ -62,6 +63,7 @@ export function getCommands() {
         new JoinDiscordCommand(),
         new GuideCommand(),
         new ReviewCommand(),
+        new LlamaCommand(),
     ];
     return Commands;
 }

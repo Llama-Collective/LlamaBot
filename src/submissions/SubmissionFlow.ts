@@ -107,19 +107,17 @@ export async function statusUpdated(submission: Submission) {
             config.setConfig(SubmissionConfigs.ENDORSERS, updatedEndorsers);
         }
 
-        await renderPanel(submission, message);
-
-
         const status = config.getConfig(SubmissionConfigs.STATUS);
         const next = nextStatus(status, isPublishable(submission, true), isPublishable(submission));
+        if (next) config.setConfig(SubmissionConfigs.STATUS, next);
+        // Draw the actual status once, even in archives that also send status notices.
+        await renderPanel(submission, message);
         if (next === SubmissionStatus.NEED_ENDORSEMENT) {
-            // If the submission is publishable but needs endorsement, we notify the owner
-            config.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.NEED_ENDORSEMENT);
             if (status === SubmissionStatus.NEW) {
                 // quietBot: nobody is told; the panel and the review board carry it.
                 if (routeNotice(guildHolder, 'status', channel.id) === 'post') {
                     await Notifier.send('status', channel, {
-                        content: `<@${contact}> Your submission now requires endorsement before it can be published. Please wait for the endorsers to review it. Do not ping them directly, they will review it when they have time.`,
+                        content: `<@${contact}> Your draft is ready for review. The reviewers will take it from here.`,
                     });
                 }
                 if (areEndorsersRequired(submission)) {
@@ -129,13 +127,11 @@ export async function statusUpdated(submission: Submission) {
                 }
             }
         } else if (next === SubmissionStatus.WAITING) {
-            config.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.WAITING);
-
             if (config.getConfig(SubmissionConfigs.ON_HOLD)) {
                 // quietBot: the owner was told when the hold was placed; the panel shows it.
                 if (routeNotice(guildHolder, 'status', channel.id) === 'post') {
                     await Notifier.send('status', channel, {
-                        content: `<@${contact}> Your submission is now ready to be published, but it is currently on hold. Editors must release the hold before it can be published. The reason for the hold is: ${escapeMarkdown(config.getConfig(SubmissionConfigs.HOLD_REASON)) || 'No reason provided.'}`,
+                        content: `<@${contact}> The draft is ready. An editor needs to lift the hold first.\n${escapeMarkdown(config.getConfig(SubmissionConfigs.HOLD_REASON)) || 'No reason provided.'}`,
                         allowedMentions: { parse: [], users: contact ? [contact] : [] },
                     });
                 }
@@ -144,11 +140,11 @@ export async function statusUpdated(submission: Submission) {
                     const publishButton = new PublishButton().getBuilder(false);
 
                     await Notifier.send('status', channel, {
-                        content: `<@${contact}> Congratulations! Your submission is now ready to be published! Click the button below to proceed.`,
+                        content: `<@${contact}> Your draft is ready to publish.`,
                         components: [new ActionRowBuilder<ButtonBuilder>().addComponents(publishButton)]
                     });
                 } else {
-                    // quietBot: the panel shows it (redrawn below) and only the owner, who must press Publish, is told.
+                    // quietBot: the panel shows it and only the owner, who must press Publish, is told.
                     await tellOwnerOfStatus(submission, 'ready');
                 }
 
@@ -160,10 +156,6 @@ export async function statusUpdated(submission: Submission) {
             }
         }
 
-        if (isFeatureOn(guildHolder, 'quietBot') && config.getConfig(SubmissionConfigs.STATUS) !== status) {
-            // quietBot: the panel is the only place the status shows, so it is redrawn once the status has moved on.
-            await renderPanel(submission, message);
-        }
         // A line naming someone whose DMs are closed goes once the state it was about has moved on (none: nothing).
         await clearActionLine(submission, currentActionState(submission));
 

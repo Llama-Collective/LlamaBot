@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, EmbedBuilder, MessageFlags } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
@@ -186,7 +187,7 @@ export class AntiSpamCommand implements Command {
         }
 
         const embed = new EmbedBuilder()
-            .setColor(0xFFFF00)
+            .setColor(color.waiting)
             .setTitle('Spam Check!')
             .setDescription(`To prevent spam, attachments are not allowed until you verify that you're not a bot. To enable attachments, please click the "I am not a bot" button below.`);
         const row = new ActionRowBuilder()

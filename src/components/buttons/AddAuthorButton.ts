@@ -17,7 +17,7 @@ export class AddAuthorButton implements Button {
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel('Add Author Not In List')
+            .setLabel('Add author')
             .setStyle(ButtonStyle.Primary)
     }
 

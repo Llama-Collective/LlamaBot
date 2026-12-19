@@ -34,11 +34,14 @@ export function registerPanelSection(section: PanelSection): void {
     sections.sort((a, b) => a.order - b.order);
 }
 
-export type PanelExtras = { headline: string | null; lines: string[]; buttons: ButtonBuilder[] };
+export type PanelExtras = {
+    headline: string | null;
+    parts: { id: string; part: PanelPart }[];
+};
 
 /** What the sections add to this submission's panel; nothing where `panel` is off. A failing section is skipped. */
 export async function renderPanelSections(submission: Submission): Promise<PanelExtras> {
-    const extras: PanelExtras = { headline: null, lines: [], buttons: [] };
+    const extras: PanelExtras = { headline: null, parts: [] };
     if (!isFeatureOn(submission.getGuildHolder(), "panel")) return extras;
     for (const section of sections) {
         const part = await section.render(submission).catch(error => {
@@ -46,9 +49,8 @@ export async function renderPanelSections(submission: Submission): Promise<Panel
             return null;
         });
         if (!part) continue;
+        extras.parts.push({ id: section.id, part });
         if (part.headline && extras.headline === null) extras.headline = part.headline;
-        if (part.lines) extras.lines.push(...part.lines);
-        if (part.buttons) extras.buttons.push(...part.buttons);
     }
     return extras;
 }

@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { AutocompleteInteraction, ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
@@ -125,7 +126,7 @@ export class DefineCommand implements Command {
             const embed = new EmbedBuilder()
                 .setTitle(truncateStringWithEllipsis(closestMatchTerm, 256))
                 .setDescription(definition)
-                .setColor(0x2d7d46);
+                .setColor(color.teal);
 
             if (definitionSplit.length > 1) {
                 embed.setFooter({ text: `Part ${index + 1} of ${definitionSplit.length}` });

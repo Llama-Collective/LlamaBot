@@ -1,5 +1,6 @@
+import { color } from "../ui/Colors.js";
 import {
-    ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, MessageFlags, StringSelectMenuBuilder,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, StringSelectMenuBuilder,
     RESTJSONErrorCodes, type AnySelectMenuInteraction, type ButtonInteraction, type Interaction, type Snowflake,
 } from "discord.js";
 import { bare, codec } from "../components/CustomIds.js";
@@ -73,7 +74,7 @@ export async function boardMessage(holder: GuildHolder, now = Date.now()): Promi
     const { rows } = await collectRows(holder, now);
     const extra = await renderBoardSections(holder, now);
     const embed = new EmbedBuilder()
-        .setTitle("Review board")
+        .setTitle("Review board").setColor(color.teal)
         .setDescription(boardText(rows, "all", null, now, extra))
         .setFooter({ text: "View all pages with /review queue · Updated" })
         .setTimestamp(now);
@@ -88,7 +89,7 @@ function suggestionMenu(rows: readonly BoardRow[]): StringSelectMenuBuilder | nu
         value: `${row.id}:${suggestion.id}`,
     }))).slice(0, 25);
     if (options.length === 0) return null;
-    return new StringSelectMenuBuilder().setCustomId(BoardIds.suggestions.write()).setPlaceholder("Decide a suggestion…").addOptions(options);
+    return new StringSelectMenuBuilder().setCustomId(BoardIds.suggestions.write()).setPlaceholder("Review a suggestion").addOptions(options);
 }
 
 /** Redraws the board when due. Called from the guild's loop every second; costs nothing with the flag off. */
@@ -171,12 +172,7 @@ export class BoardSuggestionMenu implements Menu<void> {
             new ButtonBuilder().setCustomId(BoardIds.decide.write({ accept: true, submissionId, id })).setLabel("Accept").setStyle(ButtonStyle.Success),
             new ButtonBuilder().setCustomId(BoardIds.decide.write({ accept: false, submissionId, id })).setLabel("Reject").setStyle(ButtonStyle.Secondary),
         );
-        await interaction.reply({
-            content: `**${suggestion.text}**\nIn ${url}\nWhy: ${suggestion.evidence || "no reason given"}`.slice(0, 2000),
-            components: [row],
-            flags: MessageFlags.Ephemeral,
-            allowedMentions: { parse: [] },
-        });
+        await answerEphemeral(interaction, `**${suggestion.text}**\n[Open submission](${url})\n${suggestion.evidence || "No supporting notes."}`,{components:[row]});
     }
 }
 

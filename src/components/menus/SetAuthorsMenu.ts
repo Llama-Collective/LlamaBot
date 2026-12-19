@@ -271,7 +271,7 @@ export class SetAuthorsMenu implements Menu {
             row2.addComponents(new EditAuthorsButton().getBuilder());
         }
         components.push(row2);
-        replyReplace(replace, interaction, `Please select author(s) for the submission. They will also be able to edit this submission.`,
+        replyReplace(replace, interaction, `**Who designed this?**\nAuthors can edit the post.`,
             components
         );
     }

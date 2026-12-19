@@ -1,5 +1,6 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, type ButtonInteraction, type GuildMember, type Message } from "discord.js";
+import { ButtonStyle, MessageFlags, type ButtonInteraction, type GuildMember, type Message } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
+import { button, buttons, canIllustrate, count, page, type Page } from "../ui/Design.js";
 import type { Button } from "../interface/Button.js";
 import { one } from "../components/CustomIds.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -28,71 +29,91 @@ export function jobRequest(input: string): JobRequest | null {
 
 const PAGE = 4;
 const enabled = (holder: GuildHolder) => isFeatureOn(holder, "staffAssistant") || isFeatureOn(holder, "conversationSubmissions");
-const mayStop = (job: Job, member: GuildMember) => job.active && !job.info.atomic && !job.signal.aborted &&
+export const mayStop = (job: Job, member: GuildMember) => job.active && !job.info.atomic && !job.signal.aborted &&
     (!job.info.owner || job.info.owner === member.id || manager(member) || admin(member));
 
-async function visible(job: Job, member: GuildMember) {
+export async function visible(job: Job, member: GuildMember) {
     if (job.info.admin && !admin(member)) return false;
     return !job.info.channel || await canRead(job.holder, member, job.info.channel);
 }
 
-function label(job: Job): string {
-    const amount = job.total !== undefined ? ` · ${job.done}/${job.total}` : job.done ? ` · ${job.done}` : "";
-    const place = job.info.channel ? ` · <#${job.info.channel}>` : "";
-    const owner = job.info.owner ? `<@${job.info.owner}>` : "LlamaBot";
-    const lock = job.active && job.cancelMode === "locked" ? " · finishing a transaction" : "";
-    return `**${job.id} · ${job.info.kind}** · ${job.status}${lock}\n${owner}${place} · started <t:${Math.floor(job.started / 1000)}:R>${job.stage ? " · " + job.stage : ""}${amount}`;
-}
-
 const id = one("staff-jobs");
-function control(arg: string, text: string, danger = false) {
-    return new ButtonBuilder().setCustomId(id.write(arg)).setLabel(text).setStyle(danger ? ButtonStyle.Danger : ButtonStyle.Secondary);
-}
+const control = (arg: string, label: string, style?: ButtonStyle) => button(id.write(arg), label, style);
+export const openJobs = () => control("open:list:1", "View jobs");
 
-export async function jobsMessage(holder: GuildHolder, member: GuildMember, filter: string, page: number) {
+export async function visibleJobs(holder: GuildHolder, member: GuildMember, filter: string) {
     const rows: Job[] = [];
     for (const job of listJobs(holder, filter === "recent" || filter.startsWith("J"))) {
         if (filter === "mine" && job.info.owner !== member.id || filter.startsWith("J") && job.id !== filter) continue;
         if (await visible(job, member)) rows.push(job);
     }
-    const pages = Math.max(1, Math.ceil(rows.length / PAGE));
-    page = Math.min(Math.max(1, page), pages);
-    const shown = rows.slice((page - 1) * PAGE, page * PAGE);
-    const title = filter === "recent" ? "Recent jobs" : filter === "mine" ? "Your active jobs" : filter.startsWith("J") ? "Job status" : "Active jobs";
-    const text = shown.map(label).join("\n\n") || "No matching jobs are visible to you.";
-    const nav = new ActionRowBuilder<ButtonBuilder>().addComponents(control(`page:${filter}:${page}`, "Refresh"));
-    if (page > 1) nav.addComponents(control(`page:${filter}:${page - 1}`, "Previous"));
-    if (page < pages) nav.addComponents(control(`page:${filter}:${page + 1}`, "Next"));
-    if (filter !== "list") nav.addComponents(control("page:list:1", "Active"));
-    if (filter !== "recent") nav.addComponents(control("page:recent:1", "Recent"));
-    const components = [nav];
-    const stops = shown.filter(job => mayStop(job, member)).map(job => control(`cancel:${job.id}`, `Cancel ${job.id}`, true));
-    if (stops.length) components.push(new ActionRowBuilder<ButtonBuilder>().addComponents(stops));
-    return { content: `**${title}** · ${rows.length} · page ${page}/${pages}\n\n${text}`, components, allowedMentions: noPings };
+    return rows;
 }
 
-/** The public response is just an invitation. Even the job names and owners appear only in the private view. */
+const state = {
+    working: "Running", waiting: "Waiting", queued: "Queued", stopping: "Stopping",
+    cancelled: "Cancelled", completed: "Finished", failed: "Failed",
+};
+
+export function jobPage(jobs: readonly Job[], member: GuildMember, filter: string, index: number, receipt?: string): Page {
+    const pages = Math.max(1, Math.ceil(jobs.length / PAGE));
+    index = Math.min(Math.max(1, index), pages);
+    const shown = jobs.slice((index - 1) * PAGE, index * PAGE);
+    const single = filter.startsWith("J");
+    const title = filter === "recent" ? "Recent jobs" : filter === "mine" ? "Your active jobs" : single ? "Job status" : "Active jobs";
+    const nav = [control(`page:${filter}:${index}`, "Refresh")];
+    if (index > 1) nav.push(control(`page:${filter}:${index - 1}`, "Previous"));
+    if (index < pages) nav.push(control(`page:${filter}:${index + 1}`, "Next"));
+    if (filter !== "list") nav.push(control("page:list:1", "Active"));
+    if (filter !== "recent") nav.push(control("page:recent:1", "Recent"));
+    if (filter === "list" && pages === 1) nav.splice(1, 0, control("page:mine:1", "Mine"));
+    const empty = single ? "This job has expired or is outside your access." : filter === "recent" ? "No recent jobs to show."
+        : filter === "mine" ? "You have no active jobs." : "Nothing running right now.";
+    return {
+        title: shown.length && filter === "list" ? count(jobs.length, "active job") : title, pose: shown.length ? "working" : "rest",
+        description: [receipt, !shown.length ? empty : pages > 1 ? `Page ${index} of ${pages}` : ""].filter(Boolean).join("\n"),
+        tone: shown.length ? "teal" : "muted",
+        sections: shown.map(job => {
+            const amount = job.total !== undefined ? `${job.done}/${job.total}` : job.done ? String(job.done) : "";
+            const owner = job.info.owner === member.id ? "You" : job.info.owner ? `<@${job.info.owner}>` : "LlamaBot";
+            const place = job.info.channel ? `<#${job.info.channel}>` : "";
+            const stage = job.active && job.cancelMode === "locked" ? "Finishing a transaction" : job.active ? job.stage : "";
+            const detail = [state[job.status], stage, amount].filter(Boolean).join("  ·  ");
+            const meta = [owner, place, `<t:${Math.floor(job.started / 1000)}:R>`, job.id].filter(Boolean).join("  ·  ");
+            return {
+                label: job.info.kind, text: `${detail}\n-# ${meta}`, divide: true,
+                action: mayStop(job, member) ? control(`cancel:${job.id}`, "Cancel", ButtonStyle.Danger) : undefined,
+            };
+        }),
+        footer: shown.some(job => job.active && job.cancelMode === "after") ? "Stopping leaves the current change and completed work in place." : undefined,
+        controls: [buttons(...nav)],
+    };
+}
+
+export async function jobsMessage(holder: GuildHolder, member: GuildMember, filter: string, index: number, receipt?: string, art = false) {
+    return page(jobPage(await visibleJobs(holder, member, filter), member, filter, index, receipt), art);
+}
+
+/** A public mention never reveals a job name, owner, status or source. */
 export async function handleJobRequest(holder: GuildHolder, message: Message<true>, request: JobRequest): Promise<void> {
     const member = await freshStaff(holder, message.author.id);
     if (!member || !enabled(holder)) return;
-    let content = "Open your private job list to check progress or stop work.";
     let filter = request.id ?? request.action;
+    let result: string | undefined;
     if (request.action === "stop") {
         const job = request.id === "mine" || request.id === "import"
             ? listJobs(holder).find(row => row.info.owner === member.id && (request.id !== "import" || row.info.kind === "Conversation import"))
             : findJob(holder, request.id!);
         if (filter === "import") filter = "mine";
         if (job && job.info.owner === member.id && await visible(job, member)) {
-            content = job.stop();
+            job.stop();
+            result = job.status === "cancelled" ? "Cancelled." : job.signal.aborted ? "Stopping after the current change." : undefined;
             filter = job.id;
-        } else {
-            // Stopping someone else's job needs a private, deliberate press after reviewing the current status.
-            content = "Check the job and your cancellation options privately.";
         }
     }
     await Notifier.reply("command-output", message, {
-        content, flags: [MessageFlags.SuppressNotifications], allowedMentions: noPings,
-        components: [new ActionRowBuilder<ButtonBuilder>().addComponents(control(`open:${filter}:1`, "View jobs"))],
+        content: result, flags: [MessageFlags.SuppressNotifications], allowedMentions: noPings,
+        components: [buttons(control(`open:${filter}:1`, "View jobs"))],
     });
 }
 
@@ -100,7 +121,7 @@ export class StaffJobsButton implements Button<string> {
     readonly customId = id;
     readonly queuesTarget = true;
     getID() { return id.id; }
-    getBuilder() { return control("open:list:1", "View jobs"); }
+    getBuilder() { return openJobs(); }
 
     async execute(holder: GuildHolder, interaction: ButtonInteraction, action: string) {
         if (!enabled(holder)) return answerEphemeral(interaction, "Job controls are turned off.");
@@ -115,7 +136,7 @@ export class StaffJobsButton implements Button<string> {
         const member = await freshStaff(holder, interaction.user.id);
         let result: string | undefined;
         if (!member || !enabled(holder)) {
-            await interaction.editReply({ content: "Only current staff can manage jobs.", components: [] });
+            await interaction.editReply(await page({ title: "Staff access required", description: "Only current staff can manage jobs.", tone: "warning" }));
             return;
         }
         if (verb === "cancel") {
@@ -123,7 +144,8 @@ export class StaffJobsButton implements Button<string> {
             result = job && mayStop(job, member) && await visible(job, member)
                 ? job.stop() : "That job has finished or cannot be cancelled by you.";
         }
-        const view = await jobsMessage(holder, member, verb === "cancel" ? "list" : filter, Number(raw) || 1);
-        await interaction.editReply({ ...view, content: (result ? result + "\n\n" : "") + view.content });
+        const view = await jobsMessage(holder, member, verb === "cancel" ? "list" : filter, Number(raw) || 1,
+            result, canIllustrate(interaction.appPermissions));
+        await interaction.editReply(view);
     }
 }

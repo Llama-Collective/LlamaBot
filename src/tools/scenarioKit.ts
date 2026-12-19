@@ -89,7 +89,8 @@ export async function checkRetiredExample(holder: GuildHolder, id?: string) {
         throw new Error("Missing retired test post.");
     }
     const starter = await thread.fetchStarterMessage({ force: true });
-    const retired = thread.archived && thread.locked && !!starter?.content.includes("entry was retracted");
+    const retired = thread.archived && thread.locked && !!starter &&
+        (starter.content.includes("entry was retracted") || starter.embeds.some(e => e.title === "Post retracted"));
     check("a retraction retires the bot post without deleting its discussion", !!retired);
     if (retired && thread.name.startsWith("[Retracted] ")) await disposeFixture(holder, thread);
 }

@@ -1,3 +1,5 @@
+import { embedGroups } from "../ui/Messages.js";
+import { color } from "../ui/Colors.js";
 import {
     ActionRowBuilder,
     ApplicationCommandType,
@@ -66,7 +68,7 @@ async function lookupEmbeds(guildHolder: GuildHolder, content: string): Promise<
         const embed = new EmbedBuilder()
             .setTitle(truncateStringWithEllipsis(term.term || entry.terms[0] || "Term", 256))
             .setDescription(truncateStringWithEllipsis(transformOutputWithReferencesForDiscord(entry.definition, entry.references), 1000))
-            .setColor(0x2d7d46);
+            .setColor(color.teal);
         const url = entry.statusURL || entry.threadURL;
         if (url) embed.setURL(url);
         embeds.push(embed);
@@ -195,7 +197,9 @@ export class LlamaBotMenuSelect implements Menu<string> {
             }
             case "lookup": {
                 const embeds = await lookupEmbeds(guildHolder, message.content);
-                await interaction.editReply({ content: embeds.length > 0 ? "" : "Nothing found.", embeds, components: [] });
+                const [first, ...other] = embedGroups(embeds);
+                await interaction.editReply({ content: first ? "" : "Nothing found.", embeds:first ?? [], components:[], allowedMentions:{parse:[]} });
+                for (const group of other) await interaction.followUp({embeds:group, flags:MessageFlags.Ephemeral, allowedMentions:{parse:[]}});
                 return;
             }
             case "translate": {

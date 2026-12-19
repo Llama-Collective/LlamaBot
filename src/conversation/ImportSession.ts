@@ -4,14 +4,15 @@ import type { Button } from "../interface/Button.js";
 import { isFeatureOn } from "../features/Features.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { Notifier } from "../notify/Notifier.js";
-import { freshStaff, noPings } from "../staff/Access.js";
+import { freshStaff } from "../staff/Access.js";
+import { page, canIllustrate, privateScreen, type Page } from "../ui/Design.js";
 import { findJob, Job, JobStopped } from "../staff/Jobs.js";
 import { ConversationError, safeTitle, type Range, type SourceMessage } from "./ConversationRules.js";
 import { makeConversationSubmission } from "./ConversationSubmission.js";
 import type { Destination } from "./ConversationAccess.js";
 import { checkRange, importAccess, readGroup, scanHistory, unchanged, type CommandStamp, type ImportRange } from "./ImportHistory.js";
 import { groupPosts, PER_PAGE, receiptKey, refine, selectedIndices, type Grouping } from "./ImportPlan.js";
-import { available, currentPage, help, importButton, importControl, pageCount, preview, summary, type Session } from "./ImportPreview.js";
+import { available, cancelled, currentPage, importGuide, importButton, importControl, pageCount, preview, summary, type Session } from "./ImportPreview.js";
 import { clarify, groupingHint, importRange, importStep, type Step } from "./ImportRequests.js";
 
 const active = new WeakMap<GuildHolder, Map<string, Session>>();
@@ -66,7 +67,7 @@ async function createDrafts(session: Session, message: Message<true>, confirmati
         const group = posts[index];
         const channel = group.rows[0].channel;
         job.progress("Creating drafts", i, ids.length);
-        await report(`Import ${job.id} · checking group ${index + 1} · ${summary(session)}. Say “cancel my import” to stop after the current draft.`);
+        await report(`Checking group ${index + 1}  ·  ${summary(session)}. Completed drafts will be kept if you stop.`);
         const access = async () => {
             job.checkpoint();
             const channels = new Map<string, typeof group.rows>();
@@ -111,8 +112,12 @@ async function createDrafts(session: Session, message: Message<true>, confirmati
     return `Finished ${ids.length} group${ids.length === 1 ? "" : "s"}. Open the linked submissions to check the details and confirm credit.`;
 }
 
-type Update = (payload: { content: string; components: ReturnType<typeof preview>["components"]; allowedMentions: typeof noPings }) => Promise<void>;
-const simple = (content: string) => ({ content, components: [], allowedMentions: noPings });
+type Update = (payload: Page) => Promise<void>;
+const simple = (description: string): Page => ({ title: "Check the import", description, tone: "waiting" });
+const artAllowed = (message: Message<true>) => {
+    const me = message.guild.members.me;
+    return !!me && canIllustrate(message.channel.permissionsFor(me));
+};
 
 async function exchange(session: Session, message: Message<true>, body: string, step: Step | undefined, update: Update, initial = false) {
     const { job, origin } = session;
@@ -125,13 +130,18 @@ async function exchange(session: Session, message: Message<true>, body: string, 
         job.checkpoint();
         await update(preview(session, notice, finished));
         if (finished) close(session, "completed");
-        else job.wait(session.posts.length ? "Reviewing groups" : "Choosing source", () => close(session, "cancelled"));
+        else job.wait(session.posts.length ? "Reviewing groups" : "Choosing source", () => {
+            close(session, "cancelled");
+            // A stop from the jobs screen or an expired preview retires its public buttons too.
+            const post = session.output;
+            if (post) void page(cancelled(session)).then(result => post.edit(result)).catch(() => {});
+        });
     };
     let lastReport = 0;
     const report = async (text: string) => {
         if (Date.now() - lastReport < 12_000) return;
         lastReport = Date.now();
-        await update(simple(text));
+        await update({ title: job.stage, description: text, tone: "blue", footer: job.id });
     };
     session.busy = true;
     try {
@@ -170,27 +180,27 @@ async function exchange(session: Session, message: Message<true>, body: string, 
                         throw new ConversationError("Some groups are already submitted. Finish or cancel this plan before rescanning. Your drafts will be kept.");
                     }
                     if (initial && /^(?:import|import help|help (?:me|us) (?:make|create) (?:a )?submission|(?:start|begin) (?:an )?import)[.!?]*$/i.test(body.trim())) {
-                        notice = "Tell me which posts belong together and where to look.";
+                        notice = "";
                         break;
                     }
                     job.progress("Scanning history");
-                    await report(`Import ${job.id} · reading history. I’ll show a preview before creating any drafts.`);
+                    await report("I’ll show a preview before creating any drafts.");
                     const scan = await scanHistory(holder, message, origin.id, range, job, count =>
-                        report(`Import ${job.id} · ${count} eligible messages so far. Say “cancel my import” to stop.`));
+                        report(`${count} eligible messages so far. You can stop from the jobs list.`));
                     await unchanged(message, origin);
                     session.scanned = scan;
                     session.range = range;
                     session.undo = undefined;
                     regroup(session, groupingHint(body) ?? session.grouping);
                     notice = !scan.length ? "I couldn’t find eligible messages. Check the channel or include legacy bot posts." :
-                        "Does each group belong in one submission? The numbered links open the first message of each group.";
+                        "Does each group belong in one submission?";
                     break;
                 }
                 case "page":
                     session.page = step.move === "next" ? session.page + 1 : step.move === "previous" ? session.page - 1 :
                         step.move === "current" ? session.page : step.move - 1;
                     break;
-                case "help": notice = help; break;
+                case "help": notice = "Try \`one per title\`, \`merge 1 2\` or \`only 2-5\`. Open Examples for more."; break;
                 case "undo": {
                     if (!session.undo) throw new ConversationError("There are no preview edits to undo.");
                     Object.assign(session, session.undo);
@@ -209,7 +219,7 @@ async function exchange(session: Session, message: Message<true>, body: string, 
                     if (step.kind === "group") regroup(session, step.by);
                     else refine(session.posts, step, session.page);
                     session.undo = old;
-                    notice = "Updated the preview. You can reply “undo” to restore the last selection.";
+                    notice = "Reply with \`undo\` to go back.";
                 }
             }
             session.page = Math.min(Math.max(0, session.page), pageCount(session) - 1);
@@ -218,7 +228,7 @@ async function exchange(session: Session, message: Message<true>, body: string, 
     } catch (error) {
         if (job.signal.aborted || error instanceof JobStopped) {
             close(session, "cancelled");
-            await update(simple(`Cancelled ${job.id} · ${summary(session)}. Completed drafts are still available.`)).catch(() => {});
+            await update(cancelled(session)).catch(() => {});
         } else {
             const explain = error instanceof ConversationError ? error.message : "I couldn’t finish this step. Check my access and retry.";
             if (!(error instanceof ConversationError)) console.warn("Import step failed", job.id, error instanceof Error ? error.name : "unknown");
@@ -242,11 +252,17 @@ export async function handleImport(holder: GuildHolder, message: Message<true>, 
     active.set(holder, sessions);
     const handle = key(message.channelId, message.author.id);
     let session = lookup(holder, message.channelId, message.author.id);
-    let progress: Message | undefined;
+    let progress = session?.output;
     const update: Update = async payload => {
-        if (progress) await progress.edit(payload);
-        else progress = await Notifier.reply("command-output", message, { ...payload, flags: [MessageFlags.SuppressNotifications] });
-        if (session) session.prompt = progress.id;
+        const view = await page(payload, artAllowed(message));
+        if (progress) await progress.edit(view);
+        else progress = await Notifier.reply("command-output", message, {
+            ...view, flags: [MessageFlags.IsComponentsV2, MessageFlags.SuppressNotifications],
+        });
+        if (session) {
+            session.prompt = progress.id;
+            session.output = progress;
+        }
     };
     if (session) {
         const step = importStep(body);
@@ -289,9 +305,14 @@ export class ImportButton implements Button<string> {
         const [id, version, action] = value.split(":");
         const session = lookup(holder, interaction.channelId, interaction.user.id);
         if (!session || session.busy || session.job.id !== id || String(session.version) !== version ||
-            !["prev","next","create","cancel"].includes(action) || session.prompt !== interaction.message.id ||
+            !["prev","next","create","cancel","help"].includes(action) || session.prompt !== interaction.message.id ||
             !isFeatureOn(holder, "conversationSubmissions")) {
             return answerEphemeral(interaction, "This preview is no longer active for you. Ask for your current jobs.");
+        }
+        if (action === "help") {
+            if (!await freshStaff(holder, interaction.user.id)) return answerEphemeral(interaction, "Staff access required.");
+            await interaction.reply(privateScreen(await page(importGuide(), canIllustrate(interaction.appPermissions))));
+            return;
         }
         session.busy = true;
         try {
@@ -300,12 +321,12 @@ export class ImportButton implements Button<string> {
             if (!command?.inGuild() || command.author.id !== interaction.user.id || command.content !== session.origin.content ||
                 command.guildId !== holder.getGuildId() || !await freshStaff(holder, interaction.user.id)) {
                 close(session, "failed");
-                await interaction.editReply(simple("The request or your access changed. Start again."));
+                await interaction.editReply(await page(simple("The request or your access changed. Start again.")));
                 return;
             }
             const step: Step = action === "cancel" ? { kind: "cancel" } : action === "create" ? { kind: "create", spec: "page" } :
                 { kind: "page", move: action === "next" ? "next" : "previous" };
-            await exchange(session, command, "", step, async payload => { await interaction.editReply(payload); });
+            await exchange(session, command, "", step, async payload => { await interaction.editReply(await page(payload, canIllustrate(interaction.appPermissions))); });
         } finally {
             session.busy = false;
         }

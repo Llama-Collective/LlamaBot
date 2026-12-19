@@ -1,6 +1,7 @@
+import { card, count } from "../ui/Design.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import {
-    ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder, escapeMarkdown,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, escapeMarkdown,
     type AnySelectMenuInteraction, type ButtonInteraction, type RepliableInteraction,
     type SlashCommandSubcommandBuilder,
 } from "discord.js";
@@ -59,8 +60,8 @@ export const healthCommand = {
             return `**${entry}** · ${ISSUE_NAMES[item.kind]}${age}\n${escapeMarkdown(item.detail).slice(0, 300)}`;
         });
         const pages = Math.max(1, Math.ceil(issues.length / PER_PAGE));
-        const embed = new EmbedBuilder().setTitle(show ? ISSUE_NAMES[show] : "Archive health")
-            .setDescription(lines.join("\n\n") || (page > pages ? "No more issues on this page." : "No open issues."))
+        const embed = card(show ? ISSUE_NAMES[show] : `Archive health · ${count(issues.length,"issue")}`, issues.length ? "waiting" : "ready",
+            lines.join("\n\n") || (page > pages ? "No more issues on this page." : "No open issues."))
             .setFooter({ text: `${snapshot.entries} entries · Page ${page} of ${pages} · ${snapshot.pending.length} suggestions in /review tidy` });
         const reports = shown.filter(issue => issue.reportId);
         const components: ActionRowBuilder<StringSelectMenuBuilder>[] = [];
@@ -126,7 +127,7 @@ export const tidyCommand = {
         }
         const args = { scan: state.scan, offset };
         const lines = batch.map((change, i) => `${i + 1}. ${tidyText(change)}`);
-        const embed = new EmbedBuilder().setTitle("Review archive cleanup").setDescription(lines.join("\n\n"))
+        const embed = card("Review archive cleanup","waiting",lines.join("\n\n"))
             .setFooter({ text: `Page ${page} of ${Math.ceil(state.pending.length / BATCH_SIZE)} · Only an editor can apply these changes` });
         const menu = new TidyMenu().getBuilder(args, lines);
         const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu);

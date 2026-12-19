@@ -17,7 +17,7 @@ export class SetImagesButton implements Button {
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel("Change Images")
+            .setLabel("Change images")
             .setStyle(ButtonStyle.Secondary);
     }
 

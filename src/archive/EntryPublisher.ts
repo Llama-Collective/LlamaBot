@@ -305,7 +305,7 @@ export class EntryPublisher {
                 const forum = await guild.channels.fetch(old.forumId).catch(() => null);
                 if (forum?.type === ChannelType.GuildForum) {
                     const previous = await forum.threads.fetch(old.threadId).catch(() => null);
-                    if (previous) await retirePost(previous, old, `This entry moved to ${current.threadURL}. The discussion is preserved.`)
+                    if (previous) await retirePost(previous, old, `This entry moved to ${current.threadURL}. The discussion is preserved.`, "moved")
                         .catch(error => console.error("Could not mark the previous post as moved:", error));
                 }
             }

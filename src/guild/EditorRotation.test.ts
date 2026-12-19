@@ -1,3 +1,4 @@
+import { screenText } from "../testing/ScreenText.js";
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -274,7 +275,7 @@ test("team workload distinguishes open, changed, waiting and stuck work without 
 test("queue pages include all assignments for the selected category, with a private, actionable first page", async () => {
     const { holder, review, members } = fixture();
     for (let i = 0; i < 12; i++) review(String(150000000000000000n + BigInt(i)));
-    const replies: { embeds: { toJSON(): { title: string; description: string; footer: { text: string } } }[]; components: unknown[] }[] = [];
+    const replies: unknown[] = [];
     const interaction = {
         member: members.get("a"), user: { id: "a" }, inCachedGuild: () => true, inGuild: () => true, memberPermissions: { has: () => false },
         options: { getSubcommand: () => "queue", getInteger: () => 1, getString: (name: string) => name === "category" ? "is" : "all" },
@@ -283,9 +284,10 @@ test("queue pages include all assignments for the selected category, with a priv
     const command = new ReviewCommand();
     assert.equal(command.usesThreadQueue(interaction), false);
     await command.execute(holder, interaction);
-    const page = replies[0].embeds[0].toJSON();
-    assert.match(page.footer.text, /12 reviews · Page 1 of 2/);
-    assert.match(page.title, /IS/);
-    assert.match(page.description, /12 unassigned/);
-    assert.equal(replies[0].components.length, 1);
+    const page = screenText(replies[0]);
+    assert.match(page, /Page 1 of 2/);
+    assert.match(page, /IS/);
+    assert.match(page, /12 unassigned/);
+    assert.equal(page.match(/Claim/g)?.length,7);
+    assert.match(page,/Next/);
 });

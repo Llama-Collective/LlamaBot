@@ -19,7 +19,7 @@ export class EditInfoMultipleButton implements Button {
     getBuilder(isImage: boolean): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write(isImage))
-            .setLabel('Edit Info')
+            .setLabel('Edit details')
             .setStyle(ButtonStyle.Secondary);
     }
 

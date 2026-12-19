@@ -1,4 +1,5 @@
 import "../testing/nativeStubs.js";
+import { screenText } from "../testing/ScreenText.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ChannelType, Collection, MessageType, PermissionsBitField, PermissionFlagsBits as P, type Message, type ButtonInteraction,
@@ -135,7 +136,7 @@ function setup(count = 305) {
         return incoming;
     };
     const follow = async (body: string) => send(body, replies.at(-1)!.id);
-    const latest = () => replies.at(-1)!.data.content!;
+    const latest = () => screenText(replies.at(-1)!.data);
     const start = () => send(ping + `import <#${archive}> from the beginning`);
     const jobs = () => listJobs(holder);
     return { holder, activity, messages, member, commands, room, legacy, text, channels, start, send, follow, latest, replies, jobs };
@@ -171,9 +172,11 @@ test("an editor reviews a complete legacy channel across four fetches, clarifies
     assert.equal(f.activity.sources[0].messages[50], id(200));
     assert.equal(f.activity.sources[1].messages.at(-1), id(404));
     assert.equal(f.messages.size, 305);
+    assert.equal(f.replies.length, 1, "changes edit the original preview");
     assert.equal(f.jobs().length, 0);
     for (const reply of f.replies) {
-        assert.ok(reply.data.content!.length <= 2000);
+        assert.ok(screenText(reply.data).length <= 4000);
+        assert.equal(reply.data.content, undefined);
         assert.deepEqual(reply.data.allowedMentions?.parse, []);
     }
 });
@@ -194,7 +197,7 @@ test("a stopped import keeps only the in-flight post. A retry reuses it and a co
     await f.start();
     f.activity.abortAfterPost = true;
     await f.follow("create all");
-    assert.match(f.latest(), /Cancelled.*1 created/);
+    assert.match(f.latest(), /cancelled[\s\S]*1 created/i);
     assert.equal(f.activity.posts.length, 1);
     assert.equal(f.activity.sources.length, 1);
     assert.equal(f.jobs().length, 0);
@@ -222,7 +225,7 @@ test("loss of access, changed history, withdrawn commands or cancellation during
         assert.equal(f.activity.posts.length, 0, cause);
         assert.doesNotMatch(f.latest(), /3 created/);
         if (cause === "denied" || cause === "dropRole") assert.doesNotMatch(f.latest(), /Device 1/);
-        if (cause === "abortModel") assert.match(f.latest(), /Cancelled/);
+        if (cause === "abortModel") assert.match(f.latest(), /cancelled/i);
     }
 });
 

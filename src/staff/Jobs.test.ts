@@ -1,4 +1,5 @@
 import "../testing/nativeStubs.js";
+import { screenText } from "../testing/ScreenText.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ChannelType, MessageFlags, PermissionsBitField, PermissionFlagsBits as P, type GuildMember, type ButtonInteraction } from "discord.js";
@@ -112,13 +113,13 @@ test("job labels and stop buttons stay private, respect channel access, and rech
     const text = JSON.stringify(screen);
     assert.doesNotMatch(text, /Restricted|Admin/);
     assert.match(text, /Other/);
-    assert.ok(text.includes("Cancel " + own.id));
-    assert.ok(!text.includes("Cancel " + other.id));
+    assert.ok(text.includes("cancel:" + own.id));
+    assert.ok(!text.includes("cancel:" + other.id));
     const button = new StaffJobsButton();
     const replies: string[] = [];
     const interaction = {
         message: { flags: { has: (flag: number) => flag === MessageFlags.Ephemeral } }, user: member.user,
-        deferUpdate: async () => {}, editReply: async (message: { content: string }) => replies.push(message.content),
+        deferUpdate: async () => {}, editReply: async (message: unknown) => replies.push(screenText(message)),
     } as unknown as ButtonInteraction;
     await button.execute(holder, interaction, "cancel:" + other.id);
     assert.equal(other.signal.aborted, false);

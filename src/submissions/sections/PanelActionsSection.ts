@@ -11,7 +11,7 @@ registerPanelSection({
     order: 20,
     async render(submission) {
         const hasDraft = submission.getRevisionsManager().getCurrentRevision() !== null;
-        const buttons = [new ButtonBuilder().setCustomId(PanelIds.editButton.write()).setLabel("Edit post ▾").setStyle(ButtonStyle.Secondary)];
+        const buttons = [new ButtonBuilder().setCustomId(PanelIds.editButton.write()).setLabel("Edit post").setStyle(ButtonStyle.Secondary)];
         if (hasDraft) {
             buttons.push(
                 new ButtonBuilder().setCustomId(PanelIds.viewButton.write()).setLabel("View post").setStyle(ButtonStyle.Secondary),

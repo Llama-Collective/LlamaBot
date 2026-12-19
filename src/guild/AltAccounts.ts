@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { EmbedBuilder, GuildMember, MessageFlags } from "discord.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -28,7 +29,7 @@ export class AltAccounts {
             if (!modChannel || !modChannel.isSendable()) return true;
 
             const embed = new EmbedBuilder()
-                .setColor(0xFF8800)
+                .setColor(color.waiting)
                 .setTitle('Potential Alt Account Detected')
                 .setDescription(`<@${member.id}> joined with a recently created account.`)
                 .addFields(

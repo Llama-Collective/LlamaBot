@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { ActionRowBuilder, ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { Command } from "../interface/Command.js";
 import { GuildHolder } from "../GuildHolder.js";
@@ -208,7 +209,7 @@ export class AskCommand implements Command {
                     const embed = new EmbedBuilder()
                         .setTitle(truncateStringWithEllipsis(`Term: ` + closestMatchTerm, 256))
                         .setDescription(definitionSplit[i])
-                        .setColor(0x2d7d46);
+                        .setColor(color.teal);
 
                     if (definitionSplit.length > 1) {
                         embed.setFooter({ text: `Part ${i + 1} of ${definitionSplit.length}` });
@@ -244,7 +245,7 @@ export class AskCommand implements Command {
                 const embed = new EmbedBuilder()
                     .setTitle(truncateStringWithEllipsis(name, 256))
                     .setDescription(truncateStringWithEllipsis(textArr.join('\n'), 4000))
-                    .setColor(0x00AE86)
+                    .setColor(color.teal)
                     .setURL(entryData.post?.threadURL || '');
                 if (image) {
                     embed.setThumbnail(image);
@@ -258,7 +259,7 @@ export class AskCommand implements Command {
                 const embed = new EmbedBuilder()
                     .setTitle(truncateStringWithEllipsis(`Channel: ` + channel.name, 256))
                     .setDescription(truncateStringWithEllipsis(channel.description, 4000))
-                    .setColor(0x0099ff);
+                    .setColor(color.blue);
 
                 const url = `https://discord.com/channels/${guildHolder.getGuildId()}/${channel.id}`;
                 embed.setURL(url);
@@ -297,7 +298,7 @@ export class AskCommand implements Command {
                     const embed = new EmbedBuilder()
                         .setTitle(truncateStringWithEllipsis(`Q: ` + factEntry.question, 256))
                         .setDescription(textSplit[i])
-                        .setColor(0x8B4513);
+                        .setColor(color.sand);
 
                     if (textSplit.length > 1) {
                         embed.setFooter({ text: `Part ${i + 1} of ${textSplit.length}` });

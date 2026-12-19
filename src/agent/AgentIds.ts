@@ -11,7 +11,8 @@ export type AiEditDecisionArgs = { accept: boolean; key: string };
 
 export const AgentIds = {
     /** The panel's "Pending (n)": the changes waiting for the presser. */
-    pendingList: bare("ag-pending"),
+    pendingList: codec<void | number>("ag-pending", value => typeof value === "number" ? [String(value)] : [],
+        args => !args.length ? undefined : /^\d{1,6}$/.test(args[0]) ? Number(args[0]) : null),
     /** Confirm or Discard one pending change. */
     pendingAction: codec<PendingActionArgs>("ag-pa",
         value => [value.confirm ? "c" : "d", value.id],

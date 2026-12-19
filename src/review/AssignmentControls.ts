@@ -1,3 +1,4 @@
+import { card } from "../ui/Design.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import {
     ActionRowBuilder, MessageFlags, StringSelectMenuBuilder, escapeMarkdown,
@@ -52,7 +53,8 @@ async function showEditors(holder: GuildHolder, interaction: ToolInteraction, su
     const current = config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR);
     const history = config.getConfig(SubmissionConfigs.EDITOR_HISTORY);
     const draft = submission.getRevisionsManager().getCurrentRevision()?.id ?? "none";
-    const lines = [current ? `**Assigned to <@${current}>**` : "**No editor assigned**"];
+    const lines = [current ? `Assigned to <@${current}>` : "No editor assigned"];
+    if (history.length) lines.push("\n**Recent changes**");
     for (const event of history.slice(-3).reverse()) {
         const actor = event.by === "bot" ? "LlamaBot" : `<@${event.by}>`;
         const note = event.note ? ` · ${escapeMarkdown(event.note).slice(0, 300)}` : "";
@@ -72,13 +74,16 @@ async function showEditors(holder: GuildHolder, interaction: ToolInteraction, su
             const others = choices.filter(choice => choice.id !== interaction.user.id || !!current);
             const menu = new EditorMenu().getBuilder(`${assignmentStamp(current, history)}/${draft}`, current, others, mayClaim);
             if (menu.options.length) components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
-            if (!others.length) lines.push("No other editors are available for a handoff.");
-            else lines.push("Editors are listed by open workload, then category interest and time since their last assignment.");
-            if (mayClaim && !current) lines.push("Claiming volunteers you for this draft even if you have paused new assignments.");
-            lines.push("Use /review editor to include a staff note. Set your limit with /review capacity.");
+            if (!others.length) lines.push("\nNo other editors are available.");
+            else lines.push("\n**Available editors**", ...others.slice(0,4).map(person => {
+                const usage = person.limit === null ? person.active : `${person.active}/${person.limit}`;
+                return `<@${person.id}>  ·  ${usage} open${person.interested ? "  ·  Subscribed" : ""}`;
+            }));
+            if (mayClaim && !current) lines.push("\nYou can volunteer while assignments are paused.");
         }
     }
-    await interaction.editReply({ content: lines.join("\n").slice(0, 1990), components, allowedMentions: { parse: [] } });
+    const embed = card("Review assignment","blue",lines.join("\n"));
+    await interaction.editReply({ embeds:[embed], components, allowedMentions:{parse:[]} });
 }
 
 export class EditorButton implements Button<void> {
@@ -121,7 +126,7 @@ export class EditorMenu implements Menu<string> {
         if (!action) return answerEphemeral(interaction, "Open Editor again to choose an action.");
         await interaction.deferUpdate();
         const text = await change(submission, interaction, action, target, undefined, stamp);
-        await interaction.editReply({ content: text, components: [], allowedMentions: { parse: [] } });
+        await interaction.editReply({ content: text, components: [], embeds:[], allowedMentions: { parse: [] } });
     }
 }
 

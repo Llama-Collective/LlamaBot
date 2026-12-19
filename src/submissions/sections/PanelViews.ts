@@ -2,8 +2,9 @@ import { EmbedBuilder, MessageFlags, type ActionRowBuilder, type MessageActionRo
 import type { GuildHolder } from "../../GuildHolder.js";
 import { isFeatureOn } from "../../features/Features.js";
 import { answerEphemeral } from "../../interaction/Reply.js";
+import { color } from "../../ui/Design.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
-import { embedChars, packBySize } from "../../review/MessagePacking.js";
+import { embedGroups } from "../../ui/Messages.js";
 import type { Submission } from "../Submission.js";
 
 /**
@@ -14,7 +15,7 @@ import type { Submission } from "../Submission.js";
 export const NOT_AVAILABLE = "This is not available in this archive.";
 
 /** The panel's colour. */
-export const PANEL_COLOR = "#0099ff";
+export const PANEL_COLOR = color.teal;
 
 /**
  * The submission whose thread the interaction came from, when the archive has the panel on; otherwise answers the
@@ -48,11 +49,11 @@ export async function sendEmbeds(
     embeds: readonly EmbedBuilder[],
     components: ActionRowBuilder<MessageActionRowComponentBuilder>[] = [],
 ): Promise<void> {
-    const groups = packBySize(embeds.map(embed => embedChars(embed.data)));
+    const groups = embedGroups(embeds);
     if (groups.length === 0) groups.push([]);
     for (let index = 0; index < groups.length; index++) {
         const options = {
-            embeds: groups[index].map(i => embeds[i]),
+            embeds: groups[index],
             components: index === groups.length - 1 ? components : [],
             allowedMentions: { parse: [] },
         };

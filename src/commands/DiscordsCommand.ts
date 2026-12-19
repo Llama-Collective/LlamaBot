@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
@@ -226,7 +227,7 @@ export class DiscordsCommand implements Command {
             const embed = new EmbedBuilder()
                 .setTitle('Registered Discord servers')
                 .setDescription(textSplit[i])
-                .setColor(0x5865F2)
+                .setColor(color.blue)
                 .setFooter({ text: `Page ${i + 1} of ${textSplit.length}` });
 
             if (isFirst) {

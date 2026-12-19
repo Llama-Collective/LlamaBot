@@ -17,7 +17,7 @@ export class AddImageButton implements Button {
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel('Add Image Not In List')
+            .setLabel('Add image')
             .setStyle(ButtonStyle.Primary)
     }
 

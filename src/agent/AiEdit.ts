@@ -1,5 +1,7 @@
+import { card } from "../ui/Design.js";
+import { sendEmbeds } from "../submissions/sections/PanelViews.js";
 import {
-    ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, LabelBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle,
     type AnySelectMenuInteraction, type ButtonInteraction, type ModalSubmitInteraction, type Snowflake,
 } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -104,15 +106,20 @@ async function preview(guildHolder: GuildHolder, interaction: ModalSubmitInterac
     const key = store.getNewId();
     const stored: StoredEdit = { submissionId: submission.getId(), userId: interaction.user.id, proposal };
     store.addEntry(key, stored, KEEP_MS);
-    const embed = new EmbedBuilder()
-        .setTitle(proposal.summary.slice(0, 256))
-        .setDescription(sectionsDiff(submission, base.records, proposal.records, proposal.styles, proposal.changed) || "No visible change.")
-        .setFooter({ text: "Drafted by AI. Nothing changes until you accept." });
+    const changes = sectionsDiff(submission, base.records, proposal.records, proposal.styles, proposal.changed);
+    if (!changes.length) {
+        store.removeEntry(key);
+        await interaction.editReply({ content:"There’s no visible change to the draft." });
+        return;
+    }
+    const embeds = changes.map((body,i) =>
+        card(i ? `Proposed changes · ${i+1} of ${changes.length}` : proposal.summary, "blue", body));
+    embeds.at(-1)!.setFooter({ text:"AI suggestion · Accept to update the draft" });
     const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
         new AiEditDecisionButton().getBuilder({ accept: true, key }),
         new AiEditDecisionButton().getBuilder({ accept: false, key }),
     );
-    await interaction.editReply({ content: "", embeds: [embed], components: [row], allowedMentions: { parse: [] } });
+    await sendEmbeds(interaction,embeds,[row]);
 }
 
 /** Accept or Discard an AI edit's preview. */

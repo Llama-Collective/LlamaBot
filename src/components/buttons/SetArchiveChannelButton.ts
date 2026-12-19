@@ -16,7 +16,7 @@ export class SetArchiveChannelButton implements Button {
     getBuilder(isSet: boolean): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel(isSet ? 'Change Channel' : 'Set Channel')
+            .setLabel(isSet ? 'Change channel' : 'Choose channel')
             .setStyle(isSet ? ButtonStyle.Secondary : ButtonStyle.Primary)
     }
 

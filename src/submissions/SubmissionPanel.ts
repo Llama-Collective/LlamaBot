@@ -1,5 +1,6 @@
 import { ChannelType, Message } from "discord.js";
 import { StarterEmbed } from "../embed/StarterEmbed.js";
+import { canIllustrate } from "../ui/Design.js";
 import { Notifier } from "../notify/Notifier.js";
 import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
@@ -19,7 +20,7 @@ export async function checkStatusMessage(submission: Submission) {
         if (!channel) {
             return;
         }
-        const message = await Notifier.send('panel', channel, { embeds: [starterEmbed.getEmbed()], components: starterEmbed.getRows() })
+        const message = await Notifier.send("panel", channel, await starterEmbed.payload(canIllustrate(channel.permissionsFor(channel.client.user))));
         message.pin().catch(error => console.error("Could not pin the submission panel:", error));
         config.setConfig(SubmissionConfigs.STATUS_MESSAGE_ID, message.id);
 
@@ -45,7 +46,14 @@ export async function checkStatusMessage(submission: Submission) {
 /** Redraws the panel message from the submission's current state. */
 export async function renderPanel(submission: Submission, message: Message) {
     const starterEmbed = await StarterEmbed.create(submission);
-    await message.edit({ embeds: [starterEmbed.getEmbed()], components: starterEmbed.getRows() });
+    const channel = message.channel;
+    const art = !channel.isDMBased() && canIllustrate(channel.permissionsFor(message.client.user));
+    const options = await starterEmbed.payload(art);
+    const icon = options.files[0]?.name;
+    const existing = icon && message.attachments?.find(file => file.name === icon);
+    // Keep the same Discord attachment across refreshes of the same state.
+    if (existing) await message.edit({ ...options, files: [], attachments: [{ id: existing.id }] });
+    else await message.edit(options);
 }
 
 /** Sets the thread's status tags (status, locked, on hold), keeping every tag that is not a status tag. */

@@ -20,7 +20,7 @@ export class SkipDescriptionButton implements Button {
     getBuilder(isImage: boolean, attachmentID: Snowflake, taskID: string, all: boolean): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write({ isImage, attachmentId: attachmentID, taskId: taskID, all }))
-            .setLabel(all ? 'Skip All' : 'Skip Adding Info')
+            .setLabel(all ? 'Skip all' : 'Skip')
             .setStyle(all ? ButtonStyle.Danger : ButtonStyle.Secondary);
     }
 

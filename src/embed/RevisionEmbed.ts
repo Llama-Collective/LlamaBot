@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { ActionRowBuilder, ButtonBuilder, EmbedBuilder } from "discord.js";
 import { EditSubmissionButton } from "../components/buttons/EditSubmissionButton.js";
 import type { Revision } from "../submissions/Revision.js";
@@ -27,7 +28,7 @@ export class RevisionEmbed {
             }
         }
         const embeds = splitIntoChunks(description, 4096).map((chunk, index) => new EmbedBuilder()
-            .setColor("#0099ff")
+            .setColor(color.blue)
             .setTitle(index === 0 ? "Submission Draft" : `Submission Draft (Part ${index + 1})`)
             .setDescription(chunk));
         const row = new ActionRowBuilder<ButtonBuilder>().addComponents(new EditSubmissionButton().getBuilder());

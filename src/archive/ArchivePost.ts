@@ -1,6 +1,7 @@
 import { retireOutput } from "../support/RemovalLimits.js";
 import fs from "fs/promises";
-import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, EmbedBuilder, ForumThreadChannel, Message, MessageFlags, RESTJSONErrorCodes } from "discord.js";
+import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, EmbedBuilder, ForumThreadChannel, Message, MessageFlags, PermissionFlagsBits, RESTJSONErrorCodes } from "discord.js";
+import { card, canIllustrate, color, illustrate } from "../ui/Design.js";
 import { isFeatureOn } from "../features/Features.js";
 import { ReportButton } from "../health/ProblemReport.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -56,7 +57,7 @@ export async function buildPostChunks(
             content: '',
             showEmbed: true,
             embeds: [
-                new EmbedBuilder().setTitle('Server Invite Links').setDescription(serverLinkMsg).setColor(0x00AE86)
+                new EmbedBuilder().setTitle('Community links').setDescription(serverLinkMsg).setColor(color.teal)
             ]
         });
     }
@@ -89,7 +90,7 @@ export async function buildPostChunks(
 }
 
 /** Edit only our own published chunks. Never sweep a discussion or remove a thread with it. */
-export async function retirePost(thread: ForumThreadChannel, post: DiscordPostReference, notice: string): Promise<void> {
+export async function retirePost(thread: ForumThreadChannel, post: DiscordPostReference, notice: string, kind: "retracted" | "moved" = "retracted"): Promise<void> {
     if (thread.parentId !== post.forumId || thread.id !== post.threadId || thread.ownerId !== thread.client.user.id) {
         throw new Error("The archive post does not belong to this bot.");
     }
@@ -98,13 +99,20 @@ export async function retirePost(thread: ForumThreadChannel, post: DiscordPostRe
     if (thread.archived) await thread.setArchived(false);
     try {
         const replacement = { content: notice, components: [], attachments: [], embeds: [], allowedMentions: { parse: [] } };
-        await starter.edit(replacement);
+        const permissions = thread.permissionsFor?.(thread.client.user);
+        if (kind === "retracted" && permissions?.has(PermissionFlagsBits.EmbedLinks)) {
+            const design = await illustrate(card("Post retracted", "muted",
+                "This entry is no longer in the archive. You can still read the discussion below."),
+                "retracted", canIllustrate(permissions));
+            // Even a failed file upload must leave the post clearly marked.
+            await starter.edit({ ...design, content: "", components: [] }).catch(() => starter.edit(replacement));
+        } else await starter.edit(replacement);
         for (const messageId of new Set(post.continuingMessageIds)) {
             if (messageId === starter.id) continue;
             const message = await ownChunk(thread, messageId);
             if (message) await message.edit({ ...replacement, content: "See the notice at the start of the thread." });
         }
-        const prefix = notice.includes("retracted") ? "[Retracted]" : "[Moved]";
+        const prefix = kind === "retracted" ? "[Retracted]" : "[Moved]";
         await thread.edit({ name: `${prefix} ${thread.name}`.slice(0, 100), locked: true });
     } finally {
         await thread.setArchived(true);

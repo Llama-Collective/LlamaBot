@@ -15,7 +15,7 @@ export class EditFactButton implements Button {
     getBuilder(factId: string): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write(factId))
-            .setLabel('Edit Entry')
+            .setLabel('Edit entry')
             .setStyle(ButtonStyle.Primary);
     }
 

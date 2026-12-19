@@ -18,7 +18,7 @@ export class EditAuthorsButton implements Button {
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel('Edit Authors')
+            .setLabel('Edit authors')
             .setStyle(ButtonStyle.Secondary);
     }
 

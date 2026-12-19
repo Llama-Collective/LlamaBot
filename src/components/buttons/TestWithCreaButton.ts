@@ -1,4 +1,5 @@
-import { ButtonBuilder, ButtonInteraction, ButtonStyle, MessageFlags } from "discord.js";
+import { ButtonBuilder, ButtonInteraction, ButtonStyle } from "discord.js";
+import { buttons, canIllustrate, page, privateScreen, type Page } from "../../ui/Design.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { replyEphemeral } from "../../utils/Util.js";
@@ -11,6 +12,18 @@ import { creaRole, grantLink, sendThreadSnapshot } from "../../crea/CreaClient.j
 import { refreshCreaRecordLater } from "../../crea/CreaRecord.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds } from "../CustomIds.js";
+
+/** Long signed URLs belong in a masked link. Discord limits link buttons to 512 characters. */
+export function testingPage(url: string, expires: number): Page {
+    const compact = url.length <= 512;
+    return {
+        title: "Test with Crea", tone: "blue", pose: "testing",
+        description: "Open the design in its shared testing session. Your work there is public under your Discord name.",
+        sections: [{ label: "Personal link", text: `Only use this link yourself. It expires <t:${expires}:R>.` +
+            (compact ? "" : `\n\n**[Open in Crea](<${url}>)**`) }],
+        controls: compact ? [buttons(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Open in Crea").setURL(url))] : [],
+    };
+}
 
 /**
  * "Test with Crea" (plans/CREA_LLAMABOT_DEVICE_TESTING_2026-12-17.md §16.3): a private link that opens this
@@ -62,10 +75,8 @@ export class TestWithCreaButton implements Button {
         const name = (interaction.inCachedGuild() ? interaction.member.displayName : null) || interaction.user.displayName || interaction.user.username;
         const cutoff = Date.now();
         const { token, jti } = signGrant({ archive: guildHolder.getGuild().id, submission: submission.getId(), revision: revision.id, user: interaction.user.id, name, role }, key);
-        await interaction.reply({
-            content: `**[Open this submission in Crea](${grantLink(token)})**\nThe link is yours alone and works for 15 minutes. Everything you do there is public, under your Discord name.`,
-            flags: MessageFlags.Ephemeral,
-        });
+        const screen = testingPage(grantLink(token), Math.floor(cutoff / 1000) + 900);
+        await interaction.reply(privateScreen(await page(screen, canIllustrate(interaction.appPermissions))));
         const channel = await submission.getSubmissionChannel(true);
         if (channel) sendThreadSnapshot(channel, guildHolder.getGuild().id, submission.getId(), jti, cutoff, key);
         // The panel's Tests button and summary follow what the person does there (M4), read back a few times.

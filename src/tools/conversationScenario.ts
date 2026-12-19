@@ -1,4 +1,5 @@
 import { groupPosts, reference, refine, receiptKey } from "../conversation/ImportPlan.js";
+import { screenText } from "../testing/ScreenText.js";
 import { clarify } from "../conversation/ImportRequests.js";
 import { Job, listJobs } from "../staff/Jobs.js";
 import { jobRequest, jobsMessage } from "../staff/JobControls.js";
@@ -47,7 +48,7 @@ export async function checkConversation(holder: GuildHolder, thread: ThreadChann
         const self = holder.getGuild().members.me!;
         const screen = await jobsMessage(holder, self, job.id, 1);
         check("the job view exposes progress and the exact cancellation target to the requesting account",
-            screen.content.includes(job.id) && screen.content.includes("2/2") && JSON.stringify(screen.components).includes("Cancel " + job.id) &&
+            screenText(screen).includes(job.id) && screenText(screen).includes("2/2") && JSON.stringify(screen.components).includes("cancel:" + job.id) &&
             jobRequest("cancel job " + job.id)?.id === job.id);
         check("the staff router resolves this submission from another channel",
             staffRequest("hold " + thread.url + " because synthetic example", holder.getGuildId())?.target === thread.id);

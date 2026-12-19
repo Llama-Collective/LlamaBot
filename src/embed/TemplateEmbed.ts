@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { Channel, EmbedBuilder, Message, MessageFlags } from "discord.js";
 import { splitIntoChunks } from "../utils/Util.js";
 import { schemaToMarkdownTemplate } from "../utils/MarkdownUtils.js";
@@ -52,7 +53,7 @@ export class TemplateEmbed {
         const chunks = splitIntoChunks(description, 4096);
         const embeds = chunks.map((chunk, index) => {
             const embed = new EmbedBuilder()
-            embed.setColor('#0099ff')
+            embed.setColor(color.blue)
             if (index === 0) {
                 //embed.setTitle(`Post Template`)
             } else {
@@ -71,4 +72,3 @@ export class TemplateEmbed {
     }
 
 }
-

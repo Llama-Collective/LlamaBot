@@ -1,3 +1,5 @@
+import { staffHome } from "./StaffHome.js";
+import { canIllustrate, page } from "../ui/Design.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { escapeMarkdown, MessageFlags, type ButtonInteraction, type GuildMember, type Message } from "discord.js";
 import { spendingSummary } from "../agent/AgentBudget.js";
@@ -98,16 +100,6 @@ export async function privateText(interaction: ButtonInteraction, text: string) 
     for (const content of chunks) await interaction.followUp({ content, flags: MessageFlags.Ephemeral, allowedMentions: noPings });
 }
 
-export const HELP = [
-    "**LlamaBot staff tools** · Mention me in this server. Add a thread mention or Discord link to work on a submission from elsewhere.",
-    "**Reviews** · show my assignments · unassigned reviews · queue filter:never category:IS page:2 · workload · set my capacity to 3 · digest on",
-    "**Submissions** · status · draft · files · testing record · feedback · pending changes · who is reviewing this · claim this · hand off to @editor · hold this because the build needs retesting · unhold · lock · quiet on · suggest a shorter description",
-    "**Archive** · search for hopper clocks · define BUD · get post IS014 · stats · health · refresh health · tidy · guide show IS · guide review · run guide agent",
-    "**Work** · jobs · recent jobs · cancel my import · cancel J1234ABC. Open the private list to inspect a job or stop one you manage.",
-    "**Imports** · Reply to the first message with “make a submission” or ask “import #legacy from the beginning”. Reply to the preview to group posts and approve drafts.",
-    "**Changes** · endorse · unendorse · publish · retract · freeze Crea · Crea publish · features · settings. Every action still checks your role and the archive’s features. No bulk retractions or message deletion here.",
-].join("\n\n");
-
 export async function archiveOperation(holder: GuildHolder, interaction: ButtonInteraction, task: Task) {
     const { action } = task;
     const review = { queue: "queue", brief: "brief", workload: "workload", capacity: "capacity", limit: "capacity",
@@ -124,7 +116,7 @@ export async function archiveOperation(holder: GuildHolder, interaction: ButtonI
     const config = holder.getConfigManager();
     let text: string;
     switch (action) {
-        case "help": text = HELP; break;
+        case "help": await interaction.editReply(await page(staffHome(holder), canIllustrate(interaction.appPermissions))); return;
         case "settings": text = describeSettings(config); break;
         case "features": text = "**Enabled in this archive**\n" + allFeatures().filter(f => isFeatureOn(holder, f)).join(", "); break;
         case "charter": text = (await readGuides(holder)).charter || "No charter is set."; break;

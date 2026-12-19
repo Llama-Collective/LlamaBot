@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { GuildAuditLogsEntry, GuildMember, PartialGuildMember, Message, AuditLogEvent, Snowflake, User, PartialUser, GuildTextBasedChannel, Guild, EmbedBuilder, PartialMessage } from "discord.js";
 import { Role } from "discord.js";
 import { AnyThreadChannel } from "discord.js";
@@ -103,7 +104,7 @@ export class AntiNukeManager {
                         { name: 'Executor', value: `${entry.executor.tag} (${entry.executor.id})`, inline: true },
                         { name: 'Bot', value: `${botMember.user.tag} (${botMember.user.id})`, inline: true },
                     )
-                    .setColor('Red')
+                    .setColor(color.warning)
                     .setTimestamp();
                 Notifier.send('moderation', logChannel, { embeds: [embed] }).catch(() => null);
             }
@@ -131,7 +132,7 @@ export class AntiNukeManager {
                                 { name: 'Executor', value: `${entry.executor.tag} (${entry.executor.id})`, inline: true },
                                 { name: 'Action', value: entry.action === AuditLogEvent.MemberBanAdd ? 'Ban' : 'Kick', inline: true },
                             )
-                            .setColor('Red')
+                            .setColor(color.warning)
                             .setTimestamp();
                         Notifier.send('moderation', logChannel, { embeds: [embed] }).catch(() => null);
                     }

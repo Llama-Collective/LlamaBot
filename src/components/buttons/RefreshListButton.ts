@@ -17,7 +17,7 @@ export class RefreshListButton implements Button {
     getBuilder(isImages: boolean): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write(isImages))
-            .setLabel("Refresh List")
+            .setLabel("Refresh")
             .setStyle(ButtonStyle.Success);
     }
 

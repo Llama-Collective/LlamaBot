@@ -1,3 +1,4 @@
+import { card } from "../ui/Design.js";
 import { beginTool, type ToolInteraction } from "../interaction/ToolInput.js";
 import { withJob, JobStopped } from "../staff/Jobs.js";
 /**
@@ -72,15 +73,15 @@ export async function reviewCreaPublish(guildHolder: GuildHolder, interaction: T
         .setMinValues(0).setMaxValues(shown.length)
         .addOptions(shown.map(t => ({ value: String(t.branch), ...timelineOption(draft, t.branch), default: suggested.has(t.branch) })));
     const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(ids.confirm).setLabel("Confirm").setStyle(ButtonStyle.Primary),
-        new ButtonBuilder().setCustomId(ids.all).setLabel("Publish everything").setStyle(ButtonStyle.Secondary));
+        new ButtonBuilder().setCustomId(ids.confirm).setLabel("Confirm exclusions").setStyle(ButtonStyle.Primary),
+        new ButtonBuilder().setCustomId(ids.all).setLabel("Include all timelines").setStyle(ButtonStyle.Secondary));
     const lines = [
-        `**What to publish from this submission's Crea session.** ${draft.summary}`.trim(),
-        "The checked timelines are left out of the published copy (the session itself keeps them).",
+        draft.summary.trim(),
+        "**Checked timelines are excluded.** The original session keeps every timeline.",
         hidden > 0 ? `${hidden} more timeline${hidden === 1 ? " is" : "s are"} kept and not listed.` : "",
     ].filter(Boolean);
     const reply = await interaction.editReply({
-        content: lines.join("\n"),
+        embeds: [card("Which timelines should be left out?", "waiting", lines.join("\n\n"))],
         components: shown.length > 0 ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu), buttons] : [buttons],
         allowedMentions: { parse: [] },
     });
@@ -99,21 +100,21 @@ export async function reviewCreaPublish(guildHolder: GuildHolder, interaction: T
             !publishesToCrea(guildHolder) || (!isAdmin(component) && !isEditor(component, guildHolder)) ||
             component.guildId !== guildHolder.getGuildId()) {
             collector.stop("chosen");
-            await component.update({ content: "Access or settings changed. No timelines were confirmed.", components: [] });
+            await component.update({ content: "Access or settings changed. No timelines were confirmed.", components: [], embeds: [] });
             return;
         }
         collector.stop("chosen");
         await component.deferUpdate();
         try { await verify?.(); }
         catch {
-            await interaction.editReply({ content: "The submission, request or access changed. No timelines were confirmed. Start a new review.", components: [] });
+            await interaction.editReply({ content: "The submission, request or access changed. No timelines were confirmed. Start a new review.", components: [], embeds: [] });
             return;
         }
         const choice: CreaPublishChoice = { ...person, role: isAdmin(component) ? "admin" : "editor",
             leaveOut: component.customId === ids.all ? [] : leaveOut, at: Date.now() };
         submission.getConfigManager().setConfig(SubmissionConfigs.CREA_PUBLISH, choice);
         await submission.save();
-        await interaction.editReply({ content: "Confirmed. Crea is making the copy…", components: [] });
+        await interaction.editReply({ content: "Confirmed. Crea is making the copy…", components: [], embeds: [] });
         let outcome: string;
         try {
             const job = await requestExport(transport, target, choice);
@@ -125,10 +126,10 @@ export async function reviewCreaPublish(guildHolder: GuildHolder, interaction: T
         const accepted = submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.ACCEPTED;
         // An entry already published gets its copy now; otherwise it follows the publish.
         if (accepted) copyCreaSessionLater(guildHolder, submission, transport);
-        await interaction.editReply({ content: `Confirmed: ${left}. ${outcome}; ${accepted ? "it is committed beside the published entry when ready." : "it is committed with the entry when it is published."}`, components: [] })
+        await interaction.editReply({ content: `Confirmed: ${left}. ${outcome}; ${accepted ? "it is committed beside the published entry when ready." : "it is committed with the entry when it is published."}`, components: [], embeds: [] })
             .catch(error => console.warn("Could not answer /crea publish:", error));
     });
     collector.on("end", (_collected, reason) => {
-        if (reason !== "chosen") void interaction.editReply({ content: "The review timed out; nothing was confirmed. Run `/crea publish` again.", components: [] }).catch(() => {});
+        if (reason !== "chosen") void interaction.editReply({ content: "The review timed out. Nothing was confirmed. Run `/crea publish` again.", components: [], embeds: [] }).catch(() => {});
     });
 }

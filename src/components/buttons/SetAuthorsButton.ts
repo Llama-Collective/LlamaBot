@@ -16,7 +16,7 @@ export class SetAuthorsButton implements Button {
     getBuilder(isSet: boolean): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write(isSet))
-            .setLabel(isSet ? 'Change Authors' : 'Let\'s Start!')
+            .setLabel(isSet ? 'Change authors' : 'Choose authors')
             .setStyle(isSet ? ButtonStyle.Secondary : ButtonStyle.Primary)
     }
 
@@ -25,10 +25,6 @@ export class SetAuthorsButton implements Button {
         const submission = await withSubmission(guildHolder, interaction, null);
         if (!submission) return;
 
-        if (!isSet) {
-            submission.checkLLMExtraction();
-        }
-
         if (
             !canEditSubmission(interaction, submission)
         ) {
@@ -36,6 +32,7 @@ export class SetAuthorsButton implements Button {
             return;
         }
 
+        if (!isSet) submission.checkLLMExtraction();
         await SetAuthorsMenu.sendAuthorsMenuAndButton(submission, interaction, false);
     }
 

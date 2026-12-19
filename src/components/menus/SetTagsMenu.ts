@@ -141,7 +141,7 @@ export class SetTagsMenu implements Menu {
         const menuBuilder = await tagsMenu.getBuilder(guildHolder, isMod, submission);
         const row = new ActionRowBuilder().addComponents(menuBuilder);
 
-        await replyEphemeral(interaction, `Please select tag(s) for the submission`, {
+        await replyEphemeral(interaction, `**Which tags fit?**`, {
             components: [row as any],
         });
     }

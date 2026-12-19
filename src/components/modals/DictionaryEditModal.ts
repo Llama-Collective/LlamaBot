@@ -1,3 +1,4 @@
+import { color } from "../../ui/Colors.js";
 import { EmbedBuilder, LabelBuilder, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
 import { Modal } from "../../interface/Modal.js";
 import { GuildHolder } from "../../GuildHolder.js";
@@ -123,7 +124,7 @@ export class DictionaryEditModal implements Modal {
 
         const embed = new EmbedBuilder()
             .setTitle('Dictionary Entry Updated')
-            .setColor(0x0099ff)
+            .setColor(color.blue)
             .addFields(fields)
             .setFooter({ text: `Updated by ${interaction.user.tag}` })
             .setTimestamp(new Date(entry.updatedAt));

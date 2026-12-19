@@ -1,3 +1,5 @@
+import { embedGroups } from "../ui/Messages.js";
+import { color } from "../ui/Colors.js";
 import { EmbedBuilder, Message, MessageFlags } from "discord.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -150,7 +152,7 @@ export class AutoLookup {
                     const embed = new EmbedBuilder()
                         .setTitle(truncateStringWithEllipsis(name, 256))
                         .setDescription(truncateStringWithEllipsis(textArr.join('\n'), 500))
-                        .setColor(0x00AE86)
+                        .setColor(color.teal)
                         .setURL(entryData.post.threadURL);
                     if (imageURL) {
                         embed.setThumbnail(imageURL);
@@ -174,7 +176,7 @@ export class AutoLookup {
                         newText.push(`**${match.name}**: ${match.joinURL}`);
                     }
 
-                    const embed = new EmbedBuilder().setTitle('Server Invite Links').setDescription(truncateStringWithEllipsis(newText.join('\n'), 1000)).setColor(0x00AE86)
+                    const embed = new EmbedBuilder().setTitle('Server Invite Links').setDescription(truncateStringWithEllipsis(newText.join('\n'), 1000)).setColor(color.teal)
                     embeds.push(embed);
                 }
             }
@@ -195,8 +197,8 @@ export class AutoLookup {
 
         // Kept in a quiet archive (decision 75); dropped in a thread an editor quietened (§11.7).
         if (embeds.length > 0 && routeNotice(this.guildHolder, 'autolookup', message.channelId, await isChannelQuiet(this.guildHolder, message.channelId)) === 'post') {
-            await Notifier.reply('autolookup', message, {
-                embeds: embeds,
+            for (const group of embedGroups(embeds)) await Notifier.reply('autolookup', message, {
+                embeds: group,
                 flags: [
                     MessageFlags.SuppressNotifications,
                 ],

@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { AutocompleteInteraction, ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { Command } from "../interface/Command.js";
 import { GuildHolder } from "../GuildHolder.js";
@@ -192,7 +193,7 @@ export class SearchCommand implements Command {
         const embed = new EmbedBuilder()
             .setTitle(truncateStringWithEllipsis(name, 256))
             .setDescription(truncateStringWithEllipsis(textArr.join('\n'), 500))
-            .setColor(0x00AE86)
+            .setColor(color.teal)
             .setURL(entryData.post?.threadURL || '');
         if (image) {
             embed.setThumbnail(image);

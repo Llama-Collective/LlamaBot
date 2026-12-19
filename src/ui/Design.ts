@@ -1,0 +1,164 @@
+import {
+    ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, ContainerBuilder, EmbedBuilder,
+    MessageFlags, PermissionFlagsBits as P, SectionBuilder, SeparatorBuilder, TextDisplayBuilder, ThumbnailBuilder,
+    type MessageActionRowComponentBuilder, type RepliableInteraction,
+} from "discord.js";
+import { MAX_DISPLAY_TEXT, MAX_COMPONENTS, splitText } from "../review/MessagePacking.js";
+import { truncateStringWithEllipsis } from "../utils/StringUtils.js";
+import { illustrations, llamaIcon, type Pose } from "./Llama.js";
+
+import { color, type Tone } from "./Colors.js";
+export { color, type Tone };
+export const silent = { parse: [] as never[], repliedUser: false };
+export type Controls = ActionRowBuilder<MessageActionRowComponentBuilder>;
+export type Section = {
+    label?: string;
+    text: string;
+    /** A small action immediately beside the item it affects. */
+    action?: ButtonBuilder;
+    controls?: Controls;
+    divide?: boolean;
+};
+export type Page = {
+    title: string;
+    /** Short context, normally omitted when the title is sufficient. */
+    context?: string;
+    description?: string;
+    tone?: Tone;
+    pose?: Pose;
+    sections?: Section[];
+    footer?: string;
+    controls?: Controls[];
+};
+
+export function clip(text: string, limit: number): string {
+    return truncateStringWithEllipsis(text,limit,"…");
+}
+export const count = (n: number, noun: string, plural = noun + "s") => `${n.toLocaleString("en-US")} ${n === 1 ? noun : plural}`;
+
+export function card(title: string, tone: Tone = "teal", description?: string) {
+    const embed = new EmbedBuilder().setTitle(clip(title, 256)).setColor(color[tone]);
+    if (description) embed.setDescription(clip(description, 4096));
+    return embed;
+}
+
+type Permissions = { has(bit: bigint): boolean } | null | undefined;
+export function canIllustrate(permissions: Permissions): boolean {
+    return !!permissions?.has(P.AttachFiles);
+}
+
+/** A missing thumbnail is always preferable to losing a control or a response. */
+async function icon(pose: Pose | undefined, show: boolean) {
+    if (!pose || !show) return;
+    const bytes = await llamaIcon(pose).catch(() => null);
+    if (!bytes) return;
+    const name = `llamabot-${pose}.png`;
+    const description = illustrations[pose];
+    return {
+        url: "attachment://" + name, description,
+        file: new AttachmentBuilder(bytes, { name, description }),
+    };
+}
+
+/** A standard embed is used on messages that must remain editable by older Discord handlers. */
+export async function illustrate(embed: EmbedBuilder, pose: Pose | undefined, show: boolean) {
+    const art = await icon(pose, show);
+    if (art) embed.setThumbnail(art.url);
+    return { embeds: [embed], files: art ? [art.file] : [], attachments: [] as [], allowedMentions: silent };
+}
+
+export function button(id: string, text: string, style: ButtonStyle = ButtonStyle.Secondary) {
+    return new ButtonBuilder().setCustomId(id).setLabel(clip(text, 80)).setStyle(style);
+}
+
+export function buttons(...controls: ButtonBuilder[]) {
+    return new ActionRowBuilder<ButtonBuilder>().addComponents(...controls);
+}
+
+/** Budget both text and nested components. The decision controls follow the last part of their own item. */
+export function sectionPages(sections: readonly Section[], perPage: number, budget = 3300): Section[][] {
+    const pages: Section[][] = [[]];
+    let used = 0, nodes = 0;
+    for (const section of sections) {
+        const heading = section.label ? `**${section.label}**\n` : "";
+        const parts = splitText(heading + section.text, budget);
+        for (const [index, text] of parts.entries()) {
+            const last = index === parts.length - 1;
+            const part: Section = parts.length === 1 && (section.label?.length ?? 0) <= 160 ? section :
+                {text, divide:section.divide, action:last ? section.action : undefined, controls:last ? section.controls : undefined};
+            const cost = (part.action ? 4 : 2) + (part.controls ? part.controls.components.length + 1 : 0);
+            if (pages.at(-1)!.length >= perPage || used + text.length > budget || nodes + cost > MAX_COMPONENTS - 9) {
+                pages.push([]); used = 0; nodes = 0;
+            }
+            pages.at(-1)!.push(part);
+            used += text.length; nodes += cost;
+        }
+    }
+    return pages;
+}
+
+const display = (content: string) => new TextDisplayBuilder().setContent(content);
+const divider = () => new SeparatorBuilder().setDivider(true);
+
+/**
+ * A self-contained Components V2 response. Keep all edits of this message in the same format.
+ * Native sections give the action a visual owner even when the text wraps on mobile. Reserve
+ * space for footers and controls independently of any long, member-written content.
+ */
+export async function page(model: Page, showArt = false) {
+    const container = new ContainerBuilder().setAccentColor(color[model.tone ?? "teal"]);
+    const art = await icon(model.pose, showArt);
+    const sections = (model.sections ?? []).filter(section => section.text || section.label);
+    const footer = model.footer && clip(model.footer, 260);
+    const header = [
+        model.context && `-# ${clip(model.context, 90)}`,
+        `## ${clip(model.title, 160)}`,
+        model.description && clip(model.description, sections.length ? 1000 : 3200),
+    ].filter(Boolean).join("\n");
+    if (art) {
+        container.addSectionComponents(new SectionBuilder().addTextDisplayComponents(display(header))
+            .setThumbnailAccessory(new ThumbnailBuilder().setURL(art.url).setDescription(art.description)));
+    } else container.addTextDisplayComponents(display(header));
+
+    let left = MAX_DISPLAY_TEXT - 10 - header.length - (footer?.length ?? 0);
+    const values = sections.map(section => [section.label && `**${clip(section.label,160)}**`,section.text].filter(Boolean).join("\n"));
+    let needed = values.reduce((total,value) => total + value.length,0);
+    for (const [i, section] of sections.entries()) {
+        const value = values[i];
+        const size = needed <= left ? value.length : Math.floor(left / (sections.length - i));
+        const text = display(clip(value,size));
+        left -= text.data.content!.length;
+        needed -= value.length;
+        if (section.divide ?? (i === 0 || !!section.action)) container.addSeparatorComponents(divider());
+        if (section.action) {
+            container.addSectionComponents(new SectionBuilder().addTextDisplayComponents(text).setButtonAccessory(section.action));
+        } else container.addTextDisplayComponents(text);
+        if (section.controls) container.addActionRowComponents(section.controls);
+    }
+    if (footer) container.addTextDisplayComponents(display("-# " + footer));
+    for (const row of model.controls ?? []) container.addActionRowComponents(row);
+    return {
+        flags: MessageFlags.IsComponentsV2 as const,
+        components: [container],
+        files: art ? [art.file] : [],
+        attachments: [] as [],
+        allowedMentions: silent,
+    };
+}
+export type Screen = Awaited<ReturnType<typeof page>>;
+
+export const privateScreen = (screen: Screen) => ({
+    ...screen, flags: [MessageFlags.IsComponentsV2, MessageFlags.Ephemeral] as const,
+});
+
+/** Use a follow-up when a menu reset or another private response already acknowledged the interaction. */
+export async function sendPrivatePage(interaction: RepliableInteraction, model: Page) {
+    const payload = privateScreen(await page(model, canIllustrate(interaction.appPermissions)));
+    if (interaction.replied || interaction.deferred) await interaction.followUp(payload);
+    else await interaction.reply(payload);
+}
+
+/** Buttons sent before the upgrade can still update a classic message with text or embeds. */
+export function replacePage(screen: Screen, message: { flags?: { has(flag: MessageFlags): boolean } } | undefined) {
+    return message?.flags && !message.flags.has(MessageFlags.IsComponentsV2) ? { ...screen, content: null, embeds: [] } : screen;
+}

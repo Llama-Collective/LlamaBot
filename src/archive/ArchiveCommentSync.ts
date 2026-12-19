@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import fs from "fs/promises";
 import { EmbedBuilder, Message, MessageFlags, PartialMessage } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -155,7 +156,7 @@ export class ArchiveCommentSync {
                             const embed = new EmbedBuilder()
                                 .setTitle(`Comment ${existingComment ? 'Updated' : 'Added'}`)
                                 .setURL(message.url)
-                                .setColor(existingComment ? '#ffa500' : '#00ff00')
+                                .setColor(existingComment ? color.waiting : color.ready)
                                 .setAuthor({
                                     name: getAuthorName(newComment.sender) || 'Unknown Author',
                                     iconURL: getAuthorIconURL(newComment.sender),
@@ -278,7 +279,7 @@ export class ArchiveCommentSync {
                         if (channel) {
                             const embed = new EmbedBuilder()
                                 .setTitle(`Comment Deleted`)
-                                .setColor('#ff0000')
+                                .setColor(color.warning)
                                 .setAuthor({
                                     name: getAuthorName(deletedComment.sender) || 'Unknown Author',
                                     iconURL: getAuthorIconURL(deletedComment.sender),

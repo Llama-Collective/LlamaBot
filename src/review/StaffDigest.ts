@@ -1,3 +1,5 @@
+import { color } from "../ui/Colors.js";
+import { embedGroups } from "../ui/Messages.js";
 import type { Snowflake } from "discord.js";
 import { spendingSummary } from "../agent/AgentBudget.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -65,7 +67,10 @@ export async function staffDigestIfDue(holder: GuildHolder, now = Date.now()): P
         const channel = await holder.getGuild().channels.fetch(channelId).catch(() => null);
         if (channel && channel.isSendable()) {
             const text = await digestText(holder, rows, now);
-            await Notifier.send("digest", channel, { content: text.slice(0, 2000), allowedMentions: { parse: [] } }).catch(error => console.error("Failed to post the staff digest:", error));
+            const [heading,...lines] = text.split("\n");
+            for (const embeds of embedGroups([{title:heading.replaceAll("**",""),color:color.teal,description:lines.join("\n")}])) {
+                await Notifier.send("digest",channel,{embeds,allowedMentions:{parse:[]}}).catch(error => console.error("Failed to post the staff digest:", error));
+            }
         }
     }
     for (const userId of subscribers) await sendOwnDigest(holder, userId as Snowflake, rows, endorsers, authors, now);
@@ -76,8 +81,11 @@ async function sendOwnDigest(holder: GuildHolder, userId: Snowflake, rows: reado
     if (mine.length === 0) return;
     const user = await holder.getBot().client.users.fetch(userId).catch(() => null);
     if (!user) return;
-    const lines = [`**Your reviews in ${holder.getGuild().name}**`, ...mine.slice(0, 15).map(row => rowLine(row, now))];
-    if (mine.length > 15) lines.push(`and ${mine.length - 15} more`);
-    lines.push("-# Weekly. Stop these with /review digest off.");
-    await Notifier.send("digest", user, { content: lines.join("\n").slice(0, 2000), allowedMentions: { parse: [] } }).catch(() => { /* DMs closed */ });
+    const title = `Your reviews in ${holder.getGuild().name}`;
+    const lines = mine.slice(0,15).map(row => rowLine(row,now));
+    if (mine.length > 15) lines.push(`${mine.length-15} more in /review queue`);
+    const footer = {text:"Weekly · Turn off with /review digest off"};
+    for (const embeds of embedGroups([{title,description:lines.join("\n\n"),footer,color:color.blue}])) {
+        await Notifier.send("digest", user, {embeds,allowedMentions:{parse:[]}}).catch(() => { /* DMs closed */ });
+    }
 }

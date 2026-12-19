@@ -1,6 +1,7 @@
+import { canIllustrate, page as renderPage, type Page } from "../ui/Design.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import {
-    ActionRowBuilder, EmbedBuilder, StringSelectMenuBuilder, type AnySelectMenuInteraction,
+    ActionRowBuilder, StringSelectMenuBuilder, type AnySelectMenuInteraction,
     type SlashCommandSubcommandBuilder,
 } from "discord.js";
 import { bare } from "../components/CustomIds.js";
@@ -15,6 +16,23 @@ import { isStaff } from "./BoardMessage.js";
 import { collectRows } from "./BoardRows.js";
 import { boardRows, isStuck, waited, type BoardRow } from "./ReviewBoard.js";
 import { submissionTurn } from "./TurnSnapshot.js";
+
+export async function claimReview(holder: GuildHolder, actor: string, value: string) {
+    const [id, revision, stamp] = value.split("/");
+    const stale = "That draft or its assignment changed. Open /review queue again.";
+    const valid = /^\d{17,20}$/.test(id) && /^\d{17,20}$/.test(revision) && /^none:\d+$/.test(stamp);
+    const submission = valid && await holder.getSubmissionsManager().getSubmission(id);
+    if (!submission) return stale;
+    return submission.run(async () => {
+        const turn = await submissionTurn(submission);
+        if (submission.getRevisionsManager().getCurrentRevision()?.id !== revision ||
+            (turn.turn !== "reviewers" && turn.turn !== "editor")) return stale;
+        const outcome = await holder.getEditorRotation().change(submission, {
+            action: "claim", by: actor, expected: stamp, expectedDraft: revision, manage: false,
+        });
+        return `${outcome}\n[Open the submission](https://discord.com/channels/${holder.getGuildId()}/${id})`;
+    });
+}
 
 /** Claim the draft shown on the private queue, checking the target again after entering its work queue. */
 export class QueueClaimMenu implements Menu<void> {
@@ -40,19 +58,7 @@ export class QueueClaimMenu implements Menu<void> {
             return answerEphemeral(interaction, "Only an editor can claim a review when assignments are enabled.");
         }
         await interaction.deferUpdate();
-        const [id, revision, stamp] = (interaction.values[0] ?? "").split("/");
-        const stale = "That draft or its assignment changed. Open /review queue again.";
-        const valid = /^\d{17,20}$/.test(id) && /^\d{17,20}$/.test(revision) && /^none:\d+$/.test(stamp);
-        const submission = valid && await holder.getSubmissionsManager().getSubmission(id);
-        const result = submission ? await submission.run(async () => {
-            const turn = await submissionTurn(submission);
-            if (submission.getRevisionsManager().getCurrentRevision()?.id !== revision ||
-                (turn.turn !== "reviewers" && turn.turn !== "editor")) return stale;
-            const outcome = await holder.getEditorRotation().change(submission, {
-                action: "claim", by: interaction.user.id, expected: stamp, expectedDraft: revision, manage: false,
-            });
-            return `${outcome}\n[Open the submission](https://discord.com/channels/${holder.getGuildId()}/${id})`;
-        }) : stale;
+        const result = await claimReview(holder, interaction.user.id, interaction.values[0] ?? "");
         await interaction.editReply({ content: result, embeds: [], components: [], allowedMentions: { parse: [] } });
     }
 }
@@ -84,6 +90,23 @@ export function workloads(ids: readonly string[], rows: readonly BoardRow[], lim
         || b.open - a.open || a.id.localeCompare(b.id));
 }
 
+export function workloadPage(loads: Workload[], unassigned: number, automatic: boolean, number: number): Page {
+    const pages = Math.max(1,Math.ceil(loads.length / 15));
+    const available = loads.filter(item => item.limit === null || item.limit > item.open);
+    return {
+        title: "Editor workload", tone: unassigned && !available.length ? "waiting" : "teal",
+        description: loads.length ? `**${unassigned}** unassigned  ·  **${available.length}** with room\nAutomatic assignment is ${automatic ? "on" : "off"}.` : "No editors in the configured roles.",
+        sections: loads.slice((number-1)*15,number*15).map(load => {
+            const usage = load.limit ? `${load.open}/${load.limit}` : String(load.open);
+            const state = load.limit === 0 ? "Paused" : load.limit && load.open >= load.limit ? "Full" : "";
+            const detail = [state, load.stuck && `${load.stuck} overdue`,load.waiting && `${load.waiting} with author`,
+                load.changed && `${load.changed} changed`, load.unseen && `${load.unseen} unread`].filter(Boolean);
+            return {text:[`**<@${load.id}>**  ·  ${usage} open`,...detail].join("  ·  ")};
+        }),
+        footer: [number > pages ? "No more editors." : pages > 1 ? `Page ${number} of ${pages}` : "", "Open reviews include those waiting for the author."].filter(Boolean).join("  ·  "),
+    };
+}
+
 export const workloadCommand = {
     name: "workload",
     build: (sub: SlashCommandSubcommandBuilder) => sub.setDescription("See the team's review workload, capacity and changed drafts")
@@ -99,23 +122,8 @@ export const workloadCommand = {
         const members = await holder.getEditorRotation().roster();
         const loads = workloads([...members.keys()], rows, limits, now);
         const page = options.getInteger("page") ?? 1;
-        const pages = Math.max(1, Math.ceil(loads.length / 15));
         const unassigned = boardRows(rows, "unassigned", null, now).length;
         const automatic = holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED);
-        const lines = [
-            `**${unassigned} needing an editor** · /review queue filter:unassigned`,
-            `Automatic assignment is ${automatic ? "on" : "off"}. Capacity counts all open reviews, including those waiting for their author.`,
-        ];
-        if (!loads.length) lines.push("No editors in the configured roles.");
-        if (page > pages) lines.push("No more editors on this page.");
-        for (const load of loads.slice((page - 1) * 15, page * 15)) {
-            const limit = load.limit === null ? "" : load.limit === 0 ? " · paused" : ` · limit ${load.limit}${load.open >= load.limit ? " · full" : ""}`;
-            const notes = [load.stuck && `${load.stuck} stuck`, load.waiting && `${load.waiting} waiting for author`,
-                load.changed && `${load.changed} changed`, load.unseen && `${load.unseen} awaiting first look`].filter(Boolean);
-            lines.push(`<@${load.id}> · **${load.open} open${limit}**${notes.length ? " · " + notes.join(" · ") : ""}`);
-        }
-        const embed = new EmbedBuilder().setTitle("Editor workload").setDescription(lines.join("\n\n"))
-            .setFooter({ text: `Page ${page} of ${pages} · Use Editor in a thread to see who can take it` });
-        await interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
+        await interaction.editReply(await renderPage(workloadPage(loads,unassigned,automatic,page),canIllustrate(interaction.appPermissions)));
     },
 };

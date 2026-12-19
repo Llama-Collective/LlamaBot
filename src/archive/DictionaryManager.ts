@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { ActionRowBuilder, AnyThreadChannel, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, Message, MessageFlags, Snowflake } from "discord.js";
 import fs from "fs/promises";
 import Path from "path";
@@ -566,7 +567,7 @@ export class DictionaryManager {
 
     private buildStatusEmbed(entry: DictionaryEntry): EmbedBuilder {
         const embed = new EmbedBuilder();
-        embed.setTitle(`Dictionary Entry: ${entry.terms[0] || 'Entry'}`);
+        embed.setTitle(truncateStringWithEllipsis(entry.terms[0] || "Dictionary entry", 256));
         embed.setColor(this.statusToColor(entry.status));
 
         const def = transformOutputWithReferencesForDiscord(entry.definition, entry.references);
@@ -606,11 +607,11 @@ export class DictionaryManager {
     private statusToColor(status: DictionaryEntryStatus): number {
         switch (status) {
             case DictionaryEntryStatus.APPROVED:
-                return 0x00ff00;
+                return color.ready;
             case DictionaryEntryStatus.REJECTED:
-                return 0xff0000;
+                return color.warning;
             default:
-                return 0x0099ff;
+                return color.blue;
         }
     }
 

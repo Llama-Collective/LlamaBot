@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { MESSAGE_LIMIT, removeMessages } from "./RemovalLimits.js";
 import { ActionRowBuilder, Attachment, ButtonBuilder, ButtonInteraction, EmbedBuilder, Message, MessageFlags, Snowflake } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -142,7 +143,7 @@ export class AntiSpamSystem {
         }
 
         const embed = new EmbedBuilder()
-            .setColor(0xFFFF00)
+            .setColor(color.waiting)
             .setTitle(`Spam Check!`)
             .setDescription(description)
             .setFooter({ text: `You MUST click the button below or you will be timed out!` });
@@ -371,7 +372,7 @@ export class AntiSpamSystem {
                 ? `Tried to timeout <@${userData.id}> for multi-channel message spam, but I do not have permission to timeout them.`
                 : `Tried to timeout <@${userData.id}> for link/attachment spam, but I do not have permission to timeout them.`;
             const embed = new EmbedBuilder()
-                .setColor(0xFF0000)
+                .setColor(color.warning)
                 .setTitle(`Failed to Timeout!`)
                 .setDescription(failDescription);
 
@@ -402,7 +403,7 @@ export class AntiSpamSystem {
             ? 'User Timed Out for Multi-Channel Spam!'
             : 'User Timed Out for Spam!';
         const embed = new EmbedBuilder()
-            .setColor(0xFF0000)
+            .setColor(color.warning)
             .setTitle(embedTitle)
             .setDescription(text.join('\n'));
 
@@ -557,7 +558,7 @@ export class AntiSpamSystem {
         try {
             if (!member.manageable) {
                 const embed = new EmbedBuilder()
-                    .setColor(0xFF0000)
+                    .setColor(color.warning)
                     .setTitle(`Honeypot Triggered!`)
                     .setDescription(`Unfortunately, <@${message.author.id}> is immune to honeypot timeouts because I cannot manage their role.`)
                     .setFooter({ text: `This is a honeypot channel to catch spammers.` });
@@ -573,7 +574,7 @@ export class AntiSpamSystem {
             } catch (e: any) {
                 console.error(e);
                 const embed = new EmbedBuilder()
-                    .setColor(0xFF0000)
+                    .setColor(color.warning)
                     .setTitle(`Honeypot Triggered!`)
                     .setDescription(`Unfortunately, <@${message.author.id}> is immune to honeypot because I do not have permission to timeout them.`)
                     .setFooter({ text: `This is a honeypot channel to catch spammers.` });
@@ -601,7 +602,7 @@ export class AntiSpamSystem {
             }
 
             const embed = new EmbedBuilder()
-                .setColor(0xFF0000)
+                .setColor(color.warning)
                 .setTitle(`Honeypot Triggered!`)
                 .setDescription(`Timed out <@${message.author.id}> for sending a message in the honeypot channel and deleted ${deletedMessages} of their messages in the past hour.`)
                 .setFooter({ text: `This is a honeypot channel to catch spammers.` });

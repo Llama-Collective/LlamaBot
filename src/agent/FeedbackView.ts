@@ -1,4 +1,5 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, type ButtonInteraction, type InteractionUpdateOptions } from "discord.js";
+import { ButtonBuilder, ButtonStyle, type ButtonInteraction } from "discord.js";
+import { button, buttons, page, replacePage, sectionPages, sendPrivatePage, type Page } from "../ui/Design.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { requestHealthScan } from "../health/ArchiveHealth.js";
@@ -21,37 +22,34 @@ function currentFeedback(submission: Submission) {
     return listOrder(feedbackFor(submission));
 }
 
-function feedbackMessage(submission: Submission, requested = 0, now = Date.now()): InteractionUpdateOptions & { content: string } {
+export function feedbackPage(submission: Submission, requested = 0, now = Date.now()): Page {
     const items = currentFeedback(submission);
-    if (items.length === 0) return { content: "Nothing is on the feedback list.", components: [], allowedMentions: { parse: [] } };
+    if (!items.length) return { title: "No feedback yet", description: "Questions and reports for this submission will appear here.", tone: "muted" };
     const open = items.filter(item => item.state === "open").length;
-    const pages = Math.ceil(items.length / FEEDBACK_PAGE);
-    const page = Math.min(pages - 1, requested);
-    const batch = items.slice(page * FEEDBACK_PAGE, (page + 1) * FEEDBACK_PAGE);
-    const lines = batch.map((item, i) => `${i + 1}. ${itemLine(item, now).slice(0, 460)}`);
-    const rows = batch.map((item, i) => {
-        const row = new ActionRowBuilder<ButtonBuilder>();
-        if (item.state === "open") {
-            row.addComponents(
-                new ButtonBuilder().setCustomId(FeedbackIds.action.write({ action: "resolve", id: item.id })).setLabel(`${i + 1}: Resolved`).setStyle(ButtonStyle.Success),
-                new ButtonBuilder().setCustomId(FeedbackIds.action.write({ action: "dismiss", id: item.id })).setLabel(`${i + 1}: Not feedback`).setStyle(ButtonStyle.Secondary),
-            );
-        } else {
-            row.addComponents(new ButtonBuilder().setCustomId(FeedbackIds.action.write({ action: "reopen", id: item.id })).setLabel(`${i + 1}: Reopen`).setStyle(ButtonStyle.Secondary));
-        }
-        return row;
-    });
-    if (pages > 1) {
-        const navigation = new ActionRowBuilder<ButtonBuilder>();
-        if (page > 0) navigation.addComponents(new ButtonBuilder().setCustomId(FeedbackIds.list.write(page - 1)).setLabel("Previous").setStyle(ButtonStyle.Secondary));
-        if (page + 1 < pages) navigation.addComponents(new ButtonBuilder().setCustomId(FeedbackIds.list.write(page + 1)).setLabel("Next").setStyle(ButtonStyle.Secondary));
-        rows.push(navigation);
-    }
+    const chunks = sectionPages(items.map(item => {
+        const action = (verb: FeedbackActionArgs["action"], label: string, style?: ButtonStyle) =>
+            button(FeedbackIds.action.write({ action: verb, id: item.id }), label, style);
+        return {
+            text: itemLine(item, now), divide: true,
+            controls: item.state === "open" ? buttons(action("resolve","Resolve",ButtonStyle.Success),action("dismiss","Dismiss"))
+                : buttons(action("reopen","Reopen")),
+        };
+    }), FEEDBACK_PAGE);
+    const pages = chunks.length;
+    const index = Math.max(0, Math.min(pages - 1, requested));
+    const nav = [];
+    if (index > 0) nav.push(button(FeedbackIds.list.write(index - 1), "Previous"));
+    if (index + 1 < pages) nav.push(button(FeedbackIds.list.write(index + 1), "Next"));
     return {
-        content: `**Feedback: ${open} open**${pages > 1 ? ` · Page ${page + 1} of ${pages}` : ""}\n${lines.join("\n")}`,
-        components: rows,
-        allowedMentions: { parse: [] },
+        title: open ? `Feedback · ${open} open` : "All feedback addressed", tone: open ? "teal" : "ready",
+        sections: chunks[index],
+        controls: nav.length ? [buttons(...nav)] : [],
+        footer: pages > 1 ? `Page ${index + 1} of ${pages}` : undefined,
     };
+}
+
+async function redraw(interaction: ButtonInteraction, submission: Submission, index: number) {
+    await interaction.update(replacePage(await page(feedbackPage(submission, index)), interaction.message));
 }
 
 async function involved(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<Submission | null> {
@@ -77,11 +75,10 @@ export class FeedbackListButton implements Button<void | number> {
         const submission = await involved(guildHolder, interaction);
         if (!submission) return;
         if (typeof page === "number") {
-            await interaction.update(feedbackMessage(submission, page));
+            await redraw(interaction, submission, page);
             return;
         }
-        const message = feedbackMessage(submission);
-        await interaction.reply({ content: message.content, components: message.components, allowedMentions: { parse: [] }, flags: MessageFlags.Ephemeral });
+        await sendPrivatePage(interaction, feedbackPage(submission));
     }
 }
 
@@ -115,7 +112,7 @@ export class FeedbackActionButton implements Button<FeedbackActionArgs> {
             await submission.save();
             if (item.report) requestHealthScan(guildHolder);
         }
-        await interaction.update(feedbackMessage(submission, Math.floor(Math.max(0, index) / FEEDBACK_PAGE)));
+        await redraw(interaction, submission, Math.floor(Math.max(0, index) / FEEDBACK_PAGE));
         if (changed) await submission.statusUpdated().catch(error => console.error("Failed to redraw the panel after a feedback correction:", error));
     }
 }

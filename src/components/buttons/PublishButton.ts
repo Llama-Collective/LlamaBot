@@ -22,7 +22,7 @@ export class PublishButton implements Button {
     getBuilder(is_published: boolean): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel(is_published ? 'Republish!' : 'Publish!')
+            .setLabel(is_published ? 'Republish' : 'Publish')
             .setStyle(ButtonStyle.Success);
     }
 

@@ -1,3 +1,4 @@
+import { splitText } from "../review/MessagePacking.js";
 import type { Snowflake } from "discord.js";
 import type { JSONSchema7 } from "json-schema";
 import { z } from "zod";
@@ -82,8 +83,8 @@ export async function proposeEdit(submission: Submission, instruction: string, c
     return { baseRevisionId: current.id, records: valid.records, styles: current.styles, summary: oneLine(answer.summary) || "AI edit", changed: valid.changed };
 }
 
-/** The changed sections as a diff, for a preview: each section's heading, then its lines marked - and +, cut to `max`. */
-export function sectionsDiff(submission: Submission, before: SubmissionRecords, after: SubmissionRecords, styles: Record<string, StyleInfo>, keys: readonly string[], max = 3800): string {
+/** Every changed line, fenced independently so a Discord message boundary cannot hide the next change. */
+export function sectionsDiff(submission: Submission, before: SubmissionRecords, after: SubmissionRecords, styles: Record<string, StyleInfo>, keys: readonly string[]): string[] {
     const schemaStyles = submission.getGuildHolder().getSchemaStyles();
     const parts: string[] = [];
     for (const key of keys) {
@@ -92,15 +93,12 @@ export function sectionsDiff(submission: Submission, before: SubmissionRecords, 
         const is = after[key] !== undefined ? submissionRecordToMarkdown(after[key], style) : "";
         const diff = lineDiff(was, is).filter(line => line.trim().length > 0).map(line => line.replaceAll("```", "'''"));
         const heading = `**${style.headerText}**${after[key] === undefined ? " (removed)" : before[key] === undefined ? " (added)" : ""}`;
-        const used = parts.reduce((sum, part) => sum + part.length + 1, 0);
-        const room = max - used - heading.length - 40;
-        if (room < 200) {
-            parts.push(`(${keys.length - parts.length} more section${keys.length - parts.length === 1 ? "" : "s"} changed)`);
-            break;
+        const body = diff.join("\n");
+        if (!body.trim()) continue;
+        const title = heading.slice(0,256);
+        for (const text of splitText(body,3800)) {
+            parts.push(`${title}\n\`\`\`diff\n${text}\n\`\`\``);
         }
-        let body = diff.join("\n");
-        if (body.length > room) body = `${body.slice(0, room)}\n(cut short)`;
-        parts.push(`${heading}\n\`\`\`diff\n${body}\n\`\`\``);
     }
-    return parts.join("\n");
+    return parts;
 }

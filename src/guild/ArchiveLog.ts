@@ -1,4 +1,6 @@
+import { MAX_EMBED_CHARS_PER_MESSAGE, MAX_FIELDS, MAX_FIELD_VALUE } from "../review/MessagePacking.js";
 import { ChannelType, EmbedBuilder } from "discord.js";
+import { card, canIllustrate, clip, color, illustrate } from "../ui/Design.js";
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -69,7 +71,7 @@ export class ArchiveLog {
             embed.setTitle(messageTitle ?? `Added ${newEntryData.code} to ${forumChannel.name}`)
             embed.setDescription(messageDescription ?? `**Name:** ${newEntryData.name}\n[Submission Thread](${submissionThread.url})`);
             embed.setURL(newEntryData.post?.threadURL || '');
-            embed.setColor(0x00FF00); // Green for new entry
+            embed.setColor(color.ready);
         } else {
             const changes = getChanges(oldEntryData, newEntryData);
             if (messageTitle) {
@@ -137,9 +139,20 @@ export class ArchiveLog {
             if (changes.images) fields.push({ name: 'Images', value: `*${oldEntryData.images.length} images* → *${newEntryData.images.length} images*` });
             if (changes.attachments) fields.push({ name: 'Attachments', value: `*${oldEntryData.attachments.map(o => escapeDiscordString(o.name)).join(", ")} attachments* → *${newEntryData.attachments.map(o => escapeDiscordString(o.name)).join(", ")} attachments*` });
             if (!messageDescription) {
-                embed.addFields(fields);
+                // This log entry is edited in place during the merge window. Leave room for the earlier title.
+                let remaining = MAX_EMBED_CHARS_PER_MESSAGE - embed.length - 330;
+                const display = [];
+                for (const field of fields) {
+                    const name = clip(field.name || "Changed",256);
+                    const value = clip(field.value,MAX_FIELD_VALUE);
+                    if (display.length >= MAX_FIELDS - 1 || remaining - name.length - value.length < 100) break;
+                    display.push({name,value});
+                    remaining -= name.length + value.length;
+                }
+                if (fields.length > display.length) display.push({name:"More changes",value:`See the post for ${fields.length-display.length} additional changes.`});
+                embed.addFields(display);
             }
-            embed.setColor(0xFFFF00); // Yellow for update
+            embed.setColor(color.teal);
         }
 
         embed.setTimestamp();
@@ -202,25 +215,12 @@ export class ArchiveLog {
             return;
         }
 
-        const embed = new EmbedBuilder();
-
-        const imageURL = getPostThumbnailURL(oldEntryData);
-        if (imageURL) {
-            embed.setThumbnail(imageURL);
-        }
-
-        embed.setTitle(`Retracted ${oldEntryData.code} from ${forumChannel.name}`)
-        embed.setURL(submissionThread.url);
-        embed.setDescription(`**Name:** ${oldEntryData.name}\n[Submission Thread](${submissionThread.url})`)
-            .setURL(submissionThread.url)
-            .setColor(0xFF0000) // Red for retraction
-            .addFields(
-                { name: 'Reason', value: reason },
-            );
-        embed.setTimestamp();
-
-        await Notifier.send('archive-log', logChannel, {
-            embeds: [embed],
-        });
+        const embed = card(`${oldEntryData.code} · ${oldEntryData.name}`, "muted")
+            .setAuthor({ name: `Retracted from ${forumChannel.name}` }).setURL(submissionThread.url)
+            .setDescription(clip(reason.trim() || "No reason was given.", 1500))
+            .addFields({ name: "Follow the discussion", value: `[Open the submission](${submissionThread.url})` })
+            .setTimestamp();
+        await Notifier.send('archive-log', logChannel, await illustrate(embed, "retracted",
+            canIllustrate(logChannel.permissionsFor(guild.members.me!))));
     }
 }

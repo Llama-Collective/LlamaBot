@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
@@ -87,7 +88,7 @@ export class TopHelpersCommand implements Command {
             const embed = new EmbedBuilder()
                 .setTitle('Top 10 helpers in the last 30 days' + (split.length > 1 ? ` (Part ${i + 1}/${split.length})` : ''))
                 .setDescription(split[i])
-                .setColor(0x00AE86);
+                .setColor(color.teal);
             if (i === 0) {
                 await interaction.reply({ 
                     embeds: [embed],

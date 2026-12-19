@@ -18,7 +18,7 @@ export class SetAttachmentsButton implements Button {
     getBuilder(isSet: boolean): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel(isSet ? "Change Attachments" : "Set Attachments")
+            .setLabel(isSet ? "Change attachments" : "Choose files")
             .setStyle(isSet ? ButtonStyle.Secondary : ButtonStyle.Primary);
     }
 

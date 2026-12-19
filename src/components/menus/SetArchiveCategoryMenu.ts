@@ -80,7 +80,7 @@ export class SetArchiveCategoryMenu implements Menu {
         const row2 = new ActionRowBuilder()
             .addComponents(new BackToCategoryButton().getBuilder())
         await interaction.update({
-            content: `Please select an archive channel in the <#${newCategory}> category for your submission`,
+            content: `**Which channel in <#${newCategory}>?**`,
             components: [row as any, row2 as any]
         })
 
@@ -97,13 +97,13 @@ export class SetArchiveCategoryMenu implements Menu {
             const categoryId = categories[0];
             const row = new ActionRowBuilder()
                 .addComponents(await new SetArchiveChannelMenu().getBuilder(submission.getGuildHolder(), categoryId, submission))
-            return await replyEphemeral(interaction, `Please select an archive channel`, {
+            return await replyEphemeral(interaction, `**Where should it go?**`, {
                 components: [row]
             })
         } else {
             const row = new ActionRowBuilder()
                 .addComponents(await new SetArchiveCategoryMenu().getBuilder(submission.getGuildHolder()))
-            return await replyEphemeral(interaction, `Please select an archive category for your submission`, {
+            return await replyEphemeral(interaction, `**Which category fits?**`, {
                 components: [row as any],
             })
         }

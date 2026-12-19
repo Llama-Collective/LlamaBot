@@ -17,7 +17,7 @@ export class SkipAttachmentsButton implements Button {
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel('Skip Attachments')
+            .setLabel('No files')
             .setStyle(ButtonStyle.Danger);
     }
 

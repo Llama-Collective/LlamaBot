@@ -1,5 +1,6 @@
 import fs from "fs/promises";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, type ButtonInteraction, type MessageActionRowComponentBuilder, type RepliableInteraction, type StringSelectMenuInteraction } from "discord.js";
+import { button, buttons, count, page, replacePage, sendPrivatePage, type Page } from "../ui/Design.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { canEditSubmission } from "../permissions/Permissions.js";
 import type { Attachment } from "../submissions/Attachment.js";
@@ -27,7 +28,6 @@ import { adoptIntoList, decided, goesToImages, openCandidates, parseCandidateId,
 export const CANDIDATES_PAGE_SIZE = 4;
 
 type Row = ActionRowBuilder<MessageActionRowComponentBuilder>;
-export type CandidatesView = { content: string; components: Row[] };
 
 type CandidateInteraction = ButtonInteraction | StringSelectMenuInteraction;
 
@@ -44,34 +44,15 @@ function findCandidate(submission: Submission, id: string): Candidate | null {
     return candidates(submission).find(candidate => candidate.id === id) ?? null;
 }
 
-function quoted(name: string, max: number = 40): string {
-    return `'${truncateStringWithEllipsis(name, max)}'`;
-}
-
-function describeCandidate(candidate: Candidate, number: number): string {
-    const parts = [`**${number}.** ${escapeDiscordString(candidate.name)}`, `${escapeDiscordString(candidate.authorName)}${candidate.fromEditor ? "" : " (suggestion)"}`, `<t:${Math.floor(candidate.at / 1000)}:R>`];
-    if (typeof candidate.size === "number") parts.push(formatSize(candidate.size));
-    if (candidate.state !== "open") parts.push(candidate.state);
-    const lines = [parts.join(" · ")];
-    if (candidate.summary) lines.push(candidate.summary);
-    if (candidate.relation === "update") lines.push("-# Likely an update of a file in the post");
-    if (candidate.note) lines.push(`> ${escapeDiscordString(candidate.note)}`);
-    return lines.join("\n");
-}
-
-function actionRow(submission: Submission, candidate: Candidate, number: number, where: CandidatesWhere): Row {
+function actionRow(candidate: Candidate, targets: readonly {id:string}[], where: CandidatesWhere): Row {
     const row: Row = new ActionRowBuilder<MessageActionRowComponentBuilder>();
-    const targets = replaceTargets(candidate.kind, candidate.name, postFilesFor(submission, goesToImages(candidate.kind)));
     if (targets.length > 0) {
-        const label = targets.length === 1 ? `${number} · Replace ${quoted(targets[0].name)}` : `${number} · Replace…`;
-        row.addComponents(new ButtonBuilder()
-            .setCustomId(CandidateIds.replace.write({ where, candidateId: candidate.id, target: targets.length === 1 ? targets[0].id : "" }))
-            .setLabel(truncateStringWithEllipsis(label, 80))
-            .setStyle(ButtonStyle.Primary));
+        row.addComponents(button(CandidateIds.replace.write({ where, candidateId: candidate.id, target: targets.length === 1 ? targets[0].id : "" }),
+            targets.length === 1 ? "Replace" : "Replace…", ButtonStyle.Primary));
     }
     row.addComponents(new ButtonBuilder()
         .setCustomId(CandidateIds.add.write({ where, candidateId: candidate.id }))
-        .setLabel(targets.length > 0 ? "Add" : `${number} · Add to the post`)
+        .setLabel(targets.length > 0 ? "Add" : "Add to post")
         .setStyle(targets.length > 0 ? ButtonStyle.Secondary : ButtonStyle.Primary));
     if (candidate.kind === "schematic" || isAttachmentZip(candidate)) {
         row.addComponents(new ButtonBuilder()
@@ -87,63 +68,57 @@ function actionRow(submission: Submission, candidate: Candidate, number: number,
 }
 
 /** One page of the list (or one message's files), with buttons for a person who may edit. */
-export function candidatesView(submission: Submission, where: CandidatesWhere, mayEdit: boolean, notice?: string): CandidatesView {
+export function candidatesView(submission: Submission, where: CandidatesWhere, mayEdit: boolean, notice?: string): Page {
     const all = candidates(submission);
-    let shown: Candidate[];
-    let header: string;
-    let pageRow: Row | null = null;
-    let first = 0;
-    if ("page" in where) {
-        const open = openCandidates(all);
-        const pages = Math.max(1, Math.ceil(open.length / CANDIDATES_PAGE_SIZE));
-        const page = Math.min(where.page, pages - 1);
-        first = page * CANDIDATES_PAGE_SIZE;
-        shown = open.slice(first, first + CANDIDATES_PAGE_SIZE);
-        header = open.length === 0
-            ? "No files posted in this thread are waiting."
-            : `**Files posted in this thread** (${open.length} waiting${pages > 1 ? `, page ${page + 1} of ${pages}` : ""})`;
-        if (pages > 1) {
-            pageRow = new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(
-                new ButtonBuilder().setCustomId(CandidateIds.page.write({ page: Math.max(0, page - 1) })).setLabel("Previous").setStyle(ButtonStyle.Secondary).setDisabled(page === 0),
-                new ButtonBuilder().setCustomId(CandidateIds.page.write({ page: page + 1 })).setLabel("Next").setStyle(ButtonStyle.Secondary).setDisabled(page >= pages - 1),
-            );
-        }
-        where = { page };
-    } else {
-        const messageId = where.messageId;
-        shown = all.filter(candidate => candidate.messageId === messageId).slice(0, CANDIDATES_PAGE_SIZE);
-        header = shown.length === 0 ? "This message has no files the post can use." : "**Files in this message**";
-    }
-
-    const lines = [...(notice ? [notice, ""] : []), header, ...shown.map((candidate, index) => describeCandidate(candidate, first + index + 1))];
-    const components: Row[] = [];
-    if (mayEdit) {
-        shown.forEach((candidate, index) => {
-            if (candidate.state === "open") components.push(actionRow(submission, candidate, first + index + 1, where));
-        });
-    } else if (shown.some(candidate => candidate.state === "open")) {
-        lines.push("", "-# Only the post's authors, endorsers and staff can use these files.");
-    }
-    if (pageRow) components.push(pageRow);
-    return { content: truncateStringWithEllipsis(lines.join("\n"), 2000), components };
+    const fromThread = "page" in where;
+    const list = fromThread ? openCandidates(all) : all.filter(c => "messageId" in where && c.messageId === where.messageId);
+    const pages = Math.max(1, Math.ceil(list.length / CANDIDATES_PAGE_SIZE));
+    const index = fromThread ? Math.min(where.page, pages - 1) : 0;
+    const start = index * CANDIDATES_PAGE_SIZE;
+    const shown = list.slice(start, start + CANDIDATES_PAGE_SIZE);
+    const nav = [];
+    if (fromThread && index > 0) nav.push(button(CandidateIds.page.write({page:index - 1}), "Previous"));
+    if (fromThread && index + 1 < pages) nav.push(button(CandidateIds.page.write({page:index + 1}), "Next"));
+    const title = list.length ? fromThread ? `${count(list.length, "file")} to review` : "Files in this message"
+        : fromThread ? "No files waiting" : "No files to add";
+    return {
+        title, description: notice, tone: shown.length ? "teal" : "muted",
+        sections: shown.map(candidate => {
+            const edit = mayEdit && candidate.state === "open";
+            const targets = edit ? replaceTargets(candidate.kind, candidate.name, postFilesFor(submission, goesToImages(candidate.kind))) : [];
+            const meta = [escapeDiscordString(candidate.authorName), candidate.fromEditor ? "" : "Suggestion",
+                `<t:${Math.floor(candidate.at / 1000)}:R>`, candidate.size && formatSize(candidate.size),
+                candidate.state === "open" ? "" : candidate.state].filter(Boolean).join("  ·  ");
+            const replace = targets.length === 1 ? `Replaces **${escapeDiscordString(targets[0].name)}**` :
+                candidate.relation === "update" ? "Likely an update" : "";
+            return {
+                label: escapeDiscordString(candidate.name), divide: true,
+                text: [`-# ${meta}`, candidate.summary, candidate.note && escapeDiscordString(candidate.note), replace].filter(Boolean).join("\n"),
+                controls: edit ? actionRow(candidate, targets, fromThread ? { page:index } : where) : undefined,
+            };
+        }),
+        footer: [nav.length && `Page ${index+1} of ${pages}`, !fromThread && list.length > shown.length && "Open Posted files for the rest.",
+            !mayEdit && shown.length && "Only authors, endorsers and staff can add files."].filter(Boolean).join("  ·  "),
+        controls: nav.length ? [buttons(...nav)] : [],
+    };
 }
 
 /** The files posted in the thread, each with Adopt (Replace by default, Add), Compare and Dismiss, ephemeral. */
 export async function showCandidates(interaction: RepliableInteraction, submission: Submission): Promise<void> {
     const view = candidatesView(submission, { page: 0 }, canEditSubmission(interaction, submission));
-    await answerEphemeral(interaction, view.content, { components: view.components });
+    await sendPrivatePage(interaction, view);
 }
 
 /** One message's files (the LlamaBot… menu's Use in post), ephemeral. */
 export async function showMessageCandidates(interaction: RepliableInteraction, submission: Submission, messageId: string, notice?: string): Promise<void> {
     const view = candidatesView(submission, { messageId }, canEditSubmission(interaction, submission), notice);
-    await answerEphemeral(interaction, view.content, { components: view.components });
+    await sendPrivatePage(interaction, view);
 }
 
 /** Redraws the list in the message the person pressed in. */
 export async function redraw(interaction: CandidateInteraction, submission: Submission, where: CandidatesWhere, notice?: string): Promise<void> {
     const view = candidatesView(submission, where, canEditSubmission(interaction, submission), notice);
-    const message = { content: view.content, components: view.components, allowedMentions: { parse: [] } };
+    const message = replacePage(await page(view), interaction.message);
     if (interaction.deferred || interaction.replied) await interaction.editReply(message);
     else await interaction.update(message);
 }
@@ -183,14 +158,10 @@ export async function replaceCandidate(interaction: CandidateInteraction, submis
             .setValue(file.id)
             .setDefault(index === 0)));
     const back = new ButtonBuilder().setCustomId(CandidateIds.page.write(where)).setLabel("Back").setStyle(ButtonStyle.Secondary);
-    await interaction.update({
-        content: `Replace which file with ${escapeDiscordString(candidate.name)}?`,
-        components: [
-            new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(select),
-            new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(back),
-        ],
-        allowedMentions: { parse: [] },
-    });
+    await interaction.update(replacePage(await page({
+        title: "Which file should this replace?", description: escapeDiscordString(candidate.name),
+        controls: [new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(select), buttons(back)],
+    }), interaction.message));
 }
 
 /**
@@ -210,7 +181,7 @@ export async function adoptCandidate(interaction: CandidateInteraction, submissi
         return;
     }
     await interaction.deferUpdate();
-    await interaction.editReply({ content: `Adding ${escapeDiscordString(candidate.name)} to the post…`, components: [] }).catch(() => { });
+    await interaction.editReply(replacePage(await page({title: "Adding file…", description: escapeDiscordString(candidate.name)}), interaction.message)).catch(() => { });
 
     const channel = await submission.getSubmissionChannel();
     const message = channel ? await channel.messages.fetch(candidate.messageId).catch(() => null) : null;
@@ -339,11 +310,13 @@ export async function compareCandidate(interaction: ButtonInteraction, submissio
         await submission.statusUpdated();
     }
     const current = replaceTargets(postFileKind(posted), candidate.name, submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? []);
-    const lines = [
-        `**Posted:** ${describeFile(posted)}`,
-        current.length === 0 ? "**In the post:** no matching files" : `**In the post:**\n${current.slice(0, 5).map(found => `- ${describeFile(found)}`).join("\n")}`,
-    ];
-    await interaction.editReply({ content: truncateStringWithEllipsis(lines.join("\n"), 2000), allowedMentions: { parse: [] } });
+    await interaction.editReply(await page({
+        title: "Compare files",
+        sections: [
+            { label: "Posted in this thread", text: describeFile(posted) },
+            { label: "In the draft", text: current.slice(0,5).map(describeFile).join("\n") || "No matching files", divide: true },
+        ],
+    }));
 }
 
 /** Whether the person may act on the list; answers them when not. */

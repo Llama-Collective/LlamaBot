@@ -1,4 +1,5 @@
 import { ButtonBuilder, ButtonStyle, type ButtonInteraction } from "discord.js";
+import { sendPrivatePage } from "../ui/Design.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Button } from "../interface/Button.js";
@@ -32,8 +33,11 @@ export class PreReviewButton implements Button<void> {
             return;
         }
         const current = submission.getRevisionsManager().getCurrentRevision()?.id === agent.reviewedRevisionId;
-        const head = current ? "**AI pre-review of the draft**" : "**Outdated pre-review** · The draft has changed since this review.";
-        const body = agent.review.length > 0 ? agent.review.map((line, i) => `${i + 1}. ${line}`).join("\n") : "Nothing found.";
-        await answerEphemeral(interaction, `${head}\n${body}\n-# Suggestions from AI for the authors and reviewers; editors decide.`.slice(0, 2000));
+        await sendPrivatePage(interaction, {
+            title: current ? "AI pre-review" : "Outdated pre-review", tone: current ? "teal" : "waiting",
+            description: current ? undefined : "The draft has changed since this review.",
+            sections: [{ text: agent.review.map((line, i) => `${i + 1}. ${line}`).join("\n") || "No issues found." }],
+            footer: "Editors make the final decision.",
+        });
     }
 }

@@ -1,4 +1,8 @@
+import { ReviewQueueButton } from "../../review/ReviewQueue.js";
+import { SubmissionFilesButton } from "../../submissions/sections/SubmissionFiles.js";
 import { StaffToolButton } from "../../staff/Assistant.js";
+import { StaffHomeButton } from "../../staff/StaffHome.js";
+import { ReviewDetailsButton } from "../../submissions/sections/ReviewDetails.js";
 import { ImportButton } from "../../conversation/ImportSession.js";
 import { StaffJobsButton } from "../../staff/JobControls.js";
 import { AnnouncementOpenButton } from "../../announce/AnnouncementButton.js";
@@ -54,7 +58,11 @@ import { EditAuthorsButton } from "./EditAuthorsButton.js";
 export function getButtons() {
     const Buttons = [
         new StaffJobsButton(),
+        new ReviewQueueButton(),
         new StaffToolButton(),
+        new StaffHomeButton(),
+        new ReviewDetailsButton(),
+        new SubmissionFilesButton(),
         new ImportButton(),
         new SetArchiveChannelButton(),
         new SetAuthorsButton(),

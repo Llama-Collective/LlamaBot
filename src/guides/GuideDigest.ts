@@ -1,3 +1,4 @@
+import { color } from "../ui/Colors.js";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, type ButtonInteraction, type ModalSubmitInteraction } from "discord.js";
 import { codec } from "../components/CustomIds.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -29,7 +30,7 @@ function itemEmbed(item: GuideItem, evidence: string, footer?: string): EmbedBui
     const embed = new EmbedBuilder()
         .setTitle(`${item.kind} · ${item.strength} · ${item.scope.category}`.slice(0, 256))
         .setDescription(`${item.text}\n\n**Why:** ${item.rationale}${item.newEvidence ? `\n**New since it was rejected:** ${item.newEvidence}` : ""}\n\n**Evidence:**\n${evidence}`.slice(0, 4000))
-        .setColor(item.status === "accepted" ? 0x22aa55 : item.status === "rejected" ? 0xaa3333 : 0x3388cc);
+        .setColor(item.status === "accepted" ? color.ready : item.status === "rejected" ? color.warning : color.blue);
     if (footer) embed.setFooter({ text: footer.slice(0, 2048) });
     return embed;
 }

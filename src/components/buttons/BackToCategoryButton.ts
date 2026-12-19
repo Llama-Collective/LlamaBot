@@ -16,7 +16,7 @@ export class BackToCategoryButton implements Button {
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel('Change Category')
+            .setLabel('Change category')
             .setStyle(ButtonStyle.Secondary)
     }
 

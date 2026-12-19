@@ -1,12 +1,30 @@
 import { retireOutput } from "../support/RemovalLimits.js";
-import type { Snowflake } from "discord.js";
+import { ButtonBuilder, ButtonStyle, type Snowflake } from "discord.js";
+import { buttons, page, type Page } from "../ui/Design.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { submissionContact } from "../submissions/SubmissionContact.js";
 import { Notifier } from "./Notifier.js";
 import { isThreadQuiet } from "./ThreadQuiet.js";
-import { actionLineText, actionState, directText, statusTell, type ActionState, type StatusChange } from "./StatusNotices.js";
+import { actionLineText, actionState, statusTell, type ActionState, type StatusChange } from "./StatusNotices.js";
+
+const notices: Record<ActionState | "assignment", Pick<Page, "title" | "tone" | "pose">> = {
+    assignment: { title: "A review for you", pose: "review" },
+    review: { title: "Ready for review", pose: "review" },
+    ready: { title: "Ready to publish", tone: "ready", pose: "done" },
+    hold: { title: "On hold", tone: "waiting" },
+    accepted: { title: "Published", tone: "ready", pose: "done" },
+    rejected: { title: "Submission rejected", tone: "warning", pose: "rejected" },
+    retracted: { title: "Post retracted", tone: "muted", pose: "retracted" },
+};
+
+export function directNotice(state: ActionState | "assignment", text: string, url: string) {
+    return page({
+        ...notices[state], description: text,
+        controls: [buttons(new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel("Open submission"))],
+    }, true);
+}
 
 /**
  * Telling the one person who must act, once an archive turns quietBot on (plan §11.2 rule 2, §11.3 D, §16.7): a DM,
@@ -35,7 +53,7 @@ export async function tellPerson(
     const holder = submission.getGuildHolder();
     const user = await holder.getBot().client.users.fetch(userId).catch(() => null);
     if (user) {
-        const sent = await Notifier.send(category, user, { content: directText(text, threadUrl(submission)), allowedMentions: { parse: [] } })
+        const sent = await Notifier.send(category, user, await directNotice(category === "assignment" ? category : state, text, threadUrl(submission)))
             .then(() => true, () => false);
         if (sent) return "dm";
     }

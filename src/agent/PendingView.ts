@@ -1,4 +1,5 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type ButtonInteraction, type Interaction, type RepliableInteraction } from "discord.js";
+import { button, buttons, count, page, replacePage, sectionPages, sendPrivatePage, type Page, type Section } from "../ui/Design.js";
+import { ButtonBuilder, ButtonStyle, type ButtonInteraction, type Interaction, type RepliableInteraction } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { Button } from "../interface/Button.js";
@@ -67,7 +68,7 @@ async function details(submission: Submission, change: PendingChange): Promise<s
             return [`Move to <#${change.archiveChannelId}>`];
         case "edit": {
             const sections = Object.keys(change.records).length;
-            return [`An edit to the draft (${sections} section${sections === 1 ? "" : "s"}); Confirm updates the draft under your name.`];
+            return [`An edit to the draft (${sections} section${sections === 1 ? "" : "s"}). Confirm updates the draft under your name.`];
         }
         case "adopt":
         case "alt":
@@ -76,36 +77,46 @@ async function details(submission: Submission, change: PendingChange): Promise<s
 }
 
 /** The list and its buttons, for the person. */
-async function pendingMessage(interaction: Interaction, submission: Submission): Promise<{ content: string; components: ActionRowBuilder<ButtonBuilder>[] }> {
-    const seesAll = seesAllPending(interaction, submission);
-    const list = pendingFor(submission, interaction.user.id, seesAll);
-    if (list.length === 0) return { content: "Nothing is waiting for you.", components: [] };
-    const shown = list.slice(0, SHOWN);
-    const blocks: string[] = [];
-    for (const [i, change] of shown.entries()) {
-        const who = change.forUser !== interaction.user.id ? ` · for <@${change.forUser}>` : "";
-        const asked = change.sourceMessageId ? ` · [request](https://discord.com/channels/${submission.getGuildHolder().getGuild().id}/${submission.getId()}/${change.sourceMessageId})` : "";
-        const lines = (await details(submission, change)).map(line => `-# ${line}`);
-        blocks.push([`**${i + 1}. ${change.summary}**${who} · <t:${Math.floor(change.at / 1000)}:R>${asked}`, ...lines].join("\n"));
+export async function pendingPage(submission: Submission, userId: string, seesAll: boolean, receipt?: string, position = 0): Promise<Page> {
+    const list = pendingFor(submission, userId, seesAll);
+    if (!list.length) return { title: "No pending changes", description: receipt, tone: "muted" };
+    const shown = list;
+    const sections: Section[] = [];
+    for (const change of shown) {
+        const who = change.forUser !== userId ? `For <@${change.forUser}>` : "";
+        const asked = change.sourceMessageId ? `[Original request](https://discord.com/channels/${submission.getGuildHolder().getGuildId()}/${submission.getId()}/${change.sourceMessageId})` : "";
+        const meta = [who, `<t:${Math.floor(change.at / 1000)}:R>`, asked].filter(Boolean).join("  ·  ");
+        const action = (confirm: boolean) => AgentIds.pendingAction.write({ confirm, id: change.id });
+        sections.push({
+            label: change.summary, text: [...await details(submission, change), `-# ${meta}`].join("\n"), divide: true,
+            controls: buttons(button(action(true),"Confirm",ButtonStyle.Success), button(action(false),"Discard")),
+        });
     }
-    let content = blocks.join("\n");
-    if (list.length > shown.length) content += `\n-# and ${list.length - shown.length} more after these`;
-    if (content.length > 1900) content = `${content.slice(0, 1899)}…`;
-    const components = shown.map((change, i) => new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(AgentIds.pendingAction.write({ confirm: true, id: change.id })).setLabel(`Confirm ${i + 1}`).setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId(AgentIds.pendingAction.write({ confirm: false, id: change.id })).setLabel(`Discard ${i + 1}`).setStyle(ButtonStyle.Secondary),
-    ));
-    return { content, components };
+    const pages = sectionPages(sections,SHOWN,3000);
+    const i = Math.min(pages.length - 1, Math.max(0,position));
+    const nav = [];
+    if (i > 0) nav.push(button(AgentIds.pendingList.write(i-1),"Previous"));
+    if (i+1 < pages.length) nav.push(button(AgentIds.pendingList.write(i+1),"Next"));
+    return {
+        title: count(list.length,"pending change"), description: receipt, sections: pages[i], tone: "waiting",
+        controls: nav.length ? [buttons(...nav)] : [],
+        footer: pages.length > 1 ? `Page ${i+1} of ${pages.length}` : undefined,
+    };
+}
+
+async function redraw(interaction: ButtonInteraction, submission: Submission, receipt?: string, position = 0) {
+    const view = await pendingPage(submission, interaction.user.id, seesAllPending(interaction,submission), receipt, position);
+    return replacePage(await page(view),interaction.message);
 }
 
 /** The changes waiting for the person who pressed, ephemeral. */
 export async function showPending(interaction: RepliableInteraction, submission: Submission): Promise<void> {
-    const { content, components } = await pendingMessage(interaction, submission);
-    await answerEphemeral(interaction, content, { components });
+    const view = await pendingPage(submission, interaction.user.id, seesAllPending(interaction, submission));
+    await sendPrivatePage(interaction, view);
 }
 
 /** The panel's "Pending (n)". */
-export class PendingListButton implements Button<void> {
+export class PendingListButton implements Button<void | number> {
     readonly customId = AgentIds.pendingList;
 
     getID(): string {
@@ -116,14 +127,17 @@ export class PendingListButton implements Button<void> {
         return new ButtonBuilder().setCustomId(this.customId.write()).setLabel(`Pending (${count})`).setStyle(ButtonStyle.Primary);
     }
 
-    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
+    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, position?: number | void): Promise<void> {
         const submission = await withSubmission(guildHolder, interaction, null);
         if (!submission) return;
         if (!isFeatureOn(guildHolder, "submissionAgent")) {
             await answerEphemeral(interaction, "The submission agent is not turned on for this archive.");
             return;
         }
-        await showPending(interaction, submission);
+        if (typeof position === "number") {
+            await interaction.deferUpdate();
+            await interaction.editReply(await redraw(interaction,submission,undefined,position));
+        } else await showPending(interaction, submission);
     }
 }
 
@@ -148,8 +162,7 @@ export class PendingActionButton implements Button<PendingActionArgs> {
         }
         const change = findPending(submission, args.id);
         if (!change) {
-            await interaction.update(await pendingMessage(interaction, submission));
-            await answerEphemeral(interaction, "That change is no longer waiting.");
+            await interaction.update(await redraw(interaction, submission, "That change was already handled."));
             return;
         }
         if (change.forUser !== interaction.user.id && !seesAllPending(interaction, submission)) {
@@ -167,7 +180,6 @@ export class PendingActionButton implements Button<PendingActionArgs> {
             removePending(submission, change.id);
         }
         await submission.statusUpdated();
-        await interaction.editReply(await pendingMessage(interaction, submission)).catch(error => console.error("Failed to redraw the pending list:", error));
-        await answerEphemeral(interaction, message);
+        await interaction.editReply(await redraw(interaction, submission, message)).catch(error => console.error("Failed to redraw the pending list:", error));
     }
 }
