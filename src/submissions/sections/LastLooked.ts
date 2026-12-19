@@ -1,6 +1,6 @@
 import { lastReviewChange } from "../../review/ReviewChange.js";
 import { changedSince } from "../../review/AssignmentRules.js";
-import type { Snowflake } from "discord.js";
+import type { Message, Snowflake } from "discord.js";
 import { isFeatureOn } from "../../features/Features.js";
 import type { Submission } from "../Submission.js";
 import { SubmissionConfigs } from "../SubmissionConfigs.js";
@@ -34,12 +34,13 @@ export function recordLook(submission: Submission, userId: Snowflake, now: numbe
  * Redraws the panel after the work in progress on the submission (never awaited: callers are in its work queue). Only
  * the panel message is edited; nothing else about the submission is refreshed.
  */
-export function schedulePanelRedraw(submission: Submission): void {
+export function schedulePanelRedraw(submission: Submission, needsEdit?: (message: Message) => boolean): void {
     submission.run(async () => {
         const messageId = submission.getConfigManager().getConfig(SubmissionConfigs.STATUS_MESSAGE_ID);
         const channel = await submission.getSubmissionChannel(true);
-        if (!messageId || !channel) return;
+        if (!messageId || !channel || channel.archived || channel.locked) return;
         const message = await channel.messages.fetch(messageId);
+        if (needsEdit && !needsEdit(message)) return;
         // Loaded when needed: the panel module loads this one (through the feature modules).
         const { renderPanel } = await import("../SubmissionPanel.js");
         await renderPanel(submission, message);

@@ -3,6 +3,7 @@ import type { GuildHolder } from "../GuildHolder.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { CREA_APP_URL, sendToCrea } from "./CreaClient.js";
 import { signMessage } from "./CreaGrant.js";
+import { refreshTestingCredits } from "./TestingCredits.js";
 
 /**
  * A SUBMISSION'S PUBLIC TESTING RECORD ON CREA (plans/CREA_LLAMABOT_DEVICE_TESTING_2026-12-17.md §16.5, M4): Crea
@@ -62,6 +63,7 @@ export async function refreshCreaRecord(guildHolder: GuildHolder, submissionId: 
         const state = await fetchCreaRecord(guildHolder.getGuild().id, submissionId, key);
         const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId);
         if (submission === null) return;
+        void refreshTestingCredits(submission);
         await submission.run(async () => {
             const configs = submission.getConfigManager();
             if (sameRecordState(configs.getConfig(SubmissionConfigs.CREA_RECORD), state)) return;

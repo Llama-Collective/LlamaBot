@@ -110,7 +110,7 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
         antiSpam: { handleMessage: async () => { state.spam++; return false; } }, chat: { handleMessage: async () => { state.chat++; } },
         autoLookup: { handleMessageReferences: async () => {} }, thanks: { handleThanks: async () => {} },
     } as unknown as GuildEventServices);
-    const publicMessages: Reply[] = [], answers: Reply[] = [];
+    const publicMessages: Reply[] = [], publicEdits: Reply[] = [], answers: Reply[] = [];
     const button = new StaffToolButton();
     const request = async (input: string, reference?:string, raw = false) => {
         const message = {
@@ -134,7 +134,7 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
             guildId, member, channel: channel(here), channelId: here, user: { ...member.user, id: by },
             inGuild: () => true, inCachedGuild: () => true, isButton: () => true, memberPermissions: member.permissions,
             message: { id: override ?? id(shared ? 90 : 91), flags: { has: (flag: number) => !shared && flag === MessageFlags.Ephemeral },
-                author:me, guildId, channelId:here, delete:async()=>{state.retired++;}, edit:async () => {} },
+                author:me, guildId, channelId:here, delete:async()=>{state.retired++;}, edit:async (reply: Reply) => { publicEdits.push(reply); } },
             deferred: false, replied: false,
             deferReply: async ({ flags }: { flags: MessageFlags }) => {
                 assert.equal(flags, MessageFlags.Ephemeral);
@@ -168,7 +168,7 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
         await new LlamaCommand().execute(holder,interaction as never);
         return answers.at(-1)!;
     }
-    return { holder, config, guild, member, state, permissions, publicMessages, answers, entries, request, ask, direct, history, click, notifications, assignments };
+    return { holder, config, guild, member, state, permissions, publicMessages, publicEdits, answers, entries, request, ask, direct, history, click, notifications, assignments };
 }
 
 test("staff mention dispatch works from an ordinary channel, the submission itself and its archive post. Shared views answer directly", async () => {
@@ -350,6 +350,22 @@ test("the private source view checks every channel in a combined draft and ident
 });
 
 const inspect = (view:string, target:string|null = thread) => ({tool:"inspect_submission",input:{target,view,page:1,before:null}});
+
+test("inspect_submission gives the agent the original open question once, without guessing its source from history", async () => {
+    const agent = scriptedAgent(inspect("feedback"), { reply: "One question." });
+    const f = fixture(thread, agent);
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, ["staffAssistant", "submissionAgent", "archiveHealth"]);
+    const question = { id: "q", authorId: second, kind: "question" as const, text: "¿Se puede mover la palanca?",
+        messageId: id(98), at: 1, addressedTo: "author", state: "open" as const, source: "person" as const };
+    f.config.setConfig(C.FEEDBACK, [question, { ...question, id: "d", text: "dismissed", state: "dismissed" },
+        { ...question, id: "r", text: "private report", messageId: id(99), report: true }]);
+    await f.direct("What feedback is still open? Link the originals.");
+    const result = agent.prompts.at(-1)!;
+    assert.equal(result.split("palanca").length, 2);
+    assert.ok(result.includes(`https://discord.com/channels/${guildId}/${thread}/${id(98)}`));
+    assert.doesNotMatch(result, /private report|dismissed/);
+    assert.equal(f.state.changed, 0);
+});
 const proposal = (action:string, target:string|null = thread,note:string|null = null) =>
     ({tool:"propose_change",input:{action,target,note,editor:null,enabled:null,value:null}});
 
@@ -403,6 +419,13 @@ test("a changed draft, an uncertain answer, a bad quote or a lost role cannot au
             else f.member.roles.cache.clear();
             const answer=await f.click(control(result));
             assert.match(answer.content!,/changed|access|staff|role|expired/i);
+            const notice = f.publicEdits.at(-1)!;
+            assert.deepEqual(notice.components, []);
+            assert.doesNotMatch(notice.content!, /Original design|Simple sorter|access|staff|role/i);
+            if (scenario === "stale") {
+                assert.equal(notice.content, "The draft changed after this suggestion. Nothing was applied.");
+                assert.match(answer.content!, /new suggestion on the latest text/);
+            } else assert.doesNotMatch(notice.content!, /draft changed/);
         } else {
             assert.doesNotMatch(JSON.stringify(result),/Apply edit|secret/);
             assert.ok(result.content);

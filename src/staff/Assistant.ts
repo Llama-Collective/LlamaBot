@@ -57,6 +57,7 @@ type Ticket = {
     plan?: PreferencePlan;
     panel?: string;
     expected?: string;
+    expectedEdit?: string | null;
     targetId?: string;
     expires: number;
 };
@@ -67,6 +68,13 @@ const digest = (message: Message) =>
     createHash("sha256").update(message.content).update(String(message.editedTimestamp)).digest("hex");
 const expired = "This control has expired or belongs to someone else. Mention me for a fresh request.";
 const changed = "The submission, its draft or its assignment changed. Review a fresh request before continuing.";
+
+/** Only these fixed, non-sensitive reasons may be shown to the rest of the channel. */
+class OutdatedPreview extends RequestError {
+    constructor(readonly notice: string, hint: string) {
+        super(`${notice} ${hint}`);
+    }
+}
 
 function button(token: string, label: string, style: ButtonStyle = ButtonStyle.Secondary) {
     return new ButtonBuilder().setCustomId(control.write(token)).setLabel(label).setStyle(style);
@@ -291,7 +299,7 @@ async function check(holder: GuildHolder, interaction: ToolInteraction | undefin
             live.webhookId ||
             live.messageSnapshots?.size
         ) {
-            throw new RequestError("The original request changed or was removed. Ask again.");
+            throw new OutdatedPreview("The original request changed or was removed. Nothing was applied.", "Ask again for a new preview.");
         }
         message = live;
     }
@@ -299,7 +307,11 @@ async function check(holder: GuildHolder, interaction: ToolInteraction | undefin
     const target = rule(action).target ? await resolveTarget(holder, ticket.task, ticket.channel, member) : undefined;
     if (target && ticket.original) await shareable(holder, member, ticket.channel, target.channel.id);
     if (ticket.expected && (!target || ticket.targetId !== target.channel.id || basis(target.submission) !== ticket.expected)) {
-        throw new RequestError(changed);
+        if (ticket.task.wording && target && ticket.targetId === target.channel.id &&
+            ticket.expectedEdit !== (target.submission.getRevisionsManager().getCurrentRevision()?.id ?? null)) {
+            throw new OutdatedPreview("The draft changed after this suggestion. Nothing was applied.", "Ask for a new suggestion on the latest text.");
+        }
+        throw new OutdatedPreview("The submission changed after this preview. Nothing was applied.", "Review a fresh preview before continuing.");
     }
     if (["queue", "workload", "brief", "health", "scan", "tidy"].includes(action)) {
         const submissions = holder.getSubmissionsChannelId();
@@ -351,6 +363,7 @@ async function review(
     const { target, member } = checked;
     if (target) {
         ticket.expected = basis(target.submission);
+        if (ticket.task.wording) ticket.expectedEdit = target.submission.getRevisionsManager().getCurrentRevision()?.id ?? null;
         ticket.targetId = target.channel.id;
         await prepareTarget(ticket.task, target, member);
         if (ticket.task.user) {
@@ -514,7 +527,7 @@ export class StaffToolButton implements Button<string> {
             if (!known) console.warn("Staff tool failed", ticket.task.action, error instanceof Error ? error.name : "unknown");
             if (shared)
                 await editMessage(interaction.message, {
-                    content: "This preview has closed.",
+                    content: error instanceof OutdatedPreview ? error.notice : "I couldn’t finish this request. Check the result before trying again.",
                     embeds: [],
                     components: [],
                     allowedMentions: noPings,

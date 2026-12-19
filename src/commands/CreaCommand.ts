@@ -9,6 +9,8 @@ import { signMessage } from "../crea/CreaGrant.js";
 import { canManageCrea, sendToCrea } from "../crea/CreaClient.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
 import { reviewCreaPublish } from "../crea/CreaPublishReview.js";
+import { refreshTestingCredits } from "../crea/TestingCredits.js";
+import type { Submission } from "../submissions/Submission.js";
 
 /**
  * Staff controls for testing in Crea (decision 50): a submission's pool (raise or lower it, freeze it), blocking a
@@ -58,6 +60,7 @@ export class CreaCommand implements Command {
             return;
         }
         let message: string, done: string;
+        let pool: Submission | undefined;
         if (sub === "block" || sub === "unblock") {
             const user = interaction.options.getUser("user", true);
             message = signMessage({ archive, kind: sub, user: user.id, by }, key);
@@ -68,11 +71,15 @@ export class CreaCommand implements Command {
             const amount = sub === "pool" ? interaction.options.getNumber("credits", true) : 0;
             if (sub !== "pool" && sub !== "freeze" && sub !== "unfreeze") return;
             ({ message, done } = poolChange(archive, submission.getId(), by, sub, amount, key));
+            pool = submission;
         }
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         // Crea answers in the background: the submission's work queue never waits on another service (decision 41).
         void sendToCrea(message).then(
-            () => interaction.editReply({ content: done, allowedMentions: { parse: [] } }),
+            () => {
+                if (pool) void refreshTestingCredits(pool, true);
+                return interaction.editReply({ content: done, allowedMentions: { parse: [] } });
+            },
             (error: any) => interaction.editReply({ content: `Crea did not apply it: ${error?.message ?? error}. Try again in a moment.`, allowedMentions: { parse: [] } }),
         ).catch(error => console.warn("Could not answer /crea:", error));
     }

@@ -69,7 +69,7 @@ export function applyFeedbackBatch(state: FeedbackListState, answer: BatchAnswer
         if (addressedTo === null) continue;
         if (addressedTo === "author" && authors.has(message.authorId)) continue;
         if (labels[entry.messageId]?.label === "chatter" && labels[entry.messageId]?.by !== "agent") continue;
-        if (items.some(item => item.messageId === entry.messageId && item.source === "person")) continue;
+        if (items.some(item => item.messageId === entry.messageId && (item.source === "person" || item.correctedBy))) continue;
         const index = perMessage.get(entry.messageId) ?? 0;
         perMessage.set(entry.messageId, index + 1);
         const id = agentFeedbackId(entry.messageId, index);

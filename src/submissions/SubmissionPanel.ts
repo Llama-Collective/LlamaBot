@@ -5,6 +5,7 @@ import { editMessage } from "../ui/Outbound.js";
 import { isDeepStrictEqual } from "node:util";
 import { ChannelType, ComponentType, type APIEmbedField, type Message } from "discord.js";
 import { StarterEmbed } from "../embed/StarterEmbed.js";
+import { refreshTestingCredits } from "../crea/TestingCredits.js";
 import { canIllustrate } from "../ui/Design.js";
 import { Notifier } from "../notify/Notifier.js";
 import type { Submission } from "./Submission.js";
@@ -29,6 +30,7 @@ export async function checkStatusMessage(submission: Submission) {
         const message = await Notifier.send("panel", channel, await starterEmbed.payload(canIllustrate(channel.permissionsFor(channel.client.user))));
         message.pin().catch(error => console.error("Could not pin the submission panel:", error));
         config.setConfig(SubmissionConfigs.STATUS_MESSAGE_ID, message.id);
+        void refreshTestingCredits(submission);
 
         // set new tag
         if (channel.parentId) {
@@ -50,6 +52,7 @@ export async function checkStatusMessage(submission: Submission) {
 
 /** Redraws the panel message from the submission's current state. */
 export async function renderPanel(submission: Submission, message: Message, existingPanel?:StarterEmbed) {
+    void refreshTestingCredits(submission);
     const starterEmbed = existingPanel ?? await StarterEmbed.create(submission);
     const channel = message.channel;
     const art = !channel.isDMBased() && canIllustrate(channel.permissionsFor(message.client.user));
@@ -106,6 +109,7 @@ export async function refreshViewedPanel(submission:Submission,message:Message,e
         !needsIcon &&
         previous?.description === data.description &&
         previous?.title === data.title &&
+        previous?.footer?.text === data.footer?.text &&
         isDeepStrictEqual(checklistFields(previous?.fields), checklistFields(data.fields)) &&
         isDeepStrictEqual(checklistButtons(message.components), checklistButtons(current.getRows()))
     ) return;

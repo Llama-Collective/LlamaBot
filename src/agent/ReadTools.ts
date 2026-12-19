@@ -18,6 +18,7 @@ import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { getAuthorName } from "../utils/AuthorUtils.js";
 import { postToMarkdown } from "../utils/MarkdownUtils.js";
 import { feedbackFor } from "./FeedbackAccess.js";
+import { publicFeedback } from "./FeedbackDisplay.js";
 
 /**
  * Guild-bound, read-only tools for the submission agent (§12). Every identifier is resolved inside the holder.
@@ -185,7 +186,7 @@ export async function getTestingRecord(holder: GuildHolder, id: Snowflake, offse
         if (!accepted && summary) lines.push(`Record activity: ${summary.people} participants, ${summary.conversations} discussions. Test outcomes unknown.`);
     }
     for (const item of feedbackFor(submission).filter(item => item.state !== "dismissed")) {
-        lines.push(`feedback ${item.id} (${item.state}): ${item.text}${item.resolution?.revisionId ? ` (resolved in ${item.resolution.revisionId})` : ""}`);
+        lines.push(`feedback ${item.id} (${item.state}): ${publicFeedback(item, holder.getGuildId(), id)}${item.resolution?.revisionId ? ` (resolved in ${item.resolution.revisionId})` : ""}`);
     }
     return textPage(lines.join("\n"), offset);
 }

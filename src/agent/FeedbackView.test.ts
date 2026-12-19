@@ -19,6 +19,7 @@ test("a correction completes inside the dispatcher queue and updates the panel o
     }]);
     let redraws = 0;
     const submission = {
+        getId: () => "thread",
         getGuildHolder: () => holder, getConfigManager: () => config,
         run: queue.run.bind(queue), save: async () => {}, statusUpdated: async () => { redraws++; },
     };

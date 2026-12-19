@@ -1,5 +1,8 @@
+import { escapeMarkdown } from "discord.js";
 import { codec } from "../components/CustomIds.js";
+import { modelText } from "../guild/ChatText.js";
 import type { FeedbackItem } from "../submissions/SubmissionState.js";
+import { truncateStringWithEllipsis } from "../utils/StringUtils.js";
 
 /**
  * The feedback list's ids and display, pure (no components), so the panel section can draw it without loading the
@@ -23,6 +26,30 @@ export const FeedbackIds = {
 
 /** Leave the fifth action row for paging, so even older items can be corrected or reopened. */
 export const FEEDBACK_PAGE = 4;
+
+const snowflake = /^\d{15,20}$/;
+
+/** Reports are submitted in a modal and have no source message in the submission thread. */
+export function feedbackSource(item: FeedbackItem, guild: string, thread: string): string | undefined {
+    if (item.report || ![guild, thread, item.messageId].every(id => snowflake.test(id))) return;
+    return `https://discord.com/channels/${guild}/${thread}/${item.messageId}`;
+}
+
+/** Use identical sources in the checklist and assistant. Keep report details, masked text and
+ * expiring URLs in the private feedback view only. */
+export function publicFeedback(item: FeedbackItem, guild: string, thread: string, compact = false): string {
+    if (item.report) return "A reader reported a problem with the published post.";
+    const plain = modelText(item.text.replace(/\|\|[\s\S]*?(?:\|\||$)/g, "…"))
+        .replace(/https?:\/\/\S+|<[@#:][^>]*>|@(?:everyone|here)\b/gi, "…")
+        .replace(/[\[\]<>@\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    const title = plain && plain !== "…" ? truncateStringWithEllipsis(plain, compact ? 115 : 200, "…") : "Read the original message";
+    const escaped = escapeMarkdown(title);
+    const label = compact && escaped.length > 150 ? escapeMarkdown(truncateStringWithEllipsis(title, 70, "…")) : escaped;
+    const url = feedbackSource(item, guild, thread);
+    return url ? `[${label}](<${url}>)` : label;
+}
 
 export function visibleFeedback(items: readonly FeedbackItem[], agent: boolean, reports: boolean, manual = false): FeedbackItem[] {
     return items.filter(item => item.report ? reports : agent || (manual && item.source === "person"));

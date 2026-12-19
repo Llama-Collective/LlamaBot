@@ -9,7 +9,7 @@ import { withSubmission } from "../interaction/SubmissionGuard.js";
 import { canEditSubmission } from "../permissions/Permissions.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
-import { correctItem, FeedbackIds, FEEDBACK_PAGE, itemLine, listOrder, type FeedbackActionArgs } from "./FeedbackDisplay.js";
+import { correctItem, feedbackSource, FeedbackIds, FEEDBACK_PAGE, itemLine, listOrder, type FeedbackActionArgs } from "./FeedbackDisplay.js";
 import { feedbackFor } from "./FeedbackAccess.js";
 
 /**
@@ -27,10 +27,11 @@ export function feedbackPage(submission: Submission, requested = 0, now = Date.n
     if (!items.length) return { title: "No feedback yet", description: "Questions and reports for this submission will appear here.", tone: "muted" };
     const open = items.filter(item => item.state === "open").length;
     const chunks = sectionPages(items.map(item => {
+        const source = feedbackSource(item, submission.getGuildHolder().getGuildId(), submission.getId());
         const action = (verb: FeedbackActionArgs["action"], label: string, style?: ButtonStyle) =>
             button(FeedbackIds.action.write({ action: verb, id: item.id }), label, style);
         return {
-            text: itemLine(item, now), divide: true,
+            text: itemLine(item, now) + (source ? `  ·  [Original message](<${source}>)` : ""), divide: true,
             controls: item.state === "open" ? buttons(action("resolve","Resolve",ButtonStyle.Success),action("dismiss","Dismiss"))
                 : buttons(action("reopen","Reopen")),
         };

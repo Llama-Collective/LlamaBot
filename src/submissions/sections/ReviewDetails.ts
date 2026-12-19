@@ -1,4 +1,6 @@
 import { ButtonBuilder, MessageFlags, type ButtonInteraction } from "discord.js";
+import { dismissOldBotRequests } from "../../agent/FeedbackAccess.js";
+import { markBoardDirty } from "../../review/BoardMessage.js";
 import { bare } from "../../components/CustomIds.js";
 import { PanelTextButton } from "../../components/buttons/PanelEditButton.js";
 import { SetArchiveChannelButton } from "../../components/buttons/SetArchiveChannelButton.js";
@@ -9,6 +11,7 @@ import { SetTagsButton } from "../../components/buttons/SetTagsButton.js";
 import { RenameButton } from "../../components/buttons/RenameButton.js";
 import { PublishButton } from "../../components/buttons/PublishButton.js";
 import { TestWithCreaButton } from "../../components/buttons/TestWithCreaButton.js";
+import { cachedTestingCredits, creditLine, refreshTestingCredits, type TestingCredits } from "../../crea/TestingCredits.js";
 import type { GuildHolder } from "../../GuildHolder.js";
 import type { Button } from "../../interface/Button.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
@@ -60,7 +63,7 @@ export function setupButtons(submission: Submission) {
 type Access = { edit: boolean; publish: boolean; staff: boolean; author: boolean };
 
 /** This private view reuses the original controls. Each click still checks the current role and state. */
-export function reviewDetails(submission: Submission, extras: PanelExtras, access: Access): Page {
+export function reviewDetails(submission: Submission, extras: PanelExtras, access: Access, balance?: TestingCredits | null): Page {
     const cfg = submission.getConfigManager();
     const status = cfg.getConfig(C.STATUS);
     const rejected = status === Status.REJECTED;
@@ -103,7 +106,8 @@ export function reviewDetails(submission: Submission, extras: PanelExtras, acces
     group("Review", review, reviewers.join("\n"), access.staff ? part("assignment")[0] : undefined);
     group("Suggestions", [...part("prereview"), ...(!rejected ? part("pending") : [])]);
     if (draft && editable && TestWithCreaButton.shown(submission.getGuildHolder())) {
-        group("Optional testing", [], "", new TestWithCreaButton().getBuilder());
+        const line = creditLine(balance, access.staff ? "staff" : "participant");
+        group("Optional testing", [], line ? "-# " + line : "", new TestWithCreaButton().getBuilder());
     }
     if (editable && access.publish && submission.isPublishable()) {
         group("Publication", [], "", new PublishButton().getBuilder(status === Status.ACCEPTED || status === Status.RETRACTED));
@@ -126,16 +130,31 @@ export class ReviewDetailsButton implements Button<void> {
     async execute(holder: GuildHolder, interaction: ButtonInteraction) {
         const submission = await withSubmission(holder, interaction, null);
         if (!submission) return;
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const extras = await renderPanelSections(submission);
         const edit = canEditSubmission(interaction, submission);
-        const view = reviewDetails(submission, extras, {
+        const refresh = edit ? refreshTestingCredits(submission) : null;
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        if (edit && await dismissOldBotRequests(submission).catch(() => false)) markBoardDirty(holder);
+        const extras = await renderPanelSections(submission);
+        const access = {
             edit,
             author: isAuthor(interaction, submission),
             publish: canPublishSubmission(interaction, submission),
             staff: isAdmin(interaction) || isModerator(interaction) || isEditor(interaction, holder),
-        });
-        await interaction.editReply(await page(view, canIllustrate(interaction.appPermissions)));
+        };
+        const render = (credits?: TestingCredits | null) =>
+            page(reviewDetails(submission, extras, access, credits), canIllustrate(interaction.appPermissions));
+        const initial = cachedTestingCredits(submission);
+        const sent = await interaction.editReply(await render(initial));
+        if (refresh) {
+            // A slow credit lookup must never replace a menu the user already opened.
+            const version = sent.editedTimestamp;
+            void refresh.then(async (credits) => {
+                const audience = access.staff ? "staff" : "participant";
+                if (creditLine(initial, audience) === creditLine(credits, audience)) return;
+                if ((await interaction.fetchReply()).editedTimestamp === version)
+                    await interaction.editReply(await render(credits));
+            }).catch(() => console.warn("Could not update testing credits in Post tools."));
+        }
         if (edit)
             await refreshViewedPanel(submission, interaction.message, extras).catch(() =>
                 console.warn("The checklist could not be refreshed while opening More.")

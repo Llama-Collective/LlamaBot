@@ -15,6 +15,7 @@ import { GuideCommand } from "../commands/GuideCommand.js";
 import { ReviewCommand } from "../commands/ReviewCommand.js";
 import { describeSettings, findConfigSetting } from "../config/Settings.js";
 import { sendToCrea } from "../crea/CreaClient.js";
+import { refreshTestingCredits } from "../crea/TestingCredits.js";
 import { allFeatures, isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { readGuides } from "../guides/GuideStore.js";
@@ -234,6 +235,7 @@ export async function changeTarget(target: Target, task: Task, interaction: Butt
             if (!key) throw new RequestError("Crea testing is not configured.");
             const request = poolChange(holder.getGuildId(), submission.getId(), member.id, action, task.value ?? 0, key);
             await sendToCrea(request.message);
+            void refreshTestingCredits(submission, true);
             return request.done;
         }
         case "retry":

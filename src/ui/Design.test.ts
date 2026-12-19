@@ -30,7 +30,7 @@ type Sample = {
     flags?: number;
     content?: string;
     allowedMentions: { parse: string[] };
-    embeds?: { title: string; description?: string; thumbnail?: { url: string }; footer?: unknown }[];
+    embeds?: { title: string; description?: string; fields?: { name: string; value: string }[]; thumbnail?: { url: string }; footer?: unknown }[];
 };
 const flatten = (items: Component[]): Component[] =>
     items.flatMap((item) => [item, ...flatten(item.components ?? []), ...(item.accessory ? [item.accessory] : [])]);
@@ -47,13 +47,17 @@ test("every real gallery payload passes final preflight as a single Discord mess
     }
 });
 
-test("open feedback shows the question, next reviewer task and source links above the unchanged file checklist", () => {
+test("linked feedback follows the file checklist, draft link and any review details", () => {
     const status = samples["Checklist with feedback"];
-    const text = status.embeds![0].description!;
-    assert.match(text, /^\*\*Open feedback\*\*/);
+    const panel = status.embeds![0];
+    assert.match(panel.description!, /indicator\.litematic[\s\S]*Current draft/);
+    assert.doesNotMatch(panel.description!, /Open feedback|Can the lever/);
+    const last = panel.fields?.at(-1);
+    assert.equal(last?.name, "Open feedback");
+    const text = last!.value;
     assert.match(text, /Authors.*Can the lever go on the other side.*\/100000000000000116>/);
     assert.match(text, /Reviewers.*Check the lamp.*\/100000000000000117>/);
-    assert.match(text, /More → Review → Feedback[\s\S]*indicator\.litematic[\s\S]*Current draft/);
+    assert.match(text, /More → Review → Feedback$/);
     assert.doesNotMatch(text, /Where is the schematic|100000000000000118|1 open question/);
     assert.deepEqual(controls(status), ["p-files|open", "p-more"]);
     assert.match(samples["Submission draft"].embeds![0].thumbnail!.url, /preview\.png$/);
@@ -169,7 +173,10 @@ test("a single short prompt leads a live checklist, with completed choices, file
     assert.ok(group("Review")?.includes("Since you looked"));
     assert.ok(!group("Review")?.includes("Test with Crea"));
     const optional = content.find((item) => item.accessory?.custom_id === "test-with-crea-button");
-    assert.match(optional!.components![0].content!, /Optional testing/);
+    assert.match(optional!.components![0].content!, /Optional testing\*\*\n-# 940 AI credits left in this archive/);
+    assert.match(screenText(samples["Submission in review"]), /Crea testing · 82\.5 AI credits left for this submission/);
+    assert.doesNotMatch(screenText(samples["Submission in review"]), /940|in this archive/);
+    assert.match(screenText(samples["Test with Crea"]), /-# 82\.5 AI credits left for this submission/);
     assert.match(screenText(samples["Test with Crea"]), /Testing is optional/);
     for (const sample of Object.values(samples).filter((s) => s.embeds?.some((e) => e.description?.includes("Authors")))) {
         assert.ok(sample.components.length <= 1);
@@ -224,6 +231,8 @@ test("a rejection freezes testing and a retraction leaves it available, with sep
     assert.equal(rejected.embeds![0].thumbnail!.url, "attachment://llamabot-rejected.png");
     assert.equal(retracted.embeds![0].thumbnail!.url, "attachment://llamabot-retracted.png");
     assert.ok(!controls(rejected).includes("test-with-crea-button"));
+    assert.doesNotMatch(screenText(rejected), /AI credits/);
+    assert.match(screenText(retracted), /82\.5 AI credits/);
     assert.ok(!controls(retracted).includes("test-with-crea-button"));
     assert.ok(controls(samples["Retracted post tools"]).includes("test-with-crea-button"));
     assert.ok(!controls(rejected).includes("publish-button"));

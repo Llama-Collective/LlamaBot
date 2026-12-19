@@ -2,6 +2,7 @@ import { ActionRowBuilder, ButtonBuilder, EmbedBuilder, escapeMarkdown } from "d
 import { PublishButton } from "../components/buttons/PublishButton.js";
 import { TestWithCreaButton } from "../components/buttons/TestWithCreaButton.js";
 import { recordLink } from "../crea/CreaRecord.js";
+import { cachedTestingCredits, creditLine, type TestingCredits } from "../crea/TestingCredits.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { countedEndorsers } from "../submissions/SubmissionRules.js";
 import { AuthorType, type Author } from "../submissions/Author.js";
@@ -15,6 +16,7 @@ import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus as Status } from "../submissions/SubmissionStatus.js";
 import { card, clip, count, illustrate, type Tone } from "../ui/Design.js";
+import { MAX_EMBED_CHARS_PER_MESSAGE } from "../review/MessagePacking.js";
 import { llamaFilename, type Pose } from "../ui/Llama.js";
 import { getAuthorName, getAuthorsString } from "../utils/AuthorUtils.js";
 import "../features/featureModules.js";
@@ -70,7 +72,7 @@ export class StarterEmbed {
         return { ...view, components: this.rows };
     }
 
-    static async create(submission: Submission, sections?: PanelExtras): Promise<StarterEmbed> {
+    static async create(submission: Submission, sections?: PanelExtras, balance?: TestingCredits | null): Promise<StarterEmbed> {
         const cfg = submission.getConfigManager();
         const channel = await submission.getSubmissionChannel();
         if (!channel) throw new Error("Submission channel not found");
@@ -196,14 +198,7 @@ export class StarterEmbed {
         const pending = pendingPart?.buttons?.[0];
         const showSuggestion = !!(setup && pending && !files?.length && !images?.length);
         if (showSuggestion && pendingPart?.lines?.length) lines.push("", clip(pendingPart.lines[0], 140));
-        const checklist = lines.join("\n");
-        const leading = focus && !setup && !paused ? `**Open feedback**\n${focus}\n\n` : "";
-        // Keep downloads and draft links intact when there isn't room at the top.
-        if (leading && leading.length + checklist.length <= 4096) embed.setDescription(leading + checklist);
-        else {
-            embed.setDescription(clip(checklist, 4096));
-            if (focus) embed.addFields({ name: "Open feedback", value: focus });
-        }
+        embed.setDescription(clip(lines.join("\n"), 4096));
 
         const testing = TestWithCreaButton.shown(holder);
         const record = testing && cfg.getConfig(C.CREA_RECORD);
@@ -218,6 +213,11 @@ export class StarterEmbed {
             );
         }
         if (activity.length) embed.addFields({ name: "Review", value: clip(activity.join("\n"), 780) });
+        if (focus) embed.addFields({ name: "Open feedback", value: focus });
+        if (testing && draft && status !== Status.REJECTED) {
+            const footer = creditLine(balance === undefined ? cachedTestingCredits(submission) : balance, "public");
+            if (footer && embed.length + footer.length <= MAX_EMBED_CHARS_PER_MESSAGE) embed.setFooter({ text: footer });
+        }
 
         // One compact public row. Detailed controls are rebuilt for the person who asks for More.
         const actions: ButtonBuilder[] = [];

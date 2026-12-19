@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { ChannelType, escapeMarkdown, PermissionFlagsBits as P, type GuildMember, type TextThreadChannel } from "discord.js";
 import { feedbackFor } from "../agent/FeedbackAccess.js";
+import { listOrder, publicFeedback } from "../agent/FeedbackDisplay.js";
 import { pendingFor } from "../agent/PendingStore.js";
 import { getSubmission, getTestingRecord, getThread } from "../agent/ReadTools.js";
 import { sessionFileText } from "../crea/SessionAttachment.js";
@@ -109,9 +110,9 @@ export async function targetView(target: Target, task: Task, member: GuildMember
                 ...pending.slice((page - 1) * 12, page * 12).map(x => `• ${x.kind} · ${escapeMarkdown(x.summary)}`)].join("\n");
         }
         case "feedback": {
-            const items = feedbackFor(submission).filter(item => item.state === "open");
-            return [label, `${items.length} open feedback items`, ...items.slice((page - 1) * 10, page * 10)
-                .map(item => `• ${escapeMarkdown(item.text).slice(0, 320)}`)].join("\n");
+            const items = listOrder(feedbackFor(submission).filter(item => item.state === "open"));
+            return [label, `${items.length} open feedback ${items.length === 1 ? "item" : "items"}`, ...items.slice((page - 1) * 10, page * 10)
+                .map(item => `• ${publicFeedback(item, holder.getGuildId(), id)}`)].join("\n");
         }
         case "files": {
             const uploads = config.getConfig(C.ATTACHMENTS) ?? [];

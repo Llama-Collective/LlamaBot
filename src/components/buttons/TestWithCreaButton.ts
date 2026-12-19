@@ -5,20 +5,20 @@ import { Button } from "../../interface/Button.js";
 import { replyEphemeral } from "../../utils/Util.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../../submissions/SubmissionStatus.js";
-import { GuildConfigs } from "../../config/GuildConfigs.js";
-import { enabledCreaFeatures } from "../../crea/CreaFeatures.js";
-import { signGrant } from "../../crea/CreaGrant.js";
+import { GRANT_LIFETIME_S, signGrant } from "../../crea/CreaGrant.js";
+import { cachedTestingCredits, creditLine, refreshTestingCredits, testingEnabled } from "../../crea/TestingCredits.js";
 import { creaRole, grantLink, sendThreadSnapshot } from "../../crea/CreaClient.js";
 import { refreshCreaRecordLater } from "../../crea/CreaRecord.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds } from "../CustomIds.js";
 
 /** Long signed URLs belong in a masked link. Discord limits link buttons to 512 characters. */
-export function testingPage(url: string, expires: number): Page {
+export function testingPage(url: string, expires: number, balance?: string): Page {
     const compact = url.length <= 512;
     return {
         title: "Test with Crea", tone: "blue", pose: "testing",
         description: "Testing is optional. This shared session is public under your Discord name.",
+        footer: balance,
         sections: [{ label: "Personal link", text: `Only use this link yourself. It expires <t:${expires}:R>.` +
             (compact ? "" : `\n\n**[Open in Crea](<${url}>)**`) }],
         controls: compact ? [buttons(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Open in Crea").setURL(url))] : [],
@@ -46,8 +46,7 @@ export class TestWithCreaButton implements Button {
 
     /** Whether Post tools offers testing: the archive turned the feature on and this bot can sign grants. */
     static shown(guildHolder: GuildHolder): boolean {
-        return enabledCreaFeatures(guildHolder.getConfigManager().getConfig(GuildConfigs.CREA_FEATURES)).includes("testWithCrea")
-            && guildHolder.getBot().getCreaGrantKey() !== null;
+        return testingEnabled(guildHolder);
     }
 
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
@@ -75,8 +74,19 @@ export class TestWithCreaButton implements Button {
         const name = (interaction.inCachedGuild() ? interaction.member.displayName : null) || interaction.user.displayName || interaction.user.username;
         const cutoff = Date.now();
         const { token, jti } = signGrant({ archive: guildHolder.getGuild().id, submission: submission.getId(), revision: revision.id, user: interaction.user.id, name, role }, key);
-        const screen = testingPage(grantLink(token), Math.floor(cutoff / 1000) + 900);
-        await interaction.reply(privateScreen(await page(screen, canIllustrate(interaction.appPermissions))));
+        const audience = role === "author" || role === "endorser" ? "participant" : "staff";
+        const refresh = refreshTestingCredits(submission);
+        const initial = creditLine(cachedTestingCredits(submission), audience);
+        const render = (line: string) => page(
+            testingPage(grantLink(token), Math.floor(cutoff / 1000) + GRANT_LIFETIME_S, line),
+            canIllustrate(interaction.appPermissions)
+        );
+        await interaction.reply(privateScreen(await render(initial)));
+        // The personal link works immediately, even while the balance is still on its way.
+        void refresh.then(async (credits) => {
+            const line = creditLine(credits, audience);
+            if (line && line !== initial) await interaction.editReply(await render(line));
+        }).catch(() => console.warn("Could not refresh the private testing balance."));
         const channel = await submission.getSubmissionChannel(true);
         if (channel) sendThreadSnapshot(channel, guildHolder.getGuild().id, submission.getId(), jti, cutoff, key);
         // The panel's Tests button and summary follow what the person does there (M4), read back a few times.

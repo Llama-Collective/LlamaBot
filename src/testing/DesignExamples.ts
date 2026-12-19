@@ -135,7 +135,8 @@ export async function designExamples(art = true) {
             getRevisionById: async () => ({ messageIds: [channel], timestamp: now - day }),
         }),
     } as unknown as Submission;
-    const panel = async () => (await StarterEmbed.create(submission)).payload(art);
+    const balance = { state: "open", submission: 82.5, archive: 940 } as const;
+    const panel = async () => (await StarterEmbed.create(submission, undefined, balance)).payload(art);
     data["New submission"] = await panel();
     config.setConfig(C.PENDING_CHANGES, [
         {
@@ -194,10 +195,13 @@ export async function designExamples(art = true) {
             publish: true,
             staff: true,
             author: true,
-        }),
+        }, balance),
         art
     );
-    data["Test with Crea"] = await page(testingPage("https://example.invalid", Math.floor(now / 1000) + 900), art);
+    const { creditLine } = await import("../crea/TestingCredits.js");
+    data["Test with Crea"] = await page(
+        testingPage("https://example.invalid", Math.floor(now / 1000) + 900, creditLine(balance, "participant")), art
+    );
     config.setConfig(C.ON_HOLD, true);
     config.setConfig(C.HOLD_REASON, "Check whether the lamp still switches off after a chunk reload.");
     const held = await panel();
