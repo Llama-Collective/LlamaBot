@@ -1,0 +1,295 @@
+import { ChannelType, MessageFlags, type ButtonInteraction, type Message } from "discord.js";
+import type { GuildHolder } from "../GuildHolder.js";
+import type { Button } from "../interface/Button.js";
+import { isFeatureOn } from "../features/Features.js";
+import { answerEphemeral } from "../interaction/Reply.js";
+import { Notifier } from "../notify/Notifier.js";
+import { freshStaff, noPings } from "../staff/Access.js";
+import { findJob, Job, JobStopped } from "../staff/Jobs.js";
+import { ConversationError, safeTitle, type Range } from "./ConversationRules.js";
+import { makeConversationSubmission } from "./ConversationSubmission.js";
+import { importAccess, readGroup, scanHistory, unchanged, type CommandStamp, type ImportRange } from "./ImportHistory.js";
+import { groupPosts, PER_PAGE, receiptKey, refine, selectedIndices, type Grouping } from "./ImportPlan.js";
+import { available, currentPage, help, importButton, importControl, pageCount, preview, summary, type Session } from "./ImportPreview.js";
+import { clarify, groupingHint, importRange, importStep, type Step } from "./ImportRequests.js";
+
+const active = new WeakMap<GuildHolder, Map<string, Session>>();
+const key = (channel: string, editor: string) => channel + "/" + editor;
+const stamp = (message: Message<true>): CommandStamp => ({ id: message.id, by: message.author.id, content: message.content });
+
+function lookup(holder: GuildHolder, channel: string, editor: string) {
+    const session = active.get(holder)?.get(key(channel, editor));
+    if (session && findJob(holder, session.job.id)?.active) return session;
+}
+
+function close(session: Session, status: "completed" | "cancelled" | "failed") {
+    const { job } = session;
+    const sessions = active.get(job.holder);
+    const handle = key(job.info.channel!, job.info.owner!);
+    if (sessions?.get(handle) === session) sessions.delete(handle);
+    if (job.active) job.finish(status);
+}
+
+/** Ordinary channel messages, unrelated mentions and replies to other people's previews pass through. */
+export function importFollowup(holder: GuildHolder, message: Message<true>, directed: string | null): boolean {
+    const session = lookup(holder, message.channelId, message.author.id);
+    if (!session) return false;
+    if (message.reference?.messageId) return message.reference.messageId === session.prompt;
+    return !!directed && (!!importStep(directed) || /^import\b/i.test(directed));
+}
+
+function snapshotLayout(session: Session) {
+    return { posts: session.posts.map(post => ({ ...post })), grouping: session.grouping, page: session.page };
+}
+
+function regroup(session: Session, by: Grouping) {
+    if (session.posts.some(p => p.receipt)) throw new ConversationError("Finish or cancel this import before regrouping. Completed drafts will stay in their panels.");
+    session.grouping = by;
+    session.posts = groupPosts(session.scanned, by);
+    if (session.override && session.posts.length === 1) session.posts[0].title = session.override;
+    session.page = 0;
+}
+
+async function createDrafts(session: Session, message: Message<true>, confirmation: CommandStamp, spec: string,
+    report: (text: string) => Promise<void>) {
+    const { job, posts, range, origin } = session;
+    const holder = job.holder;
+    const ids = selectedIndices(spec, posts.length, session.page).filter(i => available(posts[i]));
+    if (!ids.length) throw new ConversationError("No pending groups in that selection. Include a skipped group or select another page.");
+    session.undo = undefined;
+    const before = session.created + session.reused;
+    for (const [i, index] of ids.entries()) {
+        const group = posts[index];
+        const channel = group.rows[0].channel;
+        job.progress("Creating drafts", i, ids.length);
+        await report(`Import ${job.id} · checking group ${index + 1} · ${summary(session)}. Say “cancel my import” to stop after the current draft.`);
+        const access = async () => {
+            job.checkpoint();
+            const checked = await importAccess(holder, message, channel);
+            if (checked.source.type === ChannelType.GuildForum ||
+                (range.source !== channel && (!checked.source.isThread() || checked.source.parentId !== range.source))) {
+                throw new ConversationError("The source changed. Check the selected channel and try again.");
+            }
+            await unchanged(message, origin);
+            if (confirmation.id !== origin.id) await unchanged(message, confirmation);
+            job.checkpoint();
+            return { source: checked.source, destination: checked.destination };
+        };
+        const { source, destination } = await access();
+        const rows = await readGroup(source, message, range, group, job);
+        const result = await makeConversationSubmission(holder, {
+            requester: origin.by, command: origin.id, channel, rows, title: group.title, destination, receiptKey: receiptKey(group),
+            range: { start: rows[0].id, end: rows.at(-1)!.id },
+            refresh: async () => {
+                const current = await access();
+                await readGroup(current.source, message, range, group, job);
+                return current.destination;
+            },
+        });
+        group.receipt = result.thread.id;
+        if (result.reused) session.reused++; else session.created++;
+        job.progress("Creating drafts", session.created + session.reused - before, ids.length);
+    }
+    return `Finished ${ids.length} group${ids.length === 1 ? "" : "s"}. Open the linked submissions to check the details and confirm credit.`;
+}
+
+type Update = (payload: { content: string; components: ReturnType<typeof preview>["components"]; allowedMentions: typeof noPings }) => Promise<void>;
+const simple = (content: string) => ({ content, components: [], allowedMentions: noPings });
+
+async function exchange(session: Session, message: Message<true>, body: string, step: Step | undefined, update: Update, initial = false) {
+    const { job, origin } = session;
+    const holder = job.holder;
+    const confirmation = stamp(message);
+    session.version++;
+    const show = async (notice: string, finished = false) => {
+        job.checkpoint();
+        if (session.scanned.length) await importAccess(holder, message, session.range.source);
+        job.checkpoint();
+        await update(preview(session, notice, finished));
+        if (finished) close(session, "completed");
+        else job.wait(session.posts.length ? "Reviewing groups" : "Choosing source", () => close(session, "cancelled"));
+    };
+    let lastReport = 0;
+    const report = async (text: string) => {
+        if (Date.now() - lastReport < 12_000) return;
+        lastReport = Date.now();
+        await update(simple(text));
+    };
+    session.busy = true;
+    try {
+        await job.run(async () => {
+            if (!isFeatureOn(holder, "conversationSubmissions") || !await freshStaff(holder, origin.by)) {
+                throw new ConversationError("Only current staff can continue this import.");
+            }
+            if (step?.kind === "cancel") {
+                job.stop();
+                throw new JobStopped();
+            }
+            if (!initial) await unchanged(message, origin);
+            if (!initial && session.scanned.length) await importAccess(holder, message, session.range.source);
+            if (!step) {
+                job.progress("Clarifying the preview");
+                step = await clarify(holder, (session.question ? "Your last question: " + session.question + "\nEditor reply: " : "") + body, currentPage(session), session.page * PER_PAGE + 1);
+            }
+            job.checkpoint();
+            session.question = undefined;
+            let notice = "";
+            let finished = false;
+            switch (step.kind) {
+                case "cancel": throw new JobStopped();
+                case "source":
+                case "rescan": {
+                    let range = session.range;
+                    if (step.kind === "source") {
+                        const explicit = /<#\d+>|https?:\/\/|\bthis (?:channel|thread|forum)\b/i.test(body);
+                        const choice = importRange(holder, message, body, origin.id);
+                        if (!explicit) choice.source = session.range.source;
+                        if (!explicit && /\b(?:include|exclude) (?:bot|webhook|relay)/i.test(body)) {
+                            range = { ...session.range, includeRelays: choice.includeRelays };
+                        } else range = choice;
+                    }
+                    if (session.created || session.reused) {
+                        throw new ConversationError("Some groups are already submitted. Finish or cancel this plan before rescanning. Your drafts will be kept.");
+                    }
+                    if (initial && /^(?:import|import help|help (?:me|us) (?:make|create) (?:a )?submission|(?:start|begin) (?:an )?import)[.!?]*$/i.test(body.trim())) {
+                        notice = "Tell me which posts belong together and where to look.";
+                        break;
+                    }
+                    job.progress("Scanning history");
+                    await report(`Import ${job.id} · reading history. I’ll show a preview before creating any drafts.`);
+                    const scan = await scanHistory(holder, message, origin.id, range, job, count =>
+                        report(`Import ${job.id} · ${count} eligible messages so far. Say “cancel my import” to stop.`));
+                    await unchanged(message, origin);
+                    session.scanned = scan;
+                    session.range = range;
+                    session.undo = undefined;
+                    regroup(session, groupingHint(body) ?? session.grouping);
+                    notice = !scan.length ? "I couldn’t find eligible messages. Check the channel or include legacy bot posts." :
+                        "Does each group belong in one submission? The numbered links open the first message of each group.";
+                    break;
+                }
+                case "page":
+                    session.page = step.move === "next" ? session.page + 1 : step.move === "previous" ? session.page - 1 :
+                        step.move === "current" ? session.page : step.move - 1;
+                    break;
+                case "help": notice = help; break;
+                case "undo": {
+                    if (!session.undo) throw new ConversationError("There are no preview edits to undo.");
+                    Object.assign(session, session.undo);
+                    session.undo = undefined;
+                    notice = "Undid the last preview change.";
+                    break;
+                }
+                case "create":
+                    if (!session.posts.length) throw new ConversationError("Choose a source and review the groups first.");
+                    notice = await createDrafts(session, message, confirmation, step.spec, report);
+                    finished = !session.posts.some(available);
+                    break;
+                case "question": notice = session.question = step.text; break;
+                default: {
+                    const old = snapshotLayout(session);
+                    if (step.kind === "group") regroup(session, step.by);
+                    else refine(session.posts, step, session.page);
+                    session.undo = old;
+                    notice = "Updated the preview. You can reply “undo” to restore the last selection.";
+                }
+            }
+            session.page = Math.min(Math.max(0, session.page), pageCount(session) - 1);
+            await show(notice, finished);
+        });
+    } catch (error) {
+        if (job.signal.aborted || error instanceof JobStopped) {
+            close(session, "cancelled");
+            await update(simple(`Cancelled ${job.id} · ${summary(session)}. Completed drafts are still available.`)).catch(() => {});
+        } else {
+            const explain = error instanceof ConversationError ? error.message : "I couldn’t finish this step. Check my access and retry.";
+            if (!(error instanceof ConversationError)) console.warn("Import step failed", job.id, error instanceof Error ? error.name : "unknown");
+            if (!initial && isFeatureOn(holder, "conversationSubmissions") && await freshStaff(holder, origin.by)) {
+                try {
+                    await unchanged(message, origin);
+                    await show(explain);
+                    return;
+                } catch { /* never show a preview after losing access */ }
+            }
+            close(session, "failed");
+            await update(simple(`${explain} ${summary(session)}.`)).catch(() => {});
+        }
+    } finally {
+        session.busy = false;
+    }
+}
+
+export async function handleImport(holder: GuildHolder, message: Message<true>, body: string, fallback?: Range, title?: string) {
+    const sessions = active.get(holder) ?? new Map<string, Session>();
+    active.set(holder, sessions);
+    const handle = key(message.channelId, message.author.id);
+    let session = lookup(holder, message.channelId, message.author.id);
+    let progress: Message | undefined;
+    const update: Update = async payload => {
+        if (progress) await progress.edit(payload);
+        else progress = await Notifier.reply("command-output", message, { ...payload, flags: [MessageFlags.SuppressNotifications] });
+        if (session) session.prompt = progress.id;
+    };
+    if (session) {
+        const step = importStep(body);
+        if (session.busy) {
+            if (step?.kind === "cancel" && await freshStaff(holder, session.origin.by)) session.job.stop();
+            return;
+        }
+        await exchange(session, message, body, step ?? undefined, update);
+        return;
+    }
+    if (!await freshStaff(holder, message.author.id)) {
+        await update(simple("Only editors, moderators and admins can plan an import."));
+        return;
+    }
+    if (lookup(holder, message.channelId, message.author.id)) return; // another request won during the role check
+    let range: ImportRange;
+    try {
+        range = importRange(holder, message, body, message.id, fallback);
+    } catch (error) {
+        await update(simple(error instanceof ConversationError ? error.message : "Check your source and try again."));
+        return;
+    }
+    const job = new Job(holder, { kind: "Conversation import", owner: message.author.id, channel: message.channelId });
+    session = {
+        job, origin: stamp(message), range, scanned: [], posts: [], page: 0, prompt: "", version: 0, created: 0, reused: 0,
+        grouping: groupingHint(body) ?? (fallback || /\b(?:a|one) (?:new )?submission\b/i.test(body) ? "together" : "auto"),
+        override: title && safeTitle(title), busy: true,
+    };
+    sessions.set(handle, session);
+    await exchange(session, message, body, { kind: "rescan" }, update, true);
+}
+
+export class ImportButton implements Button<string> {
+    readonly customId = importControl;
+    readonly queuesTarget = true;
+    getID() { return importControl.id; }
+    getBuilder() { return importButton("expired", "Review import"); }
+
+    async execute(holder: GuildHolder, interaction: ButtonInteraction, value: string) {
+        const [id, version, action] = value.split(":");
+        const session = lookup(holder, interaction.channelId, interaction.user.id);
+        if (!session || session.busy || session.job.id !== id || String(session.version) !== version ||
+            !["prev","next","create","cancel"].includes(action) || session.prompt !== interaction.message.id ||
+            !isFeatureOn(holder, "conversationSubmissions")) {
+            return answerEphemeral(interaction, "This preview is no longer active for you. Ask for your current jobs.");
+        }
+        session.busy = true;
+        try {
+            await interaction.deferUpdate();
+            const command = await interaction.channel?.messages.fetch({ message: session.origin.id, force: true, cache: false }).catch(() => null);
+            if (!command?.inGuild() || command.author.id !== interaction.user.id || command.content !== session.origin.content ||
+                command.guildId !== holder.getGuildId() || !await freshStaff(holder, interaction.user.id)) {
+                close(session, "failed");
+                await interaction.editReply(simple("The request or your access changed. Start again."));
+                return;
+            }
+            const step: Step = action === "cancel" ? { kind: "cancel" } : action === "create" ? { kind: "create", spec: "page" } :
+                { kind: "page", move: action === "next" ? "next" : "previous" };
+            await exchange(session, command, "", step, async payload => { await interaction.editReply(payload); });
+        } finally {
+            session.busy = false;
+        }
+    }
+}

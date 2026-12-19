@@ -1,4 +1,4 @@
-import { ChannelType, PermissionFlagsBits as P, type ForumChannel, type GuildChannel, type Message } from "discord.js";
+import { ChannelType, PermissionFlagsBits as P, type ForumChannel, type GuildChannel, type GuildTextBasedChannel, type Message } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { isFeatureOn } from "../features/Features.js";
 import { memberIsStaff } from "../permissions/Permissions.js";
@@ -24,10 +24,11 @@ export function compatibleAudience(source: GuildChannel, forum: GuildChannel): b
     return visibility(source) === visibility(forum);
 }
 
+export type ImportSource = GuildTextBasedChannel | ForumChannel;
 export type Destination = { forum: ForumChannel; attach: boolean };
 
 /** Check before reading messages and again after the model has run. The staff member must be able to finish the post. */
-export async function destinationFor(holder: GuildHolder, message: Message<true>): Promise<Destination> {
+export async function destinationFor(holder: GuildHolder, message: Message<true>, selected?: ImportSource): Promise<Destination> {
     const guild = holder.getGuild();
     const forumId = holder.getSubmissionsChannelId();
     if (message.guildId !== guild.id || !isFeatureOn(holder, "conversationSubmissions")) {
@@ -35,11 +36,12 @@ export async function destinationFor(holder: GuildHolder, message: Message<true>
     }
     if (message.author.bot || message.webhookId || message.system) throw new ConversationError("Ask from your own Discord account.");
     const member = await guild.members.fetch({ user: message.author.id, force: true }).catch(() => null);
-    if (!member || member.user.bot || !memberIsStaff(member, holder)) {
+    if (!member || member.id !== message.author.id || member.user.bot || !memberIsStaff(member, holder)) {
         throw new ConversationError("Only editors, moderators and admins can create a submission from chat.");
     }
-    const channel = message.channel;
-    if (![ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.PublicThread, ChannelType.AnnouncementThread].includes(channel.type)) {
+    const channel = selected ?? message.channel;
+    if (channel.guildId !== guild.id || ![ChannelType.GuildText, ChannelType.GuildAnnouncement, ChannelType.PublicThread, ChannelType.AnnouncementThread,
+        ...(selected ? [ChannelType.GuildForum] : [])].includes(channel.type)) {
         throw new ConversationError("Choose a text channel or a public thread the submissions forum can read.");
     }
     const sourceId = channel.isThread() ? channel.parentId : channel.id;
@@ -54,6 +56,21 @@ export async function destinationFor(holder: GuildHolder, message: Message<true>
     }
     if (!compatibleAudience(source, forum)) {
         throw new ConversationError("This conversation has different access restrictions. I can’t share it in the submissions forum.");
+    }
+    if (selected) {
+        if (sourceId === forumId && (selected.id !== message.channelId || !selected.isThread())) {
+            throw new ConversationError("Choose a source outside the submissions forum. I won’t import my own output.");
+        }
+        if (channel.isThread() && (!channel.permissionsFor(member)?.has(READ) || !channel.permissionsFor(bot)?.has(READ))) {
+            throw new ConversationError("We both need access to the source thread.");
+        }
+        const response = await guild.channels.fetch(message.channelId, { force: true });
+        const audience = response?.isThread() ? await guild.channels.fetch(response.parentId!, { force: true }) : response;
+        if (!response || !audience || audience.isThread() || response.guildId !== guild.id ||
+            !response.permissionsFor(member)?.has(READ) || !response.permissionsFor(bot)?.has(READ | (response.isThread() ? P.SendMessagesInThreads : P.SendMessages)) ||
+            !compatibleAudience(source, audience) || response.type === ChannelType.PrivateThread) {
+            throw new ConversationError("Choose a discussion where we can safely preview this archive together.");
+        }
     }
     const permissions = forum.permissionsFor(bot);
     if (!forum.permissionsFor(member)?.has(READ | P.SendMessagesInThreads) ||

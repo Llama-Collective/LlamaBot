@@ -2,7 +2,7 @@ import { MessageType, type Message } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { getMoveConvoData } from "../support/MoveConvoTool.js";
 import {
-    ConversationError, conversationRequest, safeText, selectMessages, sourceRange, type Range, type Request, type SourceMessage,
+    ConversationError, NeedsImport, MAX_MESSAGES, conversationRequest, safeText, selectMessages, sourceRange, type Range, type Request, type SourceMessage,
 } from "./ConversationRules.js";
 
 /** A snapshot of an eligible message. Only real uploads can be copied. No embeds, forwards or linked pages. */
@@ -12,6 +12,24 @@ export function snapshot(message: Message): SourceMessage {
         files: [...message.attachments.values()].filter(file => !file.spoiler && !/^SPOILER_/i.test(file.name))
             .map(({ id, name, url, size, spoiler }) => ({ id, name, url, size, spoiler })),
     };
+}
+
+/** Bot or webhook posts are opt-in for legacy archives. They can never become suggested designers. */
+export function eligibleSnapshot(message: Message, botId: string, role?: string | null, includeRelays = false): SourceMessage | null {
+    const relayed = !!message.author.bot || !!message.webhookId;
+    if (message.author.id === botId || (relayed && !includeRelays) || message.system || message.messageSnapshots?.size ||
+        (message.type !== MessageType.Default && message.type !== MessageType.Reply) ||
+        /^[!/]/.test(message.content.trim()) || conversationRequest(message.content, botId, role) ||
+        message.content.includes(`<@${botId}>`) || message.content.includes(`<@!${botId}>`) ||
+        (role && message.content.includes(`<@&${role}>`))) return null;
+    const row = snapshot(message);
+    if (relayed) {
+        row.relayed = true;
+        const fields = (message.embeds ?? []).filter(embed => !embed.url && embed.data.type === "rich")
+            .flatMap(embed => [embed.title, embed.description, ...embed.fields.map(field => `${field.name} ${field.value}`)]);
+        row.text = safeText([row.text, ...fields].filter(Boolean).join(" ")).slice(0, 5000);
+    }
+    return row.text || row.files.length ? row : null;
 }
 
 export function selectionFor(holder: GuildHolder, command: Message<true>, request: Request, managed: boolean): Range {
@@ -28,13 +46,14 @@ export async function readConversation(command: Message<true>, range: Range): Pr
     if (!fetched) throw new ConversationError("I couldn’t read the earlier messages. Check my access to channel history.");
     const messages: SourceMessage[] = [];
     for (const message of fetched.values()) {
-        if (message.channelId !== command.channelId || message.guildId !== command.guildId || BigInt(message.id) >= BigInt(command.id) ||
-            message.author.bot || message.webhookId || message.system || message.messageSnapshots?.size ||
-            (message.type !== MessageType.Default && message.type !== MessageType.Reply) ||
-            /^[!/]/.test(message.content.trim()) ||
-            conversationRequest(message.content, command.client.user.id, command.guild.members.me?.roles.botRole?.id)) continue;
-        const row = snapshot(message);
-        if (row.text || row.files.length) messages.push(row);
+        if (message.channelId !== command.channelId || message.guildId !== command.guildId || BigInt(message.id) >= BigInt(command.id)) continue;
+        const row = eligibleSnapshot(message, command.client.user.id, command.guild.members.me?.roles.botRole?.id);
+        if (row) messages.push(row);
+    }
+    if ((fetched.size >= 100 && (range.thread || (range.start && !fetched.has(range.start)) ||
+        (range.count && messages.length < range.count))) ||
+        ((range.thread || range.start) && messages.filter(row => !range.start || BigInt(row.id) >= BigInt(range.start)).length > MAX_MESSAGES)) {
+        throw new NeedsImport("Review this longer selection first.");
     }
     return selectMessages(messages, range, command.createdTimestamp, fetched.size === 100);
 }

@@ -43,11 +43,13 @@ export function conversationRequest(content: string, botId: string, roleId?: str
 }
 
 export type SourceMessage = {
-    id: string; authorId: string; at: number; text: string;
+    id: string; authorId: string; at: number; text: string; relayed?: boolean;
     files: { id: string; name: string; url: string; size: number; spoiler: boolean }[];
 };
 export type Range = { start?: string; end?: string; count?: number; thread?: boolean };
 export class ConversationError extends Error {}
+/** A valid selection that needs paging and an editor preview. */
+export class NeedsImport extends ConversationError {}
 
 /** Determine the bounds before reading history. Never widen an invalid explicit selection to the latest chat. */
 export function sourceRange(input: {

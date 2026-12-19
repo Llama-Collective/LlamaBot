@@ -1,3 +1,5 @@
+import { handleImport, importFollowup } from "../conversation/ImportSession.js";
+import { wantsImport } from "../conversation/ImportRequests.js";
 import { addressed } from "../staff/Access.js";
 import { handleJobRequest, jobRequest } from "../staff/JobControls.js";
 import { AnyThreadChannel, ChannelType, GuildAuditLogsEntry, GuildChannel, GuildMember, Message, PartialGuildMember, PartialMessage, Role, Snowflake } from "discord.js";
@@ -111,13 +113,20 @@ export class GuildEvents {
                 if (!await this.services.antiSpam.handleMessage(message)) await handleJobRequest(this.guildHolder, message, jobs);
                 return;
             }
-            const request = conversations && conversationRequest(message.content, message.client.user.id, message.guild.members.me?.roles.botRole?.id);
+            const request = conversations ? conversationRequest(message.content, message.client.user.id, message.guild.members.me?.roles.botRole?.id) : null;
+            if (conversations && (importFollowup(this.guildHolder, message, body) || body && wantsImport(body, request, message.channelId))) {
+                if (!await this.services.antiSpam.handleMessage(message)) {
+                    await handleImport(this.guildHolder, message, body ?? message.content, undefined, request?.title);
+                }
+                return;
+            }
             if (request) {
                 if (await this.services.antiSpam.handleMessage(message)) return;
                 const parent = message.channel.isThread() ? message.channel.parentId : null;
                 const managed = !!parent && (parent === this.guildHolder.getSubmissionsChannelId() ||
                     parent === this.getDictionaryChannelId() || this.isArchiveChannel(parent));
-                await handleConversationRequest(this.guildHolder, message, request, managed);
+                const longer = await handleConversationRequest(this.guildHolder, message, request, managed);
+                if (longer) await handleImport(this.guildHolder, message, body ?? "", longer, request.title);
                 return;
             }
         }

@@ -31,7 +31,7 @@ function fixture() {
     guildConfig.setConfig(GuildConfigs.ENDORSE_ROLE_IDS, ["endorsers"]);
     const state = holder.getBotState();
     let saves = 0;
-    state.saveConfig = async () => { saves++; };
+    state.saveConfigOrThrow = async () => { saves++; };
     const member = { id: staffId, user: { bot: false, id: staffId }, roles: { cache: new Set(["editors"]) }, permissions: new PermissionsBitField() };
     const me = { id: botId, roles: { botRole: { id: id(88) } } };
     const fields = new ConfigManager("conversation-unused.json");

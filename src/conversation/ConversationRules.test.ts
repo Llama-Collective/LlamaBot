@@ -130,5 +130,6 @@ test("manual fallback works without a model, strips pings, spoilers and links, a
     assert.deepEqual(Object.keys(filesOnly.records), ["features"]);
     assert.throws(() => localDraft({ properties: { versions: { type: "string" } } }, [input]), /descriptive/);
     assert.throws(() => localDraft({}, [input]), /archive/);
-    await assert.rejects(draftConversation(holder, Array.from({ length: 30 }, (_, i) => row(i, 0, "a".repeat(1500)))), /too long/);
+    const long = await draftConversation(holder, Array.from({ length: 300 }, (_, i) => row(i, 0, "a".repeat(1500))));
+    assert.ok(long.sampled && long.evidence.includes(row(299).id));
 });

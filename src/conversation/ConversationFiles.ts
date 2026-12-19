@@ -1,3 +1,4 @@
+import { currentJob, jobSignal } from "../staff/Jobs.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { AttachmentBuilder } from "discord.js";
@@ -49,8 +50,9 @@ export async function copyConversationFiles(holder: GuildHolder, rows: readonly 
     if (!picked.length) return { files, uploads, omitted: count };
     const temp = await fs.mkdtemp(safeJoinPath(holder.getGuildFolder(), "conversation-"));
     try {
-        const signal = AbortSignal.timeout(30_000);
+        const signal = jobSignal(holder, 30_000);
         for (const [index, item] of picked.entries()) {
+            currentJob(holder)?.checkpoint();
             if (signal.aborted) break;
             const destination = safeJoinPath(temp, String(index));
             try {
@@ -62,6 +64,7 @@ export async function copyConversationFiles(holder: GuildHolder, rows: readonly 
                 files.push(new AttachmentBuilder(bytes, { name }));
                 uploads.push({ name, by: item.by, messageId: item.messageId });
             } catch {
+                currentJob(holder)?.checkpoint();
                 // A failed download never blocks a text draft and its signed URL never goes into a log.
             }
         }

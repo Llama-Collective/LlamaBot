@@ -32,6 +32,7 @@ export class Job {
     total?: number;
     private committing = false;
     private onStop?: () => void;
+    private expiry?: NodeJS.Timeout;
 
     constructor(readonly holder: GuildHolder, readonly info: JobInfo) {
         const jobs = registry(holder);
@@ -60,6 +61,8 @@ export class Job {
         this.progress(stage, this.done, this.total);
         this.status = "waiting";
         this.onStop = onStop;
+        clearTimeout(this.expiry);
+        this.expiry = setTimeout(() => this.stop(), HOUR).unref();
     }
 
     stop(): string {
@@ -95,6 +98,7 @@ export class Job {
         this.status = this.signal.aborted ? "cancelled" : status;
         this.updated = Date.now();
         this.onStop = undefined;
+        clearTimeout(this.expiry);
     }
 
     async run<T>(work: () => Promise<T>): Promise<T> {
@@ -102,6 +106,7 @@ export class Job {
         if (!this.active) throw new Error("This job has ended.");
         this.status = "working";
         this.onStop = undefined;
+        clearTimeout(this.expiry);
         return context.run(this, work);
     }
 }
