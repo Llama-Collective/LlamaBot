@@ -356,6 +356,10 @@ export class GuildHolder {
         return this.editorRotation.getNextEditorForRotation();
     }
 
+    public getEditorRotation(): EditorRotation {
+        return this.editorRotation;
+    }
+
     public rebuildDesignerRoles(): Promise<void> {
         return this.designerRoles.rebuildDesignerRoles();
     }

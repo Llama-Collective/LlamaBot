@@ -1,7 +1,8 @@
 import { ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, SlashCommandBuilder, SlashCommandSubcommandBuilder } from "discord.js";
-import { isFeatureOn } from "../features/Features.js";
+import { isFeatureOn, type BotFeature } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { AltTextButton } from "../health/AltTextView.js";
+import { editorCommand, capacityCommand } from "../review/AssignmentControls.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
 import { Command } from "../interface/Command.js";
@@ -20,8 +21,9 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 
 type ReviewSubcommand = {
     readonly name: string;
+    readonly feature?: BotFeature;
     /** Describes the subcommand and its options (the name is already set). */
-    build(sub: SlashCommandSubcommandBuilder): SlashCommandSubcommandBuilder;
+    build(sub: SlashCommandSubcommandBuilder, holder: GuildHolder): SlashCommandSubcommandBuilder;
     run(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void>;
 };
 
@@ -71,10 +73,11 @@ const quiet: ReviewSubcommand = {
  */
 const queue: ReviewSubcommand = {
     name: "queue",
-    build: sub => sub
+    build: (sub, holder) => sub
         .setDescription("What waits on reviewers and editors, oldest first")
         .addStringOption(option => option.setName("filter").setDescription("Which submissions").setRequired(false)
-            .addChoices({ name: "all", value: "all" }, { name: "mine", value: "mine" }, { name: "never reviewed", value: "never" })),
+            .addChoices({ name: "all", value: "all" }, { name: "mine", value: "mine" }, { name: "never reviewed", value: "never" },
+                ...isFeatureOn(holder, "editorAssignments") ? [{ name: "assigned to me", value: "assigned" }, { name: "unassigned", value: "unassigned" }] : [])),
     async run(guildHolder, interaction) {
         if (!isFeatureOn(guildHolder, "reviewBoard")) {
             await answerEphemeral(interaction, "This archive has not turned on the review board.");
@@ -89,7 +92,11 @@ const queue: ReviewSubcommand = {
         const now = Date.now();
         const { rows } = await collectRows(guildHolder, now);
         const text = boardText(rows, filter, interaction.user.id, now, filter === "all" ? await renderBoardSections(guildHolder, now) : []);
-        const title = filter === "mine" ? "Review queue: yours" : filter === "never" ? "Review queue: never reviewed" : "Review queue";
+        const titles: Record<BoardFilter, string> = {
+            all: "Review queue", mine: "Reviews you joined", never: "Never reviewed",
+            assigned: "Assigned to you", unassigned: "Needs an editor",
+        };
+        const title = titles[filter] ?? titles.all;
         await interaction.editReply({ embeds: [new EmbedBuilder().setTitle(title).setDescription(text)], allowedMentions: { parse: [] } });
     },
 };
@@ -122,11 +129,16 @@ const digest: ReviewSubcommand = {
 
 const alt: ReviewSubcommand = {
     name: "alt",
+    feature: "archiveHealth",
     build: sub => sub.setDescription("Review the alt text of this submission's images (authors)"),
     run: (holder, interaction) => new AltTextButton().execute(holder, interaction),
 };
 
-const SUBCOMMANDS: readonly ReviewSubcommand[] = [quiet, queue, digest, alt];
+const SUBCOMMANDS: readonly ReviewSubcommand[] = [
+    quiet, queue, digest, alt,
+    { ...editorCommand, feature: "editorAssignments" },
+    { ...capacityCommand, feature: "editorAssignments" },
+];
 
 export class ReviewCommand implements Command {
     getID(): string {
@@ -137,14 +149,14 @@ export class ReviewCommand implements Command {
         return isFeatureOn(guildHolder, "quietBot") || isFeatureOn(guildHolder, "reviewBoard");
     }
 
-    getBuilder(_guildHolder: GuildHolder): SlashCommandBuilder {
+    getBuilder(holder: GuildHolder): SlashCommandBuilder {
         const builder = new SlashCommandBuilder()
             .setName(this.getID())
             .setDescription("Tools for reviewing submissions")
             .setContexts(InteractionContextType.Guild);
         for (const subcommand of SUBCOMMANDS) {
-            if (subcommand === alt && !isFeatureOn(_guildHolder, "archiveHealth")) continue;
-            builder.addSubcommand(sub => subcommand.build(sub.setName(subcommand.name)));
+            if (subcommand.feature && !isFeatureOn(holder, subcommand.feature)) continue;
+            builder.addSubcommand(sub => subcommand.build(sub.setName(subcommand.name), holder));
         }
         return builder;
     }
@@ -152,7 +164,7 @@ export class ReviewCommand implements Command {
     async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
         const name = interaction.options.getSubcommand();
         const subcommand = SUBCOMMANDS.find(entry => entry.name === name);
-        if (!subcommand) {
+        if (!subcommand || (subcommand.feature && !isFeatureOn(guildHolder, subcommand.feature))) {
             await answerEphemeral(interaction, "Unknown subcommand.");
             return;
         }

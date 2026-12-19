@@ -58,6 +58,11 @@ export class SubmissionsManager {
         this.submissions.delete(id)
     }
 
+    /** Read a live assignment/status without loading, touching or evicting any cached submission. */
+    cachedSubmission(id: Snowflake): Submission | undefined {
+        return this.submissions.get(id);
+    }
+
 
     /**
      * Retrieves a submission by its ID.

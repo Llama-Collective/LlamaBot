@@ -6,6 +6,7 @@ import { FeedbackActionButton, FeedbackListButton } from "../../agent/FeedbackVi
 import { PreReviewButton } from "../../agent/PreReviewView.js";
 import { BoardDecisionButton } from "../../review/BoardMessage.js";
 import { AltTextButton } from "../../health/AltTextView.js";
+import { EditorButton } from "../../review/AssignmentControls.js";
 import { AiEditDecisionButton } from "../../agent/AiEdit.js";
 import { TestWithCreaButton } from "./TestWithCreaButton.js";
 import { PanelDiffButton } from "./PanelDiffButton.js";
@@ -54,6 +55,7 @@ export function getButtons() {
         new SetImagesButton(),
         new RenameButton(),
         new AltTextButton(),
+        new EditorButton(),
         new EditSubmissionButton(),
         new MakeRevisionCurrentButton(),
         new AddAuthorButton(),

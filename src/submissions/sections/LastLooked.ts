@@ -3,6 +3,7 @@ import { isFeatureOn } from "../../features/Features.js";
 import type { Submission } from "../Submission.js";
 import { SubmissionConfigs } from "../SubmissionConfigs.js";
 import { onSubmissionMessage } from "../SubmissionHooks.js";
+import { markBoardDirty } from "../../review/BoardMessage.js";
 
 /**
  * When each person last looked at a submission (plan §11.6.2 "since you last looked"): their last press of a panel
@@ -21,8 +22,9 @@ export function recordLook(submission: Submission, userId: Snowflake, now: numbe
     const revisionId = submission.getRevisionsManager().getCurrentRevision()?.id ?? null;
     config.setConfig(SubmissionConfigs.LAST_LOOKED, { ...looked, [userId]: { at: now, revisionId } });
 
-    // Only endorsers' looks are on the panel (ReviewersSection).
-    const shown = config.getConfig(SubmissionConfigs.ENDORSERS).some(endorser => endorser.id === userId);
+    const assigned = isFeatureOn(submission.getGuildHolder(), "editorAssignments") && config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR) === userId;
+    if (assigned) markBoardDirty(submission.getGuildHolder());
+    const shown = assigned || config.getConfig(SubmissionConfigs.ENDORSERS).some(endorser => endorser.id === userId);
     if (shown && (!previous || previous.revisionId !== revisionId || now - previous.at > STALE_LOOK_MS)) schedulePanelRedraw(submission);
 }
 

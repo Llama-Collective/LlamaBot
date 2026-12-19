@@ -10,7 +10,8 @@ import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { sendNotificationsToSubscribers } from "./SubmissionNotifications.js";
 import { checkStatusMessage, renderPanel, updateTags } from "./SubmissionPanel.js";
-import { countedEndorsers, hasRequiredSettings, nextStatus } from "./SubmissionRules.js";
+import { countedEndorsers, hasRequiredSettings, isOpenStatus, nextStatus } from "./SubmissionRules.js";
+import { markBoardDirty } from "../review/BoardMessage.js";
 import { SubmissionStatus } from "./SubmissionStatus.js";
 
 /** A submission's status: when it can be published, and what changes (panel, status, notices, tags) when it is updated. */
@@ -163,6 +164,19 @@ export async function statusUpdated(submission: Submission) {
         }
         // A line naming someone whose DMs are closed goes once the state it was about has moved on (none: nothing).
         await clearActionLine(submission, currentActionState(submission));
+
+        if (isFeatureOn(guildHolder, "editorAssignments")) {
+            const rotation = guildHolder.getEditorRotation();
+            const assigned = config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR);
+            if (!isOpenStatus(config.getConfig(SubmissionConfigs.STATUS)) && assigned) {
+                await rotation.change(submission, { action: "closed", by: "bot" });
+            } else if (assigned && (assigned === channel.ownerId || updatedAuthors.some(author => "id" in author && author.id === assigned))) {
+                await rotation.change(submission, { action: "ineligible", by: "bot" });
+            } else if (status === SubmissionStatus.NEW && next && !assigned) {
+                await rotation.change(submission, { action: "automatic", by: "bot" });
+            }
+        }
+        markBoardDirty(guildHolder);
 
         await updateTags(submission); // Update tags based on the current status
 

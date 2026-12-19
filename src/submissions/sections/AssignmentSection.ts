@@ -1,16 +1,32 @@
+import { ButtonBuilder, ButtonStyle } from "discord.js";
+import { bare } from "../../components/CustomIds.js";
+import { isFeatureOn } from "../../features/Features.js";
+import { assignmentLine, assignmentView } from "../../review/AssignmentRules.js";
 import { registerPanelSection } from "../PanelSections.js";
 import { SubmissionConfigs } from "../SubmissionConfigs.js";
+import { isOpenStatus } from "../SubmissionRules.js";
 
-/**
- * The panel's line for the editor picked by rotation (plan §11.3 D, quietBot): "Editor: @them", where the thread used
- * to get a ping. They are told by DM (SubmissionNotifications.assignQuietly). Shown only where `panel` is on, like
- * every section; with quietBot off the editor is never stored, so nothing shows.
- */
+export const editorButtonId = bare("review-editor");
+
+export function editorButton() {
+    return new ButtonBuilder().setCustomId(editorButtonId.write()).setLabel("Editor").setStyle(ButtonStyle.Secondary);
+}
+
 registerPanelSection({
-    id: "assignment",
-    order: 80,
+    id: "assignment", order: 15,
     async render(submission) {
-        const editor = submission.getConfigManager().getConfig(SubmissionConfigs.ASSIGNED_EDITOR);
-        return editor ? { lines: [`Editor: <@${editor}>`] } : null;
+        const config = submission.getConfigManager();
+        const editor = config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR);
+        if (!isFeatureOn(submission.getGuildHolder(), "editorAssignments")) {
+            return editor ? { lines: [`Editor: <@${editor}>`] } : null;
+        }
+        if (!isOpenStatus(config.getConfig(SubmissionConfigs.STATUS))) return null;
+        const revision = submission.getRevisionsManager().getCurrentRevision()?.id ?? null;
+        if (!revision && !editor) return null;
+        const view = assignmentView(editor, config.getConfig(SubmissionConfigs.EDITOR_HISTORY), config.getConfig(SubmissionConfigs.LAST_LOOKED), revision);
+        return {
+            lines: [assignmentLine(view)],
+            buttons: [editorButton()],
+        };
     },
 });

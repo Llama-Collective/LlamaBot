@@ -21,6 +21,7 @@ export const BOT_FEATURES = {
     submissionAgent: "The submission agent: AI-filled checklist, AI edits, typed requests, feedback list, pre-review",
     /** §11.6.2: whose turn it is, the staff review board, /review queue and the weekly digest. */
     reviewBoard: "The staff review board, /review queue and the weekly digest",
+    editorAssignments: "Assign by workload, claim and hand off reviews, and set personal capacity",
     /** §11.8: update announcements and commit messages drafted by AI, confirmed at publish. */
     aiAnnouncements: "Draft update announcements with AI, confirmed by the person publishing",
     /** §11.9: relations, version ranges, saved figures, link checks, alt text and tidiness on the board. */
@@ -38,6 +39,7 @@ export const FEATURE_NEEDS: Readonly<Partial<Record<BotFeature, readonly Feature
     fileCandidates: ["panel"],
     submissionAgent: ["panel"],
     archiveHealth: ["reviewBoard"],
+    editorAssignments: ["panel", "reviewBoard"],
 };
 
 export function isBotFeature(name: string): name is BotFeature {

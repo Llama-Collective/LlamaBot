@@ -1,0 +1,45 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import type { GuildHolder } from "../GuildHolder.js";
+import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import { isOpenStatus } from "../submissions/SubmissionRules.js";
+
+type OpenSubmission = { id: string; editor: string };
+type Summary = { mtime: number; inode: number; open: boolean; editor: string };
+const known = new WeakMap<GuildHolder, Map<string, Summary>>();
+
+/** Scan the small status/assignment fields only. Live edits take precedence over the last saved copy. */
+export async function openSubmissions(holder: GuildHolder): Promise<OpenSubmission[]> {
+    const manager = holder.getSubmissionsManager();
+    const folder = path.join(holder.getGuildFolder(), "submissions");
+    const ids = new Set(await manager.getSubmissionsList());
+    const cache = known.get(holder) ?? new Map<string, Summary>();
+    known.set(holder, cache);
+    const open: OpenSubmission[] = [];
+    for (const id of ids) {
+        const config = manager.cachedSubmission(id)?.getConfigManager();
+        if (config) {
+            if (isOpenStatus(config.getConfig(SubmissionConfigs.STATUS))) {
+                open.push({ id, editor: config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR) });
+            }
+            continue;
+        }
+        const file = path.join(folder, id, "submission.json");
+        const stat = await fs.stat(file).catch(() => null);
+        if (!stat) continue;
+        let summary = cache.get(id);
+        if (!summary || stat.mtimeMs !== summary.mtime || stat.ino !== summary.inode) {
+            const data = await fs.readFile(file, "utf-8").then(text => JSON.parse(text)).catch(() => null);
+            if (!data || !SubmissionConfigs.STATUS.accepts(data[SubmissionConfigs.STATUS.id])) continue;
+            const editor = data[SubmissionConfigs.ASSIGNED_EDITOR.id];
+            summary = {
+                mtime: stat.mtimeMs, inode: stat.ino, open: isOpenStatus(data[SubmissionConfigs.STATUS.id]),
+                editor: typeof editor === "string" ? editor : "",
+            };
+            cache.set(id, summary);
+        }
+        if (summary.open) open.push({ id, editor: summary.editor });
+    }
+    for (const id of cache.keys()) if (!ids.has(id)) cache.delete(id);
+    return open;
+}

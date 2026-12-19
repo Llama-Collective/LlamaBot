@@ -3,6 +3,7 @@ import { isFeatureOn } from "../features/Features.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { Notifier } from "./Notifier.js";
+import { isThreadQuiet } from "./ThreadQuiet.js";
 import { actionLineText, actionState, directText, statusTell, type ActionState, type StatusChange } from "./StatusNotices.js";
 
 /**
@@ -37,6 +38,9 @@ export async function tellPerson(
         if (sent) return "dm";
     }
 
+    if (isThreadQuiet(submission)) return "failed";
+    // An assignment fallback must not replace a pending notice for the author.
+    if (category === "assignment" && submission.getConfigManager().getConfig(SubmissionConfigs.ACTION_LINE)) return "failed";
     // Their DMs are closed. routeNotice drops "status" in a quiet archive, and this line is posted anyway: it is the
     // designed exception (§11.2 rule 2), the one message in the thread that names the person who must act.
     try {
@@ -44,13 +48,21 @@ export async function tellPerson(
         if (!channel) return "failed";
         await deleteActionLine(submission);
         const message = await Notifier.send("status", channel, { content: actionLineText(userId, text), allowedMentions: { parse: [], users: [userId] } });
-        submission.getConfigManager().setConfig(SubmissionConfigs.ACTION_LINE, { messageId: message.id, userId, state });
+        submission.getConfigManager().setConfig(SubmissionConfigs.ACTION_LINE, { messageId: message.id, userId, state, category });
         await submission.save();
         return "thread";
     } catch (error) {
         console.error(`Could not tell ${userId} about submission ${submission.getId()}:`, error);
         return "failed";
     }
+}
+
+/** A handoff can change the editor without changing the submission's status. */
+export async function clearAssignmentLine(submission: Submission, previous: Snowflake): Promise<void> {
+    const line = submission.getConfigManager().getConfig(SubmissionConfigs.ACTION_LINE);
+    if (!line || line.userId !== previous || line.category === "status") return;
+    await deleteActionLine(submission);
+    await submission.save();
 }
 
 /** Deletes the action line, if any, whatever it was about. */

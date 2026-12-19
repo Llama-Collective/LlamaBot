@@ -10,7 +10,7 @@ import { DiscordPostReference } from "../archive/ArchiveEntry.js";
 import { Reference } from "../utils/ReferenceUtils.js";
 import type { CreaRecordState } from "../crea/CreaRecord.js";
 import type { CreaPublishChoice } from "../crea/CreaPublish.js";
-import type { AgentState, AnnouncementDraft, Candidate, EntryRelation, FeedbackItem, LabelledMessage, LastLooked, PendingChange, RevisionLine, StaffSuggestion } from "./SubmissionState.js";
+import type { AgentState, AnnouncementDraft, Candidate, EditorChange, EntryRelation, FeedbackItem, LabelledMessage, LastLooked, PendingChange, RevisionLine, StaffSuggestion } from "./SubmissionState.js";
 
 export const SubmissionConfigs = {
     /**
@@ -135,7 +135,7 @@ export const SubmissionConfigs = {
     REVISION_LINE: new Config<RevisionLine | null>("revision_line", null, isObjectOrNull),
 
     /** The short line that names the one person who must act, when their DMs are closed (quietBot); deleted once the state moves on. */
-    ACTION_LINE: new Config<{ messageId: Snowflake; userId: Snowflake; state: string } | null>("action_line", null, isObjectOrNull),
+    ACTION_LINE: new Config<{ messageId: Snowflake; userId: Snowflake; state: string; category?: "status" | "assignment" } | null>("action_line", null, isObjectOrNull),
 
     /** Files posted in the thread, kept as candidates (fileCandidates). */
     CANDIDATES: new Config<Candidate[]>("candidates", []),
@@ -173,4 +173,5 @@ export const SubmissionConfigs = {
 
     /** The editor assigned by rotation, shown in the panel (quietBot tells them by DM instead of a ping). */
     ASSIGNED_EDITOR: new Config<Snowflake>("assigned_editor", ""),
+    EDITOR_HISTORY: new Config<EditorChange[]>("editor_history", []),
 }

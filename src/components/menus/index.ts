@@ -1,5 +1,6 @@
 import { SetArchiveCategoriesMenu } from "./SetArchiveCategoriesMenu.js";
 import { BoardSuggestionMenu } from "../../review/BoardMessage.js";
+import { EditorMenu } from "../../review/AssignmentControls.js";
 import { SetArchiveCategoryMenu } from "./SetArchiveCategoryMenu.js";
 import { SetArchiveChannelMenu } from "./SetArchiveChannelMenu.js";
 import { SetAttachmentsMenu } from "./SetAttachmentsMenu.js";
@@ -20,6 +21,7 @@ export function getMenus() {
     const Menus = [
         new SetArchiveCategoriesMenu(),
         new BoardSuggestionMenu(),
+        new EditorMenu(),
         new SetEndorseRolesMenu(),
         new SetEditorRolesMenu(),
         new SetHelperRoleMenu(),

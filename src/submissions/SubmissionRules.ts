@@ -3,6 +3,10 @@ import { SubmissionStatus } from "./SubmissionStatus.js";
 import { SubmissionTagNames } from "./SubmissionTags.js";
 import { isDiscordAuthor } from "../utils/AuthorUtils.js";
 
+export function isOpenStatus(status: string): boolean {
+    return status === SubmissionStatus.NEW || status === SubmissionStatus.NEED_ENDORSEMENT || status === SubmissionStatus.WAITING;
+}
+
 /** The rules of a submission's flow, as pure functions of its settings (SubmissionFlow applies them). */
 
 /** The settings every submission needs before it can be reviewed or published (null: not chosen yet). */

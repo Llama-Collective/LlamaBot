@@ -1,5 +1,6 @@
 import { TextThreadChannel } from "discord.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
+import { isFeatureOn } from "../features/Features.js";
 import { currentActionState, tellPerson } from "../notify/DirectNotice.js";
 import { routeNotice } from "../notify/NoticePolicy.js";
 import { Notifier } from "../notify/Notifier.js";
@@ -21,8 +22,8 @@ export async function sendNotificationsToSubscribers(submission: Submission, cha
     const archiveChannelId = submission.getConfigManager().getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
     const subscribers = await subscriptionManager.getSubscribersForChannel(archiveChannelId);
 
-    // editor rotation
-    if (guildHolder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED)) {
+    // Archives using the assignment queue pick when the draft becomes reviewable, independently of subscriptions.
+    if (!isFeatureOn(guildHolder, "editorAssignments") && guildHolder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED)) {
         const nextEditor = await guildHolder.getNextEditorForRotation();
         if (nextEditor) {
             if (routeNotice(guildHolder, 'assignment', channel.id) === 'post') {
@@ -35,6 +36,7 @@ export async function sendNotificationsToSubscribers(submission: Submission, cha
     }
 
 
+    if (!subscribers.length) return;
     const members = await guildHolder.getGuild().members.fetch({
         user: subscribers
     });

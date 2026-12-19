@@ -13,7 +13,9 @@ import { AttachmentBuilder, ChannelType, type Message, type TextChannel, type Th
 import { Bot } from '../Bot.js';
 import { GuildConfigs } from '../config/GuildConfigs.js';
 import { BotStateConfigs } from '../features/BotState.js';
-import { featureOn } from '../features/Features.js';
+import { featureOn, type BotFeature } from '../features/Features.js';
+import { confirmAltText, imageFields, imageVersion } from '../health/AltText.js';
+import { cdnLinks } from '../health/Figures.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
 import { postRevision } from '../submissions/RevisionPosting.js';
 import { runMessageHooks } from '../submissions/SubmissionHooks.js';
@@ -32,7 +34,7 @@ import { checkDraft } from '../announce/AnnouncementCheck.js';
 import { changeFacts } from '../announce/AnnouncementDraft.js';
 import { assertTestGuildOnly, check, endorseAsBot, fillSubmission, finish, startSubmission, testGuild, waitFor } from './scenarioKit.js';
 
-const FEATURES = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements', 'reviewBoard'];
+const FEATURES: BotFeature[] = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements', 'reviewBoard', 'editorAssignments', 'archiveHealth'];
 
 async function botMessages(thread: ThreadChannel, botId: string): Promise<Message[]> {
     const fetched = await thread.messages.fetch({ limit: 100 });
@@ -51,7 +53,8 @@ async function main(): Promise<void> {
     const made: { thread: ThreadChannel | null } = { thread: null };
     try {
         config.setConfig(GuildConfigs.BOT_FEATURES, Array.from(new Set([...config.getConfig(GuildConfigs.BOT_FEATURES), ...FEATURES])));
-        check('features on', FEATURES.every(feature => featureOn(config, feature as never)), FEATURES.join(', '));
+        if (config.getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED)) throw new Error('The staging scenario requires automatic rotation off to avoid notifying members.');
+        check('features on', FEATURES.every(feature => featureOn(config, feature)), FEATURES.join(', '));
 
         // L1, L2, L5: a new submission in a quiet archive, the agent's checklist, the first draft in place with its line.
         const { thread, submission } = await startSubmission(holder, imagePath, litematicPath, opened => { made.thread = opened; });
@@ -137,6 +140,9 @@ async function main(): Promise<void> {
         });
         const { rows } = await collectRows(holder);
         check('the open submission is a board row', rows.some(row => row.id === submission.getId()), rows.map(row => `${row.name}: ${row.turn}`).join(' | ').slice(0, 200));
+        check('with rotation off the review is unassigned', rows.find(row => row.id === submission.getId())?.assignment?.id === null);
+        await submission.run(() => holder.getEditorRotation().change(submission, { action: 'claim', by: botId, manage: true }));
+        check('the bot cannot claim its own review', !sconfig.getConfig(SubmissionConfigs.ASSIGNED_EDITOR));
         await refreshBoard(holder, boardChannelId);
         const boardChannel = await holder.getGuild().channels.fetch(boardChannelId) as TextChannel;
         const readBoard = () => boardChannel.messages.fetch({ message: config.getConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID), force: true });
@@ -159,6 +165,7 @@ async function main(): Promise<void> {
         const panel = await thread.messages.fetch({ message: sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID)!, force: true });
         const ids = panel.components.flatMap(row => 'components' in row ? row.components.map(component => ('customId' in component ? component.customId : null) ?? '') : []);
         check('the panel has Edit post, View post, History, Since you looked, Feedback, Pre-review and Rename', ['p-edit', 'p-view', 'p-history', 'p-since', 'fb-list', 'pr-show', 'rename-button'].every(id => ids.some(customId => customId === id || customId.startsWith(`${id}|`))), ids.join(' '));
+        check('the panel offers editor assignment and alt text review', ids.includes('review-editor') && ids.includes('health-alt'));
         const description = panel.embeds[0]?.description ?? '';
         check('the panel says what happens next and lists the posted file', description.startsWith('**') && /sorter\\?_v2\.litematic/.test(description), description.split('\n')[0]);
 
@@ -172,6 +179,22 @@ async function main(): Promise<void> {
         const after2 = await botMessages(thread, botId);
         check('closed DMs: one short line names the person', how === 'thread' && !!action && after2.some(message => message.id === action.messageId), `${how} ${action?.state ?? 'none'}`);
 
+        // L9: review the image, link a Discord figure in the post, and exercise publication with a version span.
+        const fields = await waitFor('the image description', async () => imageFields(submission).find(field => field.suggested), 30_000);
+        check('(model) the image has a draft and it has not been applied', !!fields?.text && !fields.image.alt);
+        const images = sconfig.getConfig(SubmissionConfigs.IMAGES) ?? [];
+        const altText = 'An icon for the automated staging example.';
+        check('the author can edit and confirm alt text', confirmAltText(submission, imageVersion(images), [altText]));
+        const imageUrl = (await thread.fetchStarterMessage())?.attachments.find(file => file.name === 'preview.png')?.url;
+        if (!imageUrl) throw new Error('No staging figure URL.');
+        const revision = await submission.getRevisionsManager().getRevisionById(submission.getRevisionsManager().getCurrentRevision()!.id);
+        if (!revision) throw new Error('No staging revision.');
+        await submission.run(() => postRevision(submission, {
+            type: RevisionType.Manual, parentRevision: revision.id, timestamp: Date.now(),
+            records: { ...revision.records, versions: '1.21+', notes: `See the [figure](${imageUrl}).` },
+            styles: revision.styles, references: revision.references,
+        }, { by: botId, source: 'manual', summary: 'linked a figure and specified versions' }, true));
+
         // L8: the announcement is drafted from the data and passes its checks; the publish uses it.
         const draft = await draftAnnouncement(submission);
         const { facts } = await changeFacts(submission);
@@ -180,6 +203,11 @@ async function main(): Promise<void> {
         await submission.run(() => submission.publish(false, false, false, { message: draft?.title, detailedDescription: draft?.body }));
         const entry = await holder.getRepositoryManager().findEntryBySubmissionId(submission.getId());
         check('published', sconfig.getConfig(SubmissionConfigs.STATUS) === 'accepted' && !!entry, entry?.entry.getData().code ?? '');
+        const published = entry?.entry.getData();
+        const copy = published?.figures?.find(figure => figure.url === cdnLinks(imageUrl)[0]?.url);
+        check('the saved entry contains the confirmed alt text and version range', published?.images[0]?.alt === altText && published.versionRange?.min === '1.21' && published.records.versions === '1.21+');
+        check('the saved entry includes a local figure without expiry parameters', !!entry && !!copy && !copy.url.includes('?') && (await fs.stat(path.join(entry.entry.getFolderPath(), copy.path))).size > 0);
+        check('the publication push succeeded', !holder.getRepositoryManager().getLastPushError());
         check('the action line is gone once published', sconfig.getConfig(SubmissionConfigs.ACTION_LINE) === null);
         const log = holder.getBotState().getConfig(BotStateConfigs.ANNOUNCEMENT_LOG)[submission.getId()];
         check('the update was announced and remembered for merging', !config.getConfig(GuildConfigs.LOGS_CHANNEL_ID) || !!log, log ? log.title : 'no updates channel');
@@ -192,6 +220,8 @@ async function main(): Promise<void> {
             });
             const merged = holder.getBotState().getConfig(BotStateConfigs.ANNOUNCEMENT_LOG)[submission.getId()];
             check('a republish within 30 minutes edited the same announcement', !!merged && merged.messageId === log.messageId);
+            const again = await holder.getRepositoryManager().findEntryBySubmissionId(submission.getId());
+            check('republishing keeps one copy of the figure', !!again && !!copy && again.entry.getData().figures?.length === 1 && again.entry.getData().figures?.[0]?.path === copy.path);
         }
 
         // Clean up.

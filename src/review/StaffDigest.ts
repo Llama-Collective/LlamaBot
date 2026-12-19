@@ -7,7 +7,7 @@ import type { GuildHolder } from "../GuildHolder.js";
 import { Notifier } from "../notify/Notifier.js";
 import { renderDigestSections } from "./BoardSections.js";
 import { collectRows } from "./BoardRows.js";
-import { digestNumbers, waited, waitingOn, type BoardRow } from "./ReviewBoard.js";
+import { digestNumbers, rowLine, waited, waitingOn, type BoardRow } from "./ReviewBoard.js";
 
 /**
  * The weekly staff digest (plan §11.9 I, §11.6.2 "reminders without noise"; flag reviewBoard): once per ISO week, from
@@ -18,16 +18,18 @@ import { digestNumbers, waited, waitingOn, type BoardRow } from "./ReviewBoard.j
 
 const DAY = 86_400_000;
 
-function rowLine(row: BoardRow, now: number): string {
-    return `• [${row.name.replace(/[[\]]/g, "").slice(0, 80)}](${row.url}) · ${row.line}${row.waitingSince ? ` · ${waited(row.waitingSince, now)}` : ""}`;
-}
-
 /** The digest's text for the archive (without the per-person part). */
 export async function digestText(holder: GuildHolder, rows: readonly BoardRow[], now: number): Promise<string> {
     const numbers = digestNumbers(rows, now);
     const lines = [`**Weekly staff digest · ${isoWeek(now - DAY)}**`];
     lines.push(`Endorsement backlog: ${numbers.backlog}${numbers.medianWait !== null ? ` · median wait ${waited(now - numbers.medianWait, now)}` : ""} · stuck: ${numbers.stuck}`);
     if (numbers.oldest.length > 0) lines.push("Waiting longest:", ...numbers.oldest.map(row => rowLine(row, now)));
+    if (isFeatureOn(holder, "editorAssignments")) {
+        const waiting = rows.filter(row => row.turn === "reviewers" || row.turn === "editor");
+        const unassigned = waiting.filter(row => !row.assignment?.id).length;
+        const changed = waiting.filter(row => row.assignment?.seen === "changed").length;
+        lines.push(`Editor reviews: ${unassigned} unassigned · ${changed} changed since the editor's last look`);
+    }
 
     // Bot messages in threads outside the panel, last week (§11.7: the target is zero).
     const counts = holder.getBotState().getConfig(BotStateConfigs.NOTICE_COUNTS);
@@ -74,7 +76,7 @@ async function sendOwnDigest(holder: GuildHolder, userId: Snowflake, rows: reado
     if (mine.length === 0) return;
     const user = await holder.getBot().client.users.fetch(userId).catch(() => null);
     if (!user) return;
-    const lines = [`**Waiting on reviewers in ${holder.getGuild().name}**, which you have not endorsed:`, ...mine.slice(0, 15).map(row => rowLine(row, now))];
+    const lines = [`**Your reviews in ${holder.getGuild().name}**`, ...mine.slice(0, 15).map(row => rowLine(row, now))];
     if (mine.length > 15) lines.push(`and ${mine.length - 15} more`);
     lines.push("-# Weekly. Stop these with /review digest off.");
     await Notifier.send("digest", user, { content: lines.join("\n").slice(0, 2000), allowedMentions: { parse: [] } }).catch(() => { /* DMs closed */ });

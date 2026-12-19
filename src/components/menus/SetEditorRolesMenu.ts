@@ -38,6 +38,7 @@ export class SetEditorRolesMenu implements Menu {
         const roles = (await guild.roles.fetch()).filter(role => selectedRoles.includes(role.id));
         
         guildHolder.getConfigManager().setConfig(GuildConfigs.EDITOR_ROLE_IDS, roles.map(role => role.id));
+        guildHolder.getEditorRotation().reconcile().catch(error => console.error("Could not recheck editor assignments:", error));
         interaction.reply({
             content: `<@${interaction.user.id}> Modified the editor roles to: ${roles.map(role => role.name).join(', ')}`,
         });

@@ -40,6 +40,10 @@ export const BotStateConfigs = {
     ANNOUNCEMENT_LOG: new Config<AnnouncementLog>("announcement_log", {}),
     /** The review board's weekly digest: the ISO week it was last sent for (§11.9 I). */
     REVIEW_STATE: new Config<ReviewState | null>("review_state", null, isObjectOrNull),
+    /** A missing limit means no ceiling. Zero pauses new assignments. */
+    EDITOR_CAPACITY: new Config<Record<string, number>>("editor_capacity", {}),
+    /** Time each editor was last given a review, including work that has since closed. */
+    LAST_ASSIGNED: new Config<Record<string, number>>("editor_last_assigned", {}),
 };
 
 export type ReviewState = { digestWeek?: string };

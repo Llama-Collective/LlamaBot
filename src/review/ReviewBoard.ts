@@ -1,4 +1,5 @@
 import type { Turn } from "./TurnState.js";
+import { assignmentLine, type AssignmentView } from "./AssignmentRules.js";
 
 /**
  * The staff review board's content (plan §11.6.2, decisions 29, 74; flag reviewBoard), pure: from one row per open
@@ -25,16 +26,23 @@ export type BoardRow = {
     involved: readonly string[];
     /** Someone other than its authors has endorsed it, given feedback or looked at it. */
     reviewed: boolean;
+    assignment?: AssignmentView;
     suggestions: readonly BoardSuggestion[];
 };
 
-export type BoardFilter = "all" | "mine" | "never";
+export type BoardFilter = "all" | "mine" | "never" | "assigned" | "unassigned";
 
 /** The rows the board lists, in its order: stuck first, then by the longest wait. */
 export function boardRows(rows: readonly BoardRow[], filter: BoardFilter, viewer: string | null, now: number): BoardRow[] {
     return rows
-        .filter(row => row.turn === "reviewers" || row.turn === "editor")
-        .filter(row => filter === "all" || (filter === "mine" ? viewer !== null && row.involved.includes(viewer) : !row.reviewed))
+        .filter(row => {
+            if (filter === "assigned") return viewer !== null && row.assignment?.id === viewer;
+            if (row.turn !== "reviewers" && row.turn !== "editor") return false;
+            if (filter === "unassigned") return row.assignment?.id === null;
+            if (filter === "mine") return viewer !== null && row.involved.includes(viewer);
+            if (filter === "never") return !row.reviewed;
+            return true;
+        })
         .sort((a, b) => {
             const stuckA = isStuck(a, now), stuckB = isStuck(b, now);
             if (stuckA !== stuckB) return stuckA ? -1 : 1;
@@ -55,10 +63,11 @@ export function waited(since: number | null, now: number): string {
     return hours >= 1 ? `${hours} hour${hours === 1 ? "" : "s"}` : "just now";
 }
 
-function rowLine(row: BoardRow, now: number): string {
+export function rowLine(row: BoardRow, now: number): string {
     const name = row.name.replace(/[[\]]/g, "").slice(0, 80) || "Unnamed";
     const wait = waited(row.waitingSince, now);
-    return `• [${name}](${row.url}) · ${row.line}${wait ? ` · ${wait}` : ""}`;
+    const assignment = row.assignment ? ` · ${assignmentLine(row.assignment)}` : "";
+    return `• [${name}](${row.url}) · ${row.line}${wait ? ` · ${wait}` : ""}${assignment}`;
 }
 
 /** The board's sections as Markdown lines, cut to fit an embed (4,096 characters). */
@@ -68,6 +77,7 @@ export function boardText(rows: readonly BoardRow[], filter: BoardFilter, viewer
         ["Stuck (waiting 7 days or more)", listed.filter(row => isStuck(row, now))],
         ["Waiting on reviewers", listed.filter(row => !isStuck(row, now) && row.turn === "reviewers")],
         ["Waiting on an editor", listed.filter(row => !isStuck(row, now) && row.turn === "editor")],
+        ["Waiting on the author", listed.filter(row => !isStuck(row, now) && row.turn === "author")],
     ];
     const out: string[] = [];
     let shown = 0;
@@ -78,6 +88,10 @@ export function boardText(rows: readonly BoardRow[], filter: BoardFilter, viewer
         return true;
     };
     if (listed.length === 0) push(filter === "all" ? "Nothing is waiting on reviewers or editors." : "Nothing matches.");
+    if (filter === "all" && listed.some(row => row.assignment)) {
+        const unassigned = listed.filter(row => row.assignment?.id === null).length;
+        push(`${unassigned} unassigned · /review queue filter:assigned for your reviews`);
+    }
     for (const [title, group] of groups) {
         if (group.length === 0) continue;
         if (!push(`**${title}**`)) break;
@@ -135,5 +149,9 @@ export function digestNumbers(rows: readonly BoardRow[], now: number): DigestNum
 
 /** What a reviewer's own digest lists: the waiting submissions they have not endorsed and did not write. */
 export function waitingOn(rows: readonly BoardRow[], reviewer: string, endorsedBy: (row: BoardRow) => readonly string[], authoredBy: (row: BoardRow) => readonly string[], now: number): BoardRow[] {
-    return boardRows(rows, "all", null, now).filter(row => row.turn === "reviewers" && !endorsedBy(row).includes(reviewer) && !authoredBy(row).includes(reviewer));
+    return boardRows(rows, "all", null, now).filter(row => {
+        if (authoredBy(row).includes(reviewer)) return false;
+        if (row.assignment?.id === reviewer) return true;
+        return row.turn === "reviewers" && !endorsedBy(row).includes(reviewer);
+    }).sort((a, b) => Number(b.assignment?.id === reviewer) - Number(a.assignment?.id === reviewer));
 }

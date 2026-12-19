@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { boardRows, boardText, digestNumbers, median, STUCK_MS, waitingOn, type BoardRow } from "./ReviewBoard.js";
+import { assignmentView, rankEditors } from "./AssignmentRules.js";
 
 const DAY = 86_400_000;
 const NOW = 100 * DAY;
@@ -58,4 +59,32 @@ test("the digest's numbers: backlog, median wait, stuck, the oldest three; and a
     const endorsers = new Map([["a", ["10"]]]);
     const authors = new Map([["b", ["10"]]]);
     assert.deepEqual(waitingOn(rows, "10", entry => endorsers.get(entry.id) ?? [], entry => authors.get(entry.id) ?? [], NOW).map(entry => entry.id), ["c"]);
+});
+
+test("editor filters include owned work waiting for its author and show unassigned review work separately", () => {
+    const assigned = assignmentView("e", [], { e: { at: NOW, revisionId: "1" } }, "2");
+    const open = assignmentView("", [], {}, "1");
+    const rows = [
+        row("a", { assignment: assigned, turn: "author" }),
+        row("b", { assignment: open }),
+        row("c", { assignment: assigned, turn: "editor" }),
+        row("d", { assignment: open, turn: "author" }),
+    ];
+    assert.deepEqual(boardRows(rows, "assigned", "e", NOW).map(item => item.id), ["a", "c"]);
+    assert.deepEqual(boardRows(rows, "unassigned", "e", NOW).map(item => item.id), ["b"]);
+    assert.match(boardText(rows, "assigned", "e", NOW), /draft changed since last look/);
+    assert.match(boardText(rows, "all", null, NOW), /1 unassigned/);
+    assert.deepEqual(waitingOn(rows, "e", () => [], () => [], NOW).map(item => item.id), ["c", "b"]);
+    assert.equal(assignmentView("e", [{ by: "bot", action: "automatic", at: NOW, from: null, to: "e" }], { e: { at: NOW - DAY, revisionId: "1" } }, "1").seen, "new");
+});
+
+test("lightest workload first, then area of interest, then longest since an assignment", () => {
+    const base = { name: "", active: 1, lastAssigned: 0, interested: false, limit: null };
+    const ranked = rankEditors([
+        { ...base, id: "regular" }, { ...base, id: "full", limit: 1 },
+        { ...base, id: "recent", interested: true, lastAssigned: 20 },
+        { ...base, id: "earlier", interested: true, lastAssigned: 10 },
+        { ...base, id: "free", active: 0 },
+    ]);
+    assert.deepEqual(ranked.map(editor => editor.id), ["free", "earlier", "recent", "regular"]);
 });

@@ -123,6 +123,16 @@ export type PendingPayload =
 /** When each person last looked at the submission (their last panel visit or message), for "since you last looked". */
 export type LastLooked = Record<Snowflake, { at: number; revisionId: Snowflake | null }>;
 
+/** A staff-visible handoff record. Older submissions can have an assigned editor without any history. */
+export type EditorChange = {
+    at: number;
+    by: Snowflake | "bot";
+    from: Snowflake | null;
+    to: Snowflake | null;
+    action: "automatic" | "claim" | "assign" | "handoff" | "release" | "ineligible" | "closed";
+    note?: string;
+};
+
 /** The submission agent's own bookkeeping (§11.5). */
 export type AgentState = {
     /** Tokens spent on this submission. */

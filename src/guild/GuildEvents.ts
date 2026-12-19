@@ -1,6 +1,7 @@
 import { AnyThreadChannel, ChannelType, GuildAuditLogsEntry, GuildChannel, GuildMember, Message, PartialGuildMember, PartialMessage, Role, Snowflake } from "discord.js";
 import fs from "fs/promises";
 import { GuildConfigs } from "../config/GuildConfigs.js";
+import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
@@ -75,10 +76,20 @@ export class GuildEvents {
 
     handleMemberUpdate(oldMember: GuildMember | PartialGuildMember, newMember: GuildMember) {
         this.services.antiNuke.handleMemberUpdate(oldMember, newMember).catch(e => console.error('Error handling member update:', e));
+        if (!isFeatureOn(this.guildHolder, "editorAssignments")) return;
+        const roles = this.guildHolder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROLE_IDS);
+        if (roles.some(role => oldMember.roles.cache.has(role)) && !roles.some(role => newMember.roles.cache.has(role))) {
+            this.checkAssignments(newMember.id);
+        }
     }
 
     handleMemberRemove(member: GuildMember | PartialGuildMember) {
         this.services.antiNuke.handleMemberRemove(member).catch(e => console.error('Error handling member remove:', e));
+        if (isFeatureOn(this.guildHolder, "editorAssignments")) this.checkAssignments(member.id);
+    }
+
+    private checkAssignments(memberId: Snowflake) {
+        this.guildHolder.getEditorRotation().reconcile(memberId).catch(error => console.error("Could not reassign editor work:", error));
     }
 
     /**

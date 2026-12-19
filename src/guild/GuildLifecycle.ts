@@ -88,6 +88,10 @@ export class GuildLifecycle {
     public async dayTasks() {
         await this.services.thanks.purgeThanksBuffer();
 
+        await this.guildHolder.getEditorRotation().reconcile().catch(error => {
+            console.error("Could not check open editor assignments:", error);
+        });
+
         // The guide agent's weekly run, where testingGuides is on (plan §5.4).
         await guideAgentIfDue(this.guildHolder).catch(e => {
             console.error('Error running the guide agent:', e);
