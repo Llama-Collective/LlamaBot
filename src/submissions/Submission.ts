@@ -18,6 +18,8 @@ import { SubmissionMedia } from "./SubmissionMedia.js";
 import { sendNotificationsToSubscribers } from "./SubmissionNotifications.js";
 import { checkStatusMessage, updateTags } from "./SubmissionPanel.js";
 import { SubmissionPublishing } from "./SubmissionPublishing.js";
+import type { ConversationSource } from "./SubmissionState.js";
+import type { SubmissionRecords } from "../utils/MarkdownUtils.js";
 
 /**
  * One submission thread: its settings (submission.json), revisions and files. This is the facade every handler uses;
@@ -58,7 +60,7 @@ export class Submission {
     /**
      * Called when the submission is created from nothing
      */
-    public async init() {
+    public async init(conversation?: { source: ConversationSource; records: SubmissionRecords }) {
         // Set initial config values
         const channel = await this.getSubmissionChannel(true);
         if (channel) {
@@ -68,8 +70,17 @@ export class Submission {
         }
         this.config.setConfig(SubmissionConfigs.STATUS, SubmissionConfigs.STATUS.default);
 
+        if (conversation) {
+            this.config.setConfig(SubmissionConfigs.CONVERSATION, conversation.source);
+            await this.save();
+        }
         await this.checkStatusMessage();
-        this.checkLLMExtraction();
+        if (conversation) {
+            await this.extraction.postFirstDraft(conversation.records);
+            await this.save();
+        } else {
+            this.checkLLMExtraction();
+        }
         await runStartHooks(this);
     }
 

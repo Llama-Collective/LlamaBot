@@ -2,6 +2,8 @@ import { AnyThreadChannel, ChannelType, GuildAuditLogsEntry, GuildChannel, Guild
 import fs from "fs/promises";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { isFeatureOn } from "../features/Features.js";
+import { conversationRequest } from "../conversation/ConversationRules.js";
+import { forgetConversationThread, handleConversationRequest } from "../conversation/ConversationSubmission.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
@@ -97,6 +99,18 @@ export class GuildEvents {
      */
     public async handleMessage(message: Message) {
         if (message.author.bot || message.system) return; // skip bot messages
+
+        if (isFeatureOn(this.guildHolder, "conversationSubmissions") && !message.webhookId && !message.messageSnapshots?.size && message.inGuild()) {
+            const request = conversationRequest(message.content, message.client.user.id, message.guild.members.me?.roles.botRole?.id);
+            if (request) {
+                if (await this.services.antiSpam.handleMessage(message)) return;
+                const parent = message.channel.isThread() ? message.channel.parentId : null;
+                const managed = !!parent && (parent === this.guildHolder.getSubmissionsChannelId() ||
+                    parent === this.getDictionaryChannelId() || this.isArchiveChannel(parent));
+                await handleConversationRequest(this.guildHolder, message, request, managed);
+                return;
+            }
+        }
 
         // Handle message inside archived post
         if (message.channel.isThread() && this.isArchiveChannel(message.channel.parentId)) {
@@ -197,6 +211,7 @@ export class GuildEvents {
 
         // Handle submission thread deletion
         if (thread.parentId === this.guildHolder.getSubmissionsChannelId()) {
+            forgetConversationThread(this.guildHolder, thread.id);
             const submissions = this.guildHolder.getSubmissionsManager();
             const submissionId = thread.id;
             try {

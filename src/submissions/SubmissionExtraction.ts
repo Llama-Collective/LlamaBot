@@ -10,6 +10,7 @@ import { Revision, RevisionType } from "./Revision.js";
 import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { hasRequiredSettings } from "./SubmissionRules.js";
+import type { SubmissionRecords } from "../utils/MarkdownUtils.js";
 
 /**
  * A submission's first draft: the AI extracts the post from the thread's starter message while the author fills in
@@ -28,6 +29,7 @@ export class SubmissionExtraction {
 
     public async checkLLMExtraction() {
         const submission = this.submission;
+        if (submission.getConfigManager().getConfig(SubmissionConfigs.CONVERSATION)) return;
         // If we already have extraction results, no need to check again
         if (this.extractionResults) {
             return;
@@ -138,6 +140,18 @@ export class SubmissionExtraction {
 
         await submission.statusUpdated();
         return posted;
+    }
+
+    /** A requested conversation draft starts immediately. The normal checklist still gates endorsement and publication. */
+    public async postFirstDraft(records: SubmissionRecords): Promise<void> {
+        const submission = this.submission;
+        if (submission.getRevisionsManager().getRevisionsList().length) return;
+        const references = await tagReferencesInSubmissionRecords(records, [], submission.getGuildHolder(), submission.getId()).catch(() => []);
+        await postRevision(submission, {
+            type: RevisionType.Initial, parentRevision: null, timestamp: Date.now(), records, references, styles: {},
+        }, { by: null, source: "extraction", summary: "drafted from a conversation", redrawCurrent: true }, true);
+        await submission.statusUpdated();
+        await suggestTestWithCrea(submission);
     }
 
     /** Posts the first draft once the settings are complete and the extraction has finished (or failed). */

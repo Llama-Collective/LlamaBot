@@ -40,9 +40,10 @@ import { digestText } from '../review/StaffDigest.js';
 import { RevisionType } from '../submissions/Revision.js';
 import { changeFacts, draftAnnouncement } from '../announce/AnnouncementDraft.js';
 import { checkDraft } from '../announce/AnnouncementCheck.js';
+import { checkConversation } from './conversationScenario.js';
 import { assertTestGuildOnly, check, cleanupExample, endorseAsBot, fillSubmission, finish, startSubmission, testGuild, waitFor } from './scenarioKit.js';
 
-const FEATURES: BotFeature[] = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements', 'reviewBoard', 'editorAssignments', 'archiveHealth', 'testingGuides'];
+const FEATURES: BotFeature[] = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements', 'reviewBoard', 'editorAssignments', 'archiveHealth', 'testingGuides', 'conversationSubmissions'];
 
 async function botMessages(thread: ThreadChannel, botId: string): Promise<Message[]> {
     const fetched = await thread.messages.fetch({ limit: 100 });
@@ -163,6 +164,8 @@ async function main(): Promise<void> {
         check('Discord registered the assignment and guide controls', ['editor', 'capacity', 'workload', 'queue', 'health', 'tidy']
             .every(name => commandOptions('review').some(option => option.name === name)) && commandOptions('guide').some(option => option.name === 'review'));
         const settings = JSON.stringify(commandOptions('mwa').find(option => option.name === 'setconfig'));
+        check('Discord exposes the conversation submission switch to admins',
+            !!JSON.stringify(commandOptions('mwa').find(option => option.name === 'setfeature'))?.includes('conversationSubmissions'));
         check('Discord lets admins choose the review board, digest channels and guide role',
             ['reviewboardchannel', 'digestchannel', 'guidedigestchannel', 'guidemaintainerrole'].every(name => settings?.includes(`"${name}"`)));
         await submission.run(() => holder.getEditorRotation().change(submission, { action: 'claim', by: botId, manage: true }));
@@ -297,6 +300,9 @@ async function main(): Promise<void> {
                 guideContext([{ ...item, status: 'accepted' }], item.scope.category, [])[0]?.id === item.id);
         }
         check('the example did not change the shared guide', JSON.stringify(await readGuides(holder)) === JSON.stringify(storedGuides));
+
+        // Decision 127: the two example messages and their own files become a second disposable submission.
+        await checkConversation(holder, thread, posted);
 
         // Clean up.
         await submission.run(async () => {

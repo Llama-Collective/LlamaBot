@@ -10,13 +10,14 @@ import { DiscordPostReference } from "../archive/ArchiveEntry.js";
 import { Reference } from "../utils/ReferenceUtils.js";
 import type { CreaRecordState } from "../crea/CreaRecord.js";
 import type { CreaPublishChoice } from "../crea/CreaPublish.js";
-import type { AgentState, AnnouncementDraft, Candidate, EditorChange, EntryRelation, FeedbackItem, LabelledMessage, LastLooked, PendingChange, RevisionLine, StaffSuggestion } from "./SubmissionState.js";
+import type { AgentState, AnnouncementDraft, Candidate, ConversationSource, EditorChange, EntryRelation, FeedbackItem, LabelledMessage, LastLooked, PendingChange, RevisionLine, StaffSuggestion } from "./SubmissionState.js";
 
 export const SubmissionConfigs = {
     /**
      * Name of the submission
      */
     NAME: new Config<string>("name", ""),
+    CONVERSATION: new Config<ConversationSource | null>("conversation_source", null, isObjectOrNull),
 
     /**
      * Authors of the submission

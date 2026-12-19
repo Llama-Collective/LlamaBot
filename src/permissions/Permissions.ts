@@ -108,17 +108,17 @@ export function isEditor(interaction: Interaction, guildHolder: GuildHolder): bo
     if (!interaction.member || !interaction.inCachedGuild()) {
         return false
     }
-    const member = interaction.member;
-    const editorRoleIds = guildHolder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROLE_IDS);
-    if (!editorRoleIds || editorRoleIds.length === 0) {
-        return false;
-    }
-    for (const roleId of editorRoleIds) {
-        if (member.roles.cache.has(roleId)) {
-            return true;
-        }
-    }
-    return false;
+    return hasEditorRole(interaction.member, guildHolder);
+}
+
+function hasEditorRole(member: GuildMember, holder: GuildHolder): boolean {
+    return holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROLE_IDS).some(role => member.roles.cache.has(role));
+}
+
+/** A person writing a staff request in chat. An endorsement or being an author alone is insufficient. */
+export function memberIsStaff(member: GuildMember, holder: GuildHolder): boolean {
+    return member.id === SysAdmin || member.permissions.has(PermissionFlagsBits.Administrator)
+        || member.permissions.has(PermissionFlagsBits.ManageMessages) || hasEditorRole(member, holder);
 }
 
 
@@ -144,10 +144,9 @@ export function canEditSubmission(interaction: Interaction, submission: Submissi
  * button): the same roles and the same authorship. `threadOwnerId` is the submission thread's owner.
  */
 export function memberCanEditSubmission(member: GuildMember, submission: Submission, threadOwnerId: Snowflake | null): boolean {
-    if (member.id === SysAdmin) return true;
-    if (member.permissions.has(PermissionFlagsBits.Administrator) || member.permissions.has(PermissionFlagsBits.ManageMessages)) return true;
+    if (memberIsStaff(member, submission.getGuildHolder())) return true;
     const config = submission.getGuildHolder().getConfigManager();
-    const roles = [...config.getConfig(GuildConfigs.EDITOR_ROLE_IDS), ...config.getConfig(GuildConfigs.ENDORSE_ROLE_IDS)];
+    const roles = config.getConfig(GuildConfigs.ENDORSE_ROLE_IDS);
     if (roles.some(roleId => member.roles.cache.has(roleId))) return true;
     if (threadOwnerId !== null && member.id === threadOwnerId) return true;
     const authors = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) ?? [];

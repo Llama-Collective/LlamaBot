@@ -4,6 +4,7 @@ import { feedbackFor } from "../agent/FeedbackAccess.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import { submissionContact } from "../submissions/SubmissionContact.js";
 import { countedEndorsers, hasRequiredSettings } from "../submissions/SubmissionRules.js";
 import { isDiscordAuthor } from "../utils/AuthorUtils.js";
 import { deriveTurn, type TurnSetting, type TurnSnapshot, type TurnState, type TurnStatus } from "./TurnState.js";
@@ -38,7 +39,8 @@ export async function readTurnSnapshot(submission: Submission, now: number = Dat
 
     const authorIds = new Set((authors ?? []).filter(author => !author.dontDisplay).filter(isDiscordAuthor).map(author => author.id));
     const channel = await submission.getSubmissionChannel(true).catch(() => null);
-    if (channel?.ownerId) authorIds.add(channel.ownerId);
+    const contact = submissionContact(submission, channel?.ownerId);
+    if (contact) authorIds.add(contact);
 
     const currentRef = submission.getRevisionsManager().getCurrentRevision();
     let currentRevision: TurnSnapshot["currentRevision"] = null;

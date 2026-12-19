@@ -212,11 +212,18 @@ export function getAttachmentsFromMessage(message: Message, attachments: BaseAtt
     return attachments;
 }
 
-export async function getAllAttachments(channel: TextThreadChannel, selfID: Snowflake): Promise<BaseAttachment[]> {
+export async function getAllAttachments(channel: TextThreadChannel, selfID: Snowflake, starterAuthors?: ReadonlyMap<string, Author>): Promise<BaseAttachment[]> {
     let attachments: Attachment[] = [];
 
     await iterateAllMessages(channel, async (message: Message) => {
         if (message.author.id === selfID) {
+            // A copied conversation's starter is the sole exception. Preserve the original uploader.
+            if (message.id === channel.id && starterAuthors?.size) {
+                for (const file of getAttachmentsFromMessage(message)) {
+                    const uploader = starterAuthors.get(file.name);
+                    if (uploader && file.source === AttachmentSource.MessageAttachment) attachments.push({ ...file, author: uploader });
+                }
+            }
             return true;
         }
         // Get attachments from the message

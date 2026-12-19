@@ -1,3 +1,4 @@
+import { submissionContact } from "../submissions/SubmissionContact.js";
 import { ChannelType, type Message, type Snowflake } from "discord.js";
 import { z } from "zod";
 import { isFeatureOn } from "../features/Features.js";
@@ -108,9 +109,10 @@ export async function runFeedbackBatch(submission: Submission, readBotMessages =
     const messages = all.filter(message => !message.system && (readBotMessages ? message.content.length > 0 && !message.content.startsWith("-# ") : !message.author.bot));
     const last = all[all.length - 1]?.id;
 
+    const contact = submissionContact(submission, thread.ownerId);
     const authorIds = [...new Set([
         ...(config.getConfig(SubmissionConfigs.AUTHORS) ?? []).flatMap(author => "id" in author && author.id ? [author.id] : []),
-        ...(thread.ownerId ? [thread.ownerId] : []),
+        ...(contact ? [contact] : []),
     ])];
     const agentState = config.getConfig(SubmissionConfigs.AGENT);
     const feedbackAt = agentState?.feedbackAt ?? 0;

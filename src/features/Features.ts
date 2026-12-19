@@ -22,6 +22,7 @@ export const BOT_FEATURES = {
     /** §11.6.2: whose turn it is, the staff review board, /review queue and the weekly digest. */
     reviewBoard: "The staff review board, /review queue and the weekly digest",
     editorAssignments: "Assign by workload, claim and hand off reviews, and set personal capacity",
+    conversationSubmissions: "Let editors and staff mention LlamaBot to create a draft from a conversation",
     /** §11.8: update announcements and commit messages drafted by AI, confirmed at publish. */
     aiAnnouncements: "Draft update announcements with AI, confirmed by the person publishing",
     /** §11.9: relations, version ranges, saved figures, link checks, alt text and tidiness on the board. */

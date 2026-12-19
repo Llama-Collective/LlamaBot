@@ -75,7 +75,10 @@ export class StarterEmbed {
 
         embed.setTitle('Submission Status')
 
-        let description = 'Thank you for submitting your work! Before we can publish your submission, the following needs to be completed:'
+        const source = configs.getConfig(SubmissionConfigs.CONVERSATION);
+        let description = source
+            ? `From [this conversation](https://discord.com/channels/${submissionChannel.guildId}/${source.channelId}/${source.messages[0]}) · requested by <@${source.requestedBy}>`
+            : 'Thank you for submitting your work! Before we can publish your submission, the following needs to be completed:'
         description += '\n\n**Submission Progress**\n'
 
         if (authors !== null) {
@@ -124,7 +127,7 @@ export class StarterEmbed {
         }
 
         if (status === SubmissionStatus.WAITING) {
-            description += `:pray: Waiting for <@${submissionChannel.ownerId}> to publish the submission\n`
+            description += `:pray: Waiting for <@${source?.requestedBy ?? submissionChannel.ownerId}> to publish the submission\n`
         } else if (status === SubmissionStatus.ACCEPTED) {
             description += `:tada: Published at ${submission.getConfigManager().getConfig(SubmissionConfigs.POST)?.threadURL}\n`
         } else if (status === SubmissionStatus.REJECTED) {

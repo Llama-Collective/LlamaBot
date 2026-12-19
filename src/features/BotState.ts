@@ -44,6 +44,8 @@ export const BotStateConfigs = {
     EDITOR_CAPACITY: new Config<Record<string, number>>("editor_capacity", {}),
     /** Time each editor was last given a review, including work that has since closed. */
     LAST_ASSIGNED: new Config<Record<string, number>>("editor_last_assigned", {}),
+    /** A source selection maps to the forum post the bot already created. No conversation text lives here. */
+    CONVERSATION_THREADS: new Config<Record<string, string>>("conversation_threads", {}),
 };
 
 export type ReviewState = { digestWeek?: string };

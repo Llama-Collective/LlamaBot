@@ -10,6 +10,7 @@ import { markBoardDirty } from "../review/BoardMessage.js";
 import { openSubmissions } from "../review/OpenSubmissions.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import { submissionContact } from "../submissions/SubmissionContact.js";
 import { isOpenStatus } from "../submissions/SubmissionRules.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import type { EditorChange } from "../submissions/SubmissionState.js";
@@ -70,7 +71,7 @@ export class EditorRotation {
     }
 
     canReview(submission: Submission, channel: TextThreadChannel, member: GuildMember): boolean {
-        if (member.user.bot || member.id === channel.ownerId) return false;
+        if (member.user.bot || member.id === channel.ownerId || member.id === submissionContact(submission, channel.ownerId)) return false;
         const authors = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) ?? [];
         if (authors.some(author => isDiscordAuthor(author) && author.id === member.id)) return false;
         return !!channel.permissionsFor(member)?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory]);

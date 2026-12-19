@@ -7,6 +7,8 @@ import type { Attachment, BaseAttachment } from "./Attachment.js";
 import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { draftAltText } from "../health/AltText.js";
+import { getDiscordAuthorsFromIDs } from "../utils/AuthorLookup.js";
+import { AuthorType, type Author } from "./Author.js";
 
 /**
  * A submission's files: the attachments found in its thread (cached for five minutes), and the images and
@@ -23,7 +25,17 @@ export class SubmissionMedia {
             if (!channel) {
                 throw new Error('Submission channel not found');
             }
-            return await getAllAttachments(channel, submission.getGuildHolder().getBot().client.user?.id || '');
+            const holder = submission.getGuildHolder();
+            const uploads = submission.getConfigManager().getConfig(SubmissionConfigs.CONVERSATION)?.uploads ?? [];
+            const starterAuthors = new Map<string, Author>();
+            if (uploads.length) {
+                const authors = await getDiscordAuthorsFromIDs(holder, [...new Set(uploads.map(file => file.by))]);
+                for (const { name, by } of uploads) {
+                    const author = authors.find(candidate => candidate.id === by);
+                    starterAuthors.set(name, author ?? { type: AuthorType.DiscordDeleted, id: by, username: "Unknown uploader" });
+                }
+            }
+            return getAllAttachments(channel, holder.getBot().client.user?.id || '', starterAuthors);
         });
     }
 
@@ -92,7 +104,7 @@ export class SubmissionMedia {
         }
     }
 
-    /** Every attachment posted in the thread (by anyone but the bot), cached for five minutes. */
+    /** Member uploads and attributed conversation starter files, cached for five minutes. */
     public getAttachments(): Promise<BaseAttachment[]> {
         return this.cachedAttachments.get();
     }

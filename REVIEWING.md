@@ -1,5 +1,38 @@
 # Reviewing submissions in LlamaBot
 
+## Start a submission from chat
+
+Reply to the first message about a design and type **@LlamaBot make a submission**.
+Use Discord’s mention picker. Editors, moderators with Manage Messages and admins can
+do this. The bot posts an editable draft and replies with a link to the new submission.
+The discussion stays in place. Repeating the request brings back the same link.
+
+| What to select | What to send |
+| --- | --- |
+| From the message you reply to through the end of the discussion | `@LlamaBot make a new submission from this conversation` |
+| The latest eight human messages, with your own title | `@LlamaBot make a submission from the last 8 messages title: Hopper sorter` |
+| A precise range | Use **Apps → Mark Convo Start** and **Mark Convo End** on the two messages. Within 15 minutes, send `@LlamaBot submit the marked messages` in that channel. |
+| A short public thread | `@LlamaBot submit this thread` |
+
+In a text channel, a request without a selection takes up to 20 human messages
+from the past 30 minutes, stopping at a ten-minute gap. In a public thread it takes
+the thread. Choose a specific range in an existing submission, archive or dictionary
+thread. A selection can cover up to 50 human messages within the last 100 Discord
+messages up to its endpoint. You can also paste a same-channel message link after
+`@LlamaBot make a submission from` to choose where to start.
+
+The bot skips commands, bots, forwarded messages and spoilers. It checks access to
+both places. Private threads are excluded. Restricted channels must have matching
+read permissions in the submissions forum. The bot links the original messages and
+copies up to ten supported Discord uploads totaling at most 9 MiB, preferring
+schematics and newer versions. Other files stay accessible at the source.
+
+Review the draft, confirm design credit and choose files, channel and tags in the
+panel. An uploader is only a candidate for credit. The person who asked for the
+draft gets the checklist and is excluded from editor assignment on that submission.
+The usual endorsement and publishing steps still apply. If the model is unavailable
+or the budget is exhausted, the first draft uses excerpts you can edit.
+
 ## Pick up a review
 
 Start with **/review brief** for an overview of your archive and current work. Use
@@ -77,6 +110,9 @@ item in place until a maintainer acts. `/guide charter` sets the criteria and
    `guidedigestchannel` for shared guide decisions, `guidemaintainerrole` to
    include additional maintainers, and `agentmonthlytokens` to cap model spending.
    The private guide review works without a digest channel.
+6. Enable chat requests with `/mwa setfeature feature:conversationSubmissions enabled:true`.
+   The bot needs channel history, forum posting, thread messages and embed permissions.
+   Give it Attach Files to copy uploads. Enable `submissionAgent` for checklist suggestions.
 
 All new features start off. Turning a feature off preserves its history. An archive
 using the original rotation keeps it until it enables `editorAssignments`.

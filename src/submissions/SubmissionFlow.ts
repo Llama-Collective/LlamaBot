@@ -1,3 +1,4 @@
+import { submissionContact } from "./SubmissionContact.js";
 import { ActionRowBuilder, ButtonBuilder, escapeMarkdown } from "discord.js";
 import { PublishButton } from "../components/buttons/PublishButton.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -84,6 +85,7 @@ export async function statusUpdated(submission: Submission) {
             throw new Error('Submission channel not found');
         }
 
+        const contact = submissionContact(submission, channel.ownerId);
         const wasArchived = channel.archived;
         if (wasArchived) {
             await channel.setArchived(false);
@@ -117,7 +119,7 @@ export async function statusUpdated(submission: Submission) {
                 // quietBot: nobody is told; the panel and the review board carry it.
                 if (routeNotice(guildHolder, 'status', channel.id) === 'post') {
                     await Notifier.send('status', channel, {
-                        content: `<@${channel.ownerId}> Your submission now requires endorsement before it can be published. Please wait for the endorsers to review it. Do not ping them directly, they will review it when they have time.`,
+                        content: `<@${contact}> Your submission now requires endorsement before it can be published. Please wait for the endorsers to review it. Do not ping them directly, they will review it when they have time.`,
                     });
                 }
                 if (areEndorsersRequired(submission)) {
@@ -133,8 +135,8 @@ export async function statusUpdated(submission: Submission) {
                 // quietBot: the owner was told when the hold was placed; the panel shows it.
                 if (routeNotice(guildHolder, 'status', channel.id) === 'post') {
                     await Notifier.send('status', channel, {
-                        content: `<@${channel.ownerId}> Your submission is now ready to be published, but it is currently on hold. Editors must release the hold before it can be published. The reason for the hold is: ${escapeMarkdown(config.getConfig(SubmissionConfigs.HOLD_REASON)) || 'No reason provided.'}`,
-                        allowedMentions: { parse: [], users: channel.ownerId ? [channel.ownerId] : [] },
+                        content: `<@${contact}> Your submission is now ready to be published, but it is currently on hold. Editors must release the hold before it can be published. The reason for the hold is: ${escapeMarkdown(config.getConfig(SubmissionConfigs.HOLD_REASON)) || 'No reason provided.'}`,
+                        allowedMentions: { parse: [], users: contact ? [contact] : [] },
                     });
                 }
             } else {
@@ -142,7 +144,7 @@ export async function statusUpdated(submission: Submission) {
                     const publishButton = new PublishButton().getBuilder(false);
 
                     await Notifier.send('status', channel, {
-                        content: `<@${channel.ownerId}> Congratulations! Your submission is now ready to be published! Click the button below to proceed.`,
+                        content: `<@${contact}> Congratulations! Your submission is now ready to be published! Click the button below to proceed.`,
                         components: [new ActionRowBuilder<ButtonBuilder>().addComponents(publishButton)]
                     });
                 } else {
@@ -170,7 +172,7 @@ export async function statusUpdated(submission: Submission) {
             const assigned = config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR);
             if (!isOpenStatus(config.getConfig(SubmissionConfigs.STATUS)) && assigned) {
                 await rotation.change(submission, { action: "closed", by: "bot" });
-            } else if (assigned && (assigned === channel.ownerId || updatedAuthors.some(author => "id" in author && author.id === assigned))) {
+            } else if (assigned && (assigned === contact || updatedAuthors.some(author => "id" in author && author.id === assigned))) {
                 await rotation.change(submission, { action: "ineligible", by: "bot" });
             } else if (next === SubmissionStatus.NEED_ENDORSEMENT && !assigned) {
                 // A post already ready for the author to publish does not need a new volunteer.

@@ -1,3 +1,5 @@
+import { isFeatureOn } from "../features/Features.js";
+import { isAdmin, isEditor } from "../permissions/Permissions.js";
 import { InteractionContextType, ApplicationCommandType, ContextMenuCommandInteraction, ContextMenuCommandBuilder, MessageFlags } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { replyEphemeral } from "../utils/Util.js";
@@ -25,14 +27,15 @@ export class MoveConvoEndContextCommand implements ContextMenuCommand {
             return;
         }
 
-        // check perms
-        if (!interaction.memberPermissions.has('ManageMessages')) {
-            await replyEphemeral(interaction, 'You do not have permission to use this command!');
+        if (!interaction.isMessageContextMenuCommand()) {
+            await replyEphemeral(interaction, 'This command can only be used on messages.');
             return;
         }
 
-        if (!interaction.isMessageContextMenuCommand()) {
-            await replyEphemeral(interaction, 'This command can only be used on messages.');
+        // check perms
+        const canMark = isFeatureOn(guildHolder, "conversationSubmissions") && (isEditor(interaction, guildHolder) || isAdmin(interaction));
+        if (!interaction.memberPermissions.has('ManageMessages') && !canMark) {
+            await replyEphemeral(interaction, 'You do not have permission to use this command!');
             return;
         }
 

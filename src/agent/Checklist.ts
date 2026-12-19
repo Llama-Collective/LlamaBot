@@ -26,7 +26,7 @@ const ANSWER = z.object({
         userId: z.string().nullable().describe("The Discord user id, for the owner or a mentioned user; null for a named person not on Discord."),
         name: z.string().nullable().describe("For a person named in the text but not mentioned: the name exactly as written; else null."),
         reason: z.string().describe("Why, in a few words."),
-    })).describe("Who designed the device. The poster is an author unless the text says otherwise."),
+    })).describe("Who designed the device. Follow the credit rules in the instructions."),
     channelId: z.string().nullable().describe("The id of the archive channel that fits best, or null if none fits."),
     channelReason: z.string(),
     tagIds: z.array(z.string()).describe("Ids of tags offered by the chosen channel that clearly apply; at most 5."),
@@ -49,7 +49,8 @@ async function fillChecklist(submission: Submission): Promise<void> {
     const thread = await submission.getSubmissionChannel(true);
     const starter = thread ? await thread.fetchStarterMessage().catch(() => null) : null;
     if (!thread || !starter || !thread.ownerId) return;
-    const ownerId: Snowflake = thread.ownerId;
+    const source = submission.getConfigManager().getConfig(SubmissionConfigs.CONVERSATION);
+    const ownerId: Snowflake = source?.requestedBy ?? thread.ownerId;
 
     const botId = holder.getBot().client.user?.id;
     const mentioned = [...starter.mentions.users.values()].filter(user => user.id !== botId && !user.bot);
@@ -72,12 +73,14 @@ async function fillChecklist(submission: Submission): Promise<void> {
     const answer = await runAgent({
         holder,
         chargeTo: submission.getId(),
-        instructions: INSTRUCTIONS,
+        instructions: INSTRUCTIONS + (source
+            ? "\nThis is a copied discussion. The poster is the staff organizer. A contributor or uploader is not necessarily a designer. Only suggest a contributor if the text explicitly credits them as a designer. When in doubt leave authors empty for manual confirmation."
+            : "\nThe poster is an author unless the text says otherwise."),
         material: {
             thread_title: thread.name,
             starter_text: starter.content.slice(0, 6000),
             poster: `${ownerId}: ${owner?.displayName ?? "the thread's owner"}`,
-            mentioned_users: mentioned.map(user => `${user.id}: ${user.displayName}`).join("\n") || "none",
+            mentioned_users: source ? source.contributors.join("\n") : mentioned.map(user => `${user.id}: ${user.displayName}`).join("\n") || "none",
             starter_files: files.map(file => `${file.id} | ${file.name} | ${file.image ? "image" : file.contentType} | ${line(file.description, 200)}`).join("\n") || "none",
             archive_channels: channelLines.join("\n"),
         },
@@ -86,9 +89,12 @@ async function fillChecklist(submission: Submission): Promise<void> {
     });
     if (!answer) return;
 
+    if (source) {
+        answer.authors = answer.authors.filter(person => person.userId && person.userId !== botId && source.contributors.includes(person.userId));
+    }
     const picks = validateChecklistPicks(answer, {
         ownerId,
-        mentionedIds: mentioned.map(user => user.id),
+        mentionedIds: source?.contributors ?? mentioned.map(user => user.id),
         text: starter.content,
         files,
         channels,

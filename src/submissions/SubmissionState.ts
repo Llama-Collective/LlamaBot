@@ -12,6 +12,20 @@ import type { StyleInfo, SubmissionRecords } from "../utils/MarkdownUtils.js";
 /** How a revision came to be (stored in the revision file; absent on revisions made before §16.7). */
 export type RevisionSource = "extraction" | "manual" | "ai-edit" | "trivial" | "adopt" | "restore";
 
+/** The human responsible for the checklist and the source of a bot-created submission. This grants no permissions. */
+export type ConversationSource = {
+    requestedBy: Snowflake;
+    requestId: Snowflake;
+    channelId: Snowflake;
+    messages: Snowflake[];
+    evidence: Snowflake[];
+    contributors: Snowflake[];
+    /** The people who shared the design, offered for manual credit confirmation. */
+    candidates: Snowflake[];
+    /** Starter file name to the person who uploaded the original. */
+    uploads: { name: string; by: Snowflake; messageId: Snowflake }[];
+};
+
 /**
  * The thread's line for recent revisions (decision 65). A later revision by the same person within the merge window
  * edits this line instead of posting another.

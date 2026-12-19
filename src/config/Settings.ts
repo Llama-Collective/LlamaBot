@@ -393,7 +393,7 @@ export const SETTINGS: readonly Setting[] = [
         cleared: "Cleared the digest channel.",
         confirm: id => `Set the digest channel to <#${id}>.`,
     })),
-    shownWith(["submissionAgent", "aiAnnouncements", "reviewBoard", "archiveHealth", "testingGuides"], integerSetting({
+    shownWith(["submissionAgent", "aiAnnouncements", "reviewBoard", "archiveHealth", "testingGuides", "conversationSubmissions"], integerSetting({
         name: "agentmonthlytokens", label: "AI monthly token cap", offered: false, config: GuildConfigs.AGENT_MONTHLY_TOKENS,
         description: "Tokens the bot's AI may use for this archive each month; past it, everything falls back to manual",
         bounds: { min: 0 }, problem: "Provide a non-negative integer for the monthly token cap.", shownAs: "agentMonthlyTokens",

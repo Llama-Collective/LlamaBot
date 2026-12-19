@@ -1,4 +1,5 @@
 import type { Snowflake } from "discord.js";
+import type { JSONSchema7 } from "json-schema";
 import { z } from "zod";
 import type { Submission } from "../submissions/Submission.js";
 import type { StyleInfo, SubmissionRecords } from "../utils/MarkdownUtils.js";
@@ -44,7 +45,10 @@ export type EditProposal = {
 
 /** What the schema says, compact: each section's key, kind, whether required, and its description. */
 export function schemaForModel(submission: Submission): string {
-    const schema = submission.getGuildHolder().getSchema();
+    return archiveSchemaForModel(submission.getGuildHolder().getSchema());
+}
+
+export function archiveSchemaForModel(schema: JSONSchema7): string {
     const required = new Set(schema.required ?? []);
     const lines: string[] = [];
     for (const [key, prop] of Object.entries(schema.properties ?? {})) {

@@ -2,6 +2,7 @@ import type { Snowflake } from "discord.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import { submissionContact } from "../submissions/SubmissionContact.js";
 import { Notifier } from "./Notifier.js";
 import { isThreadQuiet } from "./ThreadQuiet.js";
 import { actionLineText, actionState, directText, statusTell, type ActionState, type StatusChange } from "./StatusNotices.js";
@@ -124,7 +125,7 @@ export async function tellOwnerOfStatus(submission: Submission, change: StatusCh
     const tell = statusTell(change, await submissionName(submission), reasonFor(submission, change));
     if (!tell) return;
     const channel = await submission.getSubmissionChannel(true).catch(() => null);
-    const ownerId = channel?.ownerId;
+    const ownerId = submissionContact(submission, channel?.ownerId);
     if (!ownerId || ownerId === submission.getGuildHolder().getBot().client.user?.id) return; // a thread the bot made (imports)
     await tellPerson(submission, ownerId, tell.text, tell.state);
 }

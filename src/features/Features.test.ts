@@ -14,6 +14,16 @@ test("every feature is off by default, Crea's and the bot's", () => {
     for (const feature of allFeatures()) assert.equal(featureOn(config, feature), false, feature);
 });
 
+test("staff conversation submissions work independently of chat, panel and agent features", async () => {
+    const config = store();
+    const setting = featureSettingFor("conversationSubmissions");
+    assert.deepEqual(missingNeeds(config, "conversationSubmissions"), []);
+    assert.equal((await setting.set("true", config, ctx)).ok, true);
+    assert.deepEqual(config.getConfig(GuildConfigs.BOT_FEATURES), ["conversationSubmissions"]);
+    assert.equal((await setting.set("false", config, ctx)).ok, true);
+    assert.equal(featureOn(config, "conversationSubmissions"), false);
+});
+
 test("a bot feature is stored in botFeatures, keeping names the bot does not know", async () => {
     const config = store();
     config.setConfig(GuildConfigs.BOT_FEATURES, ["fromTheFuture"]);

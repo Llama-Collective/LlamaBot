@@ -19,6 +19,8 @@ export class SubmissionAuthors {
 
     /** The users mentioned in the starter message (at most 25), or the thread's owner when it mentions none. */
     public async getPotentialAuthorsFromMessageContent(): Promise<DiscordAuthor[]> {
+        const source = this.submission.getConfigManager().getConfig(SubmissionConfigs.CONVERSATION);
+        if (source) return getDiscordAuthorsFromIDs(this.submission.getGuildHolder(), source.candidates);
         const channel = await this.submission.getSubmissionChannel(true);
         if (!channel) {
             throw new Error('Submission channel not found');
