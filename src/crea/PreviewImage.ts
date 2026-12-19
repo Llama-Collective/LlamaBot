@@ -1,6 +1,8 @@
 import { sign, type KeyObject } from "node:crypto";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Image } from "../submissions/Image.js";
+import type { Submission } from "../submissions/Submission.js";
+import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { discordAttachmentLink } from "../utils/attachments/AttachmentKinds.js";
 import { CREA_PUBLIC_API_URL } from "./CreaUrls.js";
 
@@ -24,6 +26,30 @@ export function selectedImage(holder: GuildHolder, submission: string, image: Im
     if (!image?.path || /^spoiler_/i.test(image.name) || /\/spoiler_/i.test(image.url)) return;
     const key = holder.getBot?.()?.getCreaGrantKey?.();
     return key ? signedPreview(holder.getGuildId(), submission, image.id, key) : undefined;
+}
+
+/** Legacy previews use only a real Discord attachment and omit its expiring query parameters. */
+export function previewImage(url?: string): string | undefined {
+    const safe = discordAttachmentLink(url);
+    if (!safe) return;
+    const parsed = new URL(safe);
+    if (!/^\/attachments\/\d+\/\d+\/(?!SPOILER_)[^/]+$/i.test(parsed.pathname)) return;
+    const clean = parsed.origin + parsed.pathname;
+    return clean.length <= 2048 ? clean : undefined;
+}
+
+/** Drafts and the review board share the same first selected, non-spoiler image.
+ * Only Discord sees this URL. Check readiness before handing a new preview to Discord. */
+export function submissionPreview(submission: Submission): string | undefined {
+    const images = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) ?? [];
+    for (const image of images) {
+        if (/^spoiler_/i.test(image.name) || /\/spoiler_/i.test(image.url)) continue;
+        const url =
+            selectedImage(submission.getGuildHolder(), submission.getId(), image) ??
+            previewImage(image.url) ??
+            previewImage(image.processedUrl);
+        if (url) return url;
+    }
 }
 
 /** For temporary pickers (before selection) and older archives without Crea. Discord's image

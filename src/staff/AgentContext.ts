@@ -1,6 +1,7 @@
 import type { GuildMember, Message } from "discord.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
+import { writtenMention } from "../guild/ChatStart.js";
 import { asksToBeIgnored, modelText } from "../guild/ChatText.js";
 import { preferenceMember } from "../preferences/Preferences.js";
 import { canRead, freshStaff, admin, mayShare } from "./Access.js";
@@ -41,6 +42,8 @@ export type StaffInput = {
     body: string;
     cutoff?: string;
     origin?: Message<true>;
+    /** Slash requests have no originating message. */
+    parent?: string | null;
     prior?: Memory;
     /** A member requesting their settings never receives staff tools, job data or channel history. */
     personalOnly?: boolean;
@@ -69,8 +72,8 @@ export function remember(input: StaffInput, memory: Memory) {
     else store?.removeEntry(key);
 }
 
-/** A written mention anywhere outside quotes and code, or a direct reply to this person's most recent prompt. */
-export function agentQuestion(message: Message<true>, prior?: Memory): string | null {
+/** A reply can identify the subject of an explicit mention. It cannot start a turn on its own. */
+export function agentQuestion(message: Message<true>): string | null {
     const content = message.content.trim();
     if (
         message.author.bot ||
@@ -81,17 +84,9 @@ export function agentQuestion(message: Message<true>, prior?: Memory): string | 
         /^[!/]/.test(content)
     )
         return null;
-    const visible = content.replace(
-        /\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|\x60[^\n\x60]*\x60|^ *>>>[\s\S]*$|^ *>[^\n]*/gm,
-        (match) => " ".repeat(match.length)
-    );
-    if (!visible.trim()) return null;
-    const bot = message.client.user.id,
-        role = message.guild.members.me?.roles.botRole?.id;
-    const mentions = [`<@${bot}>`, `<@!${bot}>`, ...(role ? [`<@&${role}>`] : [])];
-    const mention = mentions.find((tag) => visible.includes(tag));
-    if (!mention) return prior?.prompt && prior.prompt === message.reference?.messageId ? content : null;
-    const at = visible.indexOf(mention);
+    const hit = writtenMention(content, message.client.user.id, message.guild.members.me?.roles.botRole?.id);
+    if (!hit) return null;
+    const { tag: mention, at } = hit;
     return (content.slice(0, at) + " " + content.slice(at + mention.length))
         .trim()
         .replace(/^[\s,!—:-]+/, "")
@@ -134,7 +129,7 @@ export async function checkScope(holder: GuildHolder, actor: string, channel: st
 }
 
 /** Never carry inaccessible evidence into another turn. A fresh mention may start over immediately,
- * but an implicit reply must not quietly switch to a different target. */
+ * but a reference to an earlier prompt must not silently switch to a different target. */
 export async function openContext(input: StaffInput) {
     const { holder, actor, channel, prior, origin } = input;
     if (input.personalOnly) return new AgentContext(input, await preferenceMember(holder, actor, channel));

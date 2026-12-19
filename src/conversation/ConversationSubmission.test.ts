@@ -176,7 +176,7 @@ test("ordinary chat, implicit mentions, forwarded text, anti-spam and a disabled
     const f = fixture();
     await f.send({ content: "what about this?", reference: { messageId: id(31) } });
     await f.send({ content: `<@${botId}> how can I make a submission?` });
-    assert.equal(f.controls.chat, 2);
+    assert.equal(f.controls.chat, 1);
     await f.send({ author: { bot: true } });
     await f.send({ messageSnapshots: new Map([[id(31), true]]) });
     await f.send({ webhookId: "webhook" });

@@ -3,16 +3,16 @@ import { test } from "node:test";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { actionLineText, actionState, assignmentText, directText, statusTell, type StatusChange } from "./StatusNotices.js";
 
-test("needs endorsement tells nobody; ready, hold, rejected and retracted tell the owner", () => {
+test("holds and requests for endorsement skip owner DMs while ready, rejected and retracted still tell the owner", () => {
     assert.equal(statusTell("need_endorsement", "Sorter", ""), null);
-    const told: StatusChange[] = ["ready", "hold", "rejected", "retracted"];
+    assert.equal(statusTell("hold", "Sorter", "waiting"), null);
+    const told: StatusChange[] = ["ready", "rejected", "retracted"];
     for (const change of told) assert.equal(statusTell(change, "Sorter", "x")?.to, "owner", change);
 });
 
 test("ready says what to press; the others carry the reason, or say there was none", () => {
     assert.equal(statusTell("ready", "Sorter", "")?.text, "**Sorter** is ready to publish: press Publish in the panel.");
     assert.equal(statusTell("ready", "Sorter", "")?.state, "ready");
-    assert.match(statusTell("hold", "Sorter", "waiting for a fix")?.text ?? "", /on hold.*Reason: waiting for a fix$/);
     assert.match(statusTell("rejected", "Sorter", "")?.text ?? "", /rejected\. Reason: No reason provided\.$/);
     assert.equal(statusTell("retracted", "Sorter", "dupe")?.state, "retracted");
 });

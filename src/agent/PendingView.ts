@@ -12,6 +12,7 @@ import type { PendingChange } from "../submissions/SubmissionState.js";
 import { getAuthorName, getAuthorKey } from "../utils/AuthorUtils.js";
 import { AgentIds, type PendingActionArgs } from "./AgentIds.js";
 import { applyPending } from "./ApplyPending.js";
+import { sectionsDiff } from "./EditJob.js";
 import { findPending, pendingFor, removePending } from "./PendingStore.js";
 
 /**
@@ -67,10 +68,7 @@ async function details(submission: Submission, change: PendingChange): Promise<s
         }
         case "channel":
             return [`Move to <#${change.archiveChannelId}>`];
-        case "edit": {
-            const sections = Object.keys(change.records).length;
-            return [`An edit to the draft (${sections} section${sections === 1 ? "" : "s"}). Confirm updates the draft under your name.`];
-        }
+        case "edit": return [];
         case "adopt":
         case "alt":
             return ["Not available here."];
@@ -81,13 +79,35 @@ async function details(submission: Submission, change: PendingChange): Promise<s
 export async function pendingPage(submission: Submission, userId: string, seesAll: boolean, receipt?: string, position = 0): Promise<Page> {
     const list = pendingFor(submission, userId, seesAll);
     if (!list.length) return { title: "No pending changes", description: receipt, tone: "muted" };
-    const shown = list;
+    const draft = list.some(item => item.kind === "edit") ? await submission.getRevisionsManager().getDraft() : null;
     const sections: Section[] = [];
-    for (const change of shown) {
+    for (const change of list) {
         const who = change.forUser !== userId ? `For <@${change.forUser}>` : "";
         const asked = change.sourceMessageId ? `[Original request](https://discord.com/channels/${submission.getGuildHolder().getGuildId()}/${submission.getId()}/${change.sourceMessageId})` : "";
         const meta = [who, `<t:${Math.floor(change.at / 1000)}:R>`, asked].filter(Boolean).join("  ·  ");
         const action = (confirm: boolean) => AgentIds.pendingAction.write({ confirm, id: change.id });
+        if (change.kind === "edit") {
+            const current = draft && draft.id === change.baseRevisionId ? draft : null;
+            const keys = current ? [...new Set([...Object.keys(current.records), ...Object.keys(change.records)])]
+                .filter(key => JSON.stringify(current.records[key]) !== JSON.stringify(change.records[key])) : [];
+            const parts = current ? sectionsDiff(submission, current.records, change.records, change.styles, keys, 2100) : [];
+            if (!parts.length) {
+                sections.push({
+                    label: change.summary, text: "This suggestion no longer matches the draft. Ask for a fresh edit.",
+                    divide: true, controls: buttons(button(action(false), "Discard")),
+                });
+                continue;
+            }
+            for (const [i, part] of parts.entries()) {
+                const last = i + 1 === parts.length;
+                sections.push({
+                    label: parts.length === 1 ? change.summary : `Edit · ${i + 1} of ${parts.length}`,
+                    text: part + (last ? `\n-# ${meta}` : ""), divide: i === 0,
+                    controls: last ? buttons(button(action(true), "Apply edit", ButtonStyle.Success), button(action(false), "Discard")) : undefined,
+                });
+            }
+            continue;
+        }
         sections.push({
             label: change.summary, text: [...await details(submission, change), `-# ${meta}`].join("\n"), divide: true,
             controls: buttons(button(action(true),"Confirm",ButtonStyle.Success), button(action(false),"Discard")),

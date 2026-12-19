@@ -37,6 +37,8 @@ export type NoticeCategory =
     | "upload-prompt"
     /** One public receipt for a saved edit to a reviewable submission. */
     | "review-change"
+    /** An explicit hold or release shared with everyone reviewing the submission. */
+    | "review-hold"
     /** The archive post: its thread, its continuation and upload messages, and its mirrored comments. */
     | "publish"
     /** The archive's update and retraction log channel. */

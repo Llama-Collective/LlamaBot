@@ -15,15 +15,16 @@ import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus as Status } from "../submissions/SubmissionStatus.js";
 import { card, clip, count, illustrate, type Tone } from "../ui/Design.js";
-import type { Pose } from "../ui/Llama.js";
+import { llamaFilename, type Pose } from "../ui/Llama.js";
 import { getAuthorName, getAuthorsString } from "../utils/AuthorUtils.js";
 import "../features/featureModules.js";
 
-type Appearance = { label: string; tone: Tone; pose?: Pose };
+type Appearance = { label: string; tone: Tone; pose: Pose };
 export function submissionAppearance(status: Status, hold: boolean, locked: boolean): Appearance {
     if (status === Status.REJECTED) return { label: "Submission rejected", tone: "warning", pose: "rejected" };
     if (status === Status.RETRACTED) return { label: "Post retracted", tone: "muted", pose: "retracted" };
-    if (hold || locked) return { label: hold ? "On hold" : "Republishing locked", tone: "waiting" };
+    if (hold) return { label: "On hold", tone: "waiting", pose: "hold" };
+    if (locked) return { label: "Republishing locked", tone: "waiting", pose: "locked" };
     if (status === Status.ACCEPTED) return { label: "Published", tone: "ready", pose: "done" };
     if (status === Status.WAITING) return { label: "Ready to publish", tone: "ready", pose: "draft" };
     if (status === Status.NEED_ENDORSEMENT) return { label: "In review", tone: "blue", pose: "review" };
@@ -60,6 +61,9 @@ export class StarterEmbed {
     }
     getRows() {
         return this.rows;
+    }
+    getIconName() {
+        return this.pose && llamaFilename(this.pose);
     }
     async payload(art: boolean) {
         const view = await illustrate(EmbedBuilder.from(this.embed), this.pose, art);
@@ -105,6 +109,9 @@ export class StarterEmbed {
         const remaining = Math.max(0, required - endorsers.length);
         const reviewing = !closed && !published && !setup && !paused && !!draft;
         const waitingOnAuthor = reviewing && extras.headline?.startsWith("Waiting for the author:");
+        const openFeedback = !closed && panelPart(extras, "feedback")?.lines;
+        const focus = openFeedback && openFeedback.length
+            ? [...openFeedback, "More → Review → Feedback"].join("\n") : "";
         const title =
             closed || paused || published
                 ? appearance.label
@@ -130,7 +137,7 @@ export class StarterEmbed {
                       ? cfg.getConfig(C.LOCK_REASON)
                       : "";
         if (reason) lines.push(escapeMarkdown(clip(reason, 300)), "");
-        if (waitingOnAuthor)
+        if (waitingOnAuthor && !focus)
             lines.push(clip(extras.headline!.replace(/^Waiting for the author: /, "").replace(" · since ", " · "), 160), "");
 
         const active = (index: number) => !paused && setup && next === index;
@@ -189,7 +196,14 @@ export class StarterEmbed {
         const pending = pendingPart?.buttons?.[0];
         const showSuggestion = !!(setup && pending && !files?.length && !images?.length);
         if (showSuggestion && pendingPart?.lines?.length) lines.push("", clip(pendingPart.lines[0], 140));
-        embed.setDescription(clip(lines.join("\n"), 4096));
+        const checklist = lines.join("\n");
+        const leading = focus && !setup && !paused ? `**Open feedback**\n${focus}\n\n` : "";
+        // Keep downloads and draft links intact when there isn't room at the top.
+        if (leading && leading.length + checklist.length <= 4096) embed.setDescription(leading + checklist);
+        else {
+            embed.setDescription(clip(checklist, 4096));
+            if (focus) embed.addFields({ name: "Open feedback", value: focus });
+        }
 
         const testing = TestWithCreaButton.shown(holder);
         const record = testing && cfg.getConfig(C.CREA_RECORD);
@@ -203,18 +217,7 @@ export class StarterEmbed {
                 `[Crea tests](${recordLink(record.id)})  ·  ${count(record.people, "participant")}  ·  ${count(record.conversations, "conversation")}`
             );
         }
-        const feedback = panelPart(extras, "feedback");
-        const feedbackButton = feedback?.buttons?.[0]?.data;
-        if (
-            feedback?.lines?.length &&
-            feedbackButton &&
-            "label" in feedbackButton &&
-            feedbackButton.label &&
-            !closed &&
-            !waitingOnAuthor
-        )
-            activity.push(`More → ${feedbackButton.label}`);
-        if (activity.length) embed.addFields({ name: "Review", value: clip(activity.join("\n"), 915) });
+        if (activity.length) embed.addFields({ name: "Review", value: clip(activity.join("\n"), 780) });
 
         // One compact public row. Detailed controls are rebuilt for the person who asks for More.
         const actions: ButtonBuilder[] = [];

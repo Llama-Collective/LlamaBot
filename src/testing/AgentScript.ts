@@ -31,7 +31,7 @@ export function scriptedAgent(...steps: (Step | ((prompt: string) => Step))[]) {
                 : [
                       {
                           type: "text",
-                          text: JSON.stringify("structured" in step ? step.structured : { clarification: false, ...step }),
+                          text: JSON.stringify("structured" in step ? step.structured : { clarification: false, wording: null, ...step }),
                       },
                   ];
             return {

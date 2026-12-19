@@ -34,9 +34,7 @@ const ANSWER = z.object({
     })).describe("At most 8, most important first. Empty when the post is ready for review."),
 });
 
-const INSTRUCTIONS = `You pre-review one submission to a Minecraft technical archive before people review it.
-List what an editor would ask the author for: information the archive expects and the post lacks (rates or speeds, version range, inputs and outputs, how to use it, a video or images), claims the files contradict (files lists each file's size and version), posts in this archive that look like duplicates or near-duplicates (use search_archive and get_post; cite the code), and departures from the archive's schema and style (schema).
-Rely on the guide items (guide_items) where they apply, citing their ids; never invent requirements beyond them and common sense. Do not praise, do not restate the post, and leave out anything minor. Return no findings if the post is ready.`;
+const INSTRUCTIONS = `Review this Minecraft submission. Flag only important gaps (rates, versions, I/O, usage, media), file contradictions, schema/style issues and likely duplicates (search_archive, verify with get_post, cite codes). Cite applicable guide IDs. No invented requirements, praise or recap. Empty if ready.`;
 
 function key(submission: Submission): string {
     return `${submission.getGuildHolder().getGuildId()}:${submission.getId()}`;

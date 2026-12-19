@@ -4,8 +4,7 @@ import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { clip, color, count } from "../ui/Design.js";
 import { getAuthorName } from "../utils/AuthorUtils.js";
-import { discordAttachmentLink } from "../utils/attachments/AttachmentKinds.js";
-import { selectedImage, isPreview } from "../crea/PreviewImage.js";
+import { submissionPreview, previewImage, isPreview } from "../crea/PreviewImage.js";
 import type { TurnSnapshot } from "./TurnState.js";
 import { isStuck, reviewNeed, waited, type BoardRow } from "./ReviewBoard.js";
 
@@ -25,31 +24,10 @@ function fileLine(files: Attachment[]): string | undefined {
     );
 }
 
-/** Only render a selected, non-spoiler Discord image. Use the CDN path for Discord's image field.
- * No fetches, expiring query parameters, external tracking pixels or unreviewed candidate images. */
-export function previewImage(url?: string): string | undefined {
-    const safe = discordAttachmentLink(url);
-    if (!safe) return;
-    const parsed = new URL(safe);
-    if (!/^\/attachments\/\d+\/\d+\/(?!SPOILER_)[^/]+$/i.test(parsed.pathname)) return;
-    const clean = parsed.origin + parsed.pathname;
-    return clean.length <= 2048 ? clean : undefined;
-}
-
 const postUrl = /^https:\/\/discord\.com\/channels\/\d{15,20}\/\d{15,20}(?:\/\d{15,20})?$/;
 
 export function reviewPreview(submission: Submission, snapshot: TurnSnapshot): BoardRow["preview"] {
     const cfg = submission.getConfigManager();
-    const images = cfg.getConfig(C.IMAGES) ?? [];
-    const image = images
-        .filter((file) => !/^SPOILER_/i.test(file.name))
-        .map(
-            (file) =>
-                selectedImage(submission.getGuildHolder(), submission.getId(), file) ??
-                previewImage(file.url) ??
-                previewImage(file.processedUrl)
-        )
-        .find((url) => url);
     const authors = (cfg.getConfig(C.AUTHORS) ?? []).filter((person) => !person.dontDisplay);
     const thread = `https://discord.com/channels/${submission.getGuildHolder().getGuildId()}/${submission.getId()}`;
     const message = (id?: string) => (id && /^\d{15,20}$/.test(id) ? `${thread}/${id}` : undefined);
@@ -58,7 +36,7 @@ export function reviewPreview(submission: Submission, snapshot: TurnSnapshot): B
     // An unfinished link, mention or internal reference makes a poor excerpt.
     const summary = draft?.description?.split(/\r?\n/).find((line) => line.trim() && !/https?:|<[@#]|{{|^#|```/.test(line));
     return {
-        image,
+        image: submissionPreview(submission),
         designers: authors.map(getAuthorName).filter(Boolean),
         tags: (cfg.getConfig(C.TAGS) ?? []).map((tag) => tag.name),
         files: fileLine(cfg.getConfig(C.ATTACHMENTS) ?? []),

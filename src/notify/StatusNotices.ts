@@ -3,8 +3,8 @@ import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 
 /**
  * Who is told about a submission's status once an archive turns quietBot on, and in what words (plan §11.2 rule 2,
- * §11.3 D, §16.7 "Quiet routing"). The thread gets nothing: the panel shows the state. Only the one person who must
- * act is told, by DM (src/notify/DirectNotice.ts). Pure, so the choices are tested without Discord.
+ * §11.3 D, §16.7 "Quiet routing"). Holds are announced in the thread by setReviewHold.
+ * Only the person who must act receives a status DM (src/notify/DirectNotice.ts).
  */
 
 /**
@@ -38,11 +38,10 @@ export function statusTell(change: StatusChange, name: string, reason: string): 
     const why = escapeMarkdown(reason) || "No reason provided.";
     switch (change) {
         case "need_endorsement":
+        case "hold": // The editor announces the hold in the submission thread.
             return null;
         case "ready":
             return { to: "owner", state: "ready", text: `${post} is ready to publish: press Publish in the panel.` };
-        case "hold":
-            return { to: "owner", state: "hold", text: `${post} was put on hold. It cannot be published until an editor releases the hold. Reason: ${why}` };
         case "rejected":
             return { to: "owner", state: "rejected", text: `${post} was rejected. Reason: ${why}` };
         case "retracted":

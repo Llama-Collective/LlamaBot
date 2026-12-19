@@ -61,9 +61,9 @@ export function buildChatTools(
             },
         },
         search: {
-            description: 'Lookup designs and resources made by expert Minecraft redstone engineers using semantic search.',
+            description: 'Search Minecraft redstone designs by meaning.',
             inputSchema: z.object({
-                query: z.string().min(1).max(256).describe('The search query to find relevant Minecraft redstone designs and resources.'),
+                query: z.string().min(1).max(256).describe('Redstone design or behavior.'),
             }),
             outputSchema: zodSchema(
                 z.object({
@@ -134,9 +134,9 @@ export function buildChatTools(
             }
         },
         define: {
-            description: 'Lookup Minecraft and redstone related terms from a custom dictionary of definitions.',
+            description: 'Define Minecraft or redstone terms.',
             inputSchema: z.object({
-                query: z.string().min(1).max(256).describe('The search query to find relevant Minecraft and redstone definitions.'),
+                query: z.string().min(1).max(256).describe('Term to look up.'),
             }),
             outputSchema: zodSchema(
                 z.object({
@@ -182,7 +182,7 @@ export function buildChatTools(
             }
         },
         channels: {
-            description: 'Get more info about the server\'s channels to help direct users where they can find certain topics and designs. Use this if people ask where to find something.',
+            description: 'Find the correct channel for a topic or design.',
             inputSchema: z.object({}),
             outputSchema: zodSchema(
                 z.object({
@@ -212,7 +212,7 @@ export function buildChatTools(
             }
         },
         warn_user: {
-            description: 'Issue a warning to a user about their behavior. Use this when a user is being disruptive, spamming, or trying to make you say inappropriate things. With 3 warnings, they will not be allowed to talk to you anymore for a month.',
+            description: 'Warn the current sender only for disruption, spam or abuse. Three warnings block chat for 30 days.',
             inputSchema: z.object({
                 user_id: z.string().describe('The Discord user ID of the user to warn.'),
                 reason: z.string().describe('The reason for the warning.'),
@@ -260,9 +260,9 @@ export function buildChatTools(
 
     if (privateFactBase.isFactBaseEnabled()) {
         tools.facts = {
-            description: 'Lookup information from the private question-answer database. This is the largest resource. Use this resource frequently to understand comprehensive knowledge about Minecraft, redstone, and common community practices. Always check this before making recommendations.',
+            description: 'Check private Minecraft, redstone and community facts before recommendations.',
             inputSchema: z.object({
-                query: z.string().min(1).max(256).describe('The search query to find relevant factsheet information.'),
+                query: z.string().min(1).max(256).describe('Question to verify.'),
             }),
             outputSchema: zodSchema(
                 z.object({

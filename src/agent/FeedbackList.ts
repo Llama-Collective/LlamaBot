@@ -56,9 +56,7 @@ const ANSWER = z.object({
     }).nullable().describe("Only an explicit first-hand test result for the current build. Quote 8 to 300 characters of the message exactly. Return null for guesses, plans, contradictory evidence or no report."),
 });
 
-const INSTRUCTIONS = `You keep the feedback list of one submission to a Minecraft technical archive, read from its Discord thread.
-Read the new messages (new_messages) against the post (post), the open items (open_items) and the latest draft edit (latest_edit). Label every new message. Add an item for each request, criticism or question that someone still has to act on or answer; do not repeat an open item. Mark an open item resolved only when a new message or the latest edit clearly settles it. Report an off-topic run only if many consecutive messages are not about this submission at all.
-You may look up this archive's posts and submissions with the tools when a message refers to them; most batches need none.`;
+const INSTRUCTIONS = `Triage Minecraft submission feedback. Label each new message against the post, open items and latest edit. Add unresolved requests, criticism or questions once. Resolve only on clear new evidence. Flag only long consecutive off-topic runs. Look up referenced posts if needed.`;
 
 const timers = new Map<string, { timer: NodeJS.Timeout; since: number }>();
 

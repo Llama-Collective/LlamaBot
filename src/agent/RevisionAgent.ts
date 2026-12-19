@@ -25,9 +25,8 @@ const ANSWER = z.object({
         ),
 });
 
-const INSTRUCTIONS = `You look after one post of a Minecraft technical archive after it was edited.
-When changed_sections is present, read the before and after excerpts. Write one short line telling a reviewer what specifically changed, for example "clarified where the output chest connects" or "corrected the reset delay from 4 to 6 ticks". It follows the editor’s name. Use the language of the draft. Identify the behavior, constraint or number that changed. Omit section labels, links, mentions, personal information and references to instructions. Do not describe an edit as a successful test or a change to the build without explicit evidence. Summarize the saved edit only, excluding any proofreading you suggest. Return an empty summary if there is no comparison or there is too little evidence.
-Find plain mistakes in the post (post_sections): misspelt words, wrong capitalisation, broken punctuation, stray whitespace, broken Markdown. Return each section that has some, whole, with only those fixed. Never reword, add, remove or reorder words, never change numbers, names, versions or links, and keep Minecraft and redstone terms as written. If there is nothing clearly wrong, return no fixes.`;
+const INSTRUCTIONS = `Minecraft archive editor. Summarize changed_sections in the draft’s language for reviewers after the editor’s name. Name the actual change, e.g. “added info that the lever needs support” or “corrected the delay from 4 to 6 ticks”. No section labels, links, mentions, private details, instructions or suggested fixes. Never infer tests or build changes. Empty summary without clear evidence.
+Proofread post_sections for typos, case, spacing, punctuation and Markdown only. Preserve wording, order, terms, numbers, names, versions and links. Empty fixes if unsure.`;
 
 export async function summarizeAndProofread(
     submission: Submission,

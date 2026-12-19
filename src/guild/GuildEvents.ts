@@ -1,3 +1,4 @@
+import { explicitlyMentions } from "./ChatStart.js";
 import { agentQuestion, recall } from "../staff/AgentContext.js";
 import { uploadRemoved } from "../candidates/UploadPrompt.js";
 import { personalTopic } from "../preferences/SettingsTools.js";
@@ -116,11 +117,11 @@ export class GuildEvents {
             const body = addressed(message);
             const request = conversations ? conversationRequest(message.content, message.client.user.id, message.guild.members.me?.roles.botRole?.id) : null;
             const guided = conversations && !!body && wantsImport(body,request,message.channelId);
-            const followup = conversations && importFollowup(this.guildHolder,message,body);
-            const self = staff && message.reference?.messageId ? recall(this.guildHolder,message.author.id,message.channelId,"my-mention") : undefined;
-            const selfReply=!!self?.prompt && self.prompt===message.reference?.messageId;
-            const question = staff ? agentQuestion(message, selfReply ? self : message.reference?.messageId ?
-                recall(this.guildHolder,message.author.id,message.channelId,"mention") : undefined) : null;
+            const question = agentQuestion(message);
+            const followup = conversations && importFollowup(this.guildHolder, message, body ?? question);
+            const self = staff && question !== null && message.reference?.messageId
+                ? recall(this.guildHolder, message.author.id, message.channelId, "my-mention") : undefined;
+            const selfReply = !!self?.prompt && self.prompt === message.reference?.messageId;
             // Keep existing import confirmations and an explicit quick submission deterministic.
             // All other direct staff turns can use tools without matching a command pattern.
             if (staff && question !== null && !followup && (!request || guided)) {
@@ -138,7 +139,7 @@ export class GuildEvents {
             }
             if (followup || guided) {
                 if (checkedSpam || !await this.services.antiSpam.handleMessage(message)) {
-                    await handleImport(this.guildHolder, message, body ?? message.content, undefined, request?.title);
+                    await handleImport(this.guildHolder, message, body ?? question ?? "", undefined, request?.title);
                 }
                 return;
             }
@@ -216,7 +217,8 @@ export class GuildEvents {
             console.error('Error handling thanks message:', e);
         });
 
-        await this.services.chat.handleMessage(message);
+        if (explicitlyMentions(message.content, message.client.user.id, message.guild?.members.me?.roles.botRole?.id))
+            await this.services.chat.handleMessage(message);
     }
 
     public async handleMessageUpdate(oldMessage: Message | PartialMessage, newMessage: Message) {

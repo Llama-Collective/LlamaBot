@@ -57,7 +57,8 @@ export function addedSentence(changes: DraftChanges) {
 
 /** A short past-tense clause follows the editor's name. Invalid or speculative answers leave the first line alone. */
 export function reviewSummary(value: string, changes: DraftChanges): string | undefined {
-    const trimmed = value.trim();
+    // Make clear the editor added information to the post, not blocks to the build.
+    const trimmed = value.trim().replace(/^added +that +(?=\S)/i, "added info that ");
     if (
         trimmed.length > 120 ||
         trimmed.split(/\s+/).length > 18 ||

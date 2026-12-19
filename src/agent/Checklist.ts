@@ -39,8 +39,7 @@ const ANSWER = z.object({
     attachmentsReason: z.string(),
 });
 
-const INSTRUCTIONS = `You help someone submit a Minecraft technical device to an archive. From their first message (starter_text, its files and the users it mentions) and the archive's channels, propose the checklist: authors, the archive channel, tags, images and attachments.
-Use only ids that appear in the material. An inspected ZIP has a detected name and file summary. Include confirmed Crea sessions and world downloads alongside the schematic unless the poster has excluded them. Do not infer a ZIP's contents from its name alone. Pick only tags listed under the chosen channel. Pick a channel only if one clearly fits; leave anything uncertain out. Give a short reason for each part.`;
+const INSTRUCTIONS = `Propose a Minecraft submission checklist from the starter. Use only supplied IDs. Choose a clear channel and only its tags. Include schematic, confirmed Crea sessions and worlds unless excluded. Trust ZIP inspection, never filenames alone. Give short reasons. Omit uncertainties.`;
 
 function line(value: string, max = 300): string {
     return truncateStringWithEllipsis(value.replace(/\s+/g, " ").trim(), max);
@@ -90,7 +89,7 @@ async function fillChecklist(submission: Submission): Promise<void> {
         holder,
         chargeTo: submission.getId(),
         instructions: INSTRUCTIONS + (source
-            ? "\nThis is a copied discussion. The poster is the staff organizer. A contributor or uploader is not necessarily a designer. Only suggest a contributor if the text explicitly credits them as a designer. When in doubt leave authors empty for manual confirmation."
+            ? "\nImported discussion. Credit only explicitly named designers. Posting or uploading proves no authorship."
             : "\nThe poster is an author unless the text says otherwise."),
         material: {
             thread_title: thread.name,

@@ -25,6 +25,20 @@ test("comparison contains changed fields only and gives an immediate concrete fa
     assert.equal(reviewSummary("changed the reset delay to 7 ticks", delta), undefined);
 });
 
+test("new information is distinguished from additions to the build without changing corrections or other languages", () => {
+    const detail = "two stone blocks support the lever and lamp";
+    const delta = draftChanges({ description: first }, { description: first + " Two stone blocks support the lever and lamp." });
+    assert.equal(reviewSummary("Added that " + detail + ".", delta), "added info that " + detail);
+    assert.equal(reviewSummary("added info that " + detail, delta), "added info that " + detail);
+    assert.equal(reviewSummary("clarified that " + detail, delta), "clarified that " + detail);
+    const spanish = draftChanges({}, { description: "La palanca controla la lámpara." });
+    assert.equal(
+        reviewSummary("añadió que la palanca controla la lámpara", spanish),
+        "añadió que la palanca controla la lámpara"
+    );
+    assert.equal(reviewSummary("added that " + detail + " " + "word ".repeat(8), delta), undefined);
+});
+
 test("long sections and lists preserve the actual change and remove signed URLs and Discord mentions", () => {
     const prefix = "Long text 🦙".repeat(2000),
         suffix = " unchanged ".repeat(1000);

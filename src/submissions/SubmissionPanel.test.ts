@@ -1,14 +1,60 @@
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Message } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type Message } from "discord.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
 import type { Submission } from "./Submission.js";
 import { SubmissionConfigs as C } from "./SubmissionConfigs.js";
 import { SubmissionStatus } from "./SubmissionStatus.js";
+import { renderPanelSections } from "./PanelSections.js";
+import { outbound } from "../ui/Outbound.js";
 
 const { refreshViewedPanel } = await import("./SubmissionPanel.js");
+
+test("open feedback is bounded, oldest first, and leaves hidden details and resolved items out of the public checklist", async () => {
+    const { StarterEmbed } = await import("../embed/StarterEmbed.js");
+    const holder = fakeGuild(["panel", "submissionAgent", "archiveHealth"]);
+    const cfg = new ConfigManager("panel-never-written.json");
+    const thread = { id: "150000000000000001", guildId: holder.getGuildId(), ownerId: "150000000000000002" };
+    Object.assign(holder, { getBot: () => ({ getCreaGrantKey: () => null }) });
+    const sub = {
+        getId: () => thread.id,
+        getConfigManager: () => cfg,
+        getGuildHolder: () => holder,
+        getSubmissionChannel: async () => thread,
+        getRevisionsManager: () => ({ getCurrentRevision: () => null }),
+        areEndorsersRequired: () => false,
+        isPublishable: () => false,
+    } as unknown as Submission;
+    const items = Array.from({ length: 70 }, (_, i) => ({
+        id: "test" + i,
+        kind: "question" as const,
+        text: "Message " + i + " ||hidden|| @everyone https://example.org/?token=key " + "long ".repeat(80),
+        authorId: thread.ownerId,
+        messageId: String(BigInt(thread.id) + BigInt(i)),
+        at: i,
+        source: "person" as const,
+        addressedTo: "reviewers",
+        state: i === 0 ? ("resolved" as const) : ("open" as const),
+        report: i === 2,
+    }));
+    cfg.setConfig(C.FEEDBACK, items.reverse());
+    const extras = await renderPanelSections(sub);
+    const panel = await StarterEmbed.create(sub, extras);
+    const value = panel.getEmbed().data.fields?.find((field) => field.name === "Open feedback")?.value;
+    assert.ok(value && value.length <= 1024);
+    assert.match(value, /Message 1.*150000000000000002>[\s\S]*reader reported[\s\S]*Message 3[\s\S]*66 more open/);
+    assert.doesNotMatch(value, /hidden|everyone|token=|Message [024]|150000000000000003>/);
+    await outbound(await panel.payload(false), "exact");
+    cfg.setConfig(
+        C.FEEDBACK,
+        items.map((item) => ({ ...item, state: "resolved" }))
+    );
+    const settled = await renderPanelSections(sub);
+    assert.deepEqual(settled.parts.find((section) => section.id === "feedback")?.part.lines, []);
+    assert.doesNotMatch(JSON.stringify((await StarterEmbed.create(sub, settled)).getEmbed()), /Open feedback|Message 1/);
+});
 
 test("More upgrades only the stored open checklist, once, without re-posting or transitioning the submission", async () => {
     const holder = fakeGuild();
@@ -67,6 +113,36 @@ test("More upgrades only the stored open checklist, once, without re-posting or 
     const message = JSON.parse(JSON.stringify(sent[0]));
     assert.equal(message.embeds[0].title, "Who designed this?");
     assert.deepEqual(message.allowedMentions.parse, []);
-    await refresh({ embeds: message.embeds });
+    const rows = () =>
+        message.components.map((data: ReturnType<ActionRowBuilder<ButtonBuilder>["toJSON"]>) =>
+            ActionRowBuilder.from<ButtonBuilder>(data)
+        );
+    await refresh({ embeds: message.embeds, components: rows() });
     assert.equal(sent.length, 1);
+
+    const oldRows = rows();
+    oldRows[0].addComponents(new ButtonBuilder().setStyle(ButtonStyle.Secondary).setCustomId("old").setLabel("Test with Crea"));
+    await refresh({ embeds: message.embeds, components: oldRows });
+    assert.equal(sent.length, 2, "unchanged text must not leave a retired button on the checklist");
+    const updated = JSON.parse(JSON.stringify(sent[1]));
+    assert.deepEqual(updated.components, message.components);
+    const echoed = rows();
+    echoed[0].setId(1);
+    echoed[0].components.forEach((button: ButtonBuilder, index: number) => button.setId(index + 2).setDisabled(false));
+    await refresh({ embeds: updated.embeds, components: echoed });
+    assert.equal(sent.length, 2, "Discord-generated IDs and explicit defaults must not trigger a second edit");
+    echoed[0].components[0].setCustomId("obsolete");
+    await refresh({ embeds: updated.embeds, components: echoed });
+    assert.equal(sent.length, 3, "a previous handler with the same button label still needs to be upgraded");
+    const withArt = { ...thread, permissionsFor: () => ({ has: () => true }) };
+    cfg.setConfig(C.ON_HOLD, true);
+    await refresh({ channel: withArt, embeds: updated.embeds, components: rows() });
+    const held = JSON.parse(JSON.stringify(sent[3]));
+    assert.equal(held.embeds[0].thumbnail.url, "attachment://llamabot-hold.png");
+    const missing = { ...held.embeds[0], thumbnail: undefined };
+    await refresh({ channel: withArt, embeds: [missing], components: rows() });
+    assert.equal(sent.length, 5, "an existing held panel without art gains its icon when opened");
+    const echoedIcon = { ...missing, thumbnail: { url: "https://cdn.discordapp.com/attachments/1/2/llamabot-hold.png?ex=123" } };
+    await refresh({ channel: withArt, embeds: [echoedIcon], components: rows() });
+    assert.equal(sent.length, 5, "the Discord CDN URL refers to the same icon");
 });

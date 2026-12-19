@@ -1,18 +1,18 @@
-/**
- * When the chat AI starts in a quiet archive (plan §11.7, decision 76): only on an explicit @mention of the bot, or
- * in the channel an admin configured for it (`/mwa llmchannel`), which is an explicit opt-in rather than an accident.
- * Replying to one of the bot's messages no longer starts it, and neither does a reply that only pings the bot (Discord
- * counts that as a mention; the person did not write one). Commands (/ask) are answered by the command itself.
- */
-
-/** Whether the text names the bot: `<@id>`, `<@!id>`, or its own role `<@&id>` (Discord's picker offers either). */
-export function explicitlyMentions(content: string, botUserId: string, botRoleId?: string | null): boolean {
-    if (!botUserId) return false;
-    if (content.includes(`<@${botUserId}>`) || content.includes(`<@!${botUserId}>`)) return true;
-    return !!botRoleId && content.includes(`<@&${botRoleId}>`);
+/** Only a mention written outside quotes and code can start a conversation. Discord also
+ * supplies implicit mentions for replies, even when the author only wants to cite a message. */
+export function writtenMention(content: string, botUserId: string, botRoleId?: string | null) {
+    if (!botUserId || !content.includes("<@")) return;
+    const visible = content.replace(
+        /\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|(?![\s\S]))|\x60[^\n\x60]*\x60|^ *>>>[\s\S]*$|^ *>[^\n]*|\\<@/gm,
+        (match) => " ".repeat(match.length)
+    );
+    const mentions = [`<@${botUserId}>`, `<@!${botUserId}>`, ...(botRoleId ? [`<@&${botRoleId}>`] : [])];
+    for (const tag of mentions) {
+        const at = visible.indexOf(tag);
+        if (at >= 0) return { tag, at };
+    }
 }
 
-/** Whether a message starts the chat AI in a quiet archive (before `!ignore` and the warning checks). */
-export function quietChatStarts(inLlmChannel: boolean, content: string, botUserId: string, botRoleId?: string | null): boolean {
-    return inLlmChannel || explicitlyMentions(content, botUserId, botRoleId);
+export function explicitlyMentions(content: string, botUserId: string, botRoleId?: string | null): boolean {
+    return !!writtenMention(content, botUserId, botRoleId);
 }

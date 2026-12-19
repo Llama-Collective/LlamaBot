@@ -80,7 +80,7 @@ export function settingsTools(
     return {
         my_settings: tool({
             description:
-                "Check only the requester's settings and review availability. No member ID. Private details are available through /llama settings. For subscriptions, page starts at 1.",
+                "My settings and review availability. Start at page 1.",
             inputSchema: z.object({ page: z.number().int().positive() }).strict(),
             execute: ({ page }) =>
                 run("Checking your settings", async () => {
@@ -101,7 +101,7 @@ export function settingsTools(
         }),
         propose_my_setting: tool({
             description:
-                "Preview a change only for the member asking. Pause or resume new review assignments while retaining current work and any prior limit. Unlimited removes the limit. Personal preferences never change server rotation. Ask for clarification if unclear. The member must confirm.",
+                "Preview one personal change. Pause keeps assignments and limit. Resume restores it. Unlimited removes the cap.",
             inputSchema: schema,
             execute: (args) =>
                 run("Preparing your settings", async () => {

@@ -32,7 +32,7 @@ export const summary = (session: Session) => `${session.created} created · ${se
 export function importGuide(): Page {
     return {
         title: "Shape the import", pose: "guide", tone: "sand",
-        description: "Reply to the preview in your own words, or use these short examples.",
+        description: "Mention me in every reply to the preview. Use your own words or try an example below.",
         sections: [
             { label: "Choose a source", text: "Mention a channel, paste links, or say \`this channel from the beginning\`. For older relays, add \`include bot posts\`." },
             { label: "Group related messages", text: "\`one per title\`   ·   \`one per file\`   ·   \`merge 1 2\`\n\`split 3 at 2\` starts the next draft at message two." },
@@ -66,7 +66,7 @@ export function preview(session: Session, notice = "", ended = false): Page {
     if (!posts.length && !ended) {
         return {
             title: "Which posts should I read?", pose: "curious", tone: "sand",
-            description: "Reply with a channel, a forum, message links or “this channel from the beginning”.",
+            description: "Mention me with a channel, a forum, message links or “this channel from the beginning”.",
             sections: notice ? [{ text: notice }] : [],
             controls: [buttons(help, stop)], footer: job.id,
         };
@@ -98,7 +98,7 @@ export function preview(session: Session, notice = "", ended = false): Page {
             return { text: `**${page * PER_PAGE + i + 1}   [${title}](<${link}>)**\n-# ${meta}` };
         }),
         footer: [job.id, pages > 1 && `Page ${page + 1} of ${pages}`, ended ? "Originals kept" :
-            n ? "Reply to adjust, or create this page." : ready ? "Check another page." : "Reply to include a group."].filter(Boolean).join("  ·  "),
+            n ? "Mention me to adjust, or create this page." : ready ? "Check another page." : "Mention me to include a group."].filter(Boolean).join("  ·  "),
         controls,
     };
 }

@@ -62,7 +62,7 @@ async function fixture(t: TestContext) {
             return true;
         },
     };
-    const messages: string[] = [], edits: string[] = [], prompts: string[] = [];
+    const messages: string[] = [], edits: string[] = [], stages: string[] = [];
     const controls = { model: true, deliveryFailure: false, charterPasses: true, duringCall: () => {} };
     const staff = {
         id: "staff", isSendable: () => true,
@@ -75,13 +75,14 @@ async function fixture(t: TestContext) {
     };
     const model = {
         specificationVersion: "v4", provider: "test", modelId: "guide-test", supportedUrls: {},
-        doGenerate: async (options: { prompt: unknown }) => {
+        doGenerate: async (options: { prompt: unknown; responseFormat: { schema: { properties: Record<string,unknown> } } }) => {
             const prompt = JSON.stringify(options.prompt);
-            prompts.push(prompt);
+            const stage = Object.keys(options.responseFormat.schema.properties)[0];
+            stages.push(stage);
             controls.duringCall();
-            const answer = prompt.includes("Find direct evidence") ? { observations: [
+            const answer = stage === "observations" ? { observations: [
                 { source: 0, quote: finding }, { source: 0, quote: "Invented a new issue" },
-            ] } : prompt.includes("Independently check") ? { supported: controls.charterPasses ? [0] : [] }
+            ] } : stage === "supported" ? { supported: controls.charterPasses ? [0] : [] }
                 : { proposals: [{
                     kind: "check", text: advice, rationale: "A full chest jammed a hopper.", strength: "should",
                     evidence: [prompt.match(/o-[a-f0-9]{24}/)?.[0] ?? "bad"], conflictWith: null, newEvidence: "",
@@ -106,16 +107,16 @@ async function fixture(t: TestContext) {
         memberPermissions: { has: () => admin }, deferReply: async () => {}, editReply: async (options: unknown) => replies.push(JSON.stringify(options)),
         reply: async (options: unknown) => replies.push(JSON.stringify(options)),
     } as unknown as ButtonInteraction);
-    return { holder, folder, config, id, channel, entry, commits, controls, prompts, messages, edits, state, click, replies };
+    return { holder, folder, config, id, channel, entry, commits, controls, stages, messages, edits, state, click, replies };
 }
 
 test("mining, charter check, delivery and concurrent approvals produce one accepted, versioned item", async t => {
     const f = await fixture(t);
-    const { holder, messages, commits, prompts, edits } = f;
+    const { holder, messages, commits, stages, edits } = f;
     const first = runGuideAgent(holder, now);
     assert.equal(runGuideAgent(holder, now), first);
     assert.deepEqual(await first, { observations: 1, proposals: 1, incomplete: false });
-    assert.equal(prompts.length, 3);
+    assert.equal(stages.length, 3);
     assert.equal(messages.length, 1);
     assert.match(messages[0], /feedback reader/);
     assert.doesNotMatch(messages[0], /Invented/);
@@ -126,7 +127,7 @@ test("mining, charter check, delivery and concurrent approvals produce one accep
     assert.equal(commits.length, 1);
     await guideAgentIfDue(holder, now + 100);
     assert.equal(messages.length, 1);
-    assert.equal(prompts.length, 3);
+    assert.equal(stages.length, 3);
     const button = new GuideAcceptButton();
     await button.execute(holder, f.click(false), proposal.id);
     assert.equal(commits.length, 1);
@@ -141,7 +142,7 @@ test("mining, charter check, delivery and concurrent approvals produce one accep
     assert.equal(guideContext(accepted.items, "IS", [])[0].id, proposal.id);
     assert.match(await fs.readFile(path.join(f.folder, "archive", "guides", "IS.md"), "utf8"), /Check the filter/);
     await runGuideAgent(holder, now + 200);
-    assert.equal(prompts.filter(line => line.includes("Find direct evidence")).length, 1);
+    assert.equal(stages.filter(item => item === "observations").length, 1);
     assert.equal((await readGuides(holder)).observations.length, 1);
 });
 
@@ -168,7 +169,7 @@ test("a delivery failure retries the same committed proposal without drafting mo
     f.controls.deliveryFailure = false;
     await Promise.all([guideAgentIfDue(f.holder, now + 100), postGuideDigest(f.holder)]);
     assert.equal(f.messages.length, 1);
-    assert.equal(f.prompts.length, 3);
+    assert.equal(f.stages.length, 3);
 });
 
 test("a stale or foreign record, a fabricated quotation and an expired button cannot change a guide", async t => {

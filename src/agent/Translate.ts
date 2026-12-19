@@ -29,7 +29,7 @@ export async function translateText(holder: GuildHolder, text: string, chargeTo:
     const answer = await runAgent({
         holder,
         chargeTo,
-        instructions: `Translate the text (text) into ${language}, faithfully and completely, for members of a Minecraft technical community. Do not add, explain or answer anything. If it is already in ${language}, give it back unchanged.`,
+        instructions: `Translate fully to ${language} for technical Minecraft readers. Preserve text already in that language. No answers or commentary.`,
         material: { text: source },
         schema: ANSWER,
         estimate: Math.ceil(source.length / 2) + 2_000,

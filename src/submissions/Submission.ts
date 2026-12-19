@@ -122,8 +122,8 @@ export class Submission {
         return getRequiredEndorsementsCount(this);
     }
 
-    public statusUpdated(): Promise<void> {
-        return statusUpdated(this);
+    public statusUpdated(options?: { holdChanged?: boolean }): Promise<void> {
+        return statusUpdated(this, options);
     }
 
     public updateTags(): Promise<void> {

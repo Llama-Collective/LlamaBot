@@ -1,3 +1,4 @@
+import type { Wording } from "./Wording.js";
 import type { Feature } from "../features/Features.js";
 import type { Preference } from "../preferences/Preferences.js";
 import type { ToolFields } from "../interaction/ToolInput.js";
@@ -52,6 +53,7 @@ export type Task = {
     category?: string; page?: number; filter?: BoardFilter; issue?: IssueKind;
     value?: number; on?: boolean; text?: string; silent?: boolean;
     preference?: Preference;
+    wording?: Wording;
 };
 export class RequestError extends Error {}
 

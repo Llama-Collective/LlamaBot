@@ -38,9 +38,8 @@ function close(session: Session, status: "completed" | "cancelled" | "failed") {
 /** Ordinary channel messages, unrelated mentions and replies to other people's previews pass through. */
 export function importFollowup(holder: GuildHolder, message: Message<true>, directed: string | null): boolean {
     const session = lookup(holder, message.channelId, message.author.id);
-    if (!session) return false;
+    if (!session || !directed) return false;
     if (message.reference?.messageId) return message.reference.messageId === session.prompt;
-    if (!directed) return false;
     const step = importStep(directed);
     if (step?.kind === "source") return /^(?:import\b|use\b|from\b|include\b|exclude\b|this\b|last\b|<#|https?:\/\/)/i.test(directed);
     return !!step || /^import\b/i.test(directed);
@@ -231,7 +230,7 @@ async function exchange(session: Session, message: Message<true>, body: string, 
                     if (step.kind === "group") regroup(session, step.by);
                     else refine(session.posts, step, session.page);
                     session.undo = old;
-                    notice = "Reply with \`undo\` to go back.";
+                    notice = "Mention me with \`undo\` to go back.";
                 }
             }
             session.page = Math.min(Math.max(0, session.page), pageCount(session) - 1);

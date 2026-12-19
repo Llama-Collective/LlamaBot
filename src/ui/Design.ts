@@ -17,7 +17,7 @@ import {
 import { MAX_DISPLAY_TEXT, MAX_COMPONENTS, splitText } from "../review/MessagePacking.js";
 import { BUTTON_LABEL, BUTTONS_PER_ROW, checkText, CUSTOM_ID, requireLimit } from "./DiscordLimits.js";
 import { truncateStringWithEllipsis } from "../utils/StringUtils.js";
-import { illustrations, llamaIcon, type Pose } from "./Llama.js";
+import { illustrations, llamaFilename, llamaIcon, type Pose } from "./Llama.js";
 
 import { color, type Tone } from "./Colors.js";
 export { color, type Tone };
@@ -64,7 +64,7 @@ async function icon(pose: Pose | undefined, show: boolean) {
     if (!pose || !show) return;
     const bytes = await llamaIcon(pose).catch(() => null);
     if (!bytes) return;
-    const name = `llamabot-${pose}.png`;
+    const name = llamaFilename(pose);
     const description = illustrations[pose];
     return {
         url: "attachment://" + name,

@@ -14,11 +14,17 @@ export const illustrations = {
     done: "The llama holding a gold star",
     rest: "The llama dozing on its hooves",
     working: "The llama watching an hourglass",
+    hold: "The llama holding an amber sign with two pause bars",
+    locked: "The llama holding a closed brass padlock",
     guide: "The llama consulting an open book",
     rejected: "A sad llama in a black suit and tie, tears running down both cheeks",
     retracted: "A solemn llama in a black suit and tie",
 } as const;
 export type Pose = keyof typeof illustrations;
+
+export function llamaFilename(pose: Pose) {
+    return `llamabot-${pose}.png`;
+}
 
 const ink = "#302935", wool = "#fff2d6", shade = "#e5bd91", white = "#fffdf4";
 const sea = "#28c4b8", deep = "#137783", gold = "#ffc656", ochre = "#d58038";
@@ -63,6 +69,8 @@ function eye(x: number, y: number, dx: number, narrow: boolean) {
 
 function eyes(pose: Pose) {
     if (pose === "rest") return line("M56 107L64 113H81L89 107 M124 107L132 113H149L157 107",5);
+    if (pose === "hold") return eye(56,98,13,true) + eye(124,98,13,true) + line("M55 86H83 M126 82H155",6);
+    if (pose === "locked") return eye(56,96,9,true) + eye(124,96,9,true) + line("M55 80L81 85 M129 85L154 80",6);
     if (pose === "curious") {
         return eye(56,100,4,true) + eye(124,98,3,true) +
             line("M54 92L84 86 M125 82L153 84",7);
@@ -80,6 +88,7 @@ function muzzle(pose: Pose) {
             fill("M87 150 Q99 145 110 155L103 158Q93 158 87 150Z","#d47570") +
             box(103,151,17,7,white,0,1.5) + line("M111 152V158",2)
         : pose === "curious" ? line("M85 148H111L123 143",4.5)
+        : pose === "hold" || pose === "locked" ? line("M90 147H120",4.5)
         : pose === "rejected" ? line("M88 154Q105 140 123 154",5)
         : pose === "retracted" ? line("M89 152Q105 146 121 152",4)
         : pose === "rest" ? line("M94 147H115",4)
@@ -120,6 +129,15 @@ const hoof = (x: number, y: number, angle = 0) =>
 
 function props(pose: Pose) {
     switch (pose) {
+        case "hold":
+            return path("M153 136H206L216 146V200L206 210H153L143 200V146Z",gold,6) +
+                fill("M147 192L157 202H203L212 194V199L204 206H155L147 198Z",ochre) +
+                fill("M149 148L156 141H202L206 145H158L149 154Z","#ffe7a0") +
+                box(163,153,12,39,ink,0,1) + box(184,153,12,39,ink,0,1) + hoof(144,198,-14);
+        case "locked":
+            return path("M153 168V141L164 129H191L202 141V168H189V147L184 142H171L166 147V168Z",white,5) +
+                box(142,159,71,54,gold,6,6) + box(147,201,61,8,ochre,0,2) +
+                fill("M169 174L174 169H182L187 174V182L182 186L185 198H171L174 186L169 182Z",ink) + hoof(142,196,-12);
         case "review":
             return line("M165 127L203 190",16) + line("M180 151L201 184",8) +
                 path("M152 140A38 38 0 1 0 151.9 140Z",gold,5) +

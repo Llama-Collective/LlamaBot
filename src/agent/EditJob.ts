@@ -30,11 +30,7 @@ const EDIT_SCHEMA = z.object({
     sections: z.array(SECTION_SCHEMA).describe("Only the sections that change, each complete."),
 });
 
-const INSTRUCTIONS = `You edit one post of a Minecraft technical archive, following a person's instruction.
-You get the post's sections (current_sections, by key), the archive's schema (which sections exist, whether each is text or a list, and what each is for), and the instruction.
-Change only what the instruction asks; keep everything else word for word, including the author's wording, numbers and links. Do not invent facts.
-Answer with a one-line summary and the sections you change, each given whole. Use only keys from the schema; a text section takes text, a list section takes items.
-If the instruction asks for nothing you can do in the post's text, answer with no sections.`;
+const INSTRUCTIONS = `Edit one Minecraft post per the requested instruction. Return only changed sections, complete and schema-valid. Preserve all other wording, numbers and links. Never invent facts. Return no sections if inapplicable.`;
 
 export type EditProposal = {
     baseRevisionId: Snowflake | null;
@@ -84,19 +80,23 @@ export async function proposeEdit(submission: Submission, instruction: string, c
 }
 
 /** Every changed line, fenced independently so a Discord message boundary cannot hide the next change. */
-export function sectionsDiff(submission: Submission, before: SubmissionRecords, after: SubmissionRecords, styles: Record<string, StyleInfo>, keys: readonly string[]): string[] {
+export function sectionsDiff(submission: Submission, before: SubmissionRecords, after: SubmissionRecords, styles: Record<string, StyleInfo>, keys: readonly string[], limit = 3800): string[] {
     const schemaStyles = submission.getGuildHolder().getSchemaStyles();
     const parts: string[] = [];
     for (const key of keys) {
         const style = getEffectiveStyle(key, schemaStyles, styles);
         const was = before[key] !== undefined ? submissionRecordToMarkdown(before[key], style) : "";
         const is = after[key] !== undefined ? submissionRecordToMarkdown(after[key], style) : "";
-        const diff = lineDiff(was, is).filter(line => line.trim().length > 0).map(line => line.replaceAll("```", "'''"));
+        // Bound the line comparison matrix for long lists and old drafts with thousands of lines.
+        const lines = (was.split("\n").length * is.split("\n").length > 250_000)
+            ? [...was.split("\n").map(line => "- " + line), ...is.split("\n").map(line => "+ " + line)]
+            : lineDiff(was, is);
+        const diff = lines.filter(line => line.trim().length > 0).map(line => line.replaceAll("```", "'''"));
         const heading = `**${style.headerText}**${after[key] === undefined ? " (removed)" : before[key] === undefined ? " (added)" : ""}`;
         const body = diff.join("\n");
         if (!body.trim()) continue;
         const title = heading.slice(0,256);
-        for (const text of splitText(body,3800)) {
+        for (const text of splitText(body,limit)) {
             parts.push(`${title}\n\`\`\`diff\n${text}\n\`\`\``);
         }
     }

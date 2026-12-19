@@ -80,7 +80,7 @@ async function dictionaryChanges(holder: GuildHolder, facts: EntryFacts[], previ
     });
     const answer = await runAgent({
         holder, chargeTo: "dictionary", schema: DEFINITIONS, material: { examples: examples.join("\n\n") },
-        instructions: "Draft one plain sentence per technical term that clearly has a consistent meaning in these Minecraft archive excerpts. Omit anything ambiguous, abbreviations of people's names and generic nontechnical words. No links or mentions.",
+        instructions: "Define each consistent technical Minecraft term in one sentence. Omit ambiguous or generic terms, personal names or initials, links and mentions.",
     });
     for (const { term, definition } of answer?.entries ?? []) {
         const match = selected.find(([candidate]) => candidate === term);

@@ -19,7 +19,7 @@ import { Notifier } from "../notify/Notifier.js";
 import { memberIsStaff } from "../permissions/Permissions.js";
 import { applyPreference, preparePreference, preferenceMember, type PreferencePlan } from "../preferences/Preferences.js";
 import { asPersonalTask } from "../preferences/SettingsTools.js";
-import { RemovalDenied } from "../support/RemovalLimits.js";
+import { RemovalDenied, retireOutput } from "../support/RemovalLimits.js";
 import { canRead, freshStaff, noPings } from "./Access.js";
 import { RequestError, rule, type Task } from "./Actions.js";
 import { JobStopped, withJob } from "./Jobs.js";
@@ -33,6 +33,7 @@ import { channelText, publicView, shareable } from "./PublicAnswers.js";
 import { jobsMessage, postJobs } from "./JobControls.js";
 import { basis, resolveTarget, targetView, type Target } from "./Target.js";
 import {
+    applyWording,
     archiveOperation,
     changeTarget,
     checkTask,
@@ -182,7 +183,14 @@ export async function privateQuestion(holder: GuildHolder, interaction: ToolInte
         channel = interaction.channelId;
     try {
         const prior = recall(holder, actor, channel, personalOnly ? "my-private" : "private");
-        if (await respond(holder, { holder, actor, channel, body, prior, personalOnly, cutoff: interaction.id }, interaction))
+        const parent = interaction.channel?.isThread() ? interaction.channel.parentId : null;
+        if (
+            await respond(
+                holder,
+                { holder, actor, channel, body, prior, personalOnly, parent, cutoff: interaction.id },
+                interaction
+            )
+        )
             return;
         const parsed = staffRequest(body, holder.getGuildId());
         const task = parsed && asPersonalTask(parsed);
@@ -311,7 +319,7 @@ export function changePreview(
     plan?: PreferencePlan
 ) {
     const danger = ["retract", "reject", "clear"].includes(task.action);
-    const title = plan?.title ?? rule(task.action).label;
+    const title = task.wording ? "Suggested edit" : (plan?.title ?? rule(task.action).label);
     const body = plan?.description ?? previewChange(task, target);
     const description = [body, `<@${actor}> can confirm until <t:${Math.floor(expires / 1000)}:t>.`].filter(Boolean).join("\n\n");
     if (description.length > 4096)
@@ -322,8 +330,12 @@ export function changePreview(
         allowedMentions: noPings,
         components: [
             new ActionRowBuilder<ButtonBuilder>().addComponents(
-                button("confirm:" + token, danger ? title : "Confirm", danger ? ButtonStyle.Danger : ButtonStyle.Primary),
-                button("cancel:" + token, "Cancel")
+                button(
+                    "confirm:" + token,
+                    task.wording ? "Apply edit" : danger ? title : "Confirm",
+                    danger ? ButtonStyle.Danger : ButtonStyle.Primary
+                ),
+                button("cancel:" + token, task.wording ? "Discard" : "Cancel")
             ),
         ],
     };
@@ -395,7 +407,7 @@ async function perform(holder: GuildHolder, interaction: ToolInteraction, ticket
         if (!target || live.target?.submission !== target.submission) throw new RequestError(changed);
         return live.target;
     };
-    const atomic = policy.change && !["suggest", "mineGuides", "retry"].includes(task.action);
+    const atomic = policy.change && (!!task.wording || !["suggest", "mineGuides", "retry"].includes(task.action));
     await withJob(
         holder,
         {
@@ -417,7 +429,7 @@ async function perform(holder: GuildHolder, interaction: ToolInteraction, ticket
                 result = await targetView(target, task, member);
                 job.checkpoint();
                 await verify();
-            } else if (task.action === "suggest") {
+            } else if (task.action === "suggest" && !task.wording) {
                 // The agent takes the target queue itself only when its suggestions are ready.
                 result = await saveSuggestions(target, message, verify, member.id, task.text ?? "");
             } else {
@@ -426,6 +438,7 @@ async function perform(holder: GuildHolder, interaction: ToolInteraction, ticket
                     const fresh = await verify();
                     await prepareTarget(task, fresh, member);
                     job.checkpoint();
+                    if (task.action === "suggest" && task.wording) return applyWording(fresh, member, task.wording);
                     return changeTarget(fresh, task, interaction, member);
                 });
                 if (result) result += `\n<#${target.channel.id}>`;
@@ -466,30 +479,46 @@ export class StaffToolButton implements Button<string> {
         // Consume before awaiting Discord. A double click or simultaneous Cancel cannot start another transaction.
         store.removeEntry(handle);
         const shared = !!ticket.original;
-        if (shared && action !== "cancel") await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        if (shared && (action !== "cancel" || ticket.task.wording))
+            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         else await interaction.deferUpdate();
         try {
-            if (action === "cancel") return await privateText(interaction, "Cancelled. No changes were made.");
+            if (action === "cancel") {
+                if (shared && ticket.task.wording)
+                    await retireOutput(holder, interaction.message, "Suggestion discarded.").catch(() => {});
+                return await privateText(
+                    interaction,
+                    ticket.task.wording ? "Suggestion discarded. The draft is unchanged." : "Cancelled. No changes were made."
+                );
+            }
             const checked = await check(holder, interaction, ticket);
             if (!shared)
                 await interaction.editReply({ content: "Working…", embeds: [], components: [], allowedMentions: noPings });
             await perform(holder, interaction, ticket, checked);
-            if (shared)
+            if (shared && (ticket.task.wording || ticket.task.action === "hold" || ticket.task.action === "unhold")) {
+                // The submission thread has the single public notice, even when the request came from elsewhere.
+                await retireOutput(holder, interaction.message, ticket.task.wording ? "Edit applied." : "Request handled.").catch(
+                    () => {}
+                );
+            } else if (shared)
                 await editMessage(interaction.message, {
-                        content: ticket.plan
-                            ? `Settings updated for <@${ticket.actor}>.`
-                            : `${rule(ticket.task.action).label} · Confirmed by <@${ticket.actor}>`,
-                        components: [],
-                        embeds: [],
-                        allowedMentions: noPings,
-                    })
-                    .catch(() => {});
+                    content: ticket.plan
+                        ? `Settings updated for <@${ticket.actor}>.`
+                        : `${rule(ticket.task.action).label} · Confirmed by <@${ticket.actor}>`,
+                    components: [],
+                    embeds: [],
+                    allowedMentions: noPings,
+                }).catch(() => {});
         } catch (error) {
             const known = error instanceof RequestError || error instanceof RemovalDenied || error instanceof JobStopped;
             if (!known) console.warn("Staff tool failed", ticket.task.action, error instanceof Error ? error.name : "unknown");
             if (shared)
-                await editMessage(interaction.message, { content: "This preview has closed.", embeds: [], components: [], allowedMentions: noPings })
-                    .catch(() => {});
+                await editMessage(interaction.message, {
+                    content: "This preview has closed.",
+                    embeds: [],
+                    components: [],
+                    allowedMentions: noPings,
+                }).catch(() => {});
             await privateText(
                 interaction,
                 known ? error.message : "I couldn’t finish this request. Check the target before trying again."

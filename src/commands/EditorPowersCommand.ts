@@ -1,6 +1,6 @@
 import { currentJob } from "../staff/Jobs.js";
 import { RemovalDenied } from "../support/RemovalLimits.js";
-import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, escapeMarkdown, MessageMentionOptions } from "discord.js";
+import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, escapeMarkdown, MessageMentionOptions, MessageFlags } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { isEditor, isEndorser, isModerator, replyEphemeral } from "../utils/Util.js";
@@ -8,7 +8,7 @@ import { SetTemplateModal } from "../components/modals/SetTemplateModal.js";
 import { retagEverythingTask } from "../archive/Tasks.js";
 import type { PublishCommitMessage } from "../submissions/Publish.js";
 import { publishFromInteraction } from "../interaction/PublishSubmission.js";
-import { clearEndorsements, holdSubmission, isPublished, lockSubmission, rejectSubmission, releaseHold, retractSubmission, unlockSubmission } from "../submissions/SubmissionModeration.js";
+import { clearEndorsements, setReviewHold, isPublished, lockSubmission, rejectSubmission, retractSubmission, unlockSubmission } from "../submissions/SubmissionModeration.js";
 import { buildArchiveIndex, closeArchivePosts, closeSubmissionThreads, resolveSubmissionForum } from "../guild/ArchiveMaintenance.js";
 import { Notifier } from "../notify/Notifier.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
@@ -224,27 +224,15 @@ export class EditorPowersCommand implements Command {
                     content: `<@${interaction.user.id}> has unlocked this submission. Republishing is allowed.`,
                 }));
                 break;
-            case 'hold': {
-                const reason = interaction.options.getString('reason') || '';
-                if (!await holdSubmission(submission, reason)) {
-                    replyEphemeral(interaction, 'Submission is already on hold.');
-                    return;
-                }
-                await interaction.reply(changeReply(guildHolder, {
-                    content: `<@${interaction.user.id}> has put this submission on hold. It will not be published until the hold is released. Reason: ${formatReason(reason)}`,
-                    allowedMentions: onlyInvoker(interaction),
-                }));
+            case 'hold':
+            case 'unhold': {
+                await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+                const held = subcommand === 'hold';
+                const reason = held ? interaction.options.getString('reason') ?? '' : '';
+                const receipt = await setReviewHold(submission, interaction.user.id, held, reason);
+                await interaction.editReply({ content: receipt, allowedMentions: { parse: [] } });
                 break;
             }
-            case 'unhold':
-                if (!await releaseHold(submission)) {
-                    replyEphemeral(interaction, 'Submission is not on hold.');
-                    return;
-                }
-                await interaction.reply(changeReply(guildHolder, {
-                    content: `<@${interaction.user.id}> has released the hold on this submission. It can now be published when ready.`,
-                }));
-                break;
             case 'retract': {
                 if (!isPublished(submission)) {
                     replyEphemeral(interaction, 'Submission is not archived, cannot retract.');

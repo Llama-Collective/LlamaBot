@@ -10,6 +10,7 @@ import { DraftChanged } from "../submissions/RevisionManager.js";
 import { saveDraft, type NewRevision } from "../submissions/RevisionPosting.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import type { PendingChange, RevisionSource } from "../submissions/SubmissionState.js";
 import { openChecklist } from "./PendingStore.js";
 import type { Tag } from "../submissions/Tag.js";
@@ -28,6 +29,8 @@ import { tagReferencesInSubmissionRecords } from "../utils/ReferenceUtils.js";
 /** Applies the change for the person who confirmed it; the answer to show them. */
 export async function applyPending(interaction: Interaction, submission: Submission, change: PendingChange): Promise<{ ok: boolean; message: string }> {
     if (!canEditSubmission(interaction, submission)) return { ok: false, message: "You do not have permission to change this submission." };
+    if (submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.REJECTED)
+        return { ok: false, message: "Rejected submissions cannot be edited." };
     switch (change.kind) {
         case "checklist": {
             const open = openChecklist(submission, change);

@@ -1,3 +1,5 @@
+import { applyEdit } from "../agent/ApplyPending.js";
+import { wordingChange } from "./Wording.js";
 import { retireQuietPrompts } from "../candidates/UploadPrompt.js";
 import type { ToolInteraction } from "../interaction/ToolInput.js";
 import { staffHome } from "./StaffHome.js";
@@ -21,8 +23,8 @@ import { hasEditorRole } from "../permissions/Permissions.js";
 import { assignmentProblem } from "../review/AssignmentRules.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import {
-    clearEndorsements, holdSubmission, isPublished, lockSubmission, rejectSubmission,
-    releaseHold, retractSubmission, unlockSubmission,
+    clearEndorsements, setReviewHold, isPublished, lockSubmission, rejectSubmission,
+    retractSubmission, unlockSubmission,
 } from "../submissions/SubmissionModeration.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { splitIntoChunks } from "../utils/StringUtils.js";
@@ -54,6 +56,11 @@ export async function prepareTarget(task: Task, target: Target, member: GuildMem
     const config = submission.getConfigManager();
     const { action } = task;
     if (submission.publishingInProgress || submission.getRevisionsManager().isUpdating) throw new RequestError("Wait for the current save to finish.");
+    if (action === "suggest") {
+        if (channel.archived || channel.locked || config.getConfig(C.STATUS) === SubmissionStatus.REJECTED)
+            throw new RequestError("This submission isn’t open for edits.");
+        if (task.wording) await wordingChange(submission, task.wording);
+    }
     if (action === "claim" || action === "release" || action === "assign" || action === "handoff") {
         if ((action === "assign" || action === "handoff") && !task.user) {
             const choices = await submission.getGuildHolder().getEditorRotation().candidates(submission, channel);
@@ -77,6 +84,10 @@ export function previewChange(task: Task, target?: Target) {
     if (target) {
         const config = target.submission.getConfigManager();
         lines.push(targetName(target));
+        if (action === "suggest" && task.wording) {
+            const { before, after } = task.wording;
+            return [targetName(target), "**Current**\n" + escapeMarkdown(before), "**Suggested**\n" + escapeMarkdown(after)].join("\n\n");
+        }
         const editor = config.getConfig(C.ASSIGNED_EDITOR);
         if (editor) lines.push(`Editor  ·  <@${editor}>`);
         if (task.user) lines.push(`New editor · <@${task.user}>. They may receive a notification.`);
@@ -178,8 +189,16 @@ export async function saveSuggestions(target: Target, message: Message<true> | u
         }
         count = await readInstruction(target.submission,{actor,text,mentioned},true,recheck);
     }
-    return count ? `${count} proposed changes are ready in the panel for <#${target.channel.id}>.` :
-        "I couldn’t prepare a supported change. Try the Edit post controls in the submission panel.";
+    return count ? `${count === 1 ? "One proposal is" : count + " proposals are"} ready in <#${target.channel.id}>. Choose **More → Suggestions → Pending** on the checklist.` :
+        "I couldn’t prepare that edit. You can change the draft directly with **More → Edit text** on the checklist.";
+}
+
+export async function applyWording(target: Target, member: GuildMember, wording: NonNullable<Task["wording"]>) {
+    const { submission } = target;
+    const edit = await wordingChange(submission, wording);
+    const result = await applyEdit(submission, member.id, edit.base, edit.records, edit.styles, "ai-edit", "reworded a passage");
+    if (!result.ok) throw new RequestError(result.message);
+    return "Draft updated.";
 }
 
 /** Called in the target submission queue after rechecking the preview. */
@@ -195,8 +214,7 @@ export async function changeTarget(target: Target, task: Task, interaction: Butt
                 action, by: member.id, manage, target: task.user, note: task.text, expected: editorStamp(submission),
                 expectedDraft: submission.getRevisionsManager().getCurrentRevision()?.id ?? null,
             });
-        case "hold": changed = await holdSubmission(submission, text); break;
-        case "unhold": changed = await releaseHold(submission); break;
+        case "hold": case "unhold": return setReviewHold(submission, member.id, action === "hold", text);
         case "lock": changed = await lockSubmission(submission, text); break;
         case "unlock": changed = await unlockSubmission(submission); break;
         case "clear": changed = await clearEndorsements(submission); break;

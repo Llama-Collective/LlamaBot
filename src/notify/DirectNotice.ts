@@ -13,7 +13,7 @@ const notices: Record<ActionState | "assignment", Pick<Page, "title" | "tone" | 
     assignment: { title: "A review for you", pose: "review" },
     review: { title: "Ready for review", pose: "review" },
     ready: { title: "Ready to publish", tone: "ready", pose: "done" },
-    hold: { title: "On hold", tone: "waiting" },
+    hold: { title: "On hold", tone: "waiting", pose: "hold" },
     accepted: { title: "Published", tone: "ready", pose: "done" },
     rejected: { title: "Submission rejected", tone: "warning", pose: "rejected" },
     retracted: { title: "Post retracted", tone: "muted", pose: "retracted" },
@@ -129,7 +129,6 @@ async function submissionName(submission: Submission): Promise<string> {
 function reasonFor(submission: Submission, change: StatusChange): string {
     const config = submission.getConfigManager();
     switch (change) {
-        case "hold": return config.getConfig(SubmissionConfigs.HOLD_REASON);
         case "rejected": return config.getConfig(SubmissionConfigs.REJECTION_REASON);
         case "retracted": return config.getConfig(SubmissionConfigs.RETRACTION_REASON);
         default: return "";
@@ -141,7 +140,7 @@ function reasonFor(submission: Submission, change: StatusChange): string {
  * endorsement tells nobody). With quietBot off it does nothing: the thread gets today's message from the caller.
  */
 export async function tellOwnerOfStatus(submission: Submission, change: StatusChange): Promise<void> {
-    if (!isFeatureOn(submission.getGuildHolder(), "quietBot")) return;
+    if (change === "hold" || !isFeatureOn(submission.getGuildHolder(), "quietBot")) return;
     const tell = statusTell(change, await submissionName(submission), reasonFor(submission, change));
     if (!tell) return;
     const channel = await submission.getSubmissionChannel(true).catch(() => null);

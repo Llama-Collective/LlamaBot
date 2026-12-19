@@ -35,7 +35,7 @@ const DRAFT_SCHEMA = z.object({
     sectionsMentioned: z.array(z.string()).describe("The ids of the sections this announcement says changed: exactly the ids listed under changed_sections."),
 });
 
-const INSTRUCTIONS = `You draft the update announcement and git commit message for one entry of a Minecraft technical archive, for the people who read the archive's updates channel. You are given the facts of the change and the context. Write plainly, without hype, without addressing the reader as "you" more than needed, and without mentioning that you are an AI. Use only facts in the material; numbers only as given. Name exactly the changed sections given, by their ids, in sectionsMentioned.`;
+const INSTRUCTIONS = `Write a plain Minecraft archive announcement and commit message. Use supplied facts and numbers only. Avoid hype, AI references and unnecessary “you”. In sectionsMentioned list exactly the changed section IDs.`;
 
 /** An author as compared between versions: their Discord id, or the name of one without an account. */
 function authorKey(author: Author): string {

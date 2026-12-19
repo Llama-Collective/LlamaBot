@@ -1,3 +1,4 @@
+import { explicitlyMentions } from "../guild/ChatStart.js";
 import { currentJob } from "../staff/Jobs.js";
 import { ChannelType, PermissionFlagsBits, type GuildMember, type Message, type MessageReaction, type Snowflake } from "discord.js";
 import { z } from "zod";
@@ -35,13 +36,7 @@ const ANSWER = z.object({
     editInstruction: z.string().nullable().describe("If the request asks to change the post's text, that instruction restated on its own; else null."),
 });
 
-const INSTRUCTIONS = `A person working on a submission to a Minecraft technical archive typed a request to the bot (request). Read it into changes: authors to add or remove, tags to add or remove, an archive channel to move to, and a change to the post's text.
-Use only ids and keys from the material. Leave out anything the request does not ask for. If it asks for nothing of these, answer with empty lists and nulls.`;
-
-/** The bot is mentioned in the text itself (a reply's ping to the bot does not count). */
-function mentionsBot(content: string, botId: Snowflake): boolean {
-    return content.includes(`<@${botId}>`) || content.includes(`<@!${botId}>`);
-}
+const INSTRUCTIONS = `Extract only explicit changes to this Minecraft submission. Use supplied author keys, mentioned user IDs, channel and tag IDs. Restate requested draft edits separately. Omit uncertain changes. Empty lists and nulls if none.`;
 
 /** Whether the member may set privileged tags (the roles canSetPrivilegedTags checks for someone who presses). */
 function memberIsStaff(member: GuildMember, submission: Submission, sysAdmin: string): boolean {
@@ -52,7 +47,9 @@ function memberIsStaff(member: GuildMember, submission: Submission, sysAdmin: st
 
 export async function readRequest(submission: Submission, message: Message, botId: Snowflake, privileged: boolean,
     recheck?: (fresh: Submission) => Promise<void>): Promise<number> {
-    const text = message.content.replaceAll(`<@!${botId}>`, "").replaceAll(`<@${botId}>`, "").trim();
+    const role = message.guild?.members.me?.roles.botRole?.id;
+    const body = message.content.replaceAll(`<@!${botId}>`, "").replaceAll(`<@${botId}>`, "");
+    const text = (role ? body.replaceAll(`<@&${role}>`, "") : body).trim();
     if (text.length === 0) return 0;
     const mentioned = [...message.mentions.users.values()].filter(user => user.id !== botId && !user.bot);
     return readInstruction(submission, {
@@ -150,7 +147,8 @@ onSubmissionMessage("agent-requests", async (submission, message) => {
     const holder = submission.getGuildHolder();
     if (!isFeatureOn(holder, "submissionAgent")) return;
     const botId = holder.getBot().client.user?.id;
-    if (!botId || message.author.bot || !mentionsBot(message.content, botId)) return;
+    if (!botId || message.author.bot || message.webhookId || message.messageSnapshots?.size ||
+        !explicitlyMentions(message.content, botId, message.guild?.members.me?.roles.botRole?.id)) return;
     const member = message.member ?? await holder.getGuild().members.fetch(message.author.id).catch(() => null);
     if (!member) return;
     // Loaded here, not at startup: these modules reach the bot's whole graph, and this module is loaded with GuildHolder.

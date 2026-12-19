@@ -15,6 +15,7 @@ import { checkStatusMessage, renderPanel, updateTags } from "./SubmissionPanel.j
 import { countedEndorsers, hasRequiredSettings, isOpenStatus, nextStatus } from "./SubmissionRules.js";
 import { markBoardDirty } from "../review/BoardMessage.js";
 import { SubmissionStatus } from "./SubmissionStatus.js";
+import { refreshDraftThumbnail } from "./RevisionPosting.js";
 
 /** A submission's status: when it can be published, and what changes (panel, status, notices, tags) when it is updated. */
 
@@ -71,7 +72,7 @@ export function isPublishable(submission: Submission, withoutEndorsers: boolean 
  * the panel, moves the status on (telling the owner, and the reviewers when it becomes ready for them) and sets the
  * thread's tags. An archived thread is opened for it and closed again. A failure is logged, never thrown.
  */
-export async function statusUpdated(submission: Submission) {
+export async function statusUpdated(submission: Submission, { holdChanged = false } = {}) {
     const config = submission.getConfigManager();
     const guildHolder = submission.getGuildHolder();
     try {
@@ -114,10 +115,12 @@ export async function statusUpdated(submission: Submission) {
         await reconcileUploadPrompts(submission, channel).catch(() => console.warn("Could not close an upload prompt."));
         // Draw the actual status once, even in archives that also send status notices.
         await renderPanel(submission, message);
+        if (!wasArchived && !channel.locked && status !== SubmissionStatus.REJECTED)
+            await refreshDraftThumbnail(submission).catch(() => console.warn("Could not update the draft thumbnail."));
         if (next === SubmissionStatus.NEED_ENDORSEMENT) {
             if (status === SubmissionStatus.NEW) {
                 // quietBot: nobody is told; the panel and the review board carry it.
-                if (routeNotice(guildHolder, 'status', channel.id) === 'post') {
+                if (!holdChanged && routeNotice(guildHolder, 'status', channel.id) === 'post') {
                     await Notifier.send('status', channel, {
                         content: `<@${contact}> Your draft is ready for review. The reviewers will take it from here.`,
                     });
@@ -130,22 +133,22 @@ export async function statusUpdated(submission: Submission) {
             }
         } else if (next === SubmissionStatus.WAITING) {
             if (config.getConfig(SubmissionConfigs.ON_HOLD)) {
-                // quietBot: the owner was told when the hold was placed; the panel shows it.
-                if (routeNotice(guildHolder, 'status', channel.id) === 'post') {
+                // Holds have their own shared thread notice.
+                if (!holdChanged && routeNotice(guildHolder, 'status', channel.id) === 'post') {
                     await Notifier.send('status', channel, {
                         content: `<@${contact}> The draft is ready. An editor needs to lift the hold first.\n${escapeMarkdown(config.getConfig(SubmissionConfigs.HOLD_REASON)) || 'No reason provided.'}`,
                         allowedMentions: { parse: [], users: contact ? [contact] : [] },
                     });
                 }
             } else {
-                if (routeNotice(guildHolder, 'status', channel.id) === 'post') {
+                if (!holdChanged && routeNotice(guildHolder, 'status', channel.id) === 'post') {
                     const publishButton = new PublishButton().getBuilder(false);
 
                     await Notifier.send('status', channel, {
                         content: `<@${contact}> Your draft is ready to publish.`,
                         components: [new ActionRowBuilder<ButtonBuilder>().addComponents(publishButton)]
                     });
-                } else {
+                } else if (!holdChanged) {
                     // quietBot: the panel shows it and only the owner, who must press Publish, is told.
                     await tellOwnerOfStatus(submission, 'ready');
                 }

@@ -56,7 +56,7 @@ export async function draftGuideItems(holder: GuildHolder, channel: ArchiveChann
     };
     const answer = await runAgent({
         holder, chargeTo: "guides", schema: PROPOSALS, estimate: 12_000,
-        instructions: "Draft at most three practical testing guide items for this Minecraft archive category. Apply its charter as review criteria. Require specific cited observations. Distinguish questions from results. Never name people or include links. Return an empty list if nothing is supported. Do not repeat accepted, retired or proposed items. Only revisit rejected or expired items with new evidence and say what changed. Flag a conflict with an accepted item by its id, never change it or override a lock.",
+        instructions: "Propose up to three distinct practical tests under the category charter. Cite observations. Separate questions from results. No people, links, repeats or lock changes. Revisit rejected/expired items only with stated new evidence. Flag conflicts by accepted ID. Empty if unsupported.",
         material: context,
     });
     if (!answer || !isFeatureOn(holder, "testingGuides")) return null;
@@ -70,7 +70,7 @@ export async function draftGuideItems(holder: GuildHolder, channel: ArchiveChann
     if (!kept.length) return [];
     const checked = await runAgent({
         holder, chargeTo: "guides", schema: CHARTER_CHECK, estimate: 10_000,
-        instructions: "Independently check the proposed Minecraft testing guide items. Keep only items that obey every criterion of the supplied charter and accurately cite supporting observations. Reject invented outcomes, names of people, duplicate or disguised rewrites of existing items, and changes to locked items. A conflict may only flag contradicting new evidence for a human. If unsure, omit the item. No additional evidence threshold beyond the charter.",
+        instructions: "Independently check each test against the charter and citations. Omit uncertainty, invention, names, duplicates, rewrites and locked changes. Only flag conflicts for people to review. No extra evidence threshold.",
         material: { ...context, proposals: JSON.stringify(kept.map((draft, index) => ({ index, ...draft }))) },
     });
     if (!checked) return null;

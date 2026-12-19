@@ -355,7 +355,7 @@ export const SETTINGS: readonly Setting[] = [
     }),
     channelSetting({
         name: "llmchannel", label: "Conversational LLM channel", offered: true, config: GuildConfigs.CONVERSATIONAL_LLM_CHANNEL,
-        description: "A text channel where the bot answers every message (`clear` or `none` removes it)",
+        description: "A channel where anyone can mention the bot to chat (`clear` or `none` removes it)",
         channelTypes: [ChannelType.GuildText], clearable: true,
         unreadable: "Provide a valid text channel mention or ID for this config.",
         wrongType: "Conversational LLM channel must be a text channel.",

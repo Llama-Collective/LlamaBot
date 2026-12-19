@@ -1,5 +1,8 @@
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { previewChecks, submissionPreview } from "../crea/PreviewImage.js";
+import type { Image } from "./Image.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
@@ -16,7 +19,7 @@ import type { Submission as SubmissionType } from "./Submission.js";
 const { Submission } = await import("./Submission.js");
 const { SubmissionConfigs } = await import("./SubmissionConfigs.js");
 const { DraftChanged } = await import("./RevisionManager.js");
-const { describeChange, saveDraft, refreshDraft } = await import("./RevisionPosting.js");
+const { describeChange, saveDraft, refreshDraft, refreshDraftThumbnail } = await import("./RevisionPosting.js");
 const { applyEdit } = await import("../agent/ApplyPending.js");
 const { getButtons } = await import("../components/buttons/index.js");
 const { getMenus } = await import("../components/menus/index.js");
@@ -130,6 +133,94 @@ for (const panel of [false, true]) {
     });
 }
 
+const preview = (id: string, name = "preview.png") => ({
+    id, name, path: "processed/" + id + ".png", url: `https://cdn.discordapp.com/attachments/${threadId}/${id}/${name}?ex=dead&hm=old`,
+} as Image);
+
+test("first draft page and View post use the same checked preview as the board without exposing it on disk", async t => {
+    const f = await fixture(t, true);
+    const { privateKey } = generateKeyPairSync("ed25519");
+    Object.assign(f.holder, { getBot: () => ({ client: f.channel.client, getCreaGrantKey: () => privateKey }) });
+    const cfg = f.submission.getConfigManager();
+    const hidden = { ...preview("150000000000001112", "SPOILER_hidden.png"), name: "renamed.png" };
+    const selected = preview("150000000000001113");
+    cfg.setConfig(SubmissionConfigs.IMAGES, [hidden, selected]);
+    const url = submissionPreview(f.submission)!;
+    assert.ok(url.includes(selected.id) && !url.includes(hidden.id));
+    const check = t.mock.method(previewChecks, "image", async (input?:string) => input);
+    const draft = await edit(f.submission, null, "Long description. ".repeat(540));
+    assert.ok(draft.messageIds.length > 1);
+    assert.deepEqual(check.mock.calls[0].arguments, [url]);
+    assert.ok(JSON.stringify(f.messages.get(draft.messageIds[0])!.embeds).includes(url));
+    for (const id of draft.messageIds.slice(1)) assert.doesNotMatch(JSON.stringify(f.messages.get(id)!.embeds), /thumbnail/);
+    const { RevisionEmbed } = await import("../embed/RevisionEmbed.js");
+    const view = await RevisionEmbed.render(f.submission, draft);
+    assert.equal(view.embeds[0].data.thumbnail?.url, url);
+    assert.ok(view.embeds.slice(1).every(part => !part.data.thumbnail));
+    assert.ok(!JSON.stringify(await f.readConfig()).includes(url));
+    assert.ok(!JSON.stringify(await f.manager.getDraft()).includes(url));
+});
+
+test("a saved image swap, outage, recovery and removal update only the thumbnail of the original message", async t => {
+    const f = await fixture(t, true);
+    const cfg = f.submission.getConfigManager();
+    const draft = await edit(f.submission, null, "The lamp lights.");
+    const id = draft.messageIds[0];
+    const original = f.messages.get(id)!;
+    const editSpy = t.mock.method(original, "edit");
+    const picture = preview("150000000000001114");
+    cfg.setConfig(SubmissionConfigs.IMAGES, [picture]);
+    await refreshDraftThumbnail(f.submission);
+    assert.match(f.visible(), /preview\.png/);
+    assert.doesNotMatch(f.visible(), /ex=dead|hm=old/);
+    await refreshDraftThumbnail(f.submission);
+    assert.equal(editSpy.mock.callCount(), 1);
+    const next = preview("150000000000001115", "new.png");
+    cfg.setConfig(SubmissionConfigs.IMAGES, [next]);
+    const probe = t.mock.method(previewChecks, "image", async () => undefined);
+    await refreshDraftThumbnail(f.submission);
+    assert.doesNotMatch(f.visible(), /thumbnail/);
+    probe.mock.restore();
+    await refreshDraftThumbnail(f.submission);
+    assert.match(f.visible(), /new\.png/);
+    cfg.setConfig(SubmissionConfigs.IMAGES, []);
+    await refreshDraftThumbnail(f.submission);
+    assert.doesNotMatch(f.visible(), /thumbnail/);
+    assert.match(f.visible(), /The lamp lights/);
+    assert.match(f.visible(), /edit-submission-button/);
+    assert.equal(editSpy.mock.callCount(), 4);
+    assert.equal(f.controls.sent, 1);
+    assert.deepEqual(await f.manager.getDraft(), draft);
+    assert.equal(cfg.getConfig(SubmissionConfigs.REVIEW_CHANGE), null);
+});
+
+test("existing drafts gain the selected thumbnail on a visit, without reopening, reposting or touching another message", async t => {
+    const f = await fixture(t, true);
+    const draft = await edit(f.submission, null, "The lamp lights.");
+    const id = draft.messageIds[0];
+    const original = f.messages.get(id)!;
+    const editSpy = t.mock.method(original, "edit");
+    f.submission.getConfigManager().setConfig(SubmissionConfigs.IMAGES, [preview("150000000000001116")]);
+    await f.submission.save();
+    const loaded = await f.reload();
+    f.channel.archived = true;
+    await refreshDraftThumbnail(loaded);
+    f.channel.archived = false;
+    original.author.id = editor;
+    await refreshDraftThumbnail(loaded);
+    original.author.id = bot;
+    f.messages.delete(id);
+    await refreshDraftThumbnail(loaded);
+    assert.equal(f.controls.sent, 1);
+    assert.equal(editSpy.mock.callCount(), 0);
+    f.messages.set(id, original);
+    await refreshDraftThumbnail(loaded);
+    await refreshDraftThumbnail(loaded);
+    assert.equal(editSpy.mock.callCount(), 1);
+    assert.match(f.visible(), /preview\.png/);
+    assert.deepEqual(await loaded.getRevisionsManager().getDraft(), draft);
+});
+
 test("old submissions honor the selected copy, handle missing selections and preserve original files on first edit", async t => {
     const f = await fixture(t);
     await fs.mkdir(f.files);
@@ -189,6 +280,61 @@ test("simultaneous saves serialize, stale editing and AI proposals cannot replac
     assert.doesNotMatch(f.visible(), /Lost|Unsaved|proposal/);
     assert.match(f.visible(), /Winner/);
     assert.equal(f.controls.sent, 1);
+});
+
+test("applying an approved short rewrite changes just the exact quote once in the original message", async t => {
+    const { applyWording } = await import("../staff/Operations.js");
+    const { wordingChange } = await import("../staff/Wording.js");
+    const f = await fixture(t,true);
+    Object.assign(f.holder,{ getSchema:()=>({properties:{description:{type:"string"}}}) });
+    const cfg = f.submission.getConfigManager();
+    const before = "Two stone blocks support the lever and lamp.";
+    const after = "Stone supports the lever and lamp.";
+    const draft = await edit(f.submission,null,"One. " + before + " End.");
+    cfg.setConfig(SubmissionConfigs.STATUS,SubmissionStatus.NEED_ENDORSEMENT);
+    Object.assign(f.submission,{ statusUpdated:async()=>{} });
+    const target = { submission:f.submission, channel:f.channel, manage:true };
+    await applyWording(target as never, {id:editor} as never, {before,after});
+    const current = await f.manager.getDraft();
+    assert.deepEqual(current?.records,{description:"One. " + after + " End."});
+    assert.deepEqual(current?.messageIds,draft.messageIds);
+    assert.equal(current?.by,editor);
+    assert.equal(current?.source,"ai-edit");
+    assert.equal(f.controls.sent,2);
+    assert.doesNotMatch(f.visible(),/Two stone blocks/);
+    await assert.rejects(wordingChange(f.submission,{before,after}),/match/);
+    await assert.rejects(wordingChange(f.submission,{before:".",after:"!"}),/match/);
+    const literal=await wordingChange(f.submission,{before:"Stone",after:"$&"});
+    assert.match(literal.records.description as string,/One\. \$& supports/);
+});
+
+test("pending edits show actual changed passages, with one decision after the final part and no stale Apply button", async t => {
+    const { pendingPage } = await import("../agent/PendingView.js");
+    const { page } = await import("../ui/Design.js");
+    const { outbound } = await import("../ui/Outbound.js");
+    const f = await fixture(t, true);
+    const current = await edit(f.submission, null, "Original sentence.");
+    const cfg = f.submission.getConfigManager();
+    const proposed = {
+        forUser: editor, requestedBy: editor, at: 1, summary: "Shorter version", id: "text", kind: "edit" as const,
+        baseRevisionId: current.id, records: { description: "Short version." }, styles: {}, source: "ai-edit" as const,
+    };
+    cfg.setConfig(SubmissionConfigs.PENDING_CHANGES, [proposed]);
+    const one = JSON.stringify(await pendingPage(f.submission,editor,false));
+    assert.match(one, /- Original sentence/);
+    assert.match(one, /\+ Short version/);
+    assert.match(one, /Apply edit/);
+    proposed.records.description = "Another line.\n".repeat(280);
+    const first = await pendingPage(f.submission,editor,false);
+    assert.doesNotMatch(JSON.stringify(first), /Apply edit/);
+    const last = await pendingPage(f.submission,editor,false,undefined,999);
+    assert.match(JSON.stringify(last), /Apply edit/);
+    for (const view of [first, last]) await outbound(await page(view), "exact");
+    proposed.baseRevisionId = "obsolete";
+    const stale = JSON.stringify(await pendingPage(f.submission,editor,false));
+    assert.doesNotMatch(stale, /Apply edit/);
+    assert.match(stale, /Discard/);
+    assert.equal(f.controls.sent,1);
 });
 
 test("a saved draft drops obsolete text proposals and preserves unrelated checklist work", async t => {
@@ -398,6 +544,8 @@ test("the text action opens its modal, checks access again and preserves old men
     await legacy.execute(f.holder,control as unknown as AnySelectMenuInteraction,undefined);
     assert.deepEqual(shown,["Edit draft","Edit draft"]);
     f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES,["panel","submissionAgent"]);
+    const { PanelEditMenu } = await import("../components/menus/PanelEditMenu.js");
+    assert.doesNotMatch(JSON.stringify(PanelEditMenu.row(f.holder,control as unknown as ButtonInteraction,f.submission)), /Ask AI to edit/);
     control.values = ["ai"];
     await legacy.execute(f.holder,control as unknown as AnySelectMenuInteraction,undefined);
     assert.deepEqual(shown,["Edit draft","Edit draft","Ask AI to edit"]);

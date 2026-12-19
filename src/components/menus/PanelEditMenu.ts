@@ -66,7 +66,8 @@ export class PanelEditMenu implements Menu {
 
     /** The menu with the options, or null when the person may use none of them. */
     static row(guildHolder: GuildHolder, interaction: Interaction, submission: Submission): ActionRowBuilder<MessageActionRowComponentBuilder> | null {
-        const options = PanelEditMenu.options(guildHolder, interaction, submission);
+        // Honor an already open legacy selection, but never add the retired AI shortcut to a new menu.
+        const options = PanelEditMenu.options(guildHolder, interaction, submission).filter(option => option.value !== "ai");
         if (options.length === 0) return null;
         const menu = new StringSelectMenuBuilder()
             .setCustomId(PanelIds.editMenu.write())

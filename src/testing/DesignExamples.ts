@@ -4,6 +4,7 @@ import { type GuildMember } from "discord.js";
 import { fakeGuild } from "./FakeGuild.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import { RevisionType } from "../submissions/Revision.js";
 import { AuthorType } from "../submissions/Author.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { ConfigManager } from "../config/ConfigManager.js";
@@ -448,5 +449,69 @@ export async function designExamples(art = true) {
     data["Retracted post tools"] = retractedTools;
     data["Post tools with suggestions"] = busyTools;
     data["Read-only post tools"] = viewerTools;
+    config.setConfig(C.FEEDBACK, [
+        {
+            id: "lever",
+            kind: "question",
+            text: "Can the lever go on the other side?",
+            authorId: me,
+            messageId: "100000000000000116",
+            addressedTo: "author",
+            source: "person",
+            state: "open",
+            at: now - day,
+        },
+        {
+            id: "test",
+            kind: "feedback",
+            text: "Check the lamp after reloading the world.",
+            authorId: me,
+            messageId: "100000000000000117",
+            addressedTo: "reviewers",
+            source: "person",
+            state: "open",
+            at: now,
+        },
+        {
+            id: "done",
+            kind: "question",
+            text: "Where is the schematic?",
+            authorId: me,
+            messageId: "100000000000000118",
+            addressedTo: "author",
+            source: "person",
+            state: "resolved",
+            at: now,
+        },
+    ]);
+    data["Checklist with feedback"] = await panel();
+    const { RevisionEmbed } = await import("../embed/RevisionEmbed.js");
+    Object.assign(holder, { getSchemaStyles: () => ({}) });
+    config.setConfig(C.IMAGES, [{ name: "preview.png", url: upload(channel, "preview.png") }] as never);
+    const before = "Two stone blocks support the lever and lamp.";
+    const after = "Two stones support the lever and lamp.";
+    const draft = await RevisionEmbed.render(submission, {
+        id: "1",
+        type: RevisionType.Manual,
+        messageIds: [channel],
+        timestamp: now,
+        parentRevision: null,
+        records: { description: "A lever switches the adjacent lamp. " + before },
+        styles: {},
+        references: [],
+    });
+    data["Submission draft"] = { embeds: draft.embeds, components: [draft.row], allowedMentions: { parse: [] } };
+    data["Suggested edit"] = changePreview(
+        { action: "suggest", wording: { before, after } },
+        { submission, channel: thread as never, manage: true },
+        "example",
+        me,
+        now + 600_000
+    );
+    config.setConfig(C.FEEDBACK, []);
+    config.setConfig(C.IS_LOCKED, true);
+    config.setConfig(C.LOCK_REASON, "An editor is checking the published files.");
+    config.setConfig(C.STATUS, SubmissionStatus.ACCEPTED);
+    data["Republishing locked"] = await panel();
     return data;
 }

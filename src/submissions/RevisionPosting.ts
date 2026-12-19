@@ -1,8 +1,10 @@
 import { addedSentence, draftChanges, type DraftChanges } from "../agent/DraftSummary.js";
+import { previewChecks, submissionPreview } from "../crea/PreviewImage.js";
+import { readEmbed } from "../ui/Messages.js";
 import { draftChange, reviewStarted, saveReviewChange } from "../review/ReviewChange.js";
 import { editExactMessage as editMessage } from "../ui/Outbound.js";
 import { retireOutput } from "../support/RemovalLimits.js";
-import { MessageFlags, RESTJSONErrorCodes, SnowflakeUtil, type Message, type Snowflake } from "discord.js";
+import { EmbedBuilder, MessageFlags, RESTJSONErrorCodes, SnowflakeUtil, type Message, type Snowflake } from "discord.js";
 import { RevisionEmbed } from "../embed/RevisionEmbed.js";
 import { Notifier } from "../notify/Notifier.js";
 import type { SubmissionRecord, SubmissionRecords } from "../utils/MarkdownUtils.js";
@@ -22,6 +24,10 @@ export type RevisionMeta = {
 
 export type NewRevision = Omit<Revision, "id" | "messageIds" | "by" | "summary" | "source">;
 
+function unchangedDraft(draft: Revision): DraftUpdate {
+    return { draft, async rollback() {}, async finish() {} };
+}
+
 /** Replace the one draft. parentRevision is only the expected edit token and never a history link. */
 export async function saveDraft(submission: Submission, input: NewRevision, meta: RevisionMeta): Promise<Revision> {
     let reviewSummary = "";
@@ -35,7 +41,7 @@ export async function saveDraft(submission: Submission, input: NewRevision, meta
             if (delta === "no text changes" && !reordered && !formatting && JSON.stringify(current.references) === JSON.stringify(input.references)) {
                 // A resubmitted form must not invalidate review visits or outstanding proposals.
                 unchanged = true;
-                return { draft: current, async rollback() {}, async finish() {} };
+                return unchangedDraft(current);
             }
             if (delta !== "no text changes") {
                 changes = draftChanges(current.records, input.records);
@@ -78,6 +84,45 @@ export async function refreshDraft(submission: Submission, retag?: (draft: Revis
 
 function missingMessage(error: unknown): boolean {
     return (error as { code?: number } | null)?.code === RESTJSONErrorCodes.UnknownMessage;
+}
+
+// Only a hint for the lifetime of this submission object. Never store the preview URL with the draft.
+const renderedImages = new WeakMap<Submission, { token: string; url?: string }>();
+
+/** Catch up an existing draft on the next visit or image change, serialized with text edits.
+ * A missing message is left alone. An unavailable preview can be retried on the next visit. */
+export async function refreshDraftThumbnail(submission: Submission): Promise<void> {
+    const manager = submission.getRevisionsManager();
+    const ref = manager.getCurrentRevision();
+    if (!ref || submission.imagesProcessing || submission.publishingInProgress) return;
+    const rendered = renderedImages.get(submission);
+    if (rendered?.token === ref.id && rendered.url === submissionPreview(submission)) return;
+    await manager.updateDraft(ref.id, async (draft) => {
+        if (!draft) throw new Error("Cannot refresh a missing draft.");
+        const same = unchangedDraft(draft);
+        const id = draft.messageIds[0];
+        if (!id) return same;
+        const thread = await submission.getSubmissionChannel(true);
+        if (!thread || thread.id !== submission.getId() || thread.archived || thread.locked) return same;
+        const message = await thread.messages.fetch({ message: id, force: true, cache: false }).catch((error) => {
+            if (!missingMessage(error)) throw error;
+            return null;
+        });
+        if (!message || message.channelId !== thread.id || message.author.id !== thread.client.user.id ||
+            message.webhookId || message.embeds.length !== 1) return same;
+        const embed = readEmbed(message.embeds[0]);
+        if (embed.title !== "Submission Draft") return same;
+        const expected = submissionPreview(submission);
+        const current = embed.thumbnail?.url;
+        const url = expected === current ? current : await previewChecks.image(expected);
+        if (submission.isDiscarded() || submission.imagesProcessing || expected !== submissionPreview(submission)) return same;
+        if (current !== url) {
+            const next = EmbedBuilder.from(embed).setThumbnail(url ?? null);
+            await editMessage(message, { embeds: [next], allowedMentions: { parse: [] } });
+        }
+        renderedImages.set(submission, { token: draft.id, url });
+        return same;
+    });
 }
 
 /**
@@ -130,6 +175,7 @@ async function display(submission: Submission, next: Revision, ids: readonly Sno
         draft: { ...next, messageIds },
         rollback,
         async finish() {
+            renderedImages.set(submission, { token: next.id, url: embeds[0].data.thumbnail?.url });
             for (const extra of existing.slice(embeds.length)) {
                 await retireOutput(submission.getGuildHolder(), extra, "See the current draft above.").catch(error => {
                     if (!missingMessage(error)) console.error("Failed to remove a surplus draft message:", error);

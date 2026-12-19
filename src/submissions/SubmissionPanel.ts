@@ -2,12 +2,14 @@ import { statusTags } from "../guild/ForumTags.js";
 import { isOpenStatus } from "./SubmissionRules.js";
 import type { PanelExtras } from "./PanelSections.js";
 import { editMessage } from "../ui/Outbound.js";
-import { ChannelType, Message } from "discord.js";
+import { isDeepStrictEqual } from "node:util";
+import { ChannelType, ComponentType, type APIEmbedField, type Message } from "discord.js";
 import { StarterEmbed } from "../embed/StarterEmbed.js";
 import { canIllustrate } from "../ui/Design.js";
 import { Notifier } from "../notify/Notifier.js";
 import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
+import { refreshDraftThumbnail } from "./RevisionPosting.js";
 import { statusTagNames } from "./SubmissionRules.js";
 import { SubmissionTagNames, SubmissionTags } from "./SubmissionTags.js";
 
@@ -59,6 +61,30 @@ export async function renderPanel(submission: Submission, message: Message, exis
     else await editMessage(message, options);
 }
 
+// Compare the meaningful button data in display order. Discord assigns row/button IDs
+// and may include false for default flags that the builders leave out.
+function checklistButtons(rows: Message["components"] | ReturnType<StarterEmbed["getRows"]>) {
+    return rows.map((row) => {
+        const data = row.toJSON();
+        if (data.type !== ComponentType.ActionRow) return null;
+        return data.components.map((item) => {
+            if (item.type !== ComponentType.Button || "sku_id" in item) return null;
+            return [
+                "custom_id" in item ? item.custom_id : undefined,
+                "url" in item ? item.url : undefined,
+                item.style,
+                item.label,
+                item.disabled ?? false,
+                item.emoji?.id ?? item.emoji?.name,
+            ];
+        });
+    });
+}
+
+function checklistFields(fields: APIEmbedField[] = []) {
+    return fields.map(({ name, value, inline }) => [name, value, inline ?? false]);
+}
+
 /** Upgrade a pre-existing checklist on demand. Never re-post it, ping anyone, unarchive a
  * discussion or run the submission's status transition machinery just because More was opened. */
 export async function refreshViewedPanel(submission:Submission,message:Message,extras:PanelExtras):Promise<void> {
@@ -68,12 +94,22 @@ export async function refreshViewedPanel(submission:Submission,message:Message,e
         message.guildId !== holder.getGuildId() || message.author.id !== holder.getBot().client.user?.id ||
         message.webhookId || !message.channel.isThread() || message.channel.archived || message.channel.locked ||
         !isOpenStatus(cfg.getConfig(SubmissionConfigs.STATUS))) return;
-    const previous=message.embeds[0];
-    const current=await StarterEmbed.create(submission,extras);
-    const data=current.getEmbed().data;
-    if (previous?.description===data.description && previous?.title===data.title &&
-        JSON.stringify(previous?.fields??[])===JSON.stringify(data.fields??[])) return;
-    await renderPanel(submission,message,current);
+    await refreshDraftThumbnail(submission).catch(() => console.warn("Could not update the draft thumbnail while opening More."));
+    const previous = message.embeds[0];
+    const current = await StarterEmbed.create(submission, extras);
+    const data = current.getEmbed().data;
+    const expectedIcon = current.getIconName();
+    const displayedIcon = previous?.thumbnail?.url.split("?")[0].split("/").at(-1);
+    const needsIcon = expectedIcon && expectedIcon !== displayedIcon &&
+        canIllustrate(message.channel.permissionsFor(message.client.user));
+    if (
+        !needsIcon &&
+        previous?.description === data.description &&
+        previous?.title === data.title &&
+        isDeepStrictEqual(checklistFields(previous?.fields), checklistFields(data.fields)) &&
+        isDeepStrictEqual(checklistButtons(message.components), checklistButtons(current.getRows()))
+    ) return;
+    await renderPanel(submission, message, current);
 }
 
 /** Sets the thread's status tags (status, locked, on hold), keeping every tag that is not a status tag. */

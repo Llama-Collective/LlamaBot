@@ -1,6 +1,7 @@
 import { color } from "../ui/Colors.js";
 import { ActionRowBuilder, ButtonBuilder, EmbedBuilder } from "discord.js";
 import { EditSubmissionButton } from "../components/buttons/EditSubmissionButton.js";
+import { previewChecks, submissionPreview } from "../crea/PreviewImage.js";
 import type { Revision } from "../submissions/Revision.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
@@ -31,6 +32,8 @@ export class RevisionEmbed {
             .setColor(color.blue)
             .setTitle(index === 0 ? "Submission Draft" : `Submission Draft (Part ${index + 1})`)
             .setDescription(chunk));
+        const thumbnail = await previewChecks.image(submissionPreview(submission));
+        if (thumbnail) embeds[0].setThumbnail(thumbnail);
         const row = new ActionRowBuilder<ButtonBuilder>().addComponents(new EditSubmissionButton().getBuilder());
         return { embeds, row };
     }

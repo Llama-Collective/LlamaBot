@@ -136,7 +136,7 @@ function setup(count = 305) {
         await events.handleMessage(incoming);
         return incoming;
     };
-    const follow = async (body: string) => send(body, replies.at(-1)!.id);
+    const follow = async (body: string) => send(ping + body, replies.at(-1)!.id);
     const latest = () => screenText(replies.at(-1)!.data);
     const start = () => send(ping + `import <#${archive}> from the beginning`);
     const jobs = () => listJobs(holder);
@@ -154,7 +154,10 @@ test("an editor reviews a complete legacy channel across four fetches, clarifies
     assert.equal(f.activity.model, 0);
     await f.send("create all");
     await f.send("create all", f.replies[0].id, id(101234));
-    assert.equal(f.activity.chat, 2);
+    await f.send("create all", f.replies[0].id);
+    await f.send("Should we regroup these?", f.replies[0].id);
+    assert.equal(f.activity.model, 0);
+    assert.equal(f.activity.chat, 0);
     assert.equal(f.activity.posts.length, 0);
     await f.follow("What is a group?");
     assert.match(f.latest(), /What counts as one submission/);

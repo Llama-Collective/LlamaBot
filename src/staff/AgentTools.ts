@@ -1,3 +1,4 @@
+import type { Wording } from "./Wording.js";
 import { HISTORY_HELP, historyFields, readHistory } from "./History.js";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
@@ -38,7 +39,7 @@ export type Presentation =
     | { kind: "import"; plan: ImportPlan };
 
 const id = z.string().regex(/^\d{17,20}$/);
-const target = id.nullable().describe("An explicit thread ID, an ID from the review queue, or null for this thread.");
+const target = id.nullable().describe("Linked or queue thread ID. Null for here.");
 const page = z.number().int().min(1).max(100_000);
 const offset = z.number().int().min(0).max(1_000_000);
 const category = z
@@ -77,17 +78,10 @@ const proposed = z.object({
         "mineGuides",
     ]),
     target,
-    editor: id.nullable().describe("Only an explicitly mentioned editor. Null for the next eligible editor."),
-    note: z
-        .string()
-        .max(300)
-        .nullable()
-        .describe("An exact quote of the requested reason, note, publication text or guide item ID. Otherwise null."),
-    value: z.number().int().nullable().describe("An adjustment to Crea credits. Otherwise null."),
-    enabled: z
-        .boolean()
-        .nullable()
-        .describe("Only for explicit server-wide editor rotation. Personal requests use propose_my_setting."),
+    editor: id.nullable().describe("Mentioned editor ID or null for next."),
+    note: z.string().max(300).nullable().describe("Exact reason, note, publish text or guide item ID."),
+    value: z.number().int().nullable().describe("Crea credit adjustment."),
+    enabled: z.boolean().nullable().describe("Server rotation only."),
 });
 
 /** The model can prepare one concrete preview. There is no confirm, delete, publish or write tool. */
@@ -230,6 +224,20 @@ export class AgentTools {
         return this.filter ? { kind: "jobs", filter: this.filter } : undefined;
     }
 
+    /** A short rewrite in the final answer uses the same target, permission and preview checks as a tool call. */
+    async wording(change: Wording): Promise<Presentation> {
+        const task = proposalTask(this.ctx, {
+            action: "suggest",
+            target: null,
+            note: null,
+            value: null,
+            editor: null,
+            enabled: null,
+        });
+        task.wording = change;
+        return this.choose(() => this.prepare(task));
+    }
+
     private async prepare(task: Task): Promise<Presentation> {
         const { ctx } = this;
         ctx.check(task);
@@ -276,8 +284,7 @@ export class AgentTools {
         return {
             ...settings,
             read_history: tool({
-                description:
-                    HISTORY_HELP + " Use null for this room or give the ID of an explicitly linked channel in this server.",
+                description: HISTORY_HELP + " Null channel means here, else use a linked ID.",
                 inputSchema: z.object({
                     channel: id.nullable(),
                     ...historyFields,
@@ -285,12 +292,12 @@ export class AgentTools {
                 execute: (args) => this.run("Reading earlier messages", () => readHistory(ctx, this.job, args)),
             }),
             search_archive: tool({
-                description: "Find published designs in this archive by author, code, tag or meaning. Cite their codes.",
+                description: "Find designs by author, code, tag or meaning.",
                 inputSchema: z.object({ query: z.string().min(2).max(200) }),
                 execute: ({ query }) => this.run("Searching the archive", () => searchArchive(holder, query)),
             }),
             get_post: tool({
-                description: "Read a published design and archived comments by post code. Use offset 0 at first.",
+                description: "Published design and comments by code. Start at 0.",
                 inputSchema: z.object({ code: z.string().min(2).max(32), offset }),
                 execute: ({ code, offset }) =>
                     this.run("Reading an archived design", async () => {
@@ -301,12 +308,12 @@ export class AgentTools {
                     }),
             }),
             lookup_dictionary: tool({
-                description: "Find approved local definitions for redstone terminology.",
+                description: "Approved local redstone definitions.",
                 inputSchema: z.object({ term: z.string().min(1).max(200) }),
                 execute: ({ term }) => this.run("Looking up a term", () => lookupDictionary(holder, term)),
             }),
             testing_guide: tool({
-                description: "Read accepted testing guidance for a category code. Cite item IDs. Use offset 0 at first.",
+                description: "Category guide. Cite item IDs. Start at 0.",
                 inputSchema: z.object({ code: z.string().min(1).max(32), offset }),
                 execute: ({ code, offset }) =>
                     this.run("Reading the testing guide", async () => {
@@ -315,8 +322,7 @@ export class AgentTools {
                     }),
             }),
             archive_summary: tool({
-                description:
-                    "Get archive statistics, enabled features, recent health findings or monthly AI usage. No provider or credential details.",
+                description: "Statistics, active features, health or monthly AI use.",
                 inputSchema: z.object({ view: z.enum(["stats", "features", "health", "budget"]), page }),
                 execute: ({ view, page }) =>
                     this.run("Checking archive information", async () => {
@@ -349,8 +355,7 @@ export class AgentTools {
                     }),
             }),
             open_panel: tool({
-                description:
-                    "Open an interactive Discord view when the editor wants controls. Use read tools to answer questions. Use at most one panel, preview, import or cancellation per turn.",
+                description: "Open interactive controls, for questions use lookup tools.",
                 inputSchema: z.object({
                     view: z.enum([
                         "help",
@@ -385,8 +390,7 @@ export class AgentTools {
                     }),
             }),
             propose_change: tool({
-                description:
-                    "Prepare exactly one change requested by this staff member. No write occurs until the staff member confirms. Use suggest for draft text, credits or tags. Use limit=0 to pause and -1 to remove the cap. No bulk actions.",
+                description: "Preview one explicit request. Use suggest for broader text, credit or tag changes.",
                 inputSchema: proposed,
                 execute: (args) =>
                     this.run("Preparing a change for review", async () => {
@@ -403,8 +407,7 @@ export class AgentTools {
             ...(ctx.input.origin && isFeatureOn(holder, "conversationSubmissions")
                 ? {
                       preview_import: tool({
-                          description:
-                              "Read the editor’s selected messages, channel history or forum and show a grouped draft preview. The source comes exclusively from the editor’s message. This never creates or publishes drafts.",
+                          description: "Group messages, channels or forum posts from the requester’s sources. Preview only.",
                           inputSchema: z.object({ grouping: group }),
                           execute: ({ grouping }) =>
                               this.run("Planning an import", async () => {
@@ -426,8 +429,7 @@ export class AgentTools {
                   }
                 : {}),
             review_queue: tool({
-                description:
-                    "List work in this archive, oldest first. Assigned means assigned to the requester. Read a returned submission ID to investigate it.",
+                description: "Oldest work first. Assigned means mine. Inspect by ID.",
                 inputSchema: z.object({ filter, category, page }),
                 execute: ({ filter, category, page }) =>
                     this.run("Reading the review queue", async () => {
@@ -454,8 +456,7 @@ export class AgentTools {
                     }),
             }),
             editor_workload: tool({
-                description:
-                    "Check editors’ open reviews, paused or full limits, work waiting on authors, and changed drafts. For one draft inspect its editor view for eligible handoffs.",
+                description: "Open reviews, capacity, waiting and changed drafts. For handoffs inspect editor.",
                 inputSchema: z.object({ page }),
                 execute: ({ page }) =>
                     this.run("Checking editor capacity", async () => {
@@ -471,7 +472,7 @@ export class AgentTools {
             }),
             inspect_submission: tool({
                 description:
-                    "Read a specific submission or linked archive post after checking access. Use page 1 initially, before=null except for older discussion. Never infer test success from activity.",
+                    "Submission or archive post. Start at page 1, before only for older discussion. Activity cannot prove test success.",
                 inputSchema: z.object({
                     target,
                     view: z.enum([
@@ -508,8 +509,7 @@ export class AgentTools {
                     }),
             }),
             jobs: tool({
-                description:
-                    "List visible work or inspect one job. When asked to cancel, identify the exact job and use offer_cancellation. This lookup does not stop anything.",
+                description: "List work or inspect one job.",
                 inputSchema: z.object({ show: z.enum(["list", "mine", "recent"]), id: z.string().nullable() }),
                 execute: ({ show, id }) =>
                     this.run("Checking jobs", async () => {
@@ -538,8 +538,7 @@ export class AgentTools {
                     }),
             }),
             offer_cancellation: tool({
-                description:
-                    "Show the requester a Cancel button for one visible job previously returned by jobs. Only the person can confirm it.",
+                description: "Offer Cancel for one job returned by jobs.",
                 inputSchema: z.object({ id: z.string() }),
                 execute: ({ id }) =>
                     this.run("Checking cancellation", async () => {

@@ -130,7 +130,7 @@ export async function mineGuideRecord(holder: GuildHolder, record: GuideRecord, 
     if (!record.sources.length) return [];
     const answer = await runAgent({
         holder, chargeTo: "guides", schema: OBSERVATIONS, estimate: 10_000,
-        instructions: "Find direct evidence useful for future testing of this kind of Minecraft device. Look for observed failures, tests and fixes, archived test fixtures, useful reviewer questions and important variations. Select exact quotations from the numbered sources. Prefer a complete sentence over an ambiguous fragment. Never name people, include links or turn a published design claim, a suggestion, a session visit or a timeline name into a reported test result.",
+        instructions: "Quote numbered sources exactly for Minecraft testing evidence (failures, tests, fixes, fixtures, reviewer questions, variants). Prefer complete sentences. Omit names and links. Claims, suggestions, visits and timeline titles never establish test results.",
         material: {
             submission: record.description,
             records: record.sources.map(({ label, text }, i) => `[${i}] ${label}: ${text}`).join("\n"),

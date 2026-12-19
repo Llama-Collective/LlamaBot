@@ -1,17 +1,15 @@
+import { escapeMarkdown, MessageFlags, type Snowflake } from "discord.js";
+import { routeNotice } from "../notify/NoticePolicy.js";
+import { Notifier } from "../notify/Notifier.js";
+import { isThreadQuiet } from "../notify/ThreadQuiet.js";
+import { clip, silent } from "../ui/Design.js";
 import { tellOwnerOfStatus } from "../notify/DirectNotice.js";
 import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { SubmissionStatus } from "./SubmissionStatus.js";
 
-/**
- * What editors do to a submission (/editorpowers): each change is saved and shown (statusUpdated). Each returns
- * false, changing nothing, when the submission is already in that state. With quietBot on, a hold, rejection or
- * retraction is also told to the thread's owner by DM, with the reason, and so is a released hold that leaves the
- * submission ready to publish (the command's own reply is then private).
- */
-
 /** Tells the owner in the background, so an editor's command is answered within Discord's 3 seconds. */
-function tellOwner(submission: Submission, change: "ready" | "hold" | "rejected" | "retracted"): void {
+function tellOwner(submission: Submission, change: "rejected" | "retracted"): void {
     tellOwnerOfStatus(submission, change).catch(error => console.error("Could not tell the owner of a status change:", error));
 }
 
@@ -51,30 +49,47 @@ export async function unlockSubmission(submission: Submission): Promise<boolean>
     return true;
 }
 
-/** Holds it: it cannot be published until the hold is released. */
-export async function holdSubmission(submission: Submission, reason: string): Promise<boolean> {
+/** Slash commands and agent approvals share one quiet, public receipt in the submission.
+ * Saving first makes a failed Discord post safe to recover from without repeating the action. */
+export async function setReviewHold(submission: Submission, by: Snowflake, held: boolean, reason = ""): Promise<string> {
     const config = submission.getConfigManager();
-    if (config.getConfig(SubmissionConfigs.ON_HOLD)) {
-        return false;
+    const previous = config.getConfig(SubmissionConfigs.ON_HOLD);
+    if (previous === held) return held ? "This submission is already on hold." : "There is no hold to release.";
+    const oldReason = config.getConfig(SubmissionConfigs.HOLD_REASON);
+    const why = held ? reason.trim() : "";
+    config.setConfig(SubmissionConfigs.ON_HOLD, held);
+    config.setConfig(SubmissionConfigs.HOLD_REASON, why);
+    try {
+        await submission.save(true);
+    } catch (error) {
+        config.setConfig(SubmissionConfigs.ON_HOLD, previous);
+        config.setConfig(SubmissionConfigs.HOLD_REASON, oldReason);
+        throw error;
     }
-    config.setConfig(SubmissionConfigs.ON_HOLD, true);
-    config.setConfig(SubmissionConfigs.HOLD_REASON, reason);
-    await submission.statusUpdated();
-    tellOwner(submission, "hold");
-    return true;
-}
-
-export async function releaseHold(submission: Submission): Promise<boolean> {
-    const config = submission.getConfigManager();
-    if (!config.getConfig(SubmissionConfigs.ON_HOLD)) {
-        return false;
+    await submission.statusUpdated({ holdChanged: true });
+    const receipt = held ? "Submission put on hold." : "Hold released.";
+    if (isThreadQuiet(submission)) return receipt + " This thread is quiet.";
+    const ready = !held && config.getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.WAITING &&
+        !config.getConfig(SubmissionConfigs.IS_LOCKED);
+    const notice = held
+        ? `<@${by}> put this submission **on hold**.` + (why ? "\n" + clip(escapeMarkdown(why), 1800) : "")
+        : `<@${by}> **released the hold**.` + (ready ? " The draft is ready to publish." : "");
+    try {
+        const thread = await submission.getSubmissionChannel(true);
+        const holder = submission.getGuildHolder();
+        if (thread && thread.id === submission.getId() && thread.guildId === holder.getGuildId() &&
+            !thread.archived && !thread.locked && thread.isSendable() &&
+            routeNotice(holder, "review-hold", thread.id, isThreadQuiet(submission)) === "post") {
+            await Notifier.send("review-hold", thread, {
+                content: notice, allowedMentions: silent,
+                flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications],
+            });
+            return receipt;
+        }
+    } catch {
+        console.warn("Could not post the saved review hold change.");
     }
-    config.setConfig(SubmissionConfigs.ON_HOLD, false);
-    const wasReady = config.getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.WAITING;
-    await submission.statusUpdated();
-    // A submission that was ready but held is ready again without a status change: its owner must press Publish.
-    if (wasReady && config.getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.WAITING) tellOwner(submission, "ready");
-    return true;
+    return receipt + " The thread notice couldn’t be sent.";
 }
 
 /** Rejects it for good (false when it is published: retract it instead). */

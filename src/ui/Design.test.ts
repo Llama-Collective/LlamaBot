@@ -47,6 +47,19 @@ test("every real gallery payload passes final preflight as a single Discord mess
     }
 });
 
+test("open feedback shows the question, next reviewer task and source links above the unchanged file checklist", () => {
+    const status = samples["Checklist with feedback"];
+    const text = status.embeds![0].description!;
+    assert.match(text, /^\*\*Open feedback\*\*/);
+    assert.match(text, /Authors.*Can the lever go on the other side.*\/100000000000000116>/);
+    assert.match(text, /Reviewers.*Check the lamp.*\/100000000000000117>/);
+    assert.match(text, /More → Review → Feedback[\s\S]*indicator\.litematic[\s\S]*Current draft/);
+    assert.doesNotMatch(text, /Where is the schematic|100000000000000118|1 open question/);
+    assert.deepEqual(controls(status), ["p-files|open", "p-more"]);
+    assert.match(samples["Submission draft"].embeds![0].thumbnail!.url, /preview\.png$/);
+    assert.deepEqual(controls(samples["Suggested edit"]), ["staff-tool|confirm:example", "staff-tool|cancel:example"]);
+});
+
 test("selected uploads appear once and undecided uploads have their own question and picker", () => {
     const status = samples["Checklist with uploads"];
     const text = screenText(status);
@@ -204,6 +217,8 @@ test("checklist suggestions are optional and immediately reviewable next to the 
 });
 
 test("a rejection freezes testing and a retraction leaves it available, with separate illustrations", () => {
+    assert.equal(samples["On hold"].embeds![0].thumbnail!.url, "attachment://llamabot-hold.png");
+    assert.equal(samples["Republishing locked"].embeds![0].thumbnail!.url, "attachment://llamabot-locked.png");
     const rejected = samples["Rejected submission"],
         retracted = samples["Retracted post"];
     assert.equal(rejected.embeds![0].thumbnail!.url, "attachment://llamabot-rejected.png");
