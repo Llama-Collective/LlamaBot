@@ -147,7 +147,9 @@ Add a request there or use **/llama ask** to change them privately.
 | “Stop contacting me automatically.” | Excludes you from assignment picks and handoffs. Your subscriptions and weekly digest stay as they are. |
 | “Hide my helper role.” | Keeps your points. Enabling the role again applies the usual eligibility checks. |
 
-Review limits require an editor role. Pausing or resuming assignments leaves
+Review limits require the configured editor role, even for administrators.
+Staff outside the rotation see a short explanation in **/llama settings**.
+Pausing or resuming assignments leaves
 the server’s rotation switch and your automatic contact preference alone.
 If both settings are blocking new work, check **/llama settings** and change
 each one you want to adjust. Other members cannot change your settings.

@@ -152,6 +152,7 @@ export async function archiveForums(holder: GuildHolder, member: GuildMember) {
 
 export type Profile = {
     assignments?: { limit: number | null; resume: number | null; open: number; rotation: boolean };
+    assignmentHelp?: string;
     contact: boolean;
     helper: boolean;
     digest?: boolean;
@@ -174,6 +175,11 @@ export async function profile(holder: GuildHolder, member: GuildMember): Promise
         : undefined;
     return {
         assignments,
+        ...(!assignments && memberIsStaff(member,holder) && isFeatureOn(holder,"editorAssignments") ? {
+            assignmentHelp: config.getConfig(G.EDITOR_ROLE_IDS).length
+                ? "An editor role is required to receive assignments and set a review limit."
+                : "This server hasn’t chosen an editor role yet.",
+        } : {}),
         contact: !user?.doNotContact,
         helper: !user?.disableRole,
         digest: canGetDigest(holder, member) ? config.getConfig(G.DIGEST_SUBSCRIBERS).includes(id) : undefined,
@@ -195,6 +201,8 @@ export function settingsPage(data: Profile): Page {
             label: `Reviews  ·  ${state}`,
             text: [`${count(a.open, "open review")}  ·  ${detail}`, ...notes].join("\n"),
         });
+    } else if (data.assignmentHelp) {
+        sections.push({label:"Reviews  ·  Outside rotation",text:data.assignmentHelp});
     }
     const alerts = [
         `Automatic contact  ·  ${data.contact ? "On" : "Off"}`,

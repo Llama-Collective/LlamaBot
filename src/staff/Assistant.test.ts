@@ -605,6 +605,19 @@ test("a member has only personal tools and can clarify and change their own cont
     assert.equal(f.state.chat,0);
 });
 
+test("the private overview explains missing editor access to administrators without making them assignable",async()=>{
+    const f=settingsFixture(scriptedAgent(),false);
+    f.member.permissions.add(P.Administrator);
+    const page=screenText(await f.ask("","settings"));
+    assert.match(page,/Outside rotation[\s\S]*editor role is required/);
+    assert.doesNotMatch(page,/Limit 3|Available/);
+    assert.equal(f.limits()[actor],3);
+    f.member.roles.cache.add("editors");
+    const updated=screenText(await f.ask("","settings"));
+    assert.match(updated,/Reviews  ·  Available[\s\S]*Limit 3/);
+    assert.doesNotMatch(updated,/Outside rotation/);
+});
+
 test("the direct private settings view works without a model call and only offers eligible preferences",async()=>{
     const agent=scriptedAgent(mySetting("helper",{enabled:false}),{reply:"Review the change."});
     const f=settingsFixture(agent,false);

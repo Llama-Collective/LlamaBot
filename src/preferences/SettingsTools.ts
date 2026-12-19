@@ -89,6 +89,7 @@ export function settingsTools(
                     if (origin)
                         return {
                             assignments: data.assignments,
+                            assignmentHelp: data.assignmentHelp,
                             private: "Use /llama settings for contact, digest, helper role and subscriptions.",
                         };
                     return {
