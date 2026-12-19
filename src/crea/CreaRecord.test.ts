@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "../testing/nativeStubs.js";
 
-const { recordLink, recordStateOf, sameRecordState } = await import("./CreaRecord.js");
+const { findingEmbed, recordLink, recordStateOf, sameRecordState } = await import("./CreaRecord.js");
 const { testingField } = await import("./TestingField.js");
 
 const ID = "AAAAAAAAAAAAAAAAAAAAAA";
@@ -43,12 +43,30 @@ test("the current test shows what was tried, observed and left to check with the
     assert.ok(!sameRecordState(state, { ...state, latest: undefined }));
     assert.ok(!sameRecordState(state, { ...state, timelines: 4 }));
     const field = testingField(state, state.latest, check.revision, 1400)!;
-    assert.equal(field.name, "Crea testing");
+    assert.equal(field.name, "Crea testing · Unrated");
     assert.match(field.value, /Tried.*lever[\s\S]*Observed.*tick 19/);
     assert.ok(field.value.includes(`?r=${ID}&c=abc_c-123&t=${check.at}`));
     assert.match(field.value, /Ava.*<t:1797580000:R>/);
     assert.match(testingField(state, state.latest, "other", 1300)!.name, /Earlier draft/);
     assert.match(testingField(state, state.latest, undefined, 1300)!.name, /Earlier draft/);
+});
+
+test("findings carry their measured outcome into both the checklist and styled announcement", () => {
+    const colors = new Set<number>();
+    for (const outcome of ["pass", "fail", "mixed"] as const) {
+        const state = recordStateOf({ recordId: ID, summary: { ...summary, latest: { ...check, next: undefined, outcome } } })!;
+        assert.equal(state.latest?.outcome, outcome);
+        const title = outcome[0].toUpperCase() + outcome.slice(1);
+        assert.equal(testingField(state, state.latest, check.revision, 1400)!.name, `Crea testing · ${title}`);
+        const embed = findingEmbed(state, state.latest!, "different").toJSON();
+        assert.equal(embed.title, `Crea finding · ${title}`);
+        assert.match(embed.description!, /Ava · Earlier draft/);
+        assert.deepEqual(embed.fields!.map(field => field.name), ["Tried", "Observed", "Evidence"]);
+        assert.ok(embed.fields![2].value.includes(recordLink(ID, check)));
+        colors.add(embed.color!);
+    }
+    assert.equal(colors.size, 3);
+    assert.equal(recordStateOf({ recordId: ID, summary: { ...summary, latest: { ...check, outcome: "invented" } } })!.latest, undefined);
 });
 
 test("no findings for visits or malformed responses, no private text, injected links, mentions or hidden chat evidence", () => {

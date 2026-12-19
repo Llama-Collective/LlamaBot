@@ -1,13 +1,13 @@
 import { escapeMarkdown, type APIEmbedField } from "discord.js";
 import { count } from "../ui/Design.js";
-import { recordLink, type CreaFinding, type CreaRecordState } from "./CreaRecord.js";
+import { findingAppearance, recordLink, type CreaFinding, type CreaRecordState } from "./CreaRecord.js";
 
 /** Prefer the whole check. When close to Discord's limit, keep a complete evidence link
  * rather than cutting a line mid-claim or truncating a URL. */
 export function testingField(summary: CreaRecordState, latest: CreaFinding | undefined, draft: string | undefined, room: number): APIEmbedField | null {
     if (!summary.people) return null;
     const old = latest && (!draft || latest.revision !== draft);
-    const name = old ? "Crea testing · Earlier draft" : "Crea testing";
+    const name = `Crea testing${latest ? ` · ${findingAppearance(latest.outcome).label}` : ""}${old ? " · Earlier draft" : ""}`;
     const available = Math.min(1024, room - name.length);
     const link = `[${latest ? "View evidence" : "Testing record"}](<${recordLink(summary.id, latest)}>)`;
     if (available < link.length) return null;

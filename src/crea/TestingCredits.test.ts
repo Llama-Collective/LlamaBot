@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { test } from "node:test";
-import type { ButtonInteraction } from "discord.js";
+import type { APIEmbed, ButtonInteraction } from "discord.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { Submission } from "../submissions/Submission.js";
@@ -246,11 +246,11 @@ test("saved findings refresh immediately and announce once across repeated reads
     const { holder, cfg, submission } = fixture();
     cfg.setConfig(C.STATUS_MESSAGE_ID, "150000000000000009");
     cfg.setConfig(C.CREA_FINDINGS_SEEN, []);
-    const sent: { content: string; nonce: string; allowedMentions: unknown }[] = [];
+    const sent: { embeds: APIEmbed[]; nonce: string; allowedMentions: unknown }[] = [];
     const thread = { archived: false, locked: false, isSendable: () => true, send: async (options: typeof sent[number]) => { sent.push(options); } };
     Object.assign(submission, { run: (task: () => Promise<void>) => task(), save: async () => {}, getSubmissionChannel: async () => thread });
     const at = Date.now();
-    const finding = { conversation: "conv_test", at, tried: "Toggled lever", observed: "Lit lamp", next: "Try again", revision: "150000000000000003", tester: "Alex" };
+    const finding = { conversation: "conv_test", at, tried: "Toggled lever", observed: "Lit lamp", outcome: "pass", revision: "150000000000000003", tester: "Alex" };
     let latest: typeof finding[] = [];
     t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
         const data = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
@@ -259,15 +259,17 @@ test("saved findings refresh immediately and announce once across repeated reads
     // Disable actual message edits while still exercising the announcement path.
     Object.assign(thread, { messages: { fetch: async () => { throw new Error("fixture only"); } } });
     await refreshCreaRecord(holder, room);
-    latest = [{ ...finding, at: at + 1, observed: "Lamp went dark" }, finding];
+    latest = [{ ...finding, at: at + 2, observed: "Wrong setup", outcome: "invalid" }, { ...finding, at: at + 1, observed: "Lamp went dark", outcome: "fail" }, finding];
     await refreshCreaRecord(holder, room, true);
     assert.equal(sent.length, 2);
-    assert.ok(sent[0]?.content.includes("Lit lamp"));
-    assert.ok(sent[1]?.content.includes("Lamp went dark"));
-    assert.ok(sent[1]?.content.includes("c=conv_test"));
+    assert.equal(sent[0]?.embeds[0]?.title, "Crea finding · Pass");
+    assert.equal(sent[1]?.embeds[0]?.title, "Crea finding · Fail");
+    assert.ok(JSON.stringify(sent[0]?.embeds).includes("Lit lamp"));
+    assert.ok(JSON.stringify(sent[1]?.embeds).includes("Lamp went dark"));
+    assert.ok(JSON.stringify(sent[1]?.embeds).includes("c=conv_test"));
     assert.notEqual(sent[0]?.nonce, sent[1]?.nonce);
     assert.deepEqual(sent[0]?.allowedMentions, { parse: [] });
-    assert.equal(cfg.getConfig(C.CREA_FINDINGS_SEEN)?.length, 2);
+    assert.equal(cfg.getConfig(C.CREA_FINDINGS_SEEN)?.length, 3);
     await refreshCreaRecord(holder, room, true);
     assert.equal(sent.length, 2);
 });

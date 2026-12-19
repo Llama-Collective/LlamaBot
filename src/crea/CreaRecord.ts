@@ -4,6 +4,7 @@ import { Notifier } from "../notify/Notifier.js";
 import { routeNotice } from "../notify/NoticePolicy.js";
 import { isThreadQuiet } from "../notify/ThreadQuiet.js";
 import { isOpenStatus } from "../submissions/SubmissionRules.js";
+import { card, type Tone } from "../ui/Design.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
@@ -24,7 +25,8 @@ export type CreaFinding = {
     readonly at: number;
     readonly tried: string;
     readonly observed: string;
-    readonly next: string;
+    readonly next?: string;
+    readonly outcome?: "pass" | "fail" | "mixed" | "invalid";
     readonly conversation: string;
     readonly revision: string | null;
     readonly tester: string;
@@ -51,12 +53,35 @@ function safeLine(s: unknown, limit = 180): s is string {
 
 function finding(input: unknown): CreaFinding | undefined {
     if (!input || typeof input !== "object") return;
-    const { at, tried, observed, next, conversation, revision, tester } = input as Record<string, unknown>;
-    if (!count(at) || !safeLine(tried) || !safeLine(observed) || !safeLine(next) ||
+    const { at, tried, observed, next, outcome, conversation, revision, tester } = input as Record<string, unknown>;
+    if (!count(at) || !safeLine(tried) || !safeLine(observed) || (next !== undefined && !safeLine(next)) ||
+        (outcome !== undefined && outcome !== "pass" && outcome !== "fail" && outcome !== "mixed" && outcome !== "invalid") ||
         typeof conversation !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(conversation) ||
         !(revision === null || (typeof revision === "string" && snowflake.test(revision)))) return;
-    return { at, tried: tried.trim(), observed: observed.trim(), next: next.trim(), conversation,
+    return { at, tried: tried.trim(), observed: observed.trim(), ...(typeof next === "string" ? { next: next.trim() } : {}),
+        ...(outcome ? { outcome } : {}), conversation,
         revision, tester: safeLine(tester, 64) ? tester.trim() : "Tester" };
+}
+
+export function findingAppearance(outcome: CreaFinding["outcome"]): { label: string; tone: Tone } {
+    switch (outcome) {
+        case "pass": return { label: "Pass", tone: "ready" };
+        case "fail": return { label: "Fail", tone: "warning" };
+        case "mixed": return { label: "Mixed", tone: "waiting" };
+        case "invalid": return { label: "Invalid", tone: "muted" };
+        default: return { label: "Unrated", tone: "muted" };
+    }
+}
+
+export function findingEmbed(summary: CreaRecordState, check: CreaFinding, draft?: string) {
+    const { label, tone } = findingAppearance(check.outcome);
+    const older = !draft || check.revision !== draft;
+    return card(`Crea finding · ${label}`, tone, `${escapeMarkdown(check.tester)}${older ? " · Earlier draft" : ""}`)
+        .addFields(
+            { name: "Tried", value: escapeMarkdown(check.tried) },
+            { name: "Observed", value: escapeMarkdown(check.observed) },
+            { name: "Evidence", value: `[View test](<${recordLink(summary.id, check)}>)` },
+        );
 }
 
 /** An older server or a malformed optional finding can still supply a valid record link. */
@@ -210,13 +235,12 @@ async function announceFindings(submission: Submission, summary: CreaRecordState
     for (const check of pending.sort((a, b) => a.at - b.at)) {
         const id = findingId(summary, check);
         if (seen.has(id)) continue;
-        if (routeNotice(submission.getGuildHolder(), "crea-finding", submission.getId(), isThreadQuiet(submission)) === "post") {
+        if (check.outcome !== "invalid" && routeNotice(submission.getGuildHolder(), "crea-finding", submission.getId(), isThreadQuiet(submission)) === "post") {
             if (thread.archived) await thread.setArchived(false);
             if (!thread.isSendable()) return;
-            const older = check.revision !== submission.getRevisionsManager().getCurrentRevision()?.id;
             await Notifier.send("crea-finding", thread, {
-                content: `**Crea finding · ${escapeMarkdown(check.tester)}${older ? " · Earlier draft" : ""}**\n**Tried** ${escapeMarkdown(check.tried)}\n**Observed** ${escapeMarkdown(check.observed)}\n[View evidence](<${recordLink(summary.id, check)}>)`,
-                allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications],
+                embeds: [findingEmbed(summary, check, submission.getRevisionsManager().getCurrentRevision()?.id).toJSON()],
+                allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications],
                 nonce: id, enforceNonce: true,
             });
         }
