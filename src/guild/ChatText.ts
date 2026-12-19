@@ -1,3 +1,4 @@
+import { packBySize, MAX_EMBEDS_PER_MESSAGE } from "../review/MessagePacking.js";
 /** Text rules of the chat AI (ChatService): what it skips, how history is shown to it, and how its answer is cleaned. */
 
 /** A message containing "!ignore" or "!i" is not answered and is left out of the AI's history. */
@@ -39,21 +40,6 @@ export function cleanChatResponse(text: string): string {
 
 /** Groups embeds, in order, into messages whose embeds total at most maxLength characters (an embed alone may exceed it). */
 export function groupEmbedsByLength<T extends { readonly length: number }>(embeds: T[], maxLength: number = 5000): T[][] {
-    const embedSplit: T[][] = [];
-    const currentChunkEmbeds: T[] = [];
-    let currentChunkLength = 0;
-    for (const embed of embeds) {
-        const embedLength = embed.length;
-        if (currentChunkLength + embedLength > maxLength) {
-            embedSplit.push([...currentChunkEmbeds]);
-            currentChunkEmbeds.length = 0;
-            currentChunkLength = 0;
-        }
-        currentChunkEmbeds.push(embed);
-        currentChunkLength += embedLength;
-    }
-    if (currentChunkEmbeds.length > 0) {
-        embedSplit.push([...currentChunkEmbeds]);
-    }
-    return embedSplit;
+    return packBySize(embeds.map(embed => embed.length), MAX_EMBEDS_PER_MESSAGE, maxLength)
+        .map(group => group.map(index => embeds[index]));
 }

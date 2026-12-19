@@ -13,5 +13,5 @@ test("required tags come first, keeping the forum's own copy; the forum's other 
 test("lines join into messages that stay within the limit", () => {
     assert.deepEqual(chunkLines(["aa", "bb", "cc"], 6), ["aa\nbb\n", "cc\n"]);
     assert.deepEqual(chunkLines([], 6), []);
-    assert.deepEqual(chunkLines(["toolong"], 6), ["", "toolong\n"]);
+    assert.deepEqual(chunkLines(["toolong"], 6), ["toolon", "g\n"]);
 });

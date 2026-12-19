@@ -16,7 +16,7 @@ export class EditSubmissionButton implements Button {
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel('Edit Submission')
+            .setLabel('Edit draft')
             .setStyle(ButtonStyle.Primary);
     }
 

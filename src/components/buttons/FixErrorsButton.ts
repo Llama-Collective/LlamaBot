@@ -16,7 +16,7 @@ export class FixErrorsButton implements Button {
     getBuilder(revision: Revision, tempID: string): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write({ revisionId: revision.id, tempId: tempID }))
-            .setLabel('Fix Errors')
+            .setLabel('Fix errors')
             .setStyle(ButtonStyle.Primary);
     }
 
@@ -24,6 +24,12 @@ export class FixErrorsButton implements Button {
         const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
         if (!submission) return;
 
+        const saved = guildHolder.getBot().getTempDataStore().getEntry(tempID)?.data;
+        if (saved === undefined || (typeof saved !== "string" &&
+            (saved?.kind !== "draft-part" || saved.revision !== revisionID || saved.owner !== interaction.user.id))) {
+            await replyEphemeral(interaction, "This editing session expired. The draft is unchanged.");
+            return;
+        }
         const revision = await submission.getRevisionsManager().getRevisionById(revisionID);
         if (!revision) {
             await replyEphemeral(interaction, 'The draft changed. Reopen Edit Submission to make your changes to the latest text.');

@@ -1,4 +1,5 @@
-import { MessageFlags, type InteractionReplyOptions, type RepliableInteraction } from "discord.js";
+import { privateParts } from "../ui/Messages.js";
+import { type InteractionReplyOptions, type RepliableInteraction } from "discord.js";
 
 /** What answering needs of an interaction; every repliable interaction has it. */
 export type Answerable = {
@@ -18,12 +19,10 @@ export async function answerEphemeral(
     content: string,
     options: Omit<InteractionReplyOptions, "content" | "flags"> = {},
 ): Promise<void> {
-    const message: InteractionReplyOptions = { allowedMentions: { parse: [] }, ...options, content, flags: MessageFlags.Ephemeral };
     try {
-        if (interaction.deferred || interaction.replied) {
-            await interaction.followUp(message);
-        } else {
-            await interaction.reply(message);
+        for (const [part, message] of privateParts(content,options).entries()) {
+            if (part || interaction.deferred || interaction.replied) await interaction.followUp(message);
+            else await interaction.reply(message);
         }
     } catch (error) {
         console.error("Error answering interaction:", error);

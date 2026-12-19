@@ -1,3 +1,4 @@
+import { privateParts } from "../ui/Messages.js";
 import { ActionRowBuilder, Interaction, MessageFlags } from 'discord.js'
 
 /**
@@ -48,19 +49,12 @@ export async function replyReplace(doUpdate: boolean, interaction: Interaction, 
 
 export async function replyEphemeral(interaction: any, content: string, options = {}) {
     try {
-        if (!interaction.replied) {
-            return await interaction.reply({
-                ...options,
-                content: content,
-                flags: MessageFlags.Ephemeral
-            })
-        } else {
-            return await interaction.followUp({
-                ...options,
-                content: content,
-                flags: MessageFlags.Ephemeral
-            })
+        let result;
+        for (const [i, message] of privateParts(content, options).entries()) {
+            result = i || interaction.replied || interaction.deferred
+                ? await interaction.followUp(message) : await interaction.reply(message);
         }
+        return result;
     } catch (error: any) {
         console.error('Error replying ephemeral:', error);
         return null;
