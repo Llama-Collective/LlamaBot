@@ -51,7 +51,7 @@ export function boardRows(rows: readonly BoardRow[], filter: BoardFilter, viewer
 }
 
 export function isStuck(row: BoardRow, now: number): boolean {
-    return row.waitingSince !== null && now - row.waitingSince >= STUCK_MS;
+    return (row.turn === "reviewers" || row.turn === "editor") && row.waitingSince !== null && now - row.waitingSince >= STUCK_MS;
 }
 
 /** "3 days", "5 hours", "just now". */
@@ -67,7 +67,8 @@ export function rowLine(row: BoardRow, now: number): string {
     const name = row.name.replace(/[[\]]/g, "").slice(0, 80) || "Unnamed";
     const wait = waited(row.waitingSince, now);
     const assignment = row.assignment ? ` · ${assignmentLine(row.assignment)}` : "";
-    return `• [${name}](${row.url}) · ${row.line}${wait ? ` · ${wait}` : ""}${assignment}`;
+    const line = row.line.length <= 140 ? row.line : `${row.line.slice(0, 139)}…`;
+    return `• [${name}](${row.url}) · ${line}${wait ? ` · ${wait}` : ""}${assignment}`;
 }
 
 /** The board's sections as Markdown lines, cut to fit an embed (4,096 characters). */
@@ -81,10 +82,14 @@ export function boardText(rows: readonly BoardRow[], filter: BoardFilter, viewer
     ];
     const out: string[] = [];
     let shown = 0;
+    const sectionLines = extra.flatMap(section => [`**${section.title}**`, ...section.lines]);
+    const reserved = Math.min(Math.floor(limit / 3), sectionLines.join("\n").length + (sectionLines.length ? 1 : 0));
+    let available = limit - reserved;
+    let used = 0;
     const push = (line: string): boolean => {
-        const length = out.reduce((sum, entry) => sum + entry.length + 1, 0);
-        if (length + line.length + 40 > limit) return false;
+        if (used + line.length + 40 > available) return false;
         out.push(line);
+        used += line.length + 1;
         return true;
     };
     if (listed.length === 0) push(filter === "all" ? "Nothing is waiting on reviewers or editors." : "Nothing matches.");
@@ -100,7 +105,11 @@ export function boardText(rows: readonly BoardRow[], filter: BoardFilter, viewer
             shown++;
         }
     }
-    if (shown < listed.length) out.push(`and ${listed.length - shown} more`);
+    if (shown < listed.length) {
+        const more = `and ${listed.length - shown} more`;
+        out.push(more);
+        used += more.length + 1;
+    }
     const suggestions = listed.flatMap(row => row.suggestions.map(suggestion => ({ row, suggestion })));
     if (filter === "all") {
         const all = rows.flatMap(row => row.suggestions.map(suggestion => ({ row, suggestion })));
@@ -112,10 +121,8 @@ export function boardText(rows: readonly BoardRow[], filter: BoardFilter, viewer
     } else if (suggestions.length > 0) {
         push(`${suggestions.length} suggestion${suggestions.length === 1 ? "" : "s"} to decide on the board`);
     }
-    for (const section of extra) {
-        if (!push(`**${section.title}**`)) break;
-        for (const line of section.lines) if (!push(line)) break;
-    }
+    available = limit;
+    for (const line of sectionLines) if (!push(line)) break;
     return out.join("\n");
 }
 

@@ -63,6 +63,7 @@ export type ArchiveEntryData = {
 export class ArchiveEntry {
     private data: ArchiveEntryData;
     private folderPath: string;
+    private fromDisk = false;
 
     constructor(data: ArchiveEntryData, folderPath: string) {
         this.data = data;
@@ -84,7 +85,9 @@ export class ArchiveEntry {
     public async savePrivate(): Promise<void> {
         const dataPath = this.getDataPath();
 
-        const dataCleaned: ArchiveEntryData = {
+        // A metadata-only edit of an existing entry must keep older keys and third-party fields in file order.
+        // Fresh publications still use the explicit list of public fields.
+        const dataCleaned: ArchiveEntryData = this.fromDisk ? this.data : {
             id: this.data.id,
             name: this.data.name,
             code: this.data.code,
@@ -117,6 +120,7 @@ export class ArchiveEntry {
         try {
             const data: ArchiveEntryData = JSON.parse(await fs.readFile(dataPath, 'utf-8'));
             const entry = new ArchiveEntry(data, safeFolder);
+            entry.fromDisk = true;
             return entry;
         } catch (error) {
             return null;

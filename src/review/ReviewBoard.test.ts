@@ -42,6 +42,9 @@ test("suggestions and extra sections are listed, and the text is cut to fit with
     const cut = boardText(many, "all", null, NOW);
     assert.ok(cut.length <= 4000);
     assert.match(cut, /and \d+ more$/);
+    const health = boardText(many, "all", null, NOW, [{ title: "Archive health", lines: ["2 dead links"] }]);
+    assert.ok(health.length <= 4000);
+    assert.match(health, /and \d+ more\n\*\*Archive health\*\*\n2 dead links$/);
 });
 
 test("the digest's numbers: backlog, median wait, stuck, the oldest three; and a reviewer's own list", () => {

@@ -75,7 +75,7 @@ export async function boardMessage(holder: GuildHolder, now = Date.now()): Promi
     const embed = new EmbedBuilder()
         .setTitle("Review board")
         .setDescription(boardText(rows, "all", null, now, extra))
-        .setFooter({ text: "Updated" })
+        .setFooter({ text: "View all pages with /review queue · Updated" })
         .setTimestamp(now);
     const menu = suggestionMenu(rows);
     return { embeds: [embed], components: menu ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)] : [] };

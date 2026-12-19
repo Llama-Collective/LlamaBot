@@ -1,0 +1,125 @@
+import { randomUUID } from "node:crypto";
+import { ChannelType, MessageFlags } from "discord.js";
+import { isFeatureOn } from "../features/Features.js";
+import type { GuildHolder } from "../GuildHolder.js";
+import { Notifier } from "../notify/Notifier.js";
+import { GuildConfigs } from "../config/GuildConfigs.js";
+import { markBoardDirty } from "../review/BoardMessage.js";
+import { RevisionType } from "../submissions/Revision.js";
+import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import type { Submission } from "../submissions/Submission.js";
+import { HEALTH, healthQueue } from "./ArchiveHealth.js";
+import { tidyKey, type Tidy } from "./HealthRules.js";
+import { entryVersionRange } from "./VersionRange.js";
+
+export const BATCH_SIZE = 5;
+const STALE = "The entry changed. Refresh archive health before deciding.";
+
+async function proposeTerm(holder: GuildHolder, change: Extract<Tidy, { kind: "dictionary" }>): Promise<void> {
+    const manager = holder.getDictionaryManager();
+    const known = (await manager.listEntries()).some(entry => entry.terms.some(term => term.toLowerCase() === change.term.toLowerCase()));
+    if (known) throw new Error("This term is already in the dictionary or under review.");
+    const forumId = holder.getConfigManager().getConfig(GuildConfigs.DICTIONARY_CHANNEL_ID);
+    const forum = forumId ? await holder.getGuild().channels.fetch(forumId) : null;
+    if (!forum || forum.type !== ChannelType.GuildForum) throw new Error("Configure a dictionary forum first.");
+    const thread = await Notifier.forumPost("dictionary", forum, {
+        name: change.term,
+        message: { content: change.definition, allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications] },
+    });
+    await manager.ensureEntryForThread(thread);
+}
+
+/** A section rename must preserve section order, the value itself and any custom Markdown style. */
+export function renameField<T>(values: Record<string, T>, from: string, to: string): Record<string, T> {
+    if (Object.hasOwn(values, to)) throw new Error(STALE);
+    return Object.fromEntries(Object.entries(values).map(([key, value]) => [key === from ? to : key, value]));
+}
+
+async function editDraft(holder: GuildHolder, change: Extract<Tidy, { kind: "section" | "tag" }>, submission: Submission, editor: string) {
+    const config = submission.getConfigManager();
+    const current = submission.getRevisionsManager().getCurrentRevision();
+    const revision = current && await submission.getRevisionsManager().getRevisionById(current.id);
+    const data = (await holder.getRepositoryManager().findEntryBySubmissionId(change.entryId))?.entry.getData();
+    if (!data || data.updatedAt !== change.updatedAt || data.code !== change.code || !revision
+        || !isFeatureOn(holder, "archiveHealth") || config.getConfig(SubmissionConfigs.STATUS) !== SubmissionStatus.ACCEPTED) throw new Error(STALE);
+    if (change.kind === "tag") {
+        const forumId = config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
+        const channel = await holder.getGuild().channels.fetch(forumId);
+        const tag = channel?.type === ChannelType.GuildForum && channel.availableTags.find(item => item.name === change.to);
+        const tags = config.getConfig(SubmissionConfigs.TAGS) ?? [];
+        if (!tag || !tags.some(item => item.name === change.from)) throw new Error(STALE);
+        const next = tags.filter(item => item.name !== change.from);
+        if (!next.some(item => item.id === tag.id)) next.push({ name: tag.name, id: tag.id });
+        config.setConfig(SubmissionConfigs.TAGS, next);
+    } else {
+        if (!Object.hasOwn(holder.getSchema().properties ?? {}, change.to) || !Object.hasOwn(revision.records, change.from)
+            || JSON.stringify(revision.records[change.from]) !== JSON.stringify(data.records[change.from])) throw new Error(STALE);
+        const records = renameField(revision.records, change.from, change.to);
+        const styles = renameField(revision.styles, change.from, change.to);
+        const { tagReferencesInSubmissionRecords } = await import("../utils/ReferenceUtils.js");
+        const references = await tagReferencesInSubmissionRecords(records, revision.references, holder, submission.getId());
+        const { postRevision } = await import("../submissions/RevisionPosting.js");
+        await postRevision(submission, {
+            type: RevisionType.Manual, parentRevision: revision.id, timestamp: Date.now(), records, styles, references,
+        }, { by: editor, source: "manual", summary: `renamed ${change.from} to ${change.to}` }, true);
+    }
+    await submission.save();
+    await submission.statusUpdated();
+}
+
+async function applyChange(holder: GuildHolder, change: Tidy, editor: string, channelId: string) {
+    if (change.kind === "dictionary") return proposeTerm(holder, change);
+    const repo = holder.getRepositoryManager();
+    if (change.kind === "version") {
+        return repo.withRepoLock(async () => {
+            const found = await repo.findEntryBySubmissionId(change.entryId);
+            const data = found?.entry.getData();
+            if (!data || !found || data.code !== change.code || data.updatedAt !== change.updatedAt ||
+                JSON.stringify(entryVersionRange(data.records)) !== JSON.stringify(change.range)) throw new Error(STALE);
+            data.versionRange = change.range;
+            await found.entry.savePrivate();
+            await repo.commitAndPush(`${change.code}: index the stated version range`, found.entry.getDataPath());
+        });
+    }
+    const submission = await holder.getSubmissionsManager().getSubmission(change.entryId);
+    if (!submission) throw new Error("The submission is no longer available.");
+    const apply = () => editDraft(holder, change, submission, editor);
+    if (channelId === submission.getId()) return apply(); // The dispatcher already holds this queue.
+    return submission.run(apply);
+}
+
+/** One screenful or selected rows. Keep any failed items for the editor, even when others succeeded. */
+export async function decideTidiness(
+    holder: GuildHolder, editor: string, channelId: string, scan: string, offset: number,
+    selection: readonly number[], accept: boolean,
+): Promise<string> {
+    return healthQueue(holder).run(async () => {
+        const state = holder.getBotState();
+        const snapshot = state.getConfig(HEALTH);
+        if (!isFeatureOn(holder, "archiveHealth") || !snapshot || snapshot.scan !== scan) return "The list changed. Open /review tidy again.";
+        const batch = snapshot.pending.slice(offset, offset + BATCH_SIZE);
+        const items = batch.filter((_, index) => selection.includes(index));
+        if (!items.length) return "No items selected.";
+        const done = new Set<string>();
+        const failures: string[] = [];
+        for (const item of items) {
+            if (!isFeatureOn(holder, "archiveHealth")) break;
+            try {
+                if (accept) await applyChange(holder, item, editor, channelId);
+                done.add(tidyKey(item));
+            } catch (error) {
+                console.error(`Could not apply archive cleanup for ${item.code}:`, error instanceof Error ? error.message : "unknown error");
+                failures.push(item.code || "dictionary");
+            }
+        }
+        state.setConfig(HEALTH, {
+            ...snapshot, scan: randomUUID(), pending: snapshot.pending.filter(change => !done.has(tidyKey(change))),
+            decided: [...new Set([...snapshot.decided, ...done])],
+        });
+        await state.saveConfig();
+        markBoardDirty(holder);
+        const outcome = `${accept ? "Applied" : "Dismissed"} ${done.size} of ${items.length}.`;
+        return failures.length ? `${outcome} Still pending: ${failures.join(", ")}. Check the current entry and refresh the list.` : outcome;
+    });
+}

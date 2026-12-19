@@ -85,6 +85,8 @@ export type FeedbackItem = {
     resolution?: { revisionId?: Snowflake; messageId?: Snowflake; candidateId?: string; note?: string };
     /** Who wrote it down: the agent, or a person. */
     source: "agent" | "person";
+    /** Raised from a published archive post by a reader. */
+    report?: boolean;
     /** The last person who corrected it (anyone involved may, decision 72). */
     correctedBy?: Snowflake;
 };

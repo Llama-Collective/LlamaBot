@@ -1,13 +1,14 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, type ButtonInteraction, type InteractionUpdateOptions } from "discord.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
+import { requestHealthScan } from "../health/ArchiveHealth.js";
 import type { Button } from "../interface/Button.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
 import { canEditSubmission } from "../permissions/Permissions.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
-import { correctItem, FeedbackIds, itemLine, LISTED, listOrder, WITH_BUTTONS, type FeedbackActionArgs } from "./FeedbackDisplay.js";
+import { correctItem, FeedbackIds, FEEDBACK_PAGE, itemLine, listOrder, visibleFeedback, type FeedbackActionArgs } from "./FeedbackDisplay.js";
 
 /**
  * The feedback list, for anyone involved (decision 72: kept by the agent, corrected by people): the panel's
@@ -15,13 +16,21 @@ import { correctItem, FeedbackIds, itemLine, LISTED, listOrder, WITH_BUTTONS, ty
  * person so the agent leaves it alone from then on. Prefix `fb-`.
  */
 
-function feedbackMessage(submission: Submission, now = Date.now()): InteractionUpdateOptions & { content: string } {
-    const items = listOrder(submission.getConfigManager().getConfig(SubmissionConfigs.FEEDBACK));
+function currentFeedback(submission: Submission) {
+    const holder = submission.getGuildHolder();
+    return listOrder(visibleFeedback(submission.getConfigManager().getConfig(SubmissionConfigs.FEEDBACK),
+        isFeatureOn(holder, "submissionAgent"), isFeatureOn(holder, "archiveHealth")));
+}
+
+function feedbackMessage(submission: Submission, requested = 0, now = Date.now()): InteractionUpdateOptions & { content: string } {
+    const items = currentFeedback(submission);
     if (items.length === 0) return { content: "Nothing is on the feedback list.", components: [], allowedMentions: { parse: [] } };
     const open = items.filter(item => item.state === "open").length;
-    const lines = items.slice(0, LISTED).map((item, i) => `${i + 1}. ${itemLine(item, now)}`);
-    if (items.length > LISTED) lines.push(`and ${items.length - LISTED} more`);
-    const rows = items.slice(0, WITH_BUTTONS).map((item, i) => {
+    const pages = Math.ceil(items.length / FEEDBACK_PAGE);
+    const page = Math.min(pages - 1, requested);
+    const batch = items.slice(page * FEEDBACK_PAGE, (page + 1) * FEEDBACK_PAGE);
+    const lines = batch.map((item, i) => `${i + 1}. ${itemLine(item, now).slice(0, 460)}`);
+    const rows = batch.map((item, i) => {
         const row = new ActionRowBuilder<ButtonBuilder>();
         if (item.state === "open") {
             row.addComponents(
@@ -33,22 +42,28 @@ function feedbackMessage(submission: Submission, now = Date.now()): InteractionU
         }
         return row;
     });
+    if (pages > 1) {
+        const navigation = new ActionRowBuilder<ButtonBuilder>();
+        if (page > 0) navigation.addComponents(new ButtonBuilder().setCustomId(FeedbackIds.list.write(page - 1)).setLabel("Previous").setStyle(ButtonStyle.Secondary));
+        if (page + 1 < pages) navigation.addComponents(new ButtonBuilder().setCustomId(FeedbackIds.list.write(page + 1)).setLabel("Next").setStyle(ButtonStyle.Secondary));
+        rows.push(navigation);
+    }
     return {
-        content: `**Feedback: ${open} open**\n${lines.join("\n")}`.slice(0, 2000),
+        content: `**Feedback: ${open} open**${pages > 1 ? ` · Page ${page + 1} of ${pages}` : ""}\n${lines.join("\n")}`,
         components: rows,
         allowedMentions: { parse: [] },
     };
 }
 
 async function involved(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<Submission | null> {
-    if (!isFeatureOn(guildHolder, "submissionAgent")) {
+    if (!isFeatureOn(guildHolder, "submissionAgent") && !isFeatureOn(guildHolder, "archiveHealth")) {
         await answerEphemeral(interaction, "The submission agent is not turned on for this archive.");
         return null;
     }
     return withSubmission(guildHolder, interaction, null);
 }
 
-export class FeedbackListButton implements Button<void> {
+export class FeedbackListButton implements Button<void | number> {
     readonly customId = FeedbackIds.list;
 
     getID(): string {
@@ -59,9 +74,13 @@ export class FeedbackListButton implements Button<void> {
         return new ButtonBuilder().setCustomId(this.customId.write()).setLabel(`Feedback (${open})`).setStyle(ButtonStyle.Secondary);
     }
 
-    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
+    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, page?: number | void): Promise<void> {
         const submission = await involved(guildHolder, interaction);
         if (!submission) return;
+        if (typeof page === "number") {
+            await interaction.update(feedbackMessage(submission, page));
+            return;
+        }
         const message = feedbackMessage(submission);
         await interaction.reply({ content: message.content, components: message.components, allowedMentions: { parse: [] }, flags: MessageFlags.Ephemeral });
     }
@@ -88,13 +107,16 @@ export class FeedbackActionButton implements Button<FeedbackActionArgs> {
         // Bot.inSubmissionThread already holds the submission queue for this panel action.
         const config = submission.getConfigManager();
         const items = config.getConfig(SubmissionConfigs.FEEDBACK);
-        const item = items.find(entry => entry.id === args.id);
+        const visible = currentFeedback(submission);
+        const index = visible.findIndex(entry => entry.id === args.id);
+        const item = visible[index];
         const changed = item && (args.action === "reopen") !== (item.state === "open");
         if (changed) {
             config.setConfig(SubmissionConfigs.FEEDBACK, items.map(entry => entry.id === args.id ? correctItem(entry, args.action, interaction.user.id, Date.now()) : entry));
             await submission.save();
+            if (item.report) requestHealthScan(guildHolder);
         }
-        await interaction.update(feedbackMessage(submission));
+        await interaction.update(feedbackMessage(submission, Math.floor(Math.max(0, index) / FEEDBACK_PAGE)));
         if (changed) await submission.statusUpdated().catch(error => console.error("Failed to redraw the panel after a feedback correction:", error));
     }
 }

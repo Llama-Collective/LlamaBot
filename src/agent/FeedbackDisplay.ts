@@ -1,4 +1,4 @@
-import { bare, codec } from "../components/CustomIds.js";
+import { codec } from "../components/CustomIds.js";
 import type { FeedbackItem } from "../submissions/SubmissionState.js";
 
 /**
@@ -11,7 +11,8 @@ export type FeedbackActionArgs = { action: "resolve" | "dismiss" | "reopen"; id:
 const ACTION_CODES = { resolve: "r", dismiss: "d", reopen: "o" } as const;
 
 export const FeedbackIds = {
-    list: bare("fb-list"),
+    list: codec<void | number>("fb-list", page => typeof page === "number" ? [String(page)] : [],
+        args => args.length === 0 ? undefined : /^\d{1,6}$/.test(args[0]) ? Number(args[0]) : null),
     action: codec<FeedbackActionArgs>("fb-a",
         value => [ACTION_CODES[value.action], value.id],
         args => {
@@ -20,9 +21,12 @@ export const FeedbackIds = {
         }),
 } as const;
 
-/** At most this many items get buttons (five action rows); the rest are listed. */
-export const WITH_BUTTONS = 5;
-export const LISTED = 15;
+/** Leave the fifth action row for paging, so even older items can be corrected or reopened. */
+export const FEEDBACK_PAGE = 4;
+
+export function visibleFeedback(items: readonly FeedbackItem[], agent: boolean, reports: boolean): FeedbackItem[] {
+    return items.filter(item => item.report ? reports : agent);
+}
 
 export function ageText(at: number, now: number): string {
     const days = Math.floor((now - at) / 86_400_000);
@@ -33,7 +37,7 @@ export function ageText(at: number, now: number): string {
 
 /** "Carol asked what happens when the chest is full · 6 days", for the panel and the list. */
 export function itemLine(item: FeedbackItem, now: number): string {
-    const what = item.kind === "question" ? "asked" : "said";
+    const what = item.report ? "reported a problem" : item.kind === "question" ? "asked" : "said";
     const to = item.addressedTo === "author" ? "" : item.addressedTo === "reviewers" ? " (to reviewers)" : ` (to <@${item.addressedTo}>)`;
     const state = item.state === "open" ? `${ageText(item.at, now)}${item.kind === "question" ? ", unanswered" : ""}` : item.state;
     return `<@${item.authorId}> ${what}${to}: ${item.text} · ${state}`;

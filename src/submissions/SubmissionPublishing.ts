@@ -3,6 +3,7 @@ import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { SubmissionStatus } from "./SubmissionStatus.js";
 import { copyCreaSessionLater } from "../crea/CreaPublishing.js";
+import { requestHealthScan } from "../health/ArchiveHealth.js";
 
 /** Publishing a submission to the archive and retracting it, one at a time. */
 export class SubmissionPublishing {
@@ -31,6 +32,7 @@ export class SubmissionPublishing {
             // published entry whose submission does not say it is accepted.
             guildHolder.getRepositoryManager().updateSubmissionFromEntryData(submission, newEntryData);
             submission.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.ACCEPTED);
+            requestHealthScan(guildHolder);
             if (submission.areEndorsersRequired()) {
                 submission.setLock(true, 'Auto-locked after publish to prevent republishing. Please contact an editor/endorser to unlock it if needed.');
             }
@@ -60,6 +62,7 @@ export class SubmissionPublishing {
             const oldEntryData = await guildHolder.getRepositoryManager().retractSubmission(submission, reason);
             // The entry is gone: record that before announcing it (as in publish).
             submission.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.RETRACTED);
+            requestHealthScan(guildHolder);
             try {
                 await guildHolder.logRetraction(oldEntryData, reason);
             } finally {

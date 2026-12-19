@@ -2,6 +2,7 @@ import { ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, Mess
 import { isFeatureOn, type BotFeature } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { AltTextButton } from "../health/AltTextView.js";
+import { healthCommand, tidyCommand } from "../health/HealthReview.js";
 import { editorCommand, capacityCommand } from "../review/AssignmentControls.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
@@ -10,7 +11,8 @@ import { isAdmin, isEditor, isEndorser, isModerator } from "../permissions/Permi
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { renderBoardSections } from "../review/BoardSections.js";
 import { collectRows } from "../review/BoardRows.js";
-import { boardText, type BoardFilter } from "../review/ReviewBoard.js";
+import { boardRows, boardText, type BoardFilter } from "../review/ReviewBoard.js";
+import { readGuides } from "../guides/GuideStore.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 
 /**
@@ -77,7 +79,8 @@ const queue: ReviewSubcommand = {
         .setDescription("What waits on reviewers and editors, oldest first")
         .addStringOption(option => option.setName("filter").setDescription("Which submissions").setRequired(false)
             .addChoices({ name: "all", value: "all" }, { name: "mine", value: "mine" }, { name: "never reviewed", value: "never" },
-                ...isFeatureOn(holder, "editorAssignments") ? [{ name: "assigned to me", value: "assigned" }, { name: "unassigned", value: "unassigned" }] : [])),
+                ...(isFeatureOn(holder, "editorAssignments") ? [{ name: "assigned to me", value: "assigned" }, { name: "unassigned", value: "unassigned" }] : [])))
+        .addIntegerOption(option => option.setName("page").setDescription("Page of reviews").setMinValue(1)),
     async run(guildHolder, interaction) {
         if (!isFeatureOn(guildHolder, "reviewBoard")) {
             await answerEphemeral(interaction, "This archive has not turned on the review board.");
@@ -91,13 +94,23 @@ const queue: ReviewSubcommand = {
         const filter = (interaction.options.getString("filter") ?? "all") as BoardFilter;
         const now = Date.now();
         const { rows } = await collectRows(guildHolder, now);
-        const text = boardText(rows, filter, interaction.user.id, now, filter === "all" ? await renderBoardSections(guildHolder, now) : []);
+        const staff = isStaff(guildHolder, interaction);
+        const page = interaction.options.getInteger("page") ?? 1;
+        const pageSize = 7;
+        const listed = boardRows(rows, filter, interaction.user.id, now);
+        const shown = listed.slice((page - 1) * pageSize, page * pageSize);
+        const visible = staff ? shown : shown.map(row => ({ ...row, suggestions: [] }));
+        const extra = staff && filter === "all" && page === 1 ? await renderBoardSections(guildHolder, now) : [];
+        const text = boardText(visible, filter, interaction.user.id, now, extra);
         const titles: Record<BoardFilter, string> = {
             all: "Review queue", mine: "Reviews you joined", never: "Never reviewed",
             assigned: "Assigned to you", unassigned: "Needs an editor",
         };
         const title = titles[filter] ?? titles.all;
-        await interaction.editReply({ embeds: [new EmbedBuilder().setTitle(title).setDescription(text)], allowedMentions: { parse: [] } });
+        const pages = Math.max(1, Math.ceil(listed.length / pageSize));
+        const embed = new EmbedBuilder().setTitle(title).setDescription(page > pages ? "No more reviews on this page." : text);
+        embed.setFooter({ text: `${listed.length} reviews · Page ${page} of ${pages}` });
+        await interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
     },
 };
 
@@ -134,8 +147,39 @@ const alt: ReviewSubcommand = {
     run: (holder, interaction) => new AltTextButton().execute(holder, interaction),
 };
 
+const brief: ReviewSubcommand = {
+    name: "brief", feature: "reviewBoard",
+    build: sub => sub.setDescription("Get oriented with the review queue, current guides and charter"),
+    async run(holder, interaction) {
+        if (!isStaff(holder, interaction) && !isEndorser(interaction, holder)) {
+            return answerEphemeral(interaction, "The review brief is for reviewers and staff.");
+        }
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        const { rows } = await collectRows(holder);
+        const now = Date.now();
+        const waiting = boardRows(rows, "all", null, now);
+        const lines = [`**${waiting.length} submissions waiting** · /review queue`,
+            "Open a submission's panel to see the next step, its draft and the feedback. Check what changed before endorsing."];
+        if (isFeatureOn(holder, "editorAssignments")) {
+            const assigned = boardRows(rows, "assigned", interaction.user.id, now);
+            lines.push(`**${assigned.length} assigned to you** · /review queue filter:assigned`);
+            for (const row of assigned.slice(0, 3)) lines.push(`• [${row.name.replace(/[[\]]/g, "").slice(0, 65)}](${row.url})`);
+            lines.push("Use Editor on a submission to claim or hand off a review. Set a workload limit with /review capacity.");
+        }
+        if (isFeatureOn(holder, "testingGuides")) {
+            const guides = await readGuides(holder);
+            const categories = [...new Set(guides.items.filter(item => item.status === "accepted").map(item => item.scope.category))];
+            lines.push(`**Testing guide charter**\n${guides.charter.slice(0, 800)}`);
+            if (categories.length) lines.push(`/guide show · ${categories.join(", ")}`);
+        }
+        await interaction.editReply({ content: lines.join("\n\n").slice(0, 1990), allowedMentions: { parse: [] } });
+    },
+};
+
 const SUBCOMMANDS: readonly ReviewSubcommand[] = [
-    quiet, queue, digest, alt,
+    quiet, queue, digest, brief, alt,
+    { ...healthCommand, feature: "archiveHealth" },
+    { ...tidyCommand, feature: "archiveHealth" },
     { ...editorCommand, feature: "editorAssignments" },
     { ...capacityCommand, feature: "editorAssignments" },
 ];

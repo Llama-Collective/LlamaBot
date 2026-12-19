@@ -23,4 +23,5 @@ import "../announce/AnnouncementHooks.js";
 import "../review/BoardMessage.js";
 import "../review/SuggestionKinds.js";
 import "../health/Relations.js";
+import "../health/ArchiveHealth.js";
 export {};

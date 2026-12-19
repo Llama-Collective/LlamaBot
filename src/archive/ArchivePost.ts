@@ -1,5 +1,7 @@
 import fs from "fs/promises";
-import { AttachmentBuilder, ChannelType, EmbedBuilder, ForumThreadChannel, Guild, Message, MessageFlags } from "discord.js";
+import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ChannelType, EmbedBuilder, ForumThreadChannel, Guild, Message, MessageFlags } from "discord.js";
+import { isFeatureOn } from "../features/Features.js";
+import { ReportButton } from "../health/ProblemReport.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { ArchiveEntryData, DiscordPostReference } from "./ArchiveEntry.js";
 import { ArchiveComment } from "./ArchiveComments.js";
@@ -16,6 +18,7 @@ export type PostChunk = {
     content: string;
     showEmbed: boolean;
     embeds: EmbedBuilder[];
+    report?: boolean;
 };
 
 /** Reports progress to whoever publishes; never throws. */
@@ -80,6 +83,7 @@ export async function buildPostChunks(
             })
         }
     }
+    if (messageChunks.length) messageChunks[0].report = isFeatureOn(guildHolder, "archiveHealth");
     return messageChunks;
 }
 
@@ -201,6 +205,7 @@ export async function writeThreadMessages(
     if (messageChunks.length > 0) {
         await initialMessage.edit({
             content: messageChunks[0].content,
+            components: messageChunks[0].report ? [new ActionRowBuilder<ButtonBuilder>().addComponents(new ReportButton().getBuilder())] : [],
             flags: messageChunks[0].showEmbed ? [] : [MessageFlags.SuppressEmbeds],
             embeds: messageChunks[0].embeds,
             allowedMentions: { parse: [] }

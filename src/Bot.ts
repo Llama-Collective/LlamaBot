@@ -114,6 +114,7 @@ export class Bot {
 
     
     dayTaskTimestamps: Map<string, number> = new Map();
+    private runningDayTasks = false;
 
     private creaGrantKey: KeyObject | null = null;
 
@@ -590,17 +591,18 @@ export class Bot {
             }
         }
 
+        // A slow link check or guide model call must never suspend the one-second save loop of every guild.
+        if (this.runningDayTasks) return;
         const now = Date.now();
-        for (const [guildId, guildHolder] of this.guilds.entries()) {
-            const lastDayTask = this.dayTaskTimestamps.get(guildId) || 0;
-            if (now >= lastDayTask) {
-                try {
-                    await guildHolder.dayTasks();
-                    this.dayTaskTimestamps.set(guildId, now + 24 * 60 * 60 * 1000);
-                } catch (error) {
-                    console.error(`Error running day tasks for guild ${guildId}:`, error);
-                }
-            }
+        for (const [guildId, holder] of this.guilds) {
+            if (now < (this.dayTaskTimestamps.get(guildId) ?? 0)) continue;
+            this.runningDayTasks = true;
+            this.dayTaskTimestamps.set(guildId, now + 24 * 60 * 60 * 1000);
+            holder.dayTasks().catch(error => {
+                console.error(`Error running day tasks for guild ${guildId}:`, error);
+                if (this.guilds.get(guildId) === holder) this.dayTaskTimestamps.set(guildId, Date.now() + 60 * 60 * 1000);
+            }).finally(() => { this.runningDayTasks = false; });
+            break;
         }
     }
 

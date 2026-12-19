@@ -1,6 +1,7 @@
 import { refreshBoardIfDue } from "../review/BoardMessage.js";
 import { staffDigestIfDue } from "../review/StaffDigest.js";
 import { guideAgentIfDue } from "../guides/GuideAgent.js";
+import { scanHealth } from "../health/ArchiveHealth.js";
 import { retagEverythingTask, updateMetadataTask } from "../archive/Tasks.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { AntiSpamSystem } from "../support/AntiSpamSystem.js";
@@ -96,6 +97,8 @@ export class GuildLifecycle {
         await guideAgentIfDue(this.guildHolder).catch(e => {
             console.error('Error running the guide agent:', e);
         });
+
+        await scanHealth(this.guildHolder, true).catch(error => console.error("Archive health scan failed:", error));
 
         // The weekly staff digest, where reviewBoard is on.
         await staffDigestIfDue(this.guildHolder).catch(e => {

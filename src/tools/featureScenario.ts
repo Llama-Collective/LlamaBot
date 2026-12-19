@@ -9,13 +9,15 @@
  */
 import fs from 'fs/promises';
 import path from 'path';
-import { AttachmentBuilder, ChannelType, type Message, type TextChannel, type ThreadChannel } from 'discord.js';
+import { AttachmentBuilder, ChannelType, SnowflakeUtil, type Message, type TextChannel, type ThreadChannel } from 'discord.js';
 import { Bot } from '../Bot.js';
 import { GuildConfigs } from '../config/GuildConfigs.js';
 import { BotStateConfigs } from '../features/BotState.js';
 import { featureOn, type BotFeature } from '../features/Features.js';
 import { confirmAltText, imageFields, imageVersion } from '../health/AltText.js';
 import { cdnLinks } from '../health/Figures.js';
+import { reportProblem } from '../health/ProblemReport.js';
+import { scanHealth } from '../health/ArchiveHealth.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
 import { postRevision } from '../submissions/RevisionPosting.js';
 import { runMessageHooks } from '../submissions/SubmissionHooks.js';
@@ -224,12 +226,36 @@ async function main(): Promise<void> {
             check('republishing keeps one copy of the figure', !!again && !!copy && again.entry.getData().figures?.length === 1 && again.entry.getData().figures?.[0]?.path === copy.path);
         }
 
+        // L9: the reader-facing control, a report against this exact post, and the staff views.
+        const current = await holder.getRepositoryManager().findEntryBySubmissionId(submission.getId());
+        const postId = current?.entry.getData().post?.threadId;
+        const archiveThread = postId && await holder.getGuild().channels.fetch(postId);
+        const starter = archiveThread && archiveThread.isThread() ? await archiveThread.fetchStarterMessage({ force: true }) : null;
+        check('the archived post offers reporting after republish', !!starter?.components.some(row => 'components' in row &&
+            row.components.some(component => 'customId' in component && component.customId === 'health-report')));
+        const reportId = SnowflakeUtil.generate().toString();
+        const descriptionOfTest = 'Tested the sorter with a full output chest. The filter jammed when the output backed up.';
+        const recorded = await reportProblem(holder, postId ?? '', botId, reportId, descriptionOfTest);
+        check('the archive report reached the submission feedback', sconfig.getConfig(SubmissionConfigs.FEEDBACK)
+            .some(item => item.report && item.id === reportId && item.text === descriptionOfTest), recorded);
+        const health = await scanHealth(holder);
+        check('the archive report reached the health list', !!health?.issues.some(issue => issue.reportId === reportId && issue.id === submission.getId()));
+        await refreshBoard(holder, boardChannelId);
+        const healthBoard = await readBoard();
+        const hasReports = (text: string) => text.includes('Archive health') && text.includes('reported problem');
+        check('the report appears on the same board and in the digest', healthBoard.id === board.id &&
+            hasReports(healthBoard.embeds[0]?.description ?? '') && hasReports(await digestText(holder, [], Date.now())));
+
         // Clean up.
         await submission.run(async () => {
             sconfig.setConfig(SubmissionConfigs.RETRACTION_REASON, 'feature scenario cleanup');
             await submission.retract();
         });
         check('retracted', sconfig.getConfig(SubmissionConfigs.STATUS) === 'retracted');
+        const afterRetraction = await scanHealth(holder);
+        check('the retracted example leaves no health or cleanup items', !!afterRetraction &&
+            !afterRetraction.issues.some(issue => issue.id === submission.getId()) &&
+            !afterRetraction.pending.some(change => change.entryId === submission.getId()));
         await refreshBoard(holder, boardChannelId);
     } finally {
         if (made.thread) {

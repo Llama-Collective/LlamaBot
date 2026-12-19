@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { correctItem, FeedbackIds, itemLine, listOrder } from "./FeedbackDisplay.js";
+import { correctItem, FeedbackIds, itemLine, listOrder, visibleFeedback } from "./FeedbackDisplay.js";
 import type { FeedbackItem } from "../submissions/SubmissionState.js";
 import { splitCustomId } from "../components/CustomIds.js";
 
@@ -37,4 +37,20 @@ test("the action ids round-trip", () => {
         assert.ok(written.length <= 100);
         assert.deepEqual(FeedbackIds.action.read(splitCustomId(written).args), { action, id: "agent-123-0" });
     }
+});
+
+test("the legacy list id opens a private view and page zero never updates the public panel", () => {
+    assert.equal(FeedbackIds.list.write(), "fb-list");
+    assert.equal(FeedbackIds.list.read([]), undefined);
+    for (const page of [0, 4, 23]) {
+        assert.equal(FeedbackIds.list.read(splitCustomId(FeedbackIds.list.write(page)).args), page);
+    }
+    assert.equal(FeedbackIds.list.read(["-1"]), null);
+});
+
+test("switching off an individual feature also hides old actions belonging to that feature", () => {
+    const report = { ...base, report: true, id: "r" };
+    assert.deepEqual(visibleFeedback([base, report], false, true), [report]);
+    assert.deepEqual(visibleFeedback([base, report], true, false), [base]);
+    assert.deepEqual(visibleFeedback([base, report], false, false), []);
 });

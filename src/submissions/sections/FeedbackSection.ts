@@ -1,5 +1,5 @@
 import { ButtonBuilder, ButtonStyle } from "discord.js";
-import { FeedbackIds, itemLine, listOrder } from "../../agent/FeedbackDisplay.js";
+import { FeedbackIds, itemLine, listOrder, visibleFeedback } from "../../agent/FeedbackDisplay.js";
 import { isFeatureOn } from "../../features/Features.js";
 import { registerPanelSection } from "../PanelSections.js";
 import { SubmissionConfigs } from "../SubmissionConfigs.js";
@@ -16,8 +16,9 @@ registerPanelSection({
     id: "feedback",
     order: 40,
     async render(submission) {
-        if (!isFeatureOn(submission.getGuildHolder(), "submissionAgent")) return null;
-        const items = submission.getConfigManager().getConfig(SubmissionConfigs.FEEDBACK);
+        const holder = submission.getGuildHolder();
+        const items = visibleFeedback(submission.getConfigManager().getConfig(SubmissionConfigs.FEEDBACK),
+            isFeatureOn(holder, "submissionAgent"), isFeatureOn(holder, "archiveHealth"));
         if (items.length === 0) return null;
         const open = listOrder(items).filter(item => item.state === "open");
         const now = Date.now();
