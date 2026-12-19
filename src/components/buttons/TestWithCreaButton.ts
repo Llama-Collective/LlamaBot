@@ -5,6 +5,7 @@ import { Button } from "../../interface/Button.js";
 import { replyEphemeral } from "../../utils/Util.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../../submissions/SubmissionStatus.js";
+import { prepareTestingFolder } from "../../crea/TestingFolder.js";
 import { GRANT_LIFETIME_S, signGrant } from "../../crea/CreaGrant.js";
 import { cachedTestingCredits, creditLine, refreshTestingCredits, testingEnabled } from "../../crea/TestingCredits.js";
 import { creaRole, grantLink, sendThreadSnapshot } from "../../crea/CreaClient.js";
@@ -32,6 +33,8 @@ export function testingPage(url: string, expires: number, balance?: string): Pag
  */
 export class TestWithCreaButton implements Button {
     readonly customId = CustomIds.testWithCreaButton;
+
+    constructor(private readonly prepare = prepareTestingFolder) {}
 
     getID(): string {
         return this.customId.id;
@@ -69,6 +72,13 @@ export class TestWithCreaButton implements Button {
         const revision = submission.getRevisionsManager().getCurrentRevision();
         if (!revision) {
             await replyEphemeral(interaction, "This submission has no draft to test yet.");
+            return;
+        }
+        try {
+            await this.prepare(submission.getFolderPath());
+        } catch {
+            console.warn("Could not provision the private Crea test folder for submission", submission.getId());
+            await replyEphemeral(interaction, "Crea can’t save this test yet. Please try again or contact the bot administrator.");
             return;
         }
         const name = (interaction.inCachedGuild() ? interaction.member.displayName : null) || interaction.user.displayName || interaction.user.username;

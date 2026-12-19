@@ -9,7 +9,7 @@ import { wantsImport } from "../conversation/ImportRequests.js";
 import { addressed, freshStaff } from "../staff/Access.js";
 import { handleJobRequest, jobRequest } from "../staff/JobControls.js";
 import { AnyThreadChannel, ChannelType, GuildAuditLogsEntry, GuildChannel, GuildMember, Message, PartialGuildMember, PartialMessage, Role, Snowflake } from "discord.js";
-import fs from "fs/promises";
+import { removeDraftFiles } from "../crea/TestingFolder.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { isFeatureOn } from "../features/Features.js";
 import { conversationRequest } from "../conversation/ConversationRules.js";
@@ -281,8 +281,7 @@ export class GuildEvents {
                     const folder = submission.getFolderPath();
                     // Forget it first, so no save recreates the folder after it is deleted.
                     submissions.forgetSubmission(submissionId);
-                    // Delete the submission folder recursively
-                    await fs.rm(folder, { recursive: true, force: true });
+                    await removeDraftFiles(folder);
                 }
             } catch (e) {
                 console.error('Error handling submission thread deletion:', e);

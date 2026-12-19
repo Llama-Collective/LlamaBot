@@ -204,6 +204,7 @@ for (const staff of [false, true]) {
     test(`the ${staff ? "staff" : "author"} link is immediate and only its private credit line updates later`, async (t) => {
         const { holder, submission } = fixture();
         const slow = Promise.withResolvers<Response>();
+        Object.assign(submission, { getFolderPath: () => "test-folder" });
         t.mock.method(globalThis, "fetch", () => slow.promise);
         const sent: unknown[] = [];
         const avatar = `https://cdn.discordapp.com/avatars/${author}/${"1".repeat(32)}.webp?size=64`;
@@ -218,7 +219,7 @@ for (const staff of [false, true]) {
             reply: async (message: unknown) => sent.push(message),
             editReply: async (message: unknown) => sent.push(message),
         } as unknown as ButtonInteraction;
-        await new TestWithCreaButton().execute(holder, interaction);
+        await new TestWithCreaButton(async folder => folder).execute(holder, interaction);
         assert.equal(sent.length, 1);
         assert.match(screenText(sent[0]), /Personal link/);
         assert.equal(saves, 1);
@@ -235,7 +236,7 @@ for (const staff of [false, true]) {
         assert.doesNotMatch(text, /12,345|12345|in this archive|left for this submission| AI credits/);
         const grant = JSON.parse(Buffer.from(link(sent[0])!.split(".")[1]!, "base64url").toString());
         assert.ok(!("avatar" in grant));
-        await new TestWithCreaButton().execute(holder, interaction);
+        await new TestWithCreaButton(async folder => folder).execute(holder, interaction);
         assert.equal(saves, 1, "the same avatar needs no second write");
     });
 }

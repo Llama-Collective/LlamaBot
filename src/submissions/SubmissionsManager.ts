@@ -89,7 +89,8 @@ export class SubmissionsManager {
         const folderPath = safeJoinPath(this.storagePath, fileLeaf(id))
         // check if folder exists
         try {
-            await fs.access(folderPath)
+            await managedDirectory(folderPath, false)
+            await fs.access(safeJoinPath(folderPath, 'submission.json'))
         } catch (e) {
             return null
         }
@@ -132,9 +133,15 @@ export class SubmissionsManager {
     public async getSubmissionsList(): Promise<Snowflake[]> {
         const folder = this.storagePath;
         try {
-            const files = await fs.readdir(folder);
-            const submissions = files.filter(file => file.match(/^\d+$/)); // Match only numeric folder names
-            return submissions as Snowflake[];
+            const files = (await fs.readdir(folder, { withFileTypes: true })).filter(file => file.isDirectory() && /^\d+$/.test(file.name));
+            // Deleted drafts can retain a Crea test history. Never resurrect them as submissions.
+            const submissions: Snowflake[] = [];
+            for (let i = 0; i < files.length; i += 32) {
+                const active = await Promise.all(files.slice(i, i + 32).map(file =>
+                    fs.lstat(safeJoinPath(folder, file.name, "submission.json")).then(stat => stat.isFile() ? file.name : null, () => null)));
+                for (const id of active) if (id) submissions.push(id);
+            }
+            return submissions;
         }
         catch (error) {
             console.error('Error reading submissions directory:', error);

@@ -3,6 +3,7 @@ import { Message } from "discord.js";
 import { DeopSysAdminCommand } from "./commands/DeopSysAdminCommand.js";
 import { JoinSysAdminCommand } from "./commands/JoinSysAdminCommand.js";
 import { LeaveSysAdminCommand } from "./commands/LeaveSysAdminCommand.js";
+import { MonitorSysAdminCommand } from "./commands/MonitorSysAdminCommand.js";
 import { ListSysAdminCommand } from "./commands/ListSysAdminCommand.js";
 import { OpSysAdminCommand } from "./commands/OpSysAdminCommand.js";
 import { PullSysAdminCommand } from "./commands/PullSysAdminCommand.js";
@@ -19,6 +20,7 @@ export class SysAdminCommandHandler {
     ) {
         this.commands = this.createCommandMap([
             new ListSysAdminCommand(),
+            new MonitorSysAdminCommand(),
             new OpSysAdminCommand(),
             new DeopSysAdminCommand(),
             new PullSysAdminCommand(),

@@ -40,7 +40,7 @@ function configManagerBytes(parsed: Record<string, unknown>): string {
 
 async function* jsonFiles(dir: string): AsyncGenerator<string> {
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-        if (entry.name === '.git' || entry.name === 'node_modules') continue;
+        if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === 'crea-testing') continue;
         const full = path.join(dir, entry.name);
         if (entry.isDirectory()) yield* jsonFiles(full);
         else if (entry.isFile() && entry.name.endsWith('.json')) yield full;
