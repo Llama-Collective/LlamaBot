@@ -59,8 +59,10 @@ LlamaBot does not run the scripts or certify a pass. An upload with both a sessi
 and a world keeps both descriptions and is excluded from world optimization.
 
 Small Discord ZIPs get a preview automatically. Use **Compare** or select the file
-for a closer look if the preview is missing. Review saved sessions for private
-material before sharing them. The entire download goes into the archive.
+for a closer look if the preview is missing. Before publication, download a session
+from Discord and drop it into Crea. Published entries have an **Open in Crea** link
+to the archive copy. Review saved sessions for private material before sharing them.
+The entire download goes into the archive.
 
 ## Pick up a review
 

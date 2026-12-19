@@ -165,7 +165,8 @@ test("the panel picker, Discord posts and README expose the session summary and 
     await analyzeZip(world, zipFixture({ "level.dat": worldLevel("1.21") }));
     const set = getAttachmentsSetMessage([world, file], { serverId: "s", submissionId: "p" });
     assert.match(set, /\*\*Crea sessions:\*\*/);
-    assert.match(set, /Open in Crea/);
+    assert.match(set, /Download and open in \[Crea\]/);
+    assert.doesNotMatch(getAttachmentsSetMessage([file], { serverId: "s", submissionId: "p" }), /botapi|\?url=/);
     assert.match(set, /\*\*WDLs:\*\*/);
     assert.match(set, /saved results 10 passed/);
     assert.match(getAttachmentDescriptionForMenus(file), /2 timelines/);
@@ -267,6 +268,21 @@ test("reanalyzing an archive keeps the attachment directory and a colliding exis
     } finally {
         await fs.rm(folder, { recursive: true, force: true });
     }
+});
+
+test("two uploads renamed at once preserve both sessions under distinct compound filenames", async t => {
+    const folder = await fs.mkdtemp(path.join(process.cwd(), "session-collision-"));
+    t.after(() => fs.rm(folder, { recursive: true, force: true }));
+    await fs.mkdir(path.join(folder, "attachments"));
+    const files = [attachment("IS1_build.zip"), attachment("IS1_build.crea.crea.zip", "789")];
+    const originals = files.map((_, index) => zipFixture(sessionFiles("", index)));
+    for (const [i, file] of files.entries()) {
+        file.path = "attachments/" + file.name;
+        await fs.writeFile(path.join(folder, file.path), originals[i]);
+    }
+    await analyzeAttachments(files, folder);
+    assert.deepEqual(files.map(file => file.name).sort(), ["IS1_build.crea.zip", "IS1_build_1.crea.zip"]);
+    for (const [i, file] of files.entries()) assert.deepEqual(await fs.readFile(path.join(folder, file.path!)), originals[i]);
 });
 
 test("direct uploads are renamed before the bot copies them and use the new Discord id on disk", async () => {

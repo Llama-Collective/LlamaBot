@@ -20,6 +20,7 @@ import { isAttachmentImage, isAttachmentLitematic, isAttachmentSchematic, isAtta
  */
 const MAX_SCHEMATIC_NBT_BYTES = 256 * 1024 * 1024; // 256 MB
 const zipReads = new WorkQueue();
+const sessionRenames = new WorkQueue();
 
 /** noembed.com's description of a video link; every field may be missing. */
 type NoEmbedResponse = {
@@ -85,7 +86,8 @@ export async function analyzeAttachments(attachments: Attachment[], attachments_
                 await analyzeZip(attachment, attachmentPath);
                 if (attachment.creaSessions?.length) {
                     try {
-                        await alignSessionFile(attachment, attachments_folder);
+                        // Two files in an entry can normalize to the same compound filename.
+                        await sessionRenames.run(() => alignSessionFile(attachment, attachments_folder));
                     } catch (error) {
                         // Keep the old cache key usable on a filesystem failure.
                         attachment.name = previous;

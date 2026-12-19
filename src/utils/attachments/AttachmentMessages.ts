@@ -143,8 +143,12 @@ export function getAttachmentSetMessage(attachment: Attachment, options: Attachm
         }
     }
 
-    if (options.serverId && options.submissionId && isAttachmentViewable(attachment)) {
-        linkOrName += viewer(getSubmissionAttachmentApiURL(options.serverId, options.submissionId, attachment), !!attachment.creaSessions?.length);
+    if (attachment.creaSessions?.length) {
+        // The published post can open a public archive URL. Do not pass a private Discord link or
+        // the restricted bot API to Crea for an unpublished session.
+        linkOrName += ` · Download and open in [Crea](${CREA_VIEWER_URL})`;
+    } else if (options.serverId && options.submissionId && isAttachmentViewable(attachment)) {
+        linkOrName += viewer(getSubmissionAttachmentApiURL(options.serverId, options.submissionId, attachment), false);
     }
 
     let message = '';
