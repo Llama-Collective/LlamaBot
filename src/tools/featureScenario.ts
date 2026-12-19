@@ -45,7 +45,7 @@ import { checkConversation } from './conversationScenario.js';
 import { checkArchivedSession, checkSessionPreview, sessionFixture } from './sessionAttachmentScenario.js';
 import { assertTestGuildOnly, check, checkRetiredExample, cleanupExample, endorseAsBot, fillSubmission, finish, startSubmission, testGuild, waitFor } from './scenarioKit.js';
 
-const FEATURES: BotFeature[] = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements', 'reviewBoard', 'editorAssignments', 'archiveHealth', 'testingGuides', 'conversationSubmissions'];
+const FEATURES: BotFeature[] = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements', 'reviewBoard', 'editorAssignments', 'archiveHealth', 'testingGuides', 'conversationSubmissions', 'staffAssistant'];
 
 async function botMessages(thread: ThreadChannel, botId: string): Promise<Message[]> {
     const fetched = await thread.messages.fetch({ limit: 100 });
@@ -188,8 +188,11 @@ async function main(): Promise<void> {
         check('Discord registered the assignment and guide controls', ['editor', 'capacity', 'workload', 'queue', 'health', 'tidy']
             .every(name => commandOptions('review').some(option => option.name === name)) && commandOptions('guide').some(option => option.name === 'review'));
         const settings = JSON.stringify(commandOptions('mwa').find(option => option.name === 'setconfig'));
-        check('Discord exposes the conversation submission switch to admins',
-            !!JSON.stringify(commandOptions('mwa').find(option => option.name === 'setfeature'))?.includes('conversationSubmissions'));
+        const features = JSON.stringify(commandOptions("mwa").find(option => option.name === "setfeature"));
+        check("Discord exposes the conversation submission and staff switches to admins",
+            !!features?.includes("conversationSubmissions") && features.includes("staffAssistant"));
+        check("Discord has no bulk import removal command",
+            !commandOptions("debug").some(option => option.name === "deleteaca"));
         check('Discord lets admins choose the review board, digest channels and guide role',
             ['reviewboardchannel', 'digestchannel', 'guidedigestchannel', 'guidemaintainerrole'].every(name => settings?.includes(`"${name}"`)));
         await submission.run(() => holder.getEditorRotation().change(submission, { action: 'claim', by: botId, manage: true }));

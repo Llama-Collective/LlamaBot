@@ -1,3 +1,8 @@
+import { groupPosts, reference, refine, receiptKey } from "../conversation/ImportPlan.js";
+import { clarify } from "../conversation/ImportRequests.js";
+import { Job, listJobs } from "../staff/Jobs.js";
+import { jobRequest, jobsMessage } from "../staff/JobControls.js";
+import { staffRequest } from "../staff/Requests.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { ChannelType, SnowflakeUtil, type Message, type ThreadChannel } from "discord.js";
@@ -27,6 +32,31 @@ export async function checkConversation(holder: GuildHolder, thread: ThreadChann
     };
     const key = `${thread.id}/${starter.id}/${update.id}`;
     const receipts = () => holder.getBotState().getConfig(BotStateConfigs.CONVERSATION_THREADS);
+    const job = new Job(holder, { kind: "Conversation import", channel: thread.id, owner: botId });
+    job.progress("Reading example messages", 2, 2);
+    try {
+        const rows = selected.rows.map((row, i) => reference(thread.id, row, "Title: Demonstration " + (i + 1)));
+        const groups = groupPosts([{ channel: thread.id, rows }], "heading");
+        check("the planner distinguishes two examples", groups.length === 2 && groups[0].rows[0].id === starter.id);
+        const response = await job.run(() => clarify(holder,
+            "Both messages are parts of one design. Please group everything into a single draft.", groups, 1));
+        check("(model) an editor can clarify the grouping without creating anything",
+            (response.kind === "group" && response.by === "together" || response.kind === "merge") && !receipts()[key]);
+        refine(groups, { kind: "merge", spec: "1 2" }, 0);
+        check("merging the examples preserves the exact original links", groups.length === 1 && receiptKey(groups[0]) === key);
+        const self = holder.getGuild().members.me!;
+        const screen = await jobsMessage(holder, self, job.id, 1);
+        check("the job view exposes progress and the exact cancellation target to the requesting account",
+            screen.content.includes(job.id) && screen.content.includes("2/2") && JSON.stringify(screen.components).includes("Cancel " + job.id) &&
+            jobRequest("cancel job " + job.id)?.id === job.id);
+        check("the staff router resolves this submission from another channel",
+            staffRequest("hold " + thread.url + " because synthetic example", holder.getGuildId())?.target === thread.id);
+        job.wait("Checking import preview", () => {});
+        job.stop();
+        check("a cancelled import leaves no active job or receipt", !listJobs(holder).includes(job) && !receipts()[key]);
+    } finally {
+        if (job.active) job.finish("failed");
+    }
     if (receipts()[key]) throw new Error("The staging source already has a submission.");
     try {
         const created = await makeConversationSubmission(holder, selected);
