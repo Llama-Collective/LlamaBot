@@ -107,6 +107,10 @@ async function main(): Promise<void> {
             return null;
         }, 150_000);
         check('(model) the typo was fixed as a trivial revision', !!trivial && JSON.stringify(trivial.records).includes('throughput'), trivial?.summary ?? 'none');
+        await submission.run(() => submission.save());
+        const corrected = sconfig.getConfig(SubmissionConfigs.REVISION_LINE);
+        check('the automatic correction stays on the same line with credit for both edits', !!corrected && corrected.messageId === line2?.messageId &&
+            !!corrected.includesFix && corrected.by === botId && !!trivial && corrected.revisionIds.includes(trivial.id));
 
         // L4: a file posted in the thread is captured silently as a candidate and listed in the panel.
         const before = (await botMessages(thread, botId)).length;

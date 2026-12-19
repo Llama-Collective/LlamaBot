@@ -36,6 +36,8 @@ export type RevisionLine = {
     by: Snowflake | null;
     /** The revisions the line covers, oldest first. */
     revisionIds: Snowflake[];
+    /** A separate, automatic correction to this person’s text is included in the range. */
+    includesFix?: boolean;
     /** When it was last written. */
     at: number;
     text: string;

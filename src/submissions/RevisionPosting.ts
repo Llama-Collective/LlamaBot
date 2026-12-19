@@ -8,7 +8,7 @@ import type { SubmissionRecord, SubmissionRecords } from "../utils/MarkdownUtils
 import type { Revision } from "./Revision.js";
 import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
-import type { RevisionSource } from "./SubmissionState.js";
+import type { RevisionLine, RevisionSource } from "./SubmissionState.js";
 import { runRevisionHooks } from "./SubmissionHooks.js";
 
 /**
@@ -77,7 +77,7 @@ export async function postRevision(submission: Submission, draft: NewRevision, m
     await revisions.createRevision(revision);
     if (setCurrent) {
         await revisions.setCurrentRevision(revision.id, false);
-        await writeRevisionLine(submission, revision, meta.by).catch(error => console.error("Failed to write the revision line:", error));
+        await writeRevisionLine(submission, revision, parent?.summary).catch(error => console.error("Failed to write the revision line:", error));
     }
     runRevisionHooks(submission, revision, meta);
     return revision;
@@ -116,27 +116,42 @@ export async function showDraft(submission: Submission, revision: Revision, mess
     return ids;
 }
 
-/** One line per revision (decision 65): posts it, or updates the last one when the same person revised again soon. */
-async function writeRevisionLine(submission: Submission, revision: Revision, by: Snowflake | null): Promise<void> {
+/** A rapid automatic correction belongs with the edit it corrects. The individual revisions remain in History. */
+export function mergeRevisionLine(previous: RevisionLine, revision: Pick<Revision, "by" | "id" | "source" | "summary" | "parentRevision">,
+    first: number, number: number, now: number, parentSummary?: string): RevisionLine | null {
+    if (now - previous.at >= REVISION_LINE_MERGE_MS || first < 1 || previous.revisionIds.at(-1) !== revision.parentRevision) return null;
+    const by = revision.by ?? null;
+    const correction = by === null && previous.by !== null && revision.source === "trivial";
+    if (previous.by !== by && !correction) return null;
+    const includesFix = correction || previous.includesFix;
+    const summary = correction ? parentSummary : revision.summary;
+    return {
+        ...previous, revisionIds: [...previous.revisionIds, revision.id], at: now, ...(includesFix ? { includesFix } : {}),
+        text: revisionLineText(first, number, previous.by, summary ?? "", includesFix),
+    };
+}
+
+/** One line per revision (decision 65). Update quick edits and their automatic corrections in place. */
+async function writeRevisionLine(submission: Submission, revision: Revision, parentSummary?: string): Promise<void> {
+    if (isThreadQuiet(submission)) return;
     const channel = await submission.getSubmissionChannel();
     if (!channel || !channel.isSendable()) return;
     const config = submission.getConfigManager();
     const number = revisionNumber(submission, revision.id);
     const previous = config.getConfig(SubmissionConfigs.REVISION_LINE);
     const now = Date.now();
-    const merge = previous !== null && previous.by === by && now - previous.at < REVISION_LINE_MERGE_MS;
-    const revisionIds = merge ? [...previous.revisionIds, revision.id] : [revision.id];
-    const first = merge ? revisionNumber(submission, previous.revisionIds[0]) : number;
-    const text = revisionLineText(first, number, by, revision.summary ?? "");
-    if (merge) {
-        const message = await channel.messages.fetch(previous.messageId).catch(() => null);
+    const merged = previous && mergeRevisionLine(previous, revision, revisionNumber(submission, previous.revisionIds[0]), number, now, parentSummary);
+    if (merged) {
+        const message = await channel.messages.fetch(merged.messageId).catch(() => null);
         if (message) {
-            await message.edit({ content: text, allowedMentions: { parse: [] } });
-            config.setConfig(SubmissionConfigs.REVISION_LINE, { messageId: message.id, by, revisionIds, at: now, text });
+            await message.edit({ content: merged.text, allowedMentions: { parse: [] } });
+            config.setConfig(SubmissionConfigs.REVISION_LINE, merged);
             return;
         }
     }
     if (routeNotice(submission.getGuildHolder(), "revision", channel.id, isThreadQuiet(submission)) !== "post") return;
+    const by = revision.by ?? null;
+    const text = revisionLineText(number, number, by, revision.summary ?? "");
     const sent = await Notifier.send("revision", channel, { content: text, allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications] });
     config.setConfig(SubmissionConfigs.REVISION_LINE, { messageId: sent.id, by, revisionIds: [revision.id], at: now, text });
 }
@@ -148,13 +163,14 @@ export async function updateRevisionSummary(submission: Submission, revisionId: 
     if (!revision) return;
     revision.summary = summary;
     await revisions.updateRevision(revision);
+    if (isThreadQuiet(submission)) return;
     const config = submission.getConfigManager();
     const line = config.getConfig(SubmissionConfigs.REVISION_LINE);
     if (!line || line.revisionIds[line.revisionIds.length - 1] !== revisionId) return;
     const channel = await submission.getSubmissionChannel();
     const message = channel ? await channel.messages.fetch(line.messageId).catch(() => null) : null;
     if (!message) return;
-    const text = revisionLineText(revisionNumber(submission, line.revisionIds[0]), revisionNumber(submission, revisionId), line.by, summary);
+    const text = revisionLineText(revisionNumber(submission, line.revisionIds[0]), revisionNumber(submission, revisionId), line.by, summary, line.includesFix);
     await message.edit({ content: text, allowedMentions: { parse: [] } });
     config.setConfig(SubmissionConfigs.REVISION_LINE, { ...line, text });
 }
@@ -165,11 +181,11 @@ export function revisionNumber(submission: Submission, revisionId: Snowflake): n
 }
 
 /** "rev 4 · <@alice> · clarified the input side", or "revs 3–5 · …" for merged edits. */
-export function revisionLineText(first: number, last: number, by: Snowflake | null, summary: string): string {
+export function revisionLineText(first: number, last: number, by: Snowflake | null, summary: string, includesFix = false): string {
     const revs = first > 0 && first !== last ? `revs ${first}–${last}` : `rev ${last}`;
     const who = by ? `<@${by}>` : "LlamaBot";
     const what = summary.trim().replaceAll("\n", " ").slice(0, 200);
-    return `-# ${revs} · ${who}${what ? ` · ${what}` : ""}`;
+    return `-# ${revs} · ${who}${what ? ` · ${what}` : ""}${includesFix ? " · typo or formatting fixes by LlamaBot" : ""}`;
 }
 
 /** A one-line summary from the sections that changed, for when nobody wrote one. */
