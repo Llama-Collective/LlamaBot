@@ -7,7 +7,7 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import type { BoardRow } from "./ReviewBoard.js";
 import { readTurnSnapshot } from "./TurnSnapshot.js";
-import { deriveTurn } from "./TurnState.js";
+import { deriveTurn, type TurnSnapshot } from "./TurnState.js";
 
 /**
  * The review board's rows (§11.6.2): one per open submission, from the same turn the panel shows. Loading every
@@ -34,8 +34,9 @@ export async function openSubmissionIds(holder: GuildHolder): Promise<Snowflake[
         if (!stat) continue;
         let entry = known.get(id);
         if (!entry || entry.mtimeMs !== stat.mtimeMs) {
-            const status = await fs.readFile(file, "utf-8").then(text => (JSON.parse(text) as { status?: string }).status, () => undefined);
-            entry = { mtimeMs: stat.mtimeMs, open: status === undefined ? false : !CLOSED.includes(status) };
+            const status = await fs.readFile(file, "utf-8").then(text => (JSON.parse(text) as { status?: string }).status).catch(() => undefined);
+            if (!status) continue;
+            entry = { mtimeMs: stat.mtimeMs, open: !CLOSED.includes(status) };
             known.set(id, entry);
         }
         if (entry.open) open.push(id);
@@ -45,9 +46,8 @@ export async function openSubmissionIds(holder: GuildHolder): Promise<Snowflake[
 }
 
 /** One submission's row. */
-export async function boardRow(submission: Submission, now: number): Promise<BoardRow> {
+function boardRow(submission: Submission, snapshot: TurnSnapshot): BoardRow {
     const config = submission.getConfigManager();
-    const snapshot = await readTurnSnapshot(submission, now);
     const turn = deriveTurn(snapshot);
     const authors = new Set(snapshot.authors);
     const assigned = config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR);
@@ -80,7 +80,7 @@ export async function collectRows(holder: GuildHolder, now = Date.now()): Promis
         if (!submission) continue;
         try {
             const snapshot = await readTurnSnapshot(submission, now);
-            rows.push(await boardRow(submission, now));
+            rows.push(boardRow(submission, snapshot));
             endorsers.set(id, [...snapshot.endorsersGiven]);
             authors.set(id, [...snapshot.authors]);
         } catch (error) {

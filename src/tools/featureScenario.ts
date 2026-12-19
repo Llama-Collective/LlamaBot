@@ -9,7 +9,7 @@
  */
 import fs from 'fs/promises';
 import path from 'path';
-import { AttachmentBuilder, type Message, type ThreadChannel } from 'discord.js';
+import { AttachmentBuilder, ChannelType, type Message, type TextChannel, type ThreadChannel } from 'discord.js';
 import { Bot } from '../Bot.js';
 import { GuildConfigs } from '../config/GuildConfigs.js';
 import { BotStateConfigs } from '../features/BotState.js';
@@ -22,13 +22,17 @@ import { tellPerson } from '../notify/DirectNotice.js';
 import { runFeedbackBatch } from '../agent/FeedbackList.js';
 import { runPreReview } from '../agent/PreReview.js';
 import { VERSION_QUESTION_ID } from '../agent/PreReviewRules.js';
+import { addSuggestion, decideSuggestion } from '../review/Suggestions.js';
+import { refreshBoard } from '../review/BoardMessage.js';
+import { collectRows } from '../review/BoardRows.js';
+import { digestText } from '../review/StaffDigest.js';
 import { RevisionType } from '../submissions/Revision.js';
 import { draftAnnouncement } from '../announce/AnnouncementDraft.js';
 import { checkDraft } from '../announce/AnnouncementCheck.js';
 import { changeFacts } from '../announce/AnnouncementDraft.js';
 import { assertTestGuildOnly, check, endorseAsBot, fillSubmission, finish, startSubmission, testGuild, waitFor } from './scenarioKit.js';
 
-const FEATURES = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements'];
+const FEATURES = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements', 'reviewBoard'];
 
 async function botMessages(thread: ThreadChannel, botId: string): Promise<Message[]> {
     const fetched = await thread.messages.fetch({ limit: 100 });
@@ -116,6 +120,41 @@ async function main(): Promise<void> {
         if (versionSections.length > 0) check('(model) the authors were asked which versions they tested (the post says 1.21+)', !!versions, versions?.text ?? 'none');
         else check('no version question where the schema has no version section', !versions, versions?.text ?? '');
 
+        // L7: the staff review board in its channel, a suggestion decided, and the digest's text.
+        let boardChannelId = config.getConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID);
+        if (!boardChannelId) {
+            const channels = await holder.getGuild().channels.fetch();
+            const existing = channels.find(channel => channel?.type === ChannelType.GuildText && channel.name === 'review-board') as TextChannel | undefined;
+            const made = existing ?? await holder.getGuild().channels.create({ name: 'review-board', type: ChannelType.GuildText, topic: 'The staff review board (LlamaBot staging)' });
+            boardChannelId = made.id;
+            config.setConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID, boardChannelId);
+        }
+        const proposal = `Move off-topic messages from ${thread.id}`;
+        const suggestion = await submission.run(async () => {
+            const stored = addSuggestion(submission, { kind: 'move', text: proposal, evidence: 'scenario', payload: { fromMessageId: thread.id, toMessageId: asked.id } });
+            await submission.save();
+            return stored;
+        });
+        const { rows } = await collectRows(holder);
+        check('the open submission is a board row', rows.some(row => row.id === submission.getId()), rows.map(row => `${row.name}: ${row.turn}`).join(' | ').slice(0, 200));
+        await refreshBoard(holder, boardChannelId);
+        const boardChannel = await holder.getGuild().channels.fetch(boardChannelId) as TextChannel;
+        const readBoard = () => boardChannel.messages.fetch({ message: config.getConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID), force: true });
+        const board = await readBoard();
+        const suggestionValue = `${thread.id}:${suggestion?.id}`;
+        const hasSuggestion = (message: Message) => message.components.some(row => 'components' in row && row.components.some(component =>
+            'options' in component && component.options.some(option => option.value === suggestionValue)));
+        const boardDescription = board.embeds[0]?.description ?? '';
+        check('the board lists the suggestion, with a menu to decide it', boardDescription.includes(proposal) && hasSuggestion(board), board.id);
+        const problem = suggestion ? await submission.run(() => decideSuggestion(submission, suggestion.id, true, botId)) : 'no suggestion';
+        check('accepting the suggestion records the decision', problem === null && sconfig.getConfig(SubmissionConfigs.STAFF_SUGGESTIONS).some(entry => entry.id === suggestion?.id && entry.state === 'accepted'), problem ?? '');
+        await refreshBoard(holder, boardChannelId);
+        const refreshed = await readBoard();
+        check('the board was edited in place', refreshed.id === board.id, `${board.id} → ${refreshed.id}`);
+        check('the board removed the decided suggestion from the text and menu', !(refreshed.embeds[0]?.description ?? '').includes(proposal) && !hasSuggestion(refreshed), suggestionValue);
+        const digest = await digestText(holder, rows, Date.now());
+        check('the digest has its numbers', digest.startsWith('**Weekly staff digest') && digest.includes('Endorsement backlog') && digest.includes('AI this month'), digest.split('\n').slice(0, 2).join(' / '));
+
         // L3: the panel shows whose turn it is and its actions.
         const panel = await thread.messages.fetch({ message: sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID)!, force: true });
         const ids = panel.components.flatMap(row => 'components' in row ? row.components.map(component => ('customId' in component ? component.customId : null) ?? '') : []);
@@ -161,6 +200,7 @@ async function main(): Promise<void> {
             await submission.retract();
         });
         check('retracted', sconfig.getConfig(SubmissionConfigs.STATUS) === 'retracted');
+        await refreshBoard(holder, boardChannelId);
     } finally {
         if (made.thread) {
             const folder = path.join(holder.getGuildFolder(), 'submissions', made.thread.id);

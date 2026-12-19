@@ -1,6 +1,6 @@
 import {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, MessageFlags, StringSelectMenuBuilder,
-    type AnySelectMenuInteraction, type ButtonInteraction, type Interaction, type Message, type Snowflake,
+    RESTJSONErrorCodes, type AnySelectMenuInteraction, type ButtonInteraction, type Interaction, type Snowflake,
 } from "discord.js";
 import { bare, codec } from "../components/CustomIds.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -13,6 +13,7 @@ import { Notifier } from "../notify/Notifier.js";
 import { isAdmin, isEditor, isModerator } from "../permissions/Permissions.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { onRevisionPosted, onSubmissionMessage, onSubmissionStarted } from "../submissions/SubmissionHooks.js";
+import { WorkQueue } from "../utils/WorkQueue.js";
 import { renderBoardSections } from "./BoardSections.js";
 import { collectRows } from "./BoardRows.js";
 import { boardText, type BoardRow } from "./ReviewBoard.js";
@@ -38,14 +39,14 @@ export const BoardIds = {
         args => args.length >= 3 && (args[0] === "a" || args[0] === "r") ? { accept: args[0] === "a", submissionId: args[1], id: args[2] } : null),
 } as const;
 
-type BoardClock = { refreshedAt: number; dirtyAt: number | null; running: boolean };
-const clocks = new Map<string, BoardClock>();
+type BoardClock = { refreshedAt: number; dirtyAt: number | null; queue: WorkQueue };
+const clocks = new WeakMap<GuildHolder, BoardClock>();
 
 function clock(holder: GuildHolder): BoardClock {
-    let entry = clocks.get(holder.getGuildId());
+    let entry = clocks.get(holder);
     if (!entry) {
-        entry = { refreshedAt: 0, dirtyAt: null, running: false };
-        clocks.set(holder.getGuildId(), entry);
+        entry = { refreshedAt: 0, dirtyAt: null, queue: new WorkQueue() };
+        clocks.set(holder, entry);
     }
     return entry;
 }
@@ -91,29 +92,44 @@ export function refreshBoardIfDue(holder: GuildHolder, now = Date.now()): void {
     if (!channelId) return;
     const entry = clock(holder);
     const due = now - entry.refreshedAt >= REFRESH_MS || (entry.dirtyAt !== null && now - entry.dirtyAt >= SOON_MS);
-    if (!due || entry.running) return;
-    entry.running = true;
-    entry.dirtyAt = null;
-    refreshBoard(holder, channelId).catch(error => console.error("Failed to refresh the review board:", error)).finally(() => {
-        entry.running = false;
-        entry.refreshedAt = Date.now();
+    if (!due || entry.queue.inFlight) return;
+    refreshBoard(holder, channelId).catch(error => console.error("Failed to refresh the review board:", error));
+}
+
+/** A scheduled redraw and a requested one can overlap. Read the rows only after the previous edit finishes. */
+export async function refreshBoard(holder: GuildHolder, channelId: Snowflake): Promise<void> {
+    const entry = clock(holder);
+    await entry.queue.run(async () => {
+        entry.dirtyAt = null;
+        try {
+            await writeBoard(holder, channelId);
+        } finally {
+            entry.refreshedAt = Date.now();
+        }
     });
 }
 
-/** Edits the board message, or posts it (and remembers it) when there is none yet or it was deleted. */
-export async function refreshBoard(holder: GuildHolder, channelId: Snowflake): Promise<void> {
-    const channel = await holder.getGuild().channels.fetch(channelId).catch(() => null);
-    if (!channel || channel.type !== ChannelType.GuildText) return;
-    const content = await boardMessage(holder);
+async function writeBoard(holder: GuildHolder, channelId: Snowflake): Promise<void> {
     const config = holder.getConfigManager();
+    const current = () => isFeatureOn(holder, "reviewBoard") && config.getConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID) === channelId;
+    if (!current()) return;
+    const channel = await holder.getGuild().channels.fetch(channelId);
+    if (!channel || channel.type !== ChannelType.GuildText) return;
+    const content = { ...await boardMessage(holder), allowedMentions: { parse: [] } };
+    if (!current()) return;
     const messageId = config.getConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID);
-    const existing: Message | null = messageId ? await channel.messages.fetch(messageId).catch(() => null) : null;
-    if (existing) {
-        await existing.edit({ ...content, allowedMentions: { parse: [] } });
-        return;
+    if (messageId) {
+        try {
+            await channel.messages.edit(messageId, content);
+            return;
+        } catch (error) {
+            // Only a deleted board warrants a new post. A temporary Discord failure must leave the id intact.
+            if ((error as { code?: number })?.code !== RESTJSONErrorCodes.UnknownMessage) throw error;
+        }
     }
-    const posted = await Notifier.send("digest", channel, { ...content, allowedMentions: { parse: [] } });
+    const posted = await Notifier.send("digest", channel, content);
     config.setConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID, posted.id);
+    await config.saveConfig();
 }
 
 /** The suggestion picked from the board's menu, privately, with Accept and Reject. */
