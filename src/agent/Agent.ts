@@ -2,7 +2,7 @@ import { generateText, Output, stepCountIs, zodSchema, type ToolSet } from "ai";
 import type { OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import type { z } from "zod";
 import type { GuildHolder } from "../GuildHolder.js";
-import { canSpend, recordSpend } from "./AgentBudget.js";
+import { reserveSpend } from "./AgentBudget.js";
 
 /**
  * One structured call of LlamaBot's own agent (decision 22; plan §16.7): a system prompt, the material, and a zod
@@ -46,29 +46,34 @@ export async function runAgent<S extends z.ZodType>(call: AgentCall<S>): Promise
     const client = call.holder.getBot().models.client();
     if (!client) return null;
     const estimate = call.estimate ?? 8_000;
-    if (!canSpend(call.holder, call.chargeTo, estimate)) {
+    const settle = reserveSpend(call.holder, call.chargeTo, estimate);
+    if (!settle) {
         console.warn(`Agent: no budget left for ${call.chargeTo} in guild ${call.holder.getGuildId()}; falling back to manual.`);
         return null;
     }
+    let used = 0;
     try {
         const result = await generateText({
             model: client.model("agent"),
+            abortSignal: AbortSignal.timeout(120_000),
             system: `${call.instructions}\n\n${UNTRUSTED_NOTE}`,
             prompt: call.images?.length ? [{
                 role: "user",
                 content: [
                     { type: "text", text: fence(call.material) },
-                    ...call.images.map(image => ({ type: "image" as const, image, mediaType: "image/png" })),
+                    ...call.images.map(data => ({ type: "file" as const, data, mediaType: "image/png" })),
                 ],
             }] : fence(call.material),
             output: Output.object({ schema: zodSchema(call.schema) }),
             ...(call.tools ? { tools: call.tools, stopWhen: stepCountIs(MAX_STEPS) } : {}),
             providerOptions: { openai: { store: false } satisfies OpenAILanguageModelResponsesOptions },
         });
-        recordSpend(call.holder, call.chargeTo, result.totalUsage?.totalTokens ?? estimate);
+        used = result.totalUsage?.totalTokens ?? estimate;
         return (result.output ?? null) as z.infer<S> | null;
     } catch (error) {
         console.error(`Agent call for ${call.chargeTo} failed:`, error instanceof Error ? error.message : error);
         return null;
+    } finally {
+        settle(used);
     }
 }

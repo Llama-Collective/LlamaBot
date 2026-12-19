@@ -12,6 +12,9 @@ import type { GuildHolder } from "../GuildHolder.js";
 /** At most this many tokens on one submission (all its jobs together). */
 export const SUBMISSION_TOKEN_CAP = 250_000;
 
+type Reservation = { key: string; estimate: number };
+const pending = new WeakMap<GuildHolder, Set<Reservation>>();
+
 function spendOf(holder: GuildHolder, now: number): AiSpend {
     const month = utcMonth(now);
     const stored = holder.getBotState().getConfig(BotStateConfigs.AI_SPEND);
@@ -23,14 +26,31 @@ function spendOf(holder: GuildHolder, now: number): AiSpend {
 export function tokensLeft(holder: GuildHolder, key?: string, now = Date.now()): number {
     const spend = spendOf(holder, now);
     const cap = holder.getConfigManager().getConfig(GuildConfigs.AGENT_MONTHLY_TOKENS);
-    const archiveLeft = Math.max(0, cap - spend.current.tokens);
+    let held = 0, heldForKey = 0;
+    for (const reservation of pending.get(holder) ?? []) {
+        held += reservation.estimate;
+        if (reservation.key === key) heldForKey += reservation.estimate;
+    }
+    const archiveLeft = Math.max(0, cap - spend.current.tokens - held);
     if (key === undefined || !/^[0-9]{17,20}$/.test(key)) return archiveLeft;
-    return Math.min(archiveLeft, Math.max(0, SUBMISSION_TOKEN_CAP - (spend.current.by[key] ?? 0)));
+    return Math.min(archiveLeft, Math.max(0, SUBMISSION_TOKEN_CAP - (spend.current.by[key] ?? 0) - heldForKey));
 }
 
 /** Whether a call expected to use about `estimate` tokens may run. */
 export function canSpend(holder: GuildHolder, key: string, estimate: number, now = Date.now()): boolean {
-    return tokensLeft(holder, key, now) >= estimate;
+    return Number.isFinite(estimate) && estimate > 0 && tokensLeft(holder, key, now) >= estimate;
+}
+
+/** Claim an estimate synchronously before starting a call. Only actual usage is persisted, once the call settles. */
+export function reserveSpend(holder: GuildHolder, key: string, estimate: number, now = Date.now()) {
+    if (!canSpend(holder, key, estimate, now)) return null;
+    const holds = pending.get(holder) ?? new Set<Reservation>();
+    const reservation = { key, estimate };
+    holds.add(reservation);
+    pending.set(holder, holds);
+    return (used: number, completedAt = Date.now()) => {
+        if (holds.delete(reservation)) recordSpend(holder, key, used, completedAt);
+    };
 }
 
 /** Records what a call used, against the archive and the submission or job. */
