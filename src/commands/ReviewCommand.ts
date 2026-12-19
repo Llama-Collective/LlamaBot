@@ -125,7 +125,7 @@ const digest: ReviewSubcommand = {
 const alt: ReviewSubcommand = {
     name: "alt",
     feature: "archiveHealth",
-    build: sub => sub.setDescription("Review the alt text of this submission's images (authors)"),
+    build: sub => sub.setDescription("Edit the alt text of this submission's images (authors)"),
     run: (holder, interaction) => new AltTextButton().execute(holder, interaction),
 };
 

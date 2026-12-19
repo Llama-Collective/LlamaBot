@@ -57,13 +57,13 @@ export class AltTextModal implements Modal<string> {
 
     getBuilder(submission: Submission) {
         const images = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) ?? [];
-        const modal = new ModalBuilder().setCustomId(SAVE.write(imageVersion(images))).setTitle("Review image alt text");
-        for (const [i, { image, suggested, text }] of imageFields(submission).entries()) {
+        const modal = new ModalBuilder().setCustomId(SAVE.write(imageVersion(images))).setTitle("Edit image alt text");
+        for (const [i, { image, text }] of imageFields(submission).entries()) {
             const field = new TextInputBuilder().setStyle(TextInputStyle.Paragraph).setCustomId(`image-${i}`)
                 .setRequired(false).setMaxLength(ALT_LIMIT).setPlaceholder("Describe what someone can see in this image.");
             if (text) field.setValue(editableText(text, "The image description", ALT_LIMIT));
             modal.addLabelComponents(new LabelBuilder().setLabel(clip(`${i + 1}. ${image.name}`, 45))
-                .setDescription(suggested ? "AI draft. Edit to confirm, or clear to discard." : "Leave blank to omit alt text.")
+                .setDescription("Leave blank to omit alt text.")
                 .setTextInputComponent(field));
         }
         return modal;
@@ -91,10 +91,6 @@ registerPanelSection({
         if (!isFeatureOn(submission.getGuildHolder(), "archiveHealth")) return null;
         const fields = imageFields(submission);
         if (!fields.length) return null;
-        const drafts = fields.filter(field => field.suggested).length;
-        return {
-            lines: drafts ? [`Alt text for ${drafts} image${drafts === 1 ? "" : "s"} ready for the author to review`] : [],
-            buttons: [new AltTextButton().getBuilder()],
-        };
+        return { lines: [], buttons: [new AltTextButton().getBuilder()] };
     },
 });

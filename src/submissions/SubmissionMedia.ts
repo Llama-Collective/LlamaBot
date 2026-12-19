@@ -6,7 +6,6 @@ import { safeJoinPath } from "../utils/SafePath.js";
 import type { Attachment, BaseAttachment } from "./Attachment.js";
 import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
-import { draftAltText } from "../health/AltText.js";
 import { getDiscordAuthorsFromIDs } from "../utils/AuthorLookup.js";
 import { AuthorType, type Author } from "./Author.js";
 import { canOptimizeWorld } from "../utils/attachments/AttachmentKinds.js";
@@ -54,7 +53,6 @@ export class SubmissionMedia {
             await processImages(images, downloadFolder, processedFolder, this.submission.getGuildHolder().getBot());
             config.setConfig(SubmissionConfigs.IMAGES, images);
             this.imagesProcessing = false;
-            draftAltText(this.submission).catch(error => console.error("Could not draft image descriptions:", error));
         } catch (error: any) {
             this.imagesProcessing = false;
             console.error('Error processing images:', error.message);

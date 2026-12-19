@@ -328,7 +328,7 @@ the bot can leave a short notice in the thread. A self-claim needs no DM.
 With archive health enabled, **Report a problem** on a published post records the
 reader's name and report in submission feedback. Staff can review and resolve reports
 with `/review health`. External links are checked gradually. A timeout alone never
-marks a link broken. Authors can edit and confirm image descriptions through the
+marks a link broken. Authors can write or edit image descriptions through the
 submission's **Alt text** control or `/review alt`.
 
 Use `/review tidy` to apply selected changes or decide a page at a time. A version

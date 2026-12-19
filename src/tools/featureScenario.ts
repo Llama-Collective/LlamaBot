@@ -241,8 +241,8 @@ async function main(): Promise<void> {
         check('closed DMs: one short line names the person', how === 'thread' && !!action && after2.some(message => message.id === action.messageId), `${how} ${action?.state ?? 'none'}`);
 
         // L9: review the image, link a Discord figure in the post, and exercise publication with a version span.
-        const fields = await waitFor('the image description', async () => imageFields(submission).find(field => field.suggested), 30_000);
-        check('(model) the image has a draft and it has not been applied', !!fields?.text && !fields.image.alt);
+        const fields = imageFields(submission);
+        check('the newly processed image has a blank alt text field', fields.length === 1 && fields[0].text === '');
         const images = sconfig.getConfig(SubmissionConfigs.IMAGES) ?? [];
         const altText = 'An icon for the automated staging example.';
         check('the author can edit and confirm alt text', confirmAltText(submission, imageVersion(images), [altText]));

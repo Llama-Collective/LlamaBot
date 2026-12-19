@@ -169,7 +169,7 @@ export const SubmissionConfigs = {
     STAFF_SUGGESTIONS: new Config<StaffSuggestion[]>("staff_suggestions", []),
     /** Relations to other entries an editor confirmed (archiveHealth), written to the entry at publish. */
     RELATIONS: new Config<EntryRelation[]>("relations", []),
-    /** Unconfirmed image descriptions stay with this submission. Only an author's accepted text goes to the entry. */
+    /** Legacy AI drafts, ignored and cleared when an author saves image descriptions. */
     ALT_DRAFTS: new Config<Record<string, { hash: string; text: string }>>("alt_drafts", {}),
 
     /** The announcement drafted for the next publish (aiAnnouncements). */
