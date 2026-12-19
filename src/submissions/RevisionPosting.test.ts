@@ -6,6 +6,9 @@ import { test, type TestContext } from "node:test";
 import { MessageFlags, type ButtonInteraction, type ModalSubmitInteraction, type AnySelectMenuInteraction } from "discord.js";
 import type { Menu } from "../interface/Menu.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
+import { scriptedAgent } from "../testing/AgentScript.js";
+import { GuildConfigs } from "../config/GuildConfigs.js";
+import type { RevisionMeta } from "./RevisionPosting.js";
 import { SubmissionStatus } from "./SubmissionStatus.js";
 import { RevisionType } from "./Revision.js";
 import type { Submission as SubmissionType } from "./Submission.js";
@@ -27,9 +30,9 @@ await import("./sections/PanelActionsSection.js");
 const threadId = "150000000000000001";
 const editor = "150000000000000002";
 const bot = "150000000000000003";
-type Payload = { embeds: unknown[]; components: unknown[] };
+type Payload = { embeds: unknown[]; components: unknown[]; content?: string };
 type Posted = Payload & {
-    id: string; guildId: string; author: { id: string };
+    id: string; guildId: string; channelId: string; author: { id: string };
     edit(options: Payload): Promise<Posted>; delete(): Promise<void>;
 };
 
@@ -44,7 +47,8 @@ async function fixture(t: TestContext, panel = false) {
     const channel = {
         client: { user: { id: bot } }, name: "Sorter", id: threadId, ownerId: editor,
         isSendable: () => true, isThread: () => true, archived: false,
-        messages: { fetch: async (id: string) => {
+        messages: { fetch: async (query: string | {message: string}) => {
+            const id = typeof query === "string" ? query : query.message;
             if (id === controls.failFetch) throw new Error("Offline");
             const message = messages.get(id);
             if (!message) throw Object.assign(new Error("Unknown Message"), { code: 10008 });
@@ -54,7 +58,7 @@ async function fixture(t: TestContext, panel = false) {
             if (controls.failSend) throw new Error("Send failed");
             const id = String(160000000000000000n + BigInt(++controls.sent));
             const posted: Posted = {
-                id, guildId: holder.getGuildId(), author: { id: bot }, ...options,
+                id, guildId: holder.getGuildId(), channelId: threadId, author: { id: bot }, ...options,
                 edit: async next => {
                     if (controls.failEdit === id) throw new Error("Edit failed");
                     return Object.assign(posted, next);
@@ -369,6 +373,112 @@ test("post-setup draft edits get one public summary without private instructions
     assert.equal((await f.readConfig()).revisions.length, 1);
     assert.deepEqual((await f.reload()).getConfigManager().getConfig(SubmissionConfigs.REVIEW_CHANGE), change);
     assert.equal((await fs.readdir(f.files)).length, 1);
+});
+
+test("the text action opens its modal, checks access again and preserves old menus", async t => {
+    const f = await fixture(t, true);
+    await edit(f.submission, null, "An indicator.");
+    Object.assign(f.holder, {
+        getBot: () => ({client:f.channel.client, getTempDataStore: () => ({})}),
+        getSchema: () => ({type:"object",properties:{description:{type:"string"}}}),
+    });
+    const handler = getButtons().find(item => item.getID() === "p-edit-text");
+    const legacy = getMenus().find(menu => menu.getID() === "p-edit-menu") as Menu<void> | undefined;
+    assert.ok(handler && legacy);
+    const shown:string[] = [], refusals:unknown[]=[];
+    let staff = true;
+    const control = {
+        channelId:threadId, channel:f.channel, user:{id:editor}, member:{user:{id:editor},roles:{cache:new Set()}},
+        values:["text"],inGuild:()=>true,inCachedGuild:()=>true,memberPermissions:{has:()=>staff},
+        showModal: async (modal:{toJSON():{title:string}}) => shown.push(modal.toJSON().title),
+        reply: async (value:unknown) => refusals.push(value),
+    };
+    const press = async () => handler.execute(f.holder,control as unknown as ButtonInteraction,undefined as never);
+    await press();
+    await legacy.execute(f.holder,control as unknown as AnySelectMenuInteraction,undefined);
+    assert.deepEqual(shown,["Edit draft","Edit draft"]);
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES,["panel","submissionAgent"]);
+    control.values = ["ai"];
+    await legacy.execute(f.holder,control as unknown as AnySelectMenuInteraction,undefined);
+    assert.deepEqual(shown,["Edit draft","Edit draft","Ask AI to edit"]);
+    staff = false;
+    f.channel.ownerId = "another";
+    await press();
+    await legacy.execute(f.holder,control as unknown as AnySelectMenuInteraction,undefined);
+    staff = true;
+    f.submission.getConfigManager().setConfig(SubmissionConfigs.STATUS,SubmissionStatus.REJECTED);
+    await press();
+    assert.equal(refusals.length,3);
+    assert.equal(shown.length,3);
+});
+
+test("the proofreading call refines one receipt, with a stable draft, even when the receipt is no longer the latest", async t => {
+    const {onRevisionPosted}=await import("./SubmissionHooks.js");
+    const {summarizeAndProofread}=await import("../agent/RevisionAgent.js");
+    const f=await fixture(t,true);
+    const first=await edit(f.submission,null,"The lever switches the lamp.");
+    const cfg=f.submission.getConfigManager();
+    cfg.setConfig(SubmissionConfigs.STATUS,SubmissionStatus.NEED_ENDORSEMENT);
+    const comparisons: NonNullable<RevisionMeta["review"]>[]=[];
+    onRevisionPosted("capture-comparison",async(submission,_revision,meta)=>{
+        if (submission===f.submission && meta.review) comparisons.push(meta.review);
+    });
+    const draft=await edit(f.submission,first.id,"The lever switches the lamp. Releasing it turns the lamp off.");
+    const [review]=comparisons;
+    assert.ok(review?.notice.messageId);
+    const original=f.messages.get(review.notice.messageId)!;
+    assert.match(original.content!,/Releasing it turns the lamp off/);
+    const byActor="clarified that releasing the lever turns the lamp off";
+    const agent=scriptedAgent({structured:{summary:byActor,fixes:[]}});
+    Object.assign(f.holder,{
+        getBot:()=>({client:f.channel.client,models:agent.models}),
+        getSchema:()=>({type:"object",properties:{description:{type:"string"}}}),
+    });
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES,["panel","quietBot","submissionAgent"]);
+    const later={at:review.notice.at+1,by:editor,subject:"Files" as const,summary:"added a file",messageId:"111111111111111111"};
+    cfg.setConfig(SubmissionConfigs.REVIEW_CHANGE,later);
+    await summarizeAndProofread(f.submission,draft,review);
+    assert.equal(agent.prompts.length,1);
+    assert.match(agent.prompts[0],/changed_sections/);
+    assert.match(agent.prompts[0],/Releasing it turns the lamp off/);
+    assert.equal(original.content,`<@${editor}> ${byActor}.`);
+    assert.equal(f.controls.sent,2);
+    assert.deepEqual(cfg.getConfig(SubmissionConfigs.REVIEW_CHANGE),later);
+    const stored=await (await f.reload()).getRevisionsManager().getDraft();
+    assert.deepEqual(stored,{...draft,summary:byActor});
+    assert.equal((await fs.readdir(f.files)).length,1);
+    assert.doesNotMatch(JSON.stringify(await f.readConfig()) + JSON.stringify(stored),/changed_sections|"before":/);
+});
+
+test("an automatic proofreading correction keeps the human summary and never creates its own notice", async t=>{
+    const f=await fixture(t,true);
+    const first=await edit(f.submission,null,"A lever.");
+    f.submission.getConfigManager().setConfig(SubmissionConfigs.STATUS,SubmissionStatus.NEED_ENDORSEMENT);
+    const human=await edit(f.submission,first.id,"A lever. It controls the lamp.");
+    const before=(await f.readConfig()).review_change;
+    await saveDraft(f.submission,{
+        type:RevisionType.LLM, parentRevision:human.id, timestamp:human.timestamp,
+        records:{description:"A lever. It controls the lamp!"},references:[],styles:{},
+    },{by:editor,source:"trivial",summary:human.summary});
+    assert.deepEqual((await f.readConfig()).review_change,before);
+    assert.equal((await f.manager.getDraft())?.by,editor);
+    assert.equal(f.controls.sent,2);
+});
+
+test("a draft with its selections and no Crea activity can be reviewed and published",async t=>{
+    const f=await fixture(t,true);
+    const cfg=f.submission.getConfigManager();
+    f.holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES,["testWithCrea","publishToCrea"]);
+    cfg.setConfig(SubmissionConfigs.AUTHORS,[]);
+    cfg.setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID,"100000000000000123");
+    cfg.setConfig(SubmissionConfigs.TAGS,[]);
+    cfg.setConfig(SubmissionConfigs.IMAGES,[]);
+    cfg.setConfig(SubmissionConfigs.ATTACHMENTS,[]);
+    await edit(f.submission,null,"Ready without a Crea test.");
+    assert.equal(cfg.getConfig(SubmissionConfigs.CREA_RECORD),null);
+    assert.equal(cfg.getConfig(SubmissionConfigs.CREA_PUBLISH),null);
+    assert.ok(f.submission.isPublishable(true));
+    assert.ok(f.submission.isPublishable());
 });
 
 test("a summary made from the sections that changed", () => {

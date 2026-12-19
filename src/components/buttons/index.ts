@@ -20,7 +20,7 @@ import { EditorButton } from "../../review/AssignmentControls.js";
 import { AiEditDecisionButton } from "../../agent/AiEdit.js";
 import { TestWithCreaButton } from "./TestWithCreaButton.js";
 import { PanelDiffButton } from "./PanelDiffButton.js";
-import { PanelEditButton } from "./PanelEditButton.js";
+import { PanelTextButton, PanelEditButton } from "./PanelEditButton.js";
 import { PanelHistoryButton } from "./PanelHistoryButton.js";
 import { PanelRestoreButton } from "./PanelRestoreButton.js";
 import { PanelSinceButton } from "./PanelSinceButton.js";
@@ -81,6 +81,7 @@ export function getButtons() {
         new PublishButton(),
         new TestWithCreaButton(),
         new PanelEditButton(),
+        new PanelTextButton(),
         new PanelViewButton(),
         new PanelHistoryButton(),
         new PanelSinceButton(),

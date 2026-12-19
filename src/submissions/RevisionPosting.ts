@@ -1,3 +1,4 @@
+import { addedSentence, draftChanges, type DraftChanges } from "../agent/DraftSummary.js";
 import { draftChange, reviewStarted, saveReviewChange } from "../review/ReviewChange.js";
 import { editExactMessage as editMessage } from "../ui/Outbound.js";
 import { retireOutput } from "../support/RemovalLimits.js";
@@ -9,12 +10,14 @@ import type { Revision } from "./Revision.js";
 import type { DraftUpdate } from "./RevisionManager.js";
 import type { Submission } from "./Submission.js";
 import { runRevisionHooks } from "./SubmissionHooks.js";
-import type { RevisionSource } from "./SubmissionState.js";
+import type { ReviewChange, RevisionSource } from "./SubmissionState.js";
 
 export type RevisionMeta = {
     readonly by: Snowflake | null;
     readonly source: RevisionSource;
     readonly summary?: string;
+    /** Bounded comparison passed to the post-save agent in memory only. */
+    readonly review?: { changes: DraftChanges; notice: ReviewChange };
 };
 
 export type NewRevision = Omit<Revision, "id" | "messageIds" | "by" | "summary" | "source">;
@@ -22,10 +25,11 @@ export type NewRevision = Omit<Revision, "id" | "messageIds" | "by" | "summary" 
 /** Replace the one draft. parentRevision is only the expected edit token and never a history link. */
 export async function saveDraft(submission: Submission, input: NewRevision, meta: RevisionMeta): Promise<Revision> {
     let reviewSummary = "";
+    let changes: DraftChanges | undefined;
     let unchanged = false;
     const draft = await submission.getRevisionsManager().updateDraft(input.parentRevision, async current => {
         const delta = describeChange(current?.records ?? null, input.records);
-        if (current && reviewStarted(submission) && (meta.by || meta.source === "trivial" || meta.source === "extraction")) {
+        if (current && reviewStarted(submission) && meta.source !== "trivial" && (meta.by || meta.source === "extraction")) {
             const reordered = JSON.stringify(Object.keys(current.records)) !== JSON.stringify(Object.keys(input.records));
             const formatting = JSON.stringify(current.styles) !== JSON.stringify(input.styles);
             if (delta === "no text changes" && !reordered && !formatting && JSON.stringify(current.references) === JSON.stringify(input.references)) {
@@ -34,7 +38,8 @@ export async function saveDraft(submission: Submission, input: NewRevision, meta
                 return { draft: current, async rollback() {}, async finish() {} };
             }
             if (delta !== "no text changes") {
-                reviewSummary = meta.source === "trivial" ? "corrected typos or formatting in the draft" : draftChange(delta);
+                changes = draftChanges(current.records, input.records);
+                reviewSummary = addedSentence(changes) ?? draftChange(delta);
             } else if (reordered || formatting) {
                 reviewSummary = reordered ? "reordered the draft sections" : "updated the draft formatting";
             }
@@ -44,17 +49,18 @@ export async function saveDraft(submission: Submission, input: NewRevision, meta
             type: input.type, timestamp: input.timestamp, parentRevision: null,
             id: SnowflakeUtil.generate().toString(), messageIds: [],
             ...(meta.by ? { by: meta.by } : {}), source: meta.source,
-            summary: meta.summary ?? delta,
+            summary: reviewSummary || (meta.summary ?? delta),
         };
         return display(submission, changed, current?.messageIds ?? []);
     });
     if (unchanged) return draft;
+    let notice: ReviewChange | undefined;
     if (reviewSummary) {
         // updateDraft has already committed the new text and its Discord messages.
-        await saveReviewChange(submission, { by: meta.by, subject: "Draft", summary: reviewSummary })
-            .catch(() => console.warn("Could not save the draft change notice."));
+        notice = await saveReviewChange(submission, { by: meta.by, subject: "Draft", summary: reviewSummary })
+            .catch(() => {console.warn("Could not save the draft change notice."); return undefined;});
     }
-    runRevisionHooks(submission, draft, meta);
+    runRevisionHooks(submission, draft, changes && notice ? {...meta, review: {changes, notice}} : meta);
     return draft;
 }
 

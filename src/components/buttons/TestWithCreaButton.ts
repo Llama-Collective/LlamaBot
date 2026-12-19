@@ -18,7 +18,7 @@ export function testingPage(url: string, expires: number): Page {
     const compact = url.length <= 512;
     return {
         title: "Test with Crea", tone: "blue", pose: "testing",
-        description: "Open the design in its shared testing session. Your work there is public under your Discord name.",
+        description: "Testing is optional. This shared session is public under your Discord name.",
         sections: [{ label: "Personal link", text: `Only use this link yourself. It expires <t:${expires}:R>.` +
             (compact ? "" : `\n\n**[Open in Crea](<${url}>)**`) }],
         controls: compact ? [buttons(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Open in Crea").setURL(url))] : [],
@@ -44,7 +44,7 @@ export class TestWithCreaButton implements Button {
             .setStyle(ButtonStyle.Secondary);
     }
 
-    /** Whether the panel shows the button: the archive turned the feature on and this bot can sign grants. */
+    /** Whether Post tools offers testing: the archive turned the feature on and this bot can sign grants. */
     static shown(guildHolder: GuildHolder): boolean {
         return enabledCreaFeatures(guildHolder.getConfigManager().getConfig(GuildConfigs.CREA_FEATURES)).includes("testWithCrea")
             && guildHolder.getBot().getCreaGrantKey() !== null;

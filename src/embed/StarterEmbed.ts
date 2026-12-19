@@ -227,7 +227,6 @@ export class StarterEmbed {
         } else if (primary) actions.push(primary);
         else if (pending) actions.push(pending);
         else if (publishNow && submission.isPublishable()) actions.push(new PublishButton().getBuilder(false));
-        else if (draft && testing) actions.push(new TestWithCreaButton().getBuilder());
         if (primary && showSuggestion && pending) actions.push(pending);
         if (files?.length || images?.length) actions.push(submissionFilesButton());
         if (status !== Status.REJECTED) actions.push(new ReviewDetailsButton().getBuilder());

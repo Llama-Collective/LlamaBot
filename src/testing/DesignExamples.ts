@@ -210,6 +210,15 @@ export async function designExamples(art = true) {
     config.setConfig(C.STATUS, SubmissionStatus.RETRACTED);
     config.setConfig(C.RETRACTION_REASON, "An issue was found during the overflow test.");
     data["Retracted post"] = await panel();
+    const retractedTools = await page(
+        reviewDetails(submission, await renderPanelSections(submission), {
+            edit: true,
+            author: true,
+            staff: true,
+            publish: true,
+        }),
+        art
+    );
     data["Assignment DM"] = await directNotice("assignment", "You were assigned to review **One-bit indicator**.", channelUrl);
     data["Choosing tags"] = halfway;
     data["Uploaded session"] = uploaded;
@@ -274,6 +283,17 @@ export async function designExamples(art = true) {
             state: "open",
         },
     ]);
+    config.setConfig(C.AGENT, { tokens: 0, reviewedRevisionId: "1", review: ["Which versions did you test?"] });
+    const allParts = await renderPanelSections(submission);
+    const busyTools = await page(
+        reviewDetails(submission, allParts, { edit: true, author: true, staff: true, publish: true }),
+        art
+    );
+    const viewerTools = await page(
+        reviewDetails(submission, allParts, { edit: false, author: false, staff: false, publish: false }),
+        art
+    );
+    config.setConfig(C.AGENT, null);
     data["Review feedback"] = await page(feedbackPage(submission), art);
     data["Pending changes"] = await page(await pendingPage(submission, me, true), art);
     data["Posted files"] = await page(candidatesView(submission, { page: 0 }, true), art);
@@ -425,5 +445,8 @@ export async function designExamples(art = true) {
     data["Upload question"] = uploadQuestion(batch, true);
     data["Choose files"] = await page(candidatesView(submission, { messageId: batch }, true), art);
     data["Submission downloads"] = await page(await submissionFilesPage(submission), art);
+    data["Retracted post tools"] = retractedTools;
+    data["Post tools with suggestions"] = busyTools;
+    data["Read-only post tools"] = viewerTools;
     return data;
 }

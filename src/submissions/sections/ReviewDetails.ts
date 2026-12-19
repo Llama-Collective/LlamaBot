@@ -1,5 +1,6 @@
 import { ButtonBuilder, MessageFlags, type ButtonInteraction } from "discord.js";
 import { bare } from "../../components/CustomIds.js";
+import { PanelTextButton } from "../../components/buttons/PanelEditButton.js";
 import { SetArchiveChannelButton } from "../../components/buttons/SetArchiveChannelButton.js";
 import { SetAttachmentsButton } from "../../components/buttons/SetAttachmentsButton.js";
 import { SetAuthorsButton } from "../../components/buttons/SetAuthorsButton.js";
@@ -68,35 +69,45 @@ export function reviewDetails(submission: Submission, extras: PanelExtras, acces
     const core = part("panel-actions");
     const tools = (id: string) => core.filter((b) => "custom_id" in b.data && b.data.custom_id === id);
     const sections: Section[] = [];
-    function group(label: string, actions: ButtonBuilder[], text = "") {
-        if (!actions.length && !text) return;
-        sections.push({ label, text, divide: true, controls: actions.length ? buttons(...actions.slice(0, 3)) : undefined });
-        for (let i = 3; i < actions.length; i += 3) {
-            sections.push({ text: "\u200b", controls: buttons(...actions.slice(i, i + 3)), divide: false });
-        }
+    function group(label: string, actions: ButtonBuilder[], text = "", action?: ButtonBuilder) {
+        if (!actions.length && !action && !text) return;
+        sections.push({
+            label,
+            text,
+            action,
+            divide: sections.length > 0,
+            controls: actions.length ? buttons(...actions) : undefined,
+        });
     }
-    const read = [...tools(PanelIds.viewButton.write()), ...tools(PanelIds.sinceButton.write())];
-    if (draft && !rejected && TestWithCreaButton.shown(submission.getGuildHolder()))
-        read.push(new TestWithCreaButton().getBuilder());
-    group("Draft", read);
-    if (!rejected && access.edit) {
-        const steps = setupButtons(submission);
-        const edit = core.length ? tools(PanelIds.editButton.write()) : steps.slice(0, 3);
-        if (status !== Status.RETRACTED) edit.push(new RenameButton().getBuilder());
-        if (access.publish && submission.isPublishable())
-            edit.push(new PublishButton().getBuilder(status === Status.ACCEPTED || status === Status.RETRACTED));
-        group("Edit", edit);
-        group("Files", [...steps.slice(3), ...part("candidates")]);
-    } else group("Files", [...part("candidates")]);
-    const review = [
-        ...(access.staff ? part("assignment") : []),
-        ...part("feedback"),
-        ...part("prereview"),
-        ...(access.author ? part("archive-alt") : []),
-        ...(!rejected ? part("pending") : []),
-    ];
-    const details = ["assignment", "reviewers"].flatMap((id) => panelPart(extras, id)?.lines ?? []);
-    group("Review", review, details.join("\n"));
+
+    const editable = !rejected && access.edit;
+    const steps = editable ? setupButtons(submission) : [];
+    const writing = tools(PanelIds.viewButton.write());
+    if (editable && draft && core.length) writing.push(new PanelTextButton().getBuilder());
+    group("Draft", writing);
+
+    const details = steps.slice(0, 3);
+    if (editable && status !== Status.RETRACTED) details.unshift(new RenameButton().getBuilder());
+    group("Post details", details);
+
+    const files = steps.slice(3);
+    if (files.length === 2) {
+        files[0].setLabel("Images");
+        files[1].setLabel("Attachments");
+    }
+    if (access.author && !rejected) files.push(...part("archive-alt"));
+    group("Files", files, "", part("candidates")[0]);
+
+    const review = [...tools(PanelIds.sinceButton.write()), ...part("feedback")];
+    const reviewers = ["assignment", "reviewers"].flatMap((id) => panelPart(extras, id)?.lines ?? []);
+    group("Review", review, reviewers.join("\n"), access.staff ? part("assignment")[0] : undefined);
+    group("Suggestions", [...part("prereview"), ...(!rejected ? part("pending") : [])]);
+    if (draft && editable && TestWithCreaButton.shown(submission.getGuildHolder())) {
+        group("Optional testing", [], "", new TestWithCreaButton().getBuilder());
+    }
+    if (editable && access.publish && submission.isPublishable()) {
+        group("Publication", [], "", new PublishButton().getBuilder(status === Status.ACCEPTED || status === Status.RETRACTED));
+    }
     return {
         title: "Post tools",
         sections,

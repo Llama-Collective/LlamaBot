@@ -57,7 +57,7 @@ test("selected uploads appear once and undecided uploads have their own question
     assert.match(text, /2×2×1.*26\.4\.1/);
     assert.match(text, /Light · 1 timeline · up to tick 3/);
     assert.doesNotMatch(text, /Pre-review|No editor assigned|posted in the thread|world\.zip|notes\.zip|timeline-v2|Pending|Sol/);
-    assert.equal(controls(status).length, 3);
+    assert.deepEqual(controls(status), ["p-files|open", "p-more"]);
     assert.equal(controls(samples["Upload question"]).length, 2);
     assert.match(screenText(samples["Choose files"]), /timeline-v2\.crea\.zip[\s\S]*world\.zip[\s\S]*notes\.zip/);
     assert.match(screenText(samples["Submission downloads"]), /2 × 2 × 1.*26\.4\.1/);
@@ -126,10 +126,13 @@ test("a single short prompt leads a live checklist, with completed choices, file
     assert.match(screenText(review), /timeline.crea.zip[\s\S]+up to tick 3/);
     assert.match(screenText(review), /Current draft/);
     assert.match(screenText(samples["Uploaded session"]), /Original uploads[\s\S]*1 timeline/);
-    assert.deepEqual(controls(review), ["test-with-crea-button", "p-files|open", "p-more"]);
+    assert.deepEqual(controls(review), ["p-files|open", "p-more"]);
     const all = controls(samples["Post tools"]);
     for (const id of [
-        "p-edit",
+        "p-edit-text",
+        "set-authors-button|set",
+        "set-archive-channel-button",
+        "set-tags-button",
         "p-view",
         "p-since",
         "review-editor",
@@ -138,6 +141,23 @@ test("a single short prompt leads a live checklist, with completed choices, file
         "set-images-button",
     ])
         assert.ok(all.includes(id), id);
+    assert.ok(!all.includes("p-edit"));
+    const content = samples["Post tools"].components[0].components!;
+    const group = (label: string) => {
+        const i = content.findIndex((item) => (item.content ?? item.components?.[0].content)?.startsWith("**" + label + "**"));
+        assert.ok(i >= 0, label);
+        return content[i + 1].components?.map((button) => button.label);
+    };
+    assert.deepEqual(group("Draft"), ["View post", "Edit text"]);
+    assert.doesNotMatch(JSON.stringify(samples["Post tools"]), /Ask AI to edit|p-draft\|ai/);
+    assert.deepEqual(group("Post details"), ["Rename", "Authors", "Channel", "Tags"]);
+    assert.match(content.find((item) => item.accessory?.label === "Editor")?.components?.[0].content ?? "", /Review/);
+    assert.ok(group("Files")?.includes("Alt text"));
+    assert.ok(group("Review")?.includes("Since you looked"));
+    assert.ok(!group("Review")?.includes("Test with Crea"));
+    const optional = content.find((item) => item.accessory?.custom_id === "test-with-crea-button");
+    assert.match(optional!.components![0].content!, /Optional testing/);
+    assert.match(screenText(samples["Test with Crea"]), /Testing is optional/);
     for (const sample of Object.values(samples).filter((s) => s.embeds?.some((e) => e.description?.includes("Authors")))) {
         assert.ok(sample.components.length <= 1);
         assert.ok(controls(sample).length <= 3);
@@ -145,6 +165,31 @@ test("a single short prompt leads a live checklist, with completed choices, file
     assert.ok(controls(samples["Ready to publish"]).includes("publish-button"));
     assert.ok(!controls(samples["On hold"]).includes("publish-button"));
     assert.match(screenText(samples["Published"]), /Open post/);
+});
+
+test("More keeps the current tools in their groups and hides editing controls from visitors", () => {
+    const all = samples["Post tools with suggestions"];
+    const visitor = controls(samples["Read-only post tools"]);
+    assert.ok(visitor.includes("p-view"));
+    assert.ok(visitor.includes("p-since"));
+    for (const id of [
+        "rename-button",
+        "p-edit-text",
+        "set-images-button",
+        "test-with-crea-button",
+        "review-editor",
+        "health-alt",
+    ]) {
+        assert.ok(!visitor.includes(id), id);
+        assert.ok(controls(all).includes(id), id);
+    }
+    assert.ok(controls(all).includes("fb-list"));
+    assert.ok(controls(all).includes("pr-show"));
+    assert.ok(flatten(all.components).length <= 40);
+    for (const name of ["Post tools", "Read-only post tools", "Post tools with suggestions", "Retracted post tools"]) {
+        const nodes = flatten(samples[name].components);
+        assert.ok(nodes.every((node) => !node.label?.includes("Ask AI") && node.custom_id !== "p-edit" && node.type !== 3));
+    }
 });
 
 test("checklist suggestions are optional and immediately reviewable next to the manual choice", () => {
@@ -164,7 +209,8 @@ test("a rejection freezes testing and a retraction leaves it available, with sep
     assert.equal(rejected.embeds![0].thumbnail!.url, "attachment://llamabot-rejected.png");
     assert.equal(retracted.embeds![0].thumbnail!.url, "attachment://llamabot-retracted.png");
     assert.ok(!controls(rejected).includes("test-with-crea-button"));
-    assert.ok(controls(retracted).includes("test-with-crea-button"));
+    assert.ok(!controls(retracted).includes("test-with-crea-button"));
+    assert.ok(controls(samples["Retracted post tools"]).includes("test-with-crea-button"));
     assert.ok(!controls(rejected).includes("publish-button"));
     assert.ok(controls(retracted).includes("p-more"));
 });

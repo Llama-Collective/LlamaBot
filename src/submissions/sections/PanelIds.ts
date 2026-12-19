@@ -8,7 +8,8 @@ export type PanelDiffArgs = { revisionId: Snowflake; against: DiffAgainst };
 
 /** Custom ids of the panel's own components (plan §16.7, flag `panel`), all with the `p-` prefix. */
 export const PanelIds = {
-    editButton: bare("p-edit"),
+    editButton: bare("p-edit"), // Older Post tools messages.
+    editText: bare("p-edit-text"),
     viewButton: bare("p-view"),
     historyButton: bare("p-history"),
     sinceButton: bare("p-since"),

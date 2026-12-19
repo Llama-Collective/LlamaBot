@@ -1,4 +1,5 @@
 import { MessageFlags } from "discord.js";
+import { editExactMessage } from "../ui/Outbound.js";
 import { isFeatureOn } from "../features/Features.js";
 import { routeNotice } from "../notify/NoticePolicy.js";
 import { Notifier } from "../notify/Notifier.js";
@@ -210,22 +211,57 @@ export async function saveReviewChange(submission: Submission, edit: Omit<Review
     }
     try {
         const holder = submission.getGuildHolder();
-        if (routeNotice(holder, "review-change", submission.getId(), isThreadQuiet(submission)) !== "post") return;
+        if (routeNotice(holder, "review-change", submission.getId(), isThreadQuiet(submission)) !== "post") return change;
         const thread = await submission.getSubmissionChannel(true);
-        if (!thread || thread.id !== submission.getId() || thread.archived || !thread.isSendable()) return;
+        if (!thread || thread.id !== submission.getId() || thread.archived || !thread.isSendable()) return change;
         const sent = await Notifier.send("review-change", thread, {
             // Punctuation touching the end can become part of a signed URL.
             content: linked && change.by ? `<@${change.by}> ${linked}` : changeLine(change),
             allowedMentions: silent,
             flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications],
         });
-        if (cfg.getConfig(C.REVIEW_CHANGE) !== change) return;
-        cfg.setConfig(C.REVIEW_CHANGE, { ...change, messageId: sent.id });
-        await submission.save();
+        const posted = { ...change, messageId: sent.id };
+        if (cfg.getConfig(C.REVIEW_CHANGE) === change) {
+            cfg.setConfig(C.REVIEW_CHANGE, posted);
+            await submission.save();
+        }
+        return posted;
     } catch {
         // An edit is already durable. Never retry the edit or flood a thread after a Discord failure.
         console.warn(`Could not post the change notice for submission ${submission.getId()}.`);
     }
+    return change;
+}
+
+/** Enrich the original receipt without another post or bumping the review time. A later file edit keeps its board link. */
+export async function refineDraftNotice(submission: Submission, original: ReviewChange, summary: string) {
+    if (original.subject !== "Draft" || original.summary === summary) return;
+    const cfg = submission.getConfigManager();
+    const latest = cfg.getConfig(C.REVIEW_CHANGE);
+    const refined = { ...original, summary };
+    if (
+        latest?.subject === "Draft" &&
+        latest.at === original.at &&
+        latest.messageId === original.messageId &&
+        latest.by === original.by
+    ) {
+        cfg.setConfig(C.REVIEW_CHANGE, refined);
+        await submission.save();
+    }
+    if (!original.messageId || isThreadQuiet(submission)) return;
+    const thread = await submission.getSubmissionChannel(true);
+    if (!thread || thread.archived || thread.id !== submission.getId()) return;
+    const message = await thread.messages.fetch({ message: original.messageId, force: true, cache: false }).catch(() => null);
+    if (
+        !message ||
+        message.id !== original.messageId ||
+        message.author.id !== thread.client.user.id ||
+        message.webhookId ||
+        message.channelId !== thread.id ||
+        message.content !== changeLine(original)
+    )
+        return;
+    await editExactMessage(message, { content: changeLine(refined), allowedMentions: silent });
 }
 
 /** Pre-notice submissions already recorded confirmed replacements. Surface them without re-posting on upgrade. */

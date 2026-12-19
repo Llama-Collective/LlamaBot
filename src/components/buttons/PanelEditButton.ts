@@ -7,7 +7,24 @@ import { PanelIds } from "../../submissions/sections/PanelIds.js";
 import { panelSubmission } from "../../submissions/sections/PanelViews.js";
 import { PanelEditMenu } from "../menus/PanelEditMenu.js";
 
-/** "Edit post ▾" (plan §11.3 B, flag `panel`): the same button for everyone, opening a private menu of what they may change. */
+/** Opens the draft directly on the first click. */
+export class PanelTextButton implements Button<void> {
+    readonly customId = PanelIds.editText;
+
+    getID() {
+        return this.customId.id;
+    }
+
+    getBuilder() {
+        return new ButtonBuilder().setCustomId(this.customId.write()).setLabel("Edit text").setStyle(ButtonStyle.Primary);
+    }
+
+    execute(holder: GuildHolder, interaction: ButtonInteraction) {
+        return PanelEditMenu.editText(holder, interaction);
+    }
+}
+
+/** Kept for Post tools messages sent before the direct edit buttons. */
 export class PanelEditButton implements Button {
     readonly customId = PanelIds.editButton;
 

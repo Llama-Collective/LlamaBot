@@ -32,7 +32,7 @@ function agentOff(holder: GuildHolder): boolean {
     return !isFeatureOn(holder, "submissionAgent");
 }
 
-/** Opens the instruction modal. Called from the panel's Edit post menu. */
+/** Opens the instruction modal. Retained for older edit menus. */
 export async function showAiEditModal(interaction: ButtonInteraction | AnySelectMenuInteraction, submission: Submission): Promise<void> {
     if (agentOff(submission.getGuildHolder())) {
         await answerEphemeral(interaction, "Asking the AI to edit is not turned on for this archive.");

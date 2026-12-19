@@ -1,5 +1,5 @@
 import { optionText } from "./PickerPages.js";
-import { ActionRowBuilder, AnySelectMenuInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, type Interaction, type MessageActionRowComponentBuilder } from "discord.js";
+import { ActionRowBuilder, AnySelectMenuInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, type ButtonInteraction, type Interaction, type MessageActionRowComponentBuilder } from "discord.js";
 import type { GuildHolder } from "../../GuildHolder.js";
 import type { Menu } from "../../interface/Menu.js";
 import { showAiEditModal } from "../../agent/AiEdit.js";
@@ -10,6 +10,7 @@ import { isFeatureOn } from "../../features/Features.js";
 import { answerEphemeral } from "../../interaction/Reply.js";
 import { canEditSubmission } from "../../permissions/Permissions.js";
 import type { Submission } from "../../submissions/Submission.js";
+import { SubmissionStatus } from "../../submissions/SubmissionStatus.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { recordLook } from "../../submissions/sections/LastLooked.js";
 import { PanelIds } from "../../submissions/sections/PanelIds.js";
@@ -26,7 +27,7 @@ export type EditChoice = "text" | "ai" | "authors" | "channel" | "tags" | "image
 type EditOption = { value: EditChoice; label: string; description: string };
 
 /**
- * Edit post ▾ (plan §11.3 B, flag `panel`): one private menu with only what this person may change, each item
+ * The menu on older messages and the direct draft actions in More share their access checks, each item
  * running the same flow and checks as the button or command it stands for. A step comes after the steps it needs, as
  * on the panel (tags need the channel, attachments the images).
  */
@@ -41,7 +42,7 @@ export class PanelEditMenu implements Menu {
     static options(guildHolder: GuildHolder, interaction: Interaction, submission: Submission): EditOption[] {
         const config = submission.getConfigManager();
         const options: EditOption[] = [];
-        if (canEditSubmission(interaction, submission)) {
+        if (config.getConfig(SubmissionConfigs.STATUS) !== SubmissionStatus.REJECTED && canEditSubmission(interaction, submission)) {
             const hasDraft = submission.getRevisionsManager().getCurrentRevision() !== null;
             const authors = config.getConfig(SubmissionConfigs.AUTHORS);
             const channel = config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
@@ -80,32 +81,36 @@ export class PanelEditMenu implements Menu {
         return new StringSelectMenuBuilder().setCustomId(this.customId.write()).setPlaceholder("What do you want to change?");
     }
 
+    /** A modal must be the first response. Both new buttons and older dropdowns use this path. */
+    static async editText(
+        holder: GuildHolder,
+        interaction: ButtonInteraction | AnySelectMenuInteraction,
+    ): Promise<void> {
+        const submission = await panelSubmission(holder, interaction);
+        if (!submission) return;
+        if (!this.options(holder, interaction, submission).some(option => option.value === "text")) {
+            await answerEphemeral(interaction, "That editing option is no longer available. Open More again.");
+            return;
+        }
+        recordLook(submission, interaction.user.id);
+        const draft = await submission.getRevisionsManager().getDraft();
+        if (!draft) return answerEphemeral(interaction, "The current draft is unavailable.");
+        await interaction.showModal(new EditRevisionModal().getBuilder(holder, draft));
+    }
+
     async execute(guildHolder: GuildHolder, interaction: AnySelectMenuInteraction): Promise<void> {
+        const choice = interaction.values[0] as EditChoice;
+        if (choice === "text") return PanelEditMenu.editText(guildHolder, interaction);
         const submission = await panelSubmission(guildHolder, interaction);
         if (!submission) return;
         recordLook(submission, interaction.user.id);
-        const choice = interaction.values[0] as EditChoice;
         // Checked again: the menu may be older than a change of roles or settings.
         if (!PanelEditMenu.options(guildHolder, interaction, submission).some(option => option.value === choice)) {
             await answerEphemeral(interaction, "You cannot use that here now.");
             return;
         }
 
-        // These open a modal, which must be the interaction's first answer.
-        if (choice === "text") {
-            const current = submission.getRevisionsManager().getCurrentRevision();
-            const revision = current ? await submission.getRevisionsManager().getRevisionById(current.id) : null;
-            if (!revision) {
-                await answerEphemeral(interaction, "The current draft is unavailable.");
-                return;
-            }
-            await interaction.showModal(new EditRevisionModal().getBuilder(guildHolder, revision));
-            return;
-        }
-        if (choice === "ai") {
-            await showAiEditModal(interaction, submission);
-            return;
-        }
+        if (choice === "ai") return showAiEditModal(interaction, submission);
 
         // The rest answer with a new private message. The menu is reset first, so the same item can be picked again.
         const row = PanelEditMenu.row(guildHolder, interaction, submission);

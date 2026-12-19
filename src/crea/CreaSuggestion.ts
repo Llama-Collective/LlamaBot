@@ -8,7 +8,7 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 
 /** The suggestion's text: no mention, so nobody is pinged. */
-export const CREA_SUGGESTION = "The draft is ready to test. Open it in Crea to check that it works, with the assistant to help. What you do there is public.";
+export const CREA_SUGGESTION = "Testing in Crea is optional. You can try the design with the assistant. Your work there is public.";
 
 /**
  * Posts, once, under a submission's first draft, the suggestion to test it in Crea, with the button (owner,

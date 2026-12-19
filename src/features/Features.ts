@@ -11,8 +11,8 @@ import type { Config } from "../config/ConfigManager.js";
 export const BOT_FEATURES = {
     /** §11.7: posts routed per category (status by DM, thanks silent, chat only on @mention). */
     quietBot: "Keep the bot quiet: tell people by DM, answer chat only when mentioned",
-    /** §11.3: the panel's next-step line, Edit post menu, View post, Since you looked and reviewers. */
-    panel: "The submission panel: what happens next, Edit post, View post, Since you looked, reviewers",
+    /** §11.3: the panel's next-step line, direct editing tools, View post, Since you looked and reviewers. */
+    panel: "The submission panel: what happens next, editing tools, View post, Since you looked, reviewers",
     /** §11.6.3: one temporary question for each upload, with manual review in More. */
     fileCandidates: "Ask which files posted in a submission thread to include in the post",
     /** Decision 69: the one "LlamaBot…" message command. */
