@@ -232,6 +232,9 @@ or retracting it stops access at the source. Discord may retain a cached copy.
 LlamaBot builds preview URLs only when composing a Discord embed. The archive
 uses its own relative image paths.
 
+Self-hosters can set `CREA_PUBLIC_API_URL` to Crea’s public HTTPS origin for
+Discord previews. `CREA_API_URL` is only the bot’s server-to-server connection.
+
 ## Pick up a review
 
 Start with **/review brief** for an overview of your archive and current work. Use

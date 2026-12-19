@@ -14,6 +14,8 @@ const ids = ["1500000000000000100", "1500000000000000101", "1500000000000000102"
 
 test("the signed image URL is stable per upload and carries no material for a testing session", async () => {
     const url = signedPreview(...ids, privateKey)!;
+    assert.equal(new URL(url).origin, new URL(process.env.CREA_PUBLIC_API_URL || "https://capi.llamamc.org").origin);
+    assert.equal(new URL(url).protocol, "https:");
     const [guild, submission, image, signature] = new URL(url).searchParams.get("p")!.split(".");
     assert.deepEqual([guild, submission, image], ids);
     assert.ok(verify(null, Buffer.from("preview." + ids.join(".")), publicKey, Buffer.from(signature, "base64url")));

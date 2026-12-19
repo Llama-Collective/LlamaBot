@@ -2,10 +2,10 @@ import { sign, type KeyObject } from "node:crypto";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Image } from "../submissions/Image.js";
 import { discordAttachmentLink } from "../utils/attachments/AttachmentKinds.js";
-import { CREA_API_URL } from "./CreaUrls.js";
+import { CREA_PUBLIC_API_URL } from "./CreaUrls.js";
 
 const snowflake = /^\d{17,20}$/;
-const endpoint = CREA_API_URL + "/archives/preview.png?p=";
+const endpoint = CREA_PUBLIC_API_URL + "/archives/preview.png?p=";
 
 export function isPreview(url?: string) {
     return url?.startsWith(endpoint) && /^\d{17,20}\.\d{17,20}\.\d{17,20}\.[A-Za-z0-9_-]{86}$/.test(url.slice(endpoint.length));
