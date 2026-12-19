@@ -121,6 +121,11 @@ can still consume its reservation. Timing out spam remains possible even when th
 bot must leave additional messages in place. The assistant has no message deletion
 command. These limits apply to LlamaBot, independent of anyone’s own Discord controls.
 
+If the bot reports an interrupted removal, ask the server operator to check the
+affected channel and the last archive change. The bot blocks that type of removal
+until the operator can verify the outcome. Restarting the bot does not clear the
+block. A normal cooldown ends automatically.
+
 A retraction removes the entry from the active archive and marks and closes its
 Discord thread, preserving replies. Deleting a thread directly in Discord leaves
 the archive entry available to republish. Making a post longer never clears its
