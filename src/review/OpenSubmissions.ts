@@ -1,3 +1,4 @@
+import { currentJob } from "../staff/Jobs.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -16,7 +17,9 @@ export async function openSubmissions(holder: GuildHolder): Promise<OpenSubmissi
     const cache = known.get(holder) ?? new Map<string, Summary>();
     known.set(holder, cache);
     const open: OpenSubmission[] = [];
+    const job = currentJob(holder);
     for (const id of ids) {
+        job?.checkpoint();
         const config = manager.cachedSubmission(id)?.getConfigManager();
         if (config) {
             if (isOpenStatus(config.getConfig(SubmissionConfigs.STATUS))) {

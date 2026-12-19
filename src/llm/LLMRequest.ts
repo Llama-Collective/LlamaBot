@@ -30,7 +30,7 @@ export class LLMRequest {
      * @param priority The priority of the request. Higher numbers indicate higher priority.
      * @param prompt The prompt for the LLM request.
      */
-    constructor(priority: number, prompt: Prompt, schema: JSONSchema7, readonly job?: Job) {
+    constructor(priority: number, prompt: Prompt, schema: JSONSchema7, readonly job?: Job, readonly ownsJob = true) {
         this._priority = priority;
         this._prompt = prompt;
         this._schema = schema;

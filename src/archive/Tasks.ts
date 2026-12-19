@@ -1,3 +1,4 @@
+import { currentJob } from "../staff/Jobs.js";
 import { Author, AuthorType, DiscordAuthor } from "../submissions/Author.js";
 import { ArchiveEntry } from "./ArchiveEntry.js";
 import { areAuthorsSameStrict, deepClone, getDiscordAuthorsFromIDs, splitIntoChunks } from "../utils/Util.js";
@@ -29,78 +30,79 @@ export async function republishAllEntries(
         throw new Error("Interaction channel is not a text channel");
     }
 
+    const job = currentJob(guildHolder);
+    let visited = 0;
     await repositoryManager.withRepoLock(async () => {
+        job?.checkpoint();
         const channelRefs = await repositoryManager.getChannelReferences();
-        for (const channelRef of channelRefs) {
+        channels: for (const channelRef of channelRefs) {
+            if (job?.signal.aborted) break;
             const channelPath = safeJoinPath(repositoryManager.folderPath, channelRef.path);
             const archiveChannel = await ArchiveChannel.requireFromFolder(channelPath);
             if (doChannel && archiveChannel.getData().id !== doChannel.id) {
                 continue;
             }
             for (const entryRef of archiveChannel.getData().entries) {
-                const entryPath = safeJoinPath(channelPath, entryRef.path);
-                const entry = await ArchiveEntry.fromFolder(entryPath);
+                if (job?.signal.aborted) break channels;
+                job?.progress("Republishing entries", visited);
+                visited++;
+                const publishOne = async () => {
+                    const entryPath = safeJoinPath(channelPath, entryRef.path);
+                    const entry = await ArchiveEntry.fromFolder(entryPath);
 
-                if (!entry) {
-                    await Notifier.send('command-output', channel, { content: `Entry ${entryRef.code} could not be loaded, skipping.` });
-                    continue; // Skip if entry cannot be loaded
-                }
-                const entryData = entry.getData();
+                    if (!entry) {
+                        await Notifier.send('command-output', channel, { content: `Entry ${entryRef.code} could not be loaded, skipping.` });
+                        return; // Skip if entry cannot be loaded
+                    }
+                    const entryData = entry.getData();
 
-                const submission = await guildHolder.getSubmissionsManager().getSubmission(entryData.id);
-                // Get channel
-                const submissionChannel = submission ? await submission.getSubmissionChannel(true) : null;
-                const wasArchived = submissionChannel && submissionChannel.archived;
-                if (wasArchived) {
-                    await submissionChannel.setArchived(false);
-                }
+                    const submission = await guildHolder.getSubmissionsManager().getSubmission(entryData.id);
+                    // Get channel
+                    const submissionChannel = submission ? await submission.getSubmissionChannel(true) : null;
+                    const wasArchived = submissionChannel && submissionChannel.archived;
+                    if (wasArchived) {
+                        await submissionChannel.setArchived(false);
+                    }
 
 
-                let result;
-                if (!entryData.post) {
-                    await Notifier.send('command-output', channel, { content: `Entry ${entryData.code} does not have a post, skipping.` });
-                } else {
                     try {
-                        result = await repositoryManager.addOrUpdateEntryFromData(entryData, entryData.post.forumId, {
-                            forceAttachmentUpload: reupload,
-                            reprocessImages,
-                            reanalyzeAttachments: reanalyze
-                        }, async () => { });
-                        await Notifier.send('command-output', channel, { content: `Entry ${entryData.code} republished: ${result.newEntryData.post?.threadURL}` });
-                    } catch (e: any) {
-                        console.error(e);
-                        await Notifier.send('command-output', channel, { content: `Error republishing entry ${entryData.code}: ${e.message}` });
+                        if (!entryData.post) {
+                            await Notifier.send('command-output', channel, { content: `Entry ${entryData.code} does not have a post, skipping.` });
+                            return;
+                        }
+                        const result = await repositoryManager.addOrUpdateEntryFromData(entryData, entryData.post.forumId, {
+                            forceAttachmentUpload: reupload, reprocessImages, reanalyzeAttachments: reanalyze,
+                        }, async () => {});
+                        await Notifier.send("command-output", channel, {
+                            content: `Entry ${entryData.code} republished: ${result.newEntryData.post?.threadURL}`, allowedMentions: { parse: [] },
+                        }).catch(() => {});
+                        if (!submission || !submissionChannel) return;
+                        repositoryManager.updateSubmissionFromEntryData(submission, result.newEntryData);
+                        await submission.statusUpdated();
+                        if (!silent && routeNotice(guildHolder, "status", submissionChannel.id) === "post") {
+                            await Notifier.send("status", submissionChannel, `Republished by bulk republish command, the post is now at ${result.newEntryData.post?.threadURL}`);
+                        }
+                    } catch (error) {
+                        console.error("Error republishing entry:", entryData.code, errorMessage(error));
+                        await Notifier.send("command-output", channel, {
+                            content: `Could not finish republishing ${entryData.code}. Check the archive log.`, allowedMentions: { parse: [] },
+                        }).catch(() => {});
+                    } finally {
+                        if (wasArchived) await submissionChannel.setArchived(true).catch(() => {});
                     }
-                }
-
-                // Get submission
-                if (!submission || !submissionChannel) {
-                    await Notifier.send('command-output', channel, { content: `Submission for entry ${entryData.code} not found, skipping.` });
-                    continue;
-                }
-
-                repositoryManager.updateSubmissionFromEntryData(submission, result?.newEntryData);
-
-                try {
-                    await submission.statusUpdated();
-                    if (!silent && routeNotice(guildHolder, 'status', submissionChannel.id) === 'post') { // quietBot: the panel shows it
-                        await Notifier.send('status', submissionChannel, `Republished by bulk republish command, the post is now at ${result?.newEntryData?.post?.threadURL}`);
-                    }
-                } catch (e: any) {
-                    await Notifier.send('command-output', channel, { content: `Error updating submission ${entryData.code} status: ${e.message}` });
-                }
-
-                if (wasArchived) {
-                    await submissionChannel.setArchived(true);
-                }
+                };
+                if (job) await job.commit(publishOne);
+                else await publishOne();
             }
         }
 
+        // Even on cancellation, finalize what was already staged before releasing the repository lock.
+        if (!visited && job?.signal.aborted) return;
         await repositoryManager.buildPersistentIndexAndEmbeddings();
-
-        // Commit changes
-        await repositoryManager.commitAndPush(`Republished all entries${doChannel ? ` in channel ${doChannel.name}` : ''}`);
+        const description = job?.signal.aborted ? "Republished entries before cancellation" : "Republished all entries";
+        await repositoryManager.commitAndPush(`${description}${doChannel ? ` in channel ${doChannel.name}` : ''}`);
     });
+    job?.checkpoint();
 
 }
 
@@ -427,7 +429,7 @@ export async function importLRSChannelTask(
         throw new Error("Failed to create or find import tag in submissions channel.");
     }
 
-   
+
     let importedCount = 0;
 
     const webhook = await submissionsChannel.createWebhook({
@@ -436,83 +438,89 @@ export async function importLRSChannelTask(
     })
 
 
-    // get all messages
-    const messages: Message[] = [];
-    const seenSet = new Set<Snowflake>();
-    await iterateAllMessages(channel, async (message: Message) => {
-        if (seenSet.has(message.id)) {
-            return true;
-        }
-        seenSet.add(message.id);
-
-        messages.push(message);
-        return true;
-    });
-
-    // sort messages by oldest first
-    messages.sort((a, b) => a.createdTimestamp - b.createdTimestamp);
-
-    console.log(`Fetched ${messages.length} messages from channel ${channel.name}, starting import...`);
-
-    // group messages by whether they have Title:
-    const titleGroups: { title: string; messages: Message[] }[] = [];
-    let currentGroup: { title: string; messages: Message[] } | null = null;
-    for (const message of messages) {
-        const titleMatch = message.content.match(/^Title:\s*(.+)$/m);
-        const title = titleMatch ? titleMatch[1].trim() : null;
-        if (title) {
-            currentGroup = { title, messages: [message] };
-            titleGroups.push(currentGroup);
-        } else if (currentGroup) {
-            currentGroup.messages.push(message);
-        }
-    }
-
-    for (const group of titleGroups) {
-        await setStatus(`Importing submission ${group.title}...`);
-        try {
-            // fetch all attachments in the group
-            const attachments = group.messages.flatMap(m => Array.from(m.attachments.values()));
-          
-            const content = group.messages.map(m => m.content).join('\n');
-            const splitContent = splitIntoChunks(content, 2000);
-
-            const newThreadMessage = await Notifier.webhook('import', webhook, {
-                threadName: group.title,
-                appliedTags: [importTagId],
-                content: splitContent[0] || "(no content)",
-                files: attachments,
-                flags: [MessageFlags.SuppressNotifications],
-                allowedMentions: { parse: [] },
-                username: group.messages[0].author.username,
-                avatarURL: group.messages[0].author.displayAvatarURL(),
-            });
-
-            const thread = await submissionsChannel.threads.fetch(newThreadMessage.id).catch(() => null);
-            if (!thread) {
-                console.error(`Failed to create thread for ${group.title}, skipping.`);
-                continue;
+    const job = currentJob(guildHolder);
+    try {
+        // get all messages
+        const messages: Message[] = [];
+        const seenSet = new Set<Snowflake>();
+        await iterateAllMessages(channel, async (message: Message) => {
+            job?.checkpoint();
+            if (seenSet.has(message.id)) {
+                return true;
             }
+            seenSet.add(message.id);
 
-            // send remaining content if any
-            for (let i = 1; i < splitContent.length; i++) {
-                await Notifier.webhook('import', webhook, {
-                    threadId: thread.id,
-                    content: splitContent[i] || "(no content)",
+            messages.push(message);
+            return true;
+        });
+
+        // sort messages by oldest first
+        messages.sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+
+        console.log(`Fetched ${messages.length} messages from channel ${channel.name}, starting import...`);
+
+        // group messages by whether they have Title:
+        const titleGroups: { title: string; messages: Message[] }[] = [];
+        let currentGroup: { title: string; messages: Message[] } | null = null;
+        for (const message of messages) {
+            const titleMatch = message.content.match(/^Title:\s*(.+)$/m);
+            const title = titleMatch ? titleMatch[1].trim() : null;
+            if (title) {
+                currentGroup = { title, messages: [message] };
+                titleGroups.push(currentGroup);
+            } else if (currentGroup) {
+                currentGroup.messages.push(message);
+            }
+        }
+
+        for (const group of titleGroups) {
+            job?.progress("Importing conversations", importedCount, titleGroups.length);
+            await setStatus(`Importing submission ${group.title}...`);
+            try {
+                // fetch all attachments in the group
+                const attachments = group.messages.flatMap(m => Array.from(m.attachments.values()));
+
+                const content = group.messages.map(m => m.content).join('\n');
+                const splitContent = splitIntoChunks(content, 2000);
+
+                const newThreadMessage = await Notifier.webhook('import', webhook, {
+                    threadName: group.title,
+                    appliedTags: [importTagId],
+                    content: splitContent[0] || "(no content)",
+                    files: attachments,
                     flags: [MessageFlags.SuppressNotifications],
                     allowedMentions: { parse: [] },
                     username: group.messages[0].author.username,
                     avatarURL: group.messages[0].author.displayAvatarURL(),
                 });
+
+                const thread = await submissionsChannel.threads.fetch(newThreadMessage.id).catch(() => null);
+                if (!thread) {
+                    console.error(`Failed to create thread for ${group.title}, skipping.`);
+                    continue;
+                }
+
+                // send remaining content if any
+                for (let i = 1; i < splitContent.length; i++) {
+                    await Notifier.webhook('import', webhook, {
+                        threadId: thread.id,
+                        content: splitContent[i] || "(no content)",
+                        flags: [MessageFlags.SuppressNotifications],
+                        allowedMentions: { parse: [] },
+                        username: group.messages[0].author.username,
+                        avatarURL: group.messages[0].author.displayAvatarURL(),
+                    });
+                }
+
+                importedCount++;
+
+            } catch (e: any) {
+                console.error(`Error importing submission ${group.title}:`, e);
             }
-
-            importedCount++;
-
-        } catch (e: any) {
-            console.error(`Error importing submission ${group.title}:`, e);
         }
+    } finally {
+        await webhook.delete("Import ended");
     }
-    await webhook.delete('Import complete');
 }
 
 
@@ -567,125 +575,130 @@ export async function importACAChannelTask(
 
 
 
-    for (const [_, thread] of threads) {
-        await thread.fetch();
+    const job = currentJob(guildHolder);
+    try {
+        for (const [_, thread] of threads) {
+            job?.progress("Importing forum threads", importedCount, threads.length);
+            await thread.fetch();
 
-        // sure thread isn't authored by the bot
-        if (thread.ownerId === guildHolder.getBot().client.user?.id) {
-            continue;
-        }
-
-        await setStatus(`Importing thread ${thread.name}...`);
-        try {
-
-            // fetch starter message
-            const starterMessage = await thread.fetchStarterMessage();
-            if (!starterMessage) {
-                console.error(`Thread ${thread.name} has no starter message, skipping.`);
+            // sure thread isn't authored by the bot
+            if (thread.ownerId === guildHolder.getBot().client.user?.id) {
                 continue;
             }
 
+            await setStatus(`Importing thread ${thread.name}...`);
+            try {
 
-
-            const threadName = thread.name;
-            const threadStarterAttachments = starterMessage.attachments;
-
-            const contentSplit = splitIntoChunks(starterMessage.content, 2000);
-
-            const newThreadMessage = await Notifier.webhook('import', webhook, {
-                threadName: threadName,
-                appliedTags: [importTagId],
-                content: contentSplit[0],
-                files: Array.from(threadStarterAttachments.values()),
-                flags: [MessageFlags.SuppressNotifications],
-                allowedMentions: { parse: [] },
-                username: starterMessage.author.username,
-                avatarURL: starterMessage.author.displayAvatarURL(),
-            });
-
-            // try to find thead with same name and message id
-            const activeThreads = (await submissionsChannel.threads.fetchActive()).threads;
-            // first try to find by message id
-            const withSameName = activeThreads.filter(t => t.name === threadName);
-            let newThread;
-            if (withSameName.size === 1) {
-                newThread = withSameName.first();
-            } else {
-                for (const [_, t] of withSameName) {
-                    const tStarter = await t.fetchStarterMessage();
-                    if (tStarter && tStarter.id === newThreadMessage.id) {
-                        newThread = t;
-                        break;
-                    }
+                // fetch starter message
+                const starterMessage = await thread.fetchStarterMessage();
+                if (!starterMessage) {
+                    console.error(`Thread ${thread.name} has no starter message, skipping.`);
+                    continue;
                 }
-            }
 
-            if (!newThreadMessage || !newThread) {
-                console.error(`Failed to create new thread for ${thread.name}, skipping.`);
-                continue;
-            }
 
-            // send remaining content if any
-            for (let i = 1; i < contentSplit.length; i++) {
-                await Notifier.webhook('import', webhook, {
-                    threadId: newThread.id,
-                    content: contentSplit[i],
+
+                const threadName = thread.name;
+                const threadStarterAttachments = starterMessage.attachments;
+
+                const contentSplit = splitIntoChunks(starterMessage.content, 2000);
+
+                const newThreadMessage = await Notifier.webhook('import', webhook, {
+                    threadName: threadName,
+                    appliedTags: [importTagId],
+                    content: contentSplit[0],
+                    files: Array.from(threadStarterAttachments.values()),
                     flags: [MessageFlags.SuppressNotifications],
                     allowedMentions: { parse: [] },
                     username: starterMessage.author.username,
                     avatarURL: starterMessage.author.displayAvatarURL(),
                 });
-            }
 
-            // collect messages
-            const messages: Message[] = [];
-            await iterateAllMessages(thread, async (message: Message) => {
-                if (message.id === starterMessage.id) {
-                    return true; // skip starter message
+                // try to find thead with same name and message id
+                const activeThreads = (await submissionsChannel.threads.fetchActive()).threads;
+                // first try to find by message id
+                const withSameName = activeThreads.filter(t => t.name === threadName);
+                let newThread;
+                if (withSameName.size === 1) {
+                    newThread = withSameName.first();
+                } else {
+                    for (const [_, t] of withSameName) {
+                        const tStarter = await t.fetchStarterMessage();
+                        if (tStarter && tStarter.id === newThreadMessage.id) {
+                            newThread = t;
+                            break;
+                        }
+                    }
                 }
 
-                messages.push(message);
-                return true;
-            });
+                if (!newThreadMessage || !newThread) {
+                    console.error(`Failed to create new thread for ${thread.name}, skipping.`);
+                    continue;
+                }
 
-            // sort messages by oldest first
-            messages.sort((a, b) => a.createdTimestamp - b.createdTimestamp);
-
-            for (const message of messages) {
-                await message.fetch();
-
-                const messageAttachments = message.attachments;
-                const messageContentSplit = splitIntoChunks(message.content, 2000);
-
-                // send first part with attachments
-                await Notifier.webhook('import', webhook, {
-                    threadId: newThread.id,
-                    content: messageContentSplit[0] || "(no content)",
-                    files: Array.from(messageAttachments.values()),
-                    flags: [MessageFlags.SuppressNotifications],
-                    allowedMentions: { parse: [] },
-                    username: message.author.username,
-                    avatarURL: message.author.displayAvatarURL(),
-                });
-
-                // send remaining parts
-                for (let i = 1; i < messageContentSplit.length; i++) {
+                // send remaining content if any
+                for (let i = 1; i < contentSplit.length; i++) {
                     await Notifier.webhook('import', webhook, {
                         threadId: newThread.id,
-                        content: messageContentSplit[i],
+                        content: contentSplit[i],
+                        flags: [MessageFlags.SuppressNotifications],
+                        allowedMentions: { parse: [] },
+                        username: starterMessage.author.username,
+                        avatarURL: starterMessage.author.displayAvatarURL(),
+                    });
+                }
+
+                // collect messages
+                const messages: Message[] = [];
+                await iterateAllMessages(thread, async (message: Message) => {
+                    if (message.id === starterMessage.id) {
+                        return true; // skip starter message
+                    }
+
+                    messages.push(message);
+                    return true;
+                });
+
+                // sort messages by oldest first
+                messages.sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+
+                for (const message of messages) {
+                    await message.fetch();
+
+                    const messageAttachments = message.attachments;
+                    const messageContentSplit = splitIntoChunks(message.content, 2000);
+
+                    // send first part with attachments
+                    await Notifier.webhook('import', webhook, {
+                        threadId: newThread.id,
+                        content: messageContentSplit[0] || "(no content)",
+                        files: Array.from(messageAttachments.values()),
                         flags: [MessageFlags.SuppressNotifications],
                         allowedMentions: { parse: [] },
                         username: message.author.username,
                         avatarURL: message.author.displayAvatarURL(),
                     });
+
+                    // send remaining parts
+                    for (let i = 1; i < messageContentSplit.length; i++) {
+                        await Notifier.webhook('import', webhook, {
+                            threadId: newThread.id,
+                            content: messageContentSplit[i],
+                            flags: [MessageFlags.SuppressNotifications],
+                            allowedMentions: { parse: [] },
+                            username: message.author.username,
+                            avatarURL: message.author.displayAvatarURL(),
+                        });
+                    }
                 }
+
+                importedCount++;
+            } catch (e: any) {
+                console.error(`Error importing thread ${thread.name}:`, e);
             }
-
-            importedCount++;
-        } catch (e: any) {
-            console.error(`Error importing thread ${thread.name}:`, e);
         }
-    }
 
-    await webhook.delete('Import complete');
+    } finally {
+        await webhook.delete("Import ended");
+    }
 }

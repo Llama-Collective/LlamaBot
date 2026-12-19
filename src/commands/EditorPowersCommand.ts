@@ -1,3 +1,4 @@
+import { currentJob } from "../staff/Jobs.js";
 import { RemovalDenied } from "../support/RemovalLimits.js";
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, escapeMarkdown, MessageMentionOptions } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
@@ -356,14 +357,15 @@ export class EditorPowersCommand implements Command {
             return;
         }
 
-        interaction.deferReply();
+        await interaction.deferReply();
 
         const chunks = await buildArchiveIndex(guildHolder);
 
         await interaction.editReply({ content: 'Index created! Please check the channel for the index.' });
         // send chunks
-        for (const chunk of chunks) {
-            await Notifier.send('command-output', interaction.channel, chunk);
+        for (const [index, chunk] of chunks.entries()) {
+            currentJob(guildHolder)?.progress("Posting the index", index, chunks.length);
+            await Notifier.send("command-output", interaction.channel, { content: chunk, allowedMentions: { parse: [] } });
         }
     }
 }

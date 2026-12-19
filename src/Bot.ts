@@ -1,3 +1,4 @@
+import { runCommand } from "./staff/CommandJobs.js";
 import type { KeyObject } from "crypto";
 import { loadGrantKey, publicGrantKey } from "./crea/CreaGrant.js";
 import { AutocompleteInteraction, ChatInputCommandInteraction, Client, ContextMenuCommandInteraction, Events, GatewayIntentBits, Guild, Interaction, Partials, Snowflake } from "discord.js";
@@ -358,7 +359,8 @@ export class Bot {
                         if (interaction.isContextMenuCommand()) {
                             await (command as ContextMenuCommand).execute(guildHolder, interaction as ContextMenuCommandInteraction)
                         } else {
-                            await (command as Command).execute(guildHolder, interaction as ChatInputCommandInteraction)
+                            const slash = interaction as ChatInputCommandInteraction;
+                            await runCommand(guildHolder, slash, () => (command as Command).execute(guildHolder, slash));
                         }
                     }, useQueue)
                 } catch (error) {

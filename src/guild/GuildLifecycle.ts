@@ -1,3 +1,4 @@
+import { withJob } from "../staff/Jobs.js";
 import { refreshBoardIfDue } from "../review/BoardMessage.js";
 import { staffDigestIfDue } from "../review/StaffDigest.js";
 import { guideAgentIfDue } from "../guides/GuideAgent.js";
@@ -105,12 +106,14 @@ export class GuildLifecycle {
             console.error('Error sending the staff digest:', e);
         });
 
-        await updateMetadataTask(this.guildHolder).catch(e => {
+        await withJob(this.guildHolder, { kind: "Refresh archive metadata", atomic: true }, () =>
+            updateMetadataTask(this.guildHolder)).catch(e => {
             console.error('Error updating entry authors:', e);
         });
 
         if (this.retaggingRequested) {
-            await retagEverythingTask(this.guildHolder).catch(e => {
+            await withJob(this.guildHolder, { kind: "Refresh archive references", atomic: true }, () =>
+                retagEverythingTask(this.guildHolder)).catch(e => {
                 console.error('Error retagging everything:', e);
             });
         }

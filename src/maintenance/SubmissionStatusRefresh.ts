@@ -1,3 +1,4 @@
+import { currentJob } from "../staff/Jobs.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 
@@ -8,7 +9,8 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
  */
 export async function refreshAllSubmissionStatuses(guildHolder: GuildHolder, notice: (text: string) => Promise<unknown>): Promise<void> {
     const submissionsById = await guildHolder.getSubmissionsManager().getSubmissionsList();
-    for (const submissionID of submissionsById) {
+    for (const [index, submissionID] of submissionsById.entries()) {
+        currentJob(guildHolder)?.progress("Refreshing submission status", index, submissionsById.length);
         const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionID);
         if (!submission) {
             await notice(`Submission with ID ${submissionID} not found, skipping.`);

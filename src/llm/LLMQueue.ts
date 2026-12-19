@@ -33,10 +33,11 @@ export class LLMQueue {
      * @param request The LLMRequest to add to the queue.
      */
     public addRequest(request: LLMRequest): LLMResponseFuture {
+        request.job?.checkpoint();
         // Validate the request's prompt input
         const validation = request.prompt.validateInput();
         if (validation instanceof Error) {
-            request.job?.finish("failed");
+            if (request.ownsJob) request.job?.finish("failed");
             throw validation;
         }
 
@@ -56,7 +57,7 @@ export class LLMQueue {
                 const index = this._llmQueue.indexOf(requestAndPromise);
                 if (index < 0) return;
                 this._llmQueue.splice(index, 1);
-                job?.finish("cancelled");
+                if (request.ownsJob) job?.finish("cancelled");
                 reject(new JobStopped());
             };
             job?.signal.addEventListener("abort", cancel, { once: true });
@@ -101,13 +102,14 @@ export class LLMQueue {
             request.request.job?.progress("Reading submission");
             const response = await this.processRequest(request.request);
             request.request.job?.checkpoint();
-            request.request.job?.finish();
+            if (request.request.ownsJob) request.request.job?.finish();
             // Resolve the promise with the response
             request.resolve(response);
         } catch (error: any) {
-            request.request.job?.finish("failed");
-            request.reject(error);
-            if (!(error instanceof JobStopped)) console.error("Error processing LLM request:", error.message);
+            const failure = request.request.job?.signal.aborted ? new JobStopped() : error;
+            if (request.request.ownsJob) request.request.job?.finish("failed");
+            request.reject(failure);
+            if (!(failure instanceof JobStopped)) console.error("Error processing LLM request:", failure.message);
         } finally {
             this._processing = false;
             // If there are more requests in the queue, process the next one

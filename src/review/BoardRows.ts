@@ -1,3 +1,4 @@
+import { currentJob } from "../staff/Jobs.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { feedbackFor } from "../agent/FeedbackAccess.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -56,7 +57,8 @@ export async function collectRows(holder: GuildHolder, now = Date.now()): Promis
         return [];
     });
     const categories = new Map(channels.map(channel => [channel.id, channel.code]));
-    for (const { id } of open) {
+    for (const [index, { id }] of open.entries()) {
+        currentJob(holder)?.progress("Reading review queue", index, open.length);
         const submission = await holder.getSubmissionsManager().getSubmission(id).catch(() => null);
         if (!submission) continue;
         try {
@@ -68,5 +70,6 @@ export async function collectRows(holder: GuildHolder, now = Date.now()): Promis
             console.error(`Review board: could not read submission ${id}:`, error);
         }
     }
+    currentJob(holder)?.checkpoint();
     return { rows, endorsers, authors };
 }

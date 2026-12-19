@@ -1,3 +1,4 @@
+import { JobStopped } from "../staff/Jobs.js";
 import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, MessageFlags, escapeMarkdown } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
@@ -289,7 +290,7 @@ export class Mwa implements Command {
         } else if (interaction.options.getSubcommand() === 'setupdates') {
             this.setUpdates(guildHolder, interaction)
         } else if (interaction.options.getSubcommand() === 'setuparchives') {
-            this.setupArchives(guildHolder, interaction)
+            await this.setupArchives(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setendorseroles') {
             this.setEndorseRoles(guildHolder, interaction)
         } else if (interaction.options.getSubcommand() === 'seteditorroles') {
@@ -307,7 +308,7 @@ export class Mwa implements Command {
         } else if (interaction.options.getSubcommand() === 'globaltagremove') {
             this.removeGlobalTag(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'applyglobaltags') {
-            this.applyGlobalTags(guildHolder, interaction);
+            await this.applyGlobalTags(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'blacklistadd') {
             this.addToBlacklist(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'blacklistremove') {
@@ -315,11 +316,11 @@ export class Mwa implements Command {
         } else if (interaction.options.getSubcommand() === 'blacklistlist') {
             this.listBlacklist(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'republisheverything') {
-            this.republishEverything(guildHolder, interaction);
+            await this.republishEverything(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setdesignerrole') {
             this.setDesignerRole(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'refreshdesignerroles') {
-            this.refreshDesignerRoles(guildHolder, interaction);
+            await this.refreshDesignerRoles(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setwebsite') {
             this.setWebsite(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setfeature') {
@@ -740,6 +741,7 @@ export class Mwa implements Command {
         try {
             await republishAllEntries(guildHolder, channel, reupload, silent, reanalyze, reprocessImages, interaction);
         } catch (error) {
+            if (error instanceof JobStopped) throw error;
             console.error('Error republishing all entries:', error);
             await interaction.followUp('An error occurred while republishing all entries. Please check the console for details.');
             return;

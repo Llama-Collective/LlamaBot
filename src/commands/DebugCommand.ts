@@ -1,3 +1,4 @@
+import { JobStopped } from "../staff/Jobs.js";
 import { AttachmentBuilder, ChatInputCommandInteraction, ChannelType, Collection, ForumChannel, GuildMember, InteractionContextType, MessageFlags, SlashCommandBuilder, Snowflake, PermissionFlagsBits } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
@@ -335,6 +336,7 @@ export class DebugCommand implements Command {
             await importACAChannelTask(guildHolder, channel as ForumChannel, setStatus);
             await setStatus('ACA import complete.');
         } catch (error: any) {
+            if (error instanceof JobStopped) throw error;
             await interaction.editReply({ content: `Import failed: ${error?.message || 'Unknown error'}` });
         }
     }
@@ -373,6 +375,7 @@ export class DebugCommand implements Command {
             await importLRSChannelTask(guildHolder, channelFetched, setStatus);
             await setStatus('LRS import complete.');
         } catch (error: any) {
+            if (error instanceof JobStopped) throw error;
             await interaction.editReply({ content: `Import failed: ${error?.message || 'Unknown error'}` });
         }
     }
@@ -458,6 +461,7 @@ export class DebugCommand implements Command {
             await submission.forceLLMExtraction();
             await interaction.editReply({ content: `Re-extraction complete. Draft updated.` });
         } catch (error: any) {
+            if (error instanceof JobStopped) throw error;
             await interaction.editReply({ content: `Re-extraction failed: ${error?.message || 'Unknown error'}` });
         }
     }

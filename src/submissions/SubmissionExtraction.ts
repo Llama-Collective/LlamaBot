@@ -1,4 +1,4 @@
-import { Job, JobStopped } from "../staff/Jobs.js";
+import { Job, JobStopped, currentJob } from "../staff/Jobs.js";
 import { suggestTestWithCrea } from "../crea/CreaSuggestion.js";
 import { saveDraft } from "./RevisionPosting.js";
 import { LLMRequest } from "../llm/LLMRequest.js";
@@ -93,8 +93,9 @@ export class SubmissionExtraction {
         }
 
         const prompt = new ExtractionPrompt(message.content);
+        const parent = currentJob(submission.getGuildHolder());
         const request = new LLMRequest(1, prompt, submission.getGuildHolder().getSchema(),
-            new Job(submission.getGuildHolder(), { kind: "Re-extract draft", channel: submission.getId() }));
+            parent ?? new Job(submission.getGuildHolder(), { kind: "Re-extract draft", channel: submission.getId() }), !parent);
         this.extractionResults = this.submission.getGuildHolder().getBot().llmQueue.addRequest(request);
         const response = await this.extractionResults.getResponse();
         const parentRevision = base ? await submission.getRevisionsManager().getRevisionById(base) : null;
@@ -119,9 +120,12 @@ export class SubmissionExtraction {
             return [];
         });
 
-        await saveDraft(submission, revision, { by: null, source: "extraction" });
-
-        await submission.statusUpdated();
+        const save = async () => {
+            await saveDraft(submission, revision, { by: null, source: "extraction" });
+            await submission.statusUpdated();
+        };
+        if (parent) await parent.commit(save);
+        else await save();
     }
 
     /** A requested conversation draft starts immediately. The normal checklist still gates endorsement and publication. */

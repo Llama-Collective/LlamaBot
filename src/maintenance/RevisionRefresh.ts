@@ -1,3 +1,4 @@
+import { currentJob } from "../staff/Jobs.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { refreshDraft } from "../submissions/RevisionPosting.js";
 import { tagReferencesInSubmissionRecords } from "../utils/ReferenceUtils.js";
@@ -8,7 +9,9 @@ export async function refreshAllDrafts(guildHolder: GuildHolder) {
     let submissionsTouched = 0;
     let draftsUpdated = 0;
     let errors = 0;
-    for (const id of await manager.getSubmissionsList()) {
+    const ids = await manager.getSubmissionsList();
+    for (const [index, id] of ids.entries()) {
+        currentJob(guildHolder)?.progress("Refreshing active drafts", index, ids.length);
         const submission = await manager.getSubmission(id);
         if (!submission) { errors++; continue; }
         if (!submission.getRevisionsManager().getCurrentRevision()) continue;

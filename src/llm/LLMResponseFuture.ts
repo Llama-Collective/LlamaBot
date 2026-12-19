@@ -38,7 +38,7 @@ export class LLMResponseFuture {
             case LLMResponseStatus.Error:
                 throw this.error || new Error("An error occurred while processing the response");
             case LLMResponseStatus.Cancelled:
-                throw new Error("Response was cancelled");
+                throw this.error ?? new JobStopped();
             default:
                 throw new Error("Unknown response status");
         }

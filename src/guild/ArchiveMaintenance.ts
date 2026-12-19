@@ -1,3 +1,4 @@
+import { currentJob } from "../staff/Jobs.js";
 import { CategoryChannel, ChannelType, ForumChannel, GuildForumTag, Snowflake, SortOrderType } from "discord.js";
 import { GlobalTag, RepositoryConfigs } from "../archive/RepositoryConfigs.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -34,9 +35,12 @@ export async function closeArchivePosts(guildHolder: GuildHolder) {
         return channel && channel.type === ChannelType.GuildForum && channel.parentId && currentCategories.includes(channel.parentId);
     }) as unknown as ForumChannel[];
 
+    let visited = 0;
     for (const channel of channels.values()) {
+        currentJob(guildHolder)?.checkpoint();
         const threads = await channel.threads.fetchActive();
         for (const thread of threads.threads.values()) {
+            currentJob(guildHolder)?.progress("Checking archive threads", visited++);
             try {
                 // check if pinned
                 if (thread.flags.has("Pinned")) {
@@ -54,9 +58,12 @@ export async function closeArchivePosts(guildHolder: GuildHolder) {
 export async function closeSubmissionThreads(guildHolder: GuildHolder, submissionChannel: ForumChannel) {
     const threads = await submissionChannel.threads.fetchActive();
     const blacklist = [SubmissionStatus.NEW, SubmissionStatus.WAITING, SubmissionStatus.NEED_ENDORSEMENT];
+    let visited = 0;
     for (const thread of threads.threads.values()) {
+        currentJob(guildHolder)?.progress("Checking submission threads", visited++, threads.threads.size);
         const id = thread.id;
         const submission = await guildHolder.getSubmissionsManager().getSubmission(id);
+        currentJob(guildHolder)?.checkpoint();
         if (submission && blacklist.includes(submission.getConfigManager().getConfig(SubmissionConfigs.STATUS))) {
             continue;
         }
@@ -87,6 +94,7 @@ export async function buildArchiveIndex(guildHolder: GuildHolder): Promise<strin
     }).values()) as unknown as CategoryChannel[];
 
     for (const category of categories) {
+        currentJob(guildHolder)?.checkpoint();
         await category.fetch(); // Ensure the category is fully fetched
     }
     // sort by position
@@ -101,6 +109,7 @@ export async function buildArchiveIndex(guildHolder: GuildHolder): Promise<strin
 
         // Ensure channels are fully fetched
         for (const channel of channels) {
+            currentJob(guildHolder)?.checkpoint();
             await channel.fetch();
         }
         // sort by position

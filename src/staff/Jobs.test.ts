@@ -130,3 +130,35 @@ test("job labels and stop buttons stay private, respect channel access, and rech
     await button.execute(holder, interaction, "cancel:" + own.id);
     assert.equal(own.signal.aborted, true);
 });
+
+test("an interrupted provider response remains cancelled and cannot trigger a fallback first draft", async () => {
+    const holder = fakeGuild();
+    const queue = new LLMQueue({} as Bot);
+    const prompt = { validateInput: () => true, generatePrompt: () => "title" };
+    const job = new Job(holder, { kind: "First draft" });
+    Object.assign(queue, { processRequest: async () => {
+        job.stop();
+        throw new Error("Provider aborted the HTTP request");
+    } });
+    const future = queue.addRequest(new LLMRequest(1, prompt, {}, job));
+    await assert.rejects(future.getResponse(), JobStopped);
+    assert.equal(future.getStatus(), LLMResponseStatus.Cancelled);
+    await assert.rejects(future.getResponse(), JobStopped);
+    assert.equal(job.status, "cancelled");
+});
+
+test("a staff retry keeps its parent job through the model and draft write", async () => {
+    const holder = fakeGuild();
+    const queue = new LLMQueue({} as Bot);
+    const prompt = { validateInput: () => true, generatePrompt: () => "draft" };
+    Object.assign(queue, { processRequest: async () => ({ result: { description: "generated" } }) });
+    await withJob(holder, { kind: "Retry", owner: "editor" }, async job => {
+        const future = queue.addRequest(new LLMRequest(1, prompt, {}, job, false));
+        assert.equal((await future.getResponse()).result.description, "generated");
+        assert.equal(listJobs(holder)[0].info.owner, "editor");
+        assert.equal(job.active, true);
+        job.stop();
+        await assert.rejects(job.commit(async () => assert.fail("Should not save")), JobStopped);
+    });
+    assert.equal(listJobs(holder).length, 0);
+});
