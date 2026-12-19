@@ -86,6 +86,17 @@ export class TestWithCreaButton implements Button {
             const line = creditLine(credits);
             if (line && line !== initial) await interaction.editReply(await render(line));
         }).catch(() => console.warn("Could not refresh the private testing balance."));
+        // This interaction already carries the guild nickname and picture. Cache only the public
+        // Discord CDN path, after answering, so grants stay short and no profile lookup is needed.
+        const profile = interaction.inCachedGuild() ? interaction.member : interaction.user;
+        const avatar = profile.displayAvatarURL({ extension: "webp", size: 64, forceStatic: true });
+        const config = submission.getConfigManager();
+        const previous = config.getConfig(SubmissionConfigs.CREA_AVATARS);
+        if (previous[interaction.user.id] !== avatar) {
+            const entries = Object.entries(previous).filter(([id]) => id !== interaction.user.id).slice(-255);
+            config.setConfig(SubmissionConfigs.CREA_AVATARS, { ...Object.fromEntries(entries), [interaction.user.id]: avatar });
+            await submission.save();
+        }
         const channel = await submission.getSubmissionChannel(true);
         if (channel) sendThreadSnapshot(channel, guildHolder.getGuild().id, submission.getId(), jti, cutoff, key);
         // The panel's Tests button and summary follow what the person does there (M4), read back a few times.

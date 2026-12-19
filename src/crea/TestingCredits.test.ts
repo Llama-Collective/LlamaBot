@@ -206,10 +206,14 @@ for (const staff of [false, true]) {
         const slow = Promise.withResolvers<Response>();
         t.mock.method(globalThis, "fetch", () => slow.promise);
         const sent: unknown[] = [];
-        const user = { id: author, username: "Tester", displayName: "Tester" };
+        const avatar = `https://cdn.discordapp.com/avatars/${author}/${"1".repeat(32)}.webp?size=64`;
+        const memberAvatar = `https://cdn.discordapp.com/guilds/${holder.getGuildId()}/users/${author}/avatars/${"2".repeat(32)}.webp?size=64`;
+        const user = { id: author, username: "Tester", displayName: "Tester", displayAvatarURL: () => avatar };
+        let saves = 0;
+        Object.assign(submission, { save: async () => { assert.ok(sent.length); saves++; } });
         const interaction = {
-            channelId: room, user, member: { user, roles: { cache: new Map() } },
-            inCachedGuild: () => true, inGuild: () => true, memberPermissions: { has: () => staff },
+            channelId: room, user, member: { user, roles: { cache: new Map() }, displayAvatarURL: () => memberAvatar },
+            inCachedGuild: () => staff, inGuild: () => true, memberPermissions: { has: () => staff },
             channel: { ownerId: author, isThread: () => true },
             reply: async (message: unknown) => sent.push(message),
             editReply: async (message: unknown) => sent.push(message),
@@ -217,6 +221,9 @@ for (const staff of [false, true]) {
         await new TestWithCreaButton().execute(holder, interaction);
         assert.equal(sent.length, 1);
         assert.match(screenText(sent[0]), /Personal link/);
+        assert.equal(saves, 1);
+        assert.deepEqual(submission.getConfigManager().getConfig(C.CREA_AVATARS), { [author]: staff ? memberAvatar : avatar });
+        assert.doesNotMatch(JSON.stringify(sent[0]), /cdn\.discordapp\.com/);
         slow.resolve(Response.json({ ...shared, archive: 12345.67 }));
         await refreshTestingCredits(submission);
         await new Promise((resolve) => setImmediate(resolve));
@@ -226,5 +233,9 @@ for (const staff of [false, true]) {
         const text = screenText(sent[1]);
         assert.match(text, /-# 31\.75 credits left/);
         assert.doesNotMatch(text, /12,345|12345|in this archive|left for this submission| AI credits/);
+        const grant = JSON.parse(Buffer.from(link(sent[0])!.split(".")[1]!, "base64url").toString());
+        assert.ok(!("avatar" in grant));
+        await new TestWithCreaButton().execute(holder, interaction);
+        assert.equal(saves, 1, "the same avatar needs no second write");
     });
 }
