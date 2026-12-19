@@ -173,7 +173,7 @@ test("a single short prompt leads a live checklist, with completed choices, file
     assert.ok(group("Review")?.includes("Since you looked"));
     assert.ok(!group("Review")?.includes("Test with Crea"));
     const optional = content.find((item) => item.accessory?.custom_id === "test-with-crea-button");
-    assert.match(optional!.components![0].content!, /Optional testing\*\*\n-# 940 AI credits left in this archive/);
+    assert.match(optional!.components![0].content!, /Optional testing\*\*\n-# 82\.5 AI credits left for this submission/);
     assert.match(screenText(samples["Submission in review"]), /Crea testing · 82\.5 AI credits left for this submission/);
     assert.doesNotMatch(screenText(samples["Submission in review"]), /940|in this archive/);
     assert.match(screenText(samples["Test with Crea"]), /-# 82\.5 AI credits left for this submission/);

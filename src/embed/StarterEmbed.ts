@@ -1,7 +1,8 @@
 import { ActionRowBuilder, ButtonBuilder, EmbedBuilder, escapeMarkdown } from "discord.js";
 import { PublishButton } from "../components/buttons/PublishButton.js";
 import { TestWithCreaButton } from "../components/buttons/TestWithCreaButton.js";
-import { recordLink } from "../crea/CreaRecord.js";
+import { cachedFinding, type CreaFinding } from "../crea/CreaRecord.js";
+import { testingField } from "../crea/TestingField.js";
 import { cachedTestingCredits, creditLine, type TestingCredits } from "../crea/TestingCredits.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { countedEndorsers } from "../submissions/SubmissionRules.js";
@@ -28,7 +29,7 @@ export function submissionAppearance(status: Status, hold: boolean, locked: bool
     if (hold) return { label: "On hold", tone: "waiting", pose: "hold" };
     if (locked) return { label: "Republishing locked", tone: "waiting", pose: "locked" };
     if (status === Status.ACCEPTED) return { label: "Published", tone: "ready", pose: "done" };
-    if (status === Status.WAITING) return { label: "Ready to publish", tone: "ready", pose: "draft" };
+    if (status === Status.WAITING) return { label: "Ready to publish", tone: "ready", pose: "ready" };
     if (status === Status.NEED_ENDORSEMENT) return { label: "In review", tone: "blue", pose: "review" };
     return { label: "Submission", tone: "sand", pose: "draft" };
 }
@@ -72,7 +73,7 @@ export class StarterEmbed {
         return { ...view, components: this.rows };
     }
 
-    static async create(submission: Submission, sections?: PanelExtras, balance?: TestingCredits | null): Promise<StarterEmbed> {
+    static async create(submission: Submission, sections?: PanelExtras, balance?: TestingCredits | null, finding?: CreaFinding): Promise<StarterEmbed> {
         const cfg = submission.getConfigManager();
         const channel = await submission.getSubmissionChannel();
         if (!channel) throw new Error("Submission channel not found");
@@ -207,17 +208,25 @@ export class StarterEmbed {
         )
             .flatMap((id) => panelPart(extras, id)?.lines?.slice(0, 1) ?? [])
             .map((value) => clip(value, 140));
-        if (record && record.people > 0) {
-            activity.push(
-                `[Crea tests](${recordLink(record.id)})  ·  ${count(record.people, "participant")}  ·  ${count(record.conversations, "conversation")}`
-            );
-        }
-        if (activity.length) embed.addFields({ name: "Review", value: clip(activity.join("\n"), 780) });
-        if (focus) embed.addFields({ name: "Open feedback", value: focus });
+        const feedback = focus && { name: "Open feedback", value: clip(focus, 1024) };
+        let room = MAX_EMBED_CHARS_PER_MESSAGE - embed.length - (feedback ? feedback.name.length + feedback.value.length : 0);
         if (testing && draft && status !== Status.REJECTED) {
             const footer = creditLine(balance === undefined ? cachedTestingCredits(submission) : balance, "public");
-            if (footer && embed.length + footer.length <= MAX_EMBED_CHARS_PER_MESSAGE) embed.setFooter({ text: footer });
+            if (footer && footer.length <= room) {
+                embed.setFooter({ text: footer });
+                room -= footer.length;
+            }
         }
+        if (activity.length) {
+            const value = clip(activity.join("\n"), Math.min(780, room - "Review".length));
+            embed.addFields({ name: "Review", value });
+            room -= value.length + "Review".length;
+        }
+        if (record) {
+            const field = testingField(record, finding ?? cachedFinding(submission, record), draft?.id, room);
+            if (field) embed.addFields(field);
+        }
+        if (feedback) embed.addFields(feedback);
 
         // One compact public row. Detailed controls are rebuilt for the person who asks for More.
         const actions: ButtonBuilder[] = [];
@@ -236,7 +245,7 @@ export class StarterEmbed {
         return new StarterEmbed(
             embed,
             actions.length ? [row(actions)] : [],
-            setup && next === 0 && !paused ? "curious" : appearance.pose
+            setup && next === 0 && !paused ? "curious" : focus && reviewing ? "feedback" : appearance.pose
         );
     }
 }

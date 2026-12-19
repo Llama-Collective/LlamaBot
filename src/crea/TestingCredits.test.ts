@@ -13,9 +13,10 @@ import { screenText } from "../testing/ScreenText.js";
 
 const { cachedTestingCredits, creditLine, creditsOf, refreshTestingCredits } = await import("./TestingCredits.js");
 const { TestWithCreaButton } = await import("../components/buttons/TestWithCreaButton.js");
+const { refreshCreaRecord, cachedFinding } = await import("./CreaRecord.js");
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
 const room = "150000000000000001", author = "150000000000000002";
-const shared = { state: "open", submission: 31.75, archive: 12345.67 } as const;
+const shared = { state: "open", submission: 31.75 } as const;
 
 function fixture() {
     const holder = fakeGuild();
@@ -38,21 +39,55 @@ function fixture() {
 }
 
 test("credit labels distinguish an empty pool, a freeze and an unavailable balance", () => {
-    assert.equal(creditLine(shared, "staff"), "12,345.67 AI credits left in this archive");
-    assert.equal(creditLine(shared, "participant"), "31.75 AI credits left for this submission");
+    assert.equal(creditLine(shared, "private"), "31.75 AI credits left for this submission");
     assert.equal(creditLine(shared, "public"), "Crea testing · 31.75 AI credits left for this submission");
     assert.match(creditLine({ ...shared, submission: 0 }, "public"), /0 AI credits left/);
-    assert.match(creditLine({ ...shared, submission: 1 }, "participant"), /^1 AI credit left/);
-    assert.match(creditLine({ state: "frozen" }, "participant"), /paused/);
+    assert.match(creditLine({ ...shared, submission: 1 }, "private"), /^1 AI credit left/);
+    assert.match(creditLine({ state: "frozen" }, "private"), /paused/);
     assert.match(creditLine({ state: "disabled" }, "public"), /No AI budget/);
-    assert.match(creditLine(null, "staff"), /unavailable/);
+    assert.match(creditLine(null, "private"), /unavailable/);
     assert.equal(creditLine(undefined, "public"), "");
-    for (const value of [null, {}, { ...shared, archive: 5 }, { ...shared, archive: Infinity },
+    for (const value of [null, {}, { ...shared, submission: Infinity },
         { ...shared, submission: -1 }, { ...shared, submission: NaN }, { ...shared, submission: "10" }]) {
         assert.equal(creditsOf(value), null);
     }
-    assert.deepEqual(creditsOf({ ...shared, personal: 100 }), shared);
+    assert.deepEqual(creditsOf({ ...shared, personal: 100, archive: 12345.67 }), shared);
     assert.deepEqual(creditsOf({ ...shared, state: "closed" }), { state: "closed" });
+});
+
+test("the public evidence is refreshed once per submission, never saved as draft data, and disappears after a hide", async (t) => {
+    const { holder, submission, cfg } = fixture();
+    let writes = 0, draws = 0, reads = 0, hidden = false, now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    Object.assign(submission, {
+        run: (task: () => Promise<void>) => task(),
+        save: async () => { writes++; },
+        getSubmissionChannel: async () => { draws++; return null; },
+        statusUpdated: () => assert.fail("No lifecycle event or notifications"),
+    });
+    const finding = { conversation: "test-id", at: now, tried: "Toggled lever", observed: "Lit lamp", next: "Try again",
+        revision: "150000000000000003", tester: "Alex" };
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const [, payload] = JSON.parse(String(init.body)).message.split(".");
+        if (JSON.parse(Buffer.from(payload, "base64url").toString()).kind === "balance") return Response.json(shared);
+        reads++;
+        return Response.json({ recordId: "AAAAAAAAAAAAAAAAAAAAAA", summary: {
+            people: 1, conversations: hidden ? 0 : 1, timelines: 1, lastActivity: now, latest: hidden ? undefined : finding,
+        } });
+    });
+    const refresh = () => refreshCreaRecord(holder, room);
+    await Promise.all([refresh(), refresh(), refresh()]);
+    await refresh();
+    const saved = cfg.getConfig(C.CREA_RECORD)!;
+    assert.deepEqual([writes, reads, draws], [1, 1, 1]);
+    assert.equal(saved.timelines, 1);
+    assert.ok(!JSON.stringify(saved).includes("Lit lamp"));
+    assert.deepEqual(cachedFinding(submission, saved), finding);
+    now += 16_000;
+    hidden = true;
+    await refresh();
+    assert.equal(cachedFinding(submission, saved), undefined);
+    assert.deepEqual([writes, reads, draws], [2, 2, 2]);
 });
 
 test("one signed, read-only inquiry per submission, with no personal, revision or testing credentials", async (t) => {
@@ -128,14 +163,14 @@ for (const staff of [false, true]) {
         await new TestWithCreaButton().execute(holder, interaction);
         assert.equal(sent.length, 1);
         assert.match(screenText(sent[0]), /Personal link/);
-        slow.resolve(Response.json(shared));
+        slow.resolve(Response.json({ ...shared, archive: 12345.67 }));
         await refreshTestingCredits(submission);
         await new Promise((resolve) => setImmediate(resolve));
         assert.equal(sent.length, 2);
         const link = (message: unknown) => JSON.stringify(message).match(/#grant=[\w.-]+/)?.[0];
         assert.ok(link(sent[0]) && link(sent[0]) === link(sent[1]));
         const text = screenText(sent[1]);
-        assert.match(text, staff ? /-# 12,345\.67 AI credits left in this archive/ : /-# 31\.75 AI credits left for this submission/);
-        if (!staff) assert.doesNotMatch(text, /12,345|12345|in this archive/);
+        assert.match(text, /-# 31\.75 AI credits left for this submission/);
+        assert.doesNotMatch(text, /12,345|12345|in this archive/);
     });
 }

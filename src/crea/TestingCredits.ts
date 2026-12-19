@@ -9,7 +9,7 @@ import { signMessage } from "./CreaGrant.js";
 
 /** Crea owns the ledger. Never persist amounts in a draft, post, grant or submission config. */
 export type TestingCredits =
-    | { state: "open"; submission: number; archive: number }
+    | { state: "open"; submission: number }
     | { state: "frozen" | "closed" | "disabled" };
 
 export function testingEnabled(holder: GuildHolder): boolean {
@@ -19,15 +19,15 @@ export function testingEnabled(holder: GuildHolder): boolean {
 
 export function creditsOf(answer: unknown): TestingCredits | null {
     if (!answer || typeof answer !== "object") return null;
-    const { state, submission, archive } = answer as Record<string, unknown>;
+    const { state, submission } = answer as Record<string, unknown>;
     if (state === "frozen" || state === "closed" || state === "disabled") return { state };
-    const amount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER;
-    if (state !== "open" || !amount(submission) || !amount(archive) || submission > archive) return null;
-    return { state, submission, archive };
+    if (state !== "open" || typeof submission !== "number" || !Number.isFinite(submission) ||
+        submission < 0 || submission > Number.MAX_SAFE_INTEGER) return null;
+    return { state, submission };
 }
 
-/** Only a private staff screen may show the archive-wide allowance. */
-export function creditLine(credits: TestingCredits | null | undefined, audience: "public" | "participant" | "staff"): string {
+/** Show the same submission pool to every tester, independent of which account funds their calls. */
+export function creditLine(credits: TestingCredits | null | undefined, audience: "public" | "private"): string {
     if (credits === undefined) return "";
     const prefix = audience === "public" ? "Crea testing · " : "";
     if (!credits) return prefix + "AI credit balance unavailable";
@@ -36,10 +36,9 @@ export function creditLine(credits: TestingCredits | null | undefined, audience:
         if (credits.state === "closed") return prefix + "Testing closed";
         return prefix + "No AI budget configured";
     }
-    const staff = audience === "staff";
-    const n = staff ? credits.archive : credits.submission;
+    const n = credits.submission;
     const amount = n.toLocaleString("en-US", { maximumFractionDigits: 2 });
-    return prefix + `${amount} AI credit${n === 1 ? "" : "s"} left ${staff ? "in this archive" : "for this submission"}`;
+    return prefix + `${amount} AI credit${n === 1 ? "" : "s"} left for this submission`;
 }
 
 type Entry = {

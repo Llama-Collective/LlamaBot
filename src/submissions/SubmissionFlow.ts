@@ -176,7 +176,7 @@ export async function statusUpdated(submission: Submission, { holdChanged = fals
                 await rotation.change(submission, { action: "automatic", by: "bot" });
             }
         }
-        markBoardDirty(guildHolder);
+        markBoardDirty(guildHolder, Date.now(), holdChanged || next ? "review" : "activity");
 
         await updateTags(submission); // Update tags based on the current status
 

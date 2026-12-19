@@ -9,6 +9,13 @@ export const illustrations = {
     curious: "The llama giving a sideways glance, one eyebrow raised",
     draft: "The llama with a page and a pencil",
     review: "The llama inspecting a draft with a magnifying glass",
+    board: "The llama checking a clipboard through square glasses",
+    assignment: "The llama holding up an editor badge",
+    files: "The llama holding a folder of schematics",
+    feedback: "The llama listening beside a speech bubble",
+    settings: "The llama carrying a steel wrench",
+    brief: "The llama reading the morning brief over a mug",
+    ready: "The llama waving a green flag",
     collect: "The llama holding an archive box",
     testing: "The llama wearing lab goggles",
     done: "The llama holding a gold star",
@@ -68,6 +75,10 @@ function eye(x: number, y: number, dx: number, narrow: boolean) {
 }
 
 function eyes(pose: Pose) {
+    if (pose === "feedback") return eye(56,96,14,false) + eye(124,94,14,false) + line("M55 82H82 M128 76L155 81",6);
+    if (pose === "brief") return eye(56,99,4,true) + eye(124,99,4,true) + line("M57 85H83 M125 88L151 81",5);
+    if (pose === "ready") return line("M57 108L63 99H82L88 108 M123 108L129 99H148L154 108",6);
+    if (pose === "settings") return eye(56,96,13,false) + line("M124 105H155 M54 85L83 81 M129 83L152 88",6);
     if (pose === "rest") return line("M56 107L64 113H81L89 107 M124 107L132 113H149L157 107",5);
     if (pose === "hold") return eye(56,98,13,true) + eye(124,98,13,true) + line("M55 86H83 M126 82H155",6);
     if (pose === "locked") return eye(56,96,9,true) + eye(124,96,9,true) + line("M55 80L81 85 M129 85L154 80",6);
@@ -129,6 +140,40 @@ const hoof = (x: number, y: number, angle = 0) =>
 
 function props(pose: Pose) {
     switch (pose) {
+        case "board":
+            return box(46,87,50,37,"none",5,5) + box(116,87,50,37,"none",5,5) + line("M96 99H116",5) +
+                group("translate(175 172) rotate(8)", box(-36,-41,73,87,deep,5,6) + box(-28,-32,57,70,white,3,2) +
+                    box(-15,-47,31,17,gold,4,4) + path("M-20 -13L-15 -7L-6 -18 M-20 6L-15 12L-6 1","none",4) +
+                    fill("M1 -15H20V-9H1Z M1 5H20V11H1Z M-18 24H20V29H-18Z",deep)) + hoof(142,189,10);
+        case "assignment":
+            return line("M61 165L99 193 M167 166L137 193",8) +
+                box(64,164,103,59,"#70bbe9",5,6) + box(70,170,91,46,white,0,2) + box(100,156,30,16,deep,4,3) +
+                box(82,178,17,16,deep,0,4) + fill("M75 210V202L82 196H99L106 202V210Z",deep) +
+                box(115,182,35,6,ink) + box(115,195,26,6,"#73809a") + hoof(60,185,-12) + hoof(171,185,12);
+        case "files":
+            return group("translate(0 15) scale(1 .96)", path("M43 205V142H91L103 153H180V205Z",ochre) +
+                group("rotate(-8 113 181)",box(66,146,88,61,white,4,2) + fill("M78 155H139V161H78Z",deep)) +
+                path("M43 219L36 170H104L116 161H196L186 219Z",gold,5) +
+                fill("M45 195L49 214H181L186 188L174 205H54Z","#ec9c3e") +
+                box(99,180,40,16,wool,3,2) + hoof(39,188,-9) + hoof(191,188,9));
+        case "feedback":
+            return group("translate(0 -7)", path("M144 77V33L154 23H213L225 34V77L215 87H177L158 102V87H154Z","#a2e8ea",5) +
+                fill("M149 64V74L157 82H164V91L175 82H212L220 75V65L210 74H157Z","#4cb5c1") +
+                box(159,49,10,10,ink,0,2) + box(180,49,10,10,ink,0,2) + box(201,49,10,10,ink,0,2)) + hoof(64,165,-14);
+        case "settings":
+            return group("rotate(29 180 159)",
+                path("M168 218V160L150 145V115L163 101H169V130L182 137L195 130V101H201L214 115V145L196 160V218L188 226H176Z","#a5bad2",6) +
+                fill("M156 118L163 111V134L181 145V150L156 139Z","#e9f6ff") +
+                box(178,162,8,39,"#54728e",0,3) + box(176,208,12,10,ink,0,3)) + hoof(166,188,27);
+        case "brief":
+            return path("M96 171H133L143 180V195L132 205H103V194H127V182H96Z",white,4) +
+                path("M31 163H113V201L101 216H43L31 202Z","#e17650",5) + box(29,157,86,14,wool,4,4) +
+                fill("M42 174H49V201H42Z",wool) + fill("M68 179H80V185H86V197H80V203H68V197H62V185H68Z",white) +
+                hoof(35,188,9) + hoof(137,192,8);
+        case "ready":
+            return line("M173 203V56",9) + box(165,48,16,16,gold,4,4) +
+                path("M175 64H223L212 87L223 110H175Z","#4ad193",5) +
+                line("M183 86L191 94L205 78",5) + hoof(172,176,-10);
         case "hold":
             return path("M153 136H206L216 146V200L206 210H153L143 200V146Z",gold,6) +
                 fill("M147 192L157 202H203L212 194V199L204 206H155L147 198Z",ochre) +
@@ -178,7 +223,8 @@ export function llamaSvg(pose: Pose): string {
     const mourning = pose === "retracted" || pose === "rejected";
     const face = head + (mourning ? "" : eyes(pose)) + muzzle(pose) +
         (pose === "rejected" ? sorrow() : pose === "retracted" ? solemn() : "");
-    const tilt = pose === "hello" ? 11 : pose === "curious" ? -4 : pose === "rest" ? -6 : 0;
+    const tilt = pose === "hello" ? 11 : pose === "curious" ? -4 : pose === "rest" ? -6 :
+        pose === "feedback" ? -8 : pose === "brief" ? 5 : 0;
     return `<svg width="240" height="240" viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
         <defs><filter id="edge" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
             <feMorphology in="SourceAlpha" operator="dilate" radius="3" result="shape"/>
@@ -187,7 +233,7 @@ export function llamaSvg(pose: Pose): string {
             <feMerge><feMergeNode in="border"/><feMergeNode in="SourceGraphic"/></feMerge>
         </filter></defs>
         <g filter="url(#edge)" stroke="${ink}" stroke-linecap="round" stroke-linejoin="round">
-            ${mourning ? suit : neck}${group(`translate(0 ${pose === "hello" ? 7 : pose === "rest" ? 14 : 0}) rotate(${tilt} 115 140)`,face)}${props(pose)}
+            ${mourning ? suit : neck}${group(`translate(${pose === "ready" || pose === "settings" ? -23 : pose === "feedback" ? -14 : 0} ${pose === "hello" ? 7 : pose === "rest" ? 14 : pose === "feedback" ? 8 : 0}) rotate(${tilt} 115 140)`,face)}${props(pose)}
         </g>
     </svg>`;
 }

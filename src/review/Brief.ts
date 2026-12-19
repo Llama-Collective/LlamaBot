@@ -30,7 +30,7 @@ export function briefPage(input: Brief): Page {
     const charter = input.charter?.trim();
     return {
         title: waiting.length ? `${count(waiting.length,"submission")} waiting` : "You’re caught up",
-        pose: waiting.length ? "review" : "rest", tone: stuck.length ? "waiting" : "teal",
+        pose: "brief", tone: stuck.length ? "waiting" : "teal",
         description: waiting.length ? detail.join("  ·  ") : undefined,
         sections: [
             ...(summary.length ? [{ label: assigned.length ? "Your reviews" : "Waiting longest", text: summary.join("\n") }] : []),

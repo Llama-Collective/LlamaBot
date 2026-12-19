@@ -4,7 +4,7 @@ import { sessionFileText } from "../../crea/SessionAttachment.js";
 import type { GuildHolder } from "../../GuildHolder.js";
 import type { Button } from "../../interface/Button.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
-import { button, buttons, clip, count, page, sectionPages, type Page } from "../../ui/Design.js";
+import { button, buttons, canIllustrate, clip, count, page, sectionPages, type Page } from "../../ui/Design.js";
 import { displayAttachmentLink } from "../../utils/attachments/AttachmentKinds.js";
 import { formatSize } from "../../utils/StringUtils.js";
 import type { Attachment } from "../Attachment.js";
@@ -106,6 +106,7 @@ export async function submissionFilesPage(submission: Submission, requested = 0)
     if (current > 0) controls.push(button(filesId.write(String(current - 1)), "Previous"));
     if (current + 1 < pages) controls.push(button(filesId.write(String(current + 1)), "Next"));
     return {
+        pose: "files",
         title: [files.length && count(files.length, "file"), images.length && count(images.length, "image")]
             .filter(Boolean)
             .join("  ·  "),
@@ -129,6 +130,6 @@ export class SubmissionFilesButton implements Button<string> {
         if (value === "open") await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         else await interaction.deferUpdate();
         const position = /^\d{1,4}$/.test(value) ? Number(value) : 0;
-        await interaction.editReply(await page(await submissionFilesPage(submission, position)));
+        await interaction.editReply(await page(await submissionFilesPage(submission, position), canIllustrate(interaction.appPermissions)));
     }
 }

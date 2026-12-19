@@ -8,7 +8,7 @@ import type { GuildHolder } from "../GuildHolder.js";
 import type { BoardRow } from "./ReviewBoard.js";
 import { splitCustomId } from "../components/CustomIds.js";
 
-const { boardCard, boardPages, writePages, suggestionMenu, refreshBoard, refreshBoardIfDue } = await import("./BoardMessage.js");
+const { boardCard, boardPages, writePages, suggestionMenu, refreshBoard, refreshBoardIfDue, markBoardDirty } = await import("./BoardMessage.js");
 
 function fixture() {
     const config = new ConfigManager("unused.json");
@@ -47,6 +47,24 @@ test("the scheduled first board and a simultaneous explicit refresh post once, t
     await refreshBoard(holder, "staff");
     assert.deepEqual(writes, ["send", "saved", "edit board"]);
     assert.equal(config.getConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID), "board");
+});
+
+test("a review decision brings the chat refresh forward and further activity shares that edit", async () => {
+    const { holder, writes } = fixture();
+    await refreshBoard(holder, "staff");
+    const now = Date.now();
+    markBoardDirty(holder, now);
+    refreshBoardIfDue(holder, now + 12_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(writes, ["send", "saved"]);
+    markBoardDirty(holder, now + 13_000, "review");
+    markBoardDirty(holder, now + 14_000);
+    markBoardDirty(holder, now + 15_000, "review");
+    refreshBoardIfDue(holder, now + 18_000);
+    await new Promise(resolve => setImmediate(resolve));
+    refreshBoardIfDue(holder, now + 75_000);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(writes, ["send", "saved", "edit board"]);
 });
 
 test("only a missing board is replaced, and a disabled or moved board is left alone", async () => {
@@ -100,10 +118,13 @@ test("the shared board fits two waiting reviews with no repeated instructions or
     assert.equal(cards[0].url, review(3).url);
     assert.match(cards[0].description!, /1 endorsement left.*4h/);
     assert.doesNotMatch(cards[0].description!, /then the author|No editor assigned|\/review/);
-    assert.ok(embed.thumbnail?.url.includes("review.png"));
+    assert.ok(embed.thumbnail?.url.includes("board.png"));
     assert.equal(result.files.length, 1);
     assert.deepEqual(result.allowedMentions.parse, []);
-    assert.equal(result.components.length, 1);
+    assert.equal(result.components.length, 2);
+    const picker = JSON.parse(JSON.stringify(result.components[1])).components[0];
+    assert.equal(picker.custom_id, "rb-editors");
+    assert.deepEqual(picker.options.map((o: { value: string }) => o.value), [review(3).id, review(0).id]);
     const row = JSON.parse(JSON.stringify(result.components[0])).components;
     assert.deepEqual(
         row.map((b: { label: string }) => b.label),
@@ -133,10 +154,30 @@ test("a busy board keeps priority order, complete links, a remaining count, deci
     const urls = pages.flatMap((page) => page.embeds.map((embed) => embed.data.url).filter(Boolean));
     assert.deepEqual(urls, many.map((row) => row.url).reverse());
     assert.ok(pages.every((page) => page.embeds.length <= 5 && page.embeds.reduce((n, e) => n + e.length, 0) <= 6000));
-    assert.ok(pages.slice(1).every((page) => !page.files.length && page.components.length === 1));
+    assert.ok(pages.slice(1).every((page) => !page.files.length && page.components.length === 2));
+    for (const page of pages) {
+        const options = JSON.parse(JSON.stringify(page.components.at(-1))).components[0].options as {label: string; value: string}[];
+        assert.ok(options.every(o => o.label.length <= 100));
+        assert.deepEqual(options.map(o => o.value),page.embeds.flatMap(e=>e.data.url ? [e.data.url.split("/").at(-1)] : []));
+    }
     assert.match(body, /Use the Tileable tag[\s\S]*1 reported problem/);
-    assert.equal(result.components.length, 2);
+    assert.equal(result.components.length, 3);
     assert.ok(JSON.stringify(result.components[0]).includes(many[0].id + ":first"));
+});
+
+test("one board card has a direct editor button on that page, absent when assignments are off", async () => {
+    const { getButtons } = await import("../components/buttons/index.js");
+    const { getMenus } = await import("../components/menus/index.js");
+    const single = await boardCard([review(1)], now, [], options);
+    const direct = JSON.parse(JSON.stringify(single.components[0])).components[0];
+    assert.equal(direct.custom_id, "rb-editor|" + review(1).id);
+    assert.equal(direct.label, "Assign editor");
+    assert.ok(getButtons().some(c => c.getID() === "rb-editor" && "queuesTarget" in c && c.queuesTarget));
+    for (const id of ["rb-editors","rb-assign"]) assert.ok(getMenus().some(c => c.getID() === id && "queuesTarget" in c && c.queuesTarget));
+    const more = await boardPages([review(1),review(2),review(3),review(4),review(5)], now, [], options);
+    assert.ok(JSON.stringify(more[1].components).includes("rb-editor|" + review(1).id));
+    const off = await boardCard([review(1)], now, [], { ...options, assignments: false });
+    assert.doesNotMatch(JSON.stringify(off.components), /rb-editor/);
 });
 
 test("more than 25 suggestions remain reachable without adding another row to the shared board", () => {

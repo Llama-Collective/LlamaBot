@@ -3,6 +3,7 @@ import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AnySelectMenuInteraction, ChatInputCommandInteraction } from "discord.js";
+import { ChannelType, MessageFlags, PermissionFlagsBits as P, PermissionsBitField } from "discord.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { BotStateConfigs } from "../features/BotState.js";
@@ -18,6 +19,7 @@ const { ReviewCommand } = await import("../commands/ReviewCommand.js");
 const { EditorButton, EditorMenu } = await import("../review/AssignmentControls.js");
 const { QueueClaimMenu, claimControls, workloads } = await import("../review/QueueClaims.js");
 const { collectRows } = await import("../review/BoardRows.js");
+const { BoardAssignButton, BoardSelectReview, BoardSelectEditor } = await import("../review/BoardAssignment.js");
 
 function fixture() {
     const holder = fakeGuild(["panel", "reviewBoard", "editorAssignments"]);
@@ -78,6 +80,85 @@ function fixture() {
 }
 
 const auto = { action: "automatic", by: "bot" } as const;
+
+function boardFixture() {
+    const { holder, config, review, members } = fixture();
+    const [room, first, page, forum, thread, author, candidate] = Array.from({ length: 7 }, (_, i) => String(1500000000000000000n + BigInt(i)));
+    const item = review(thread);
+    item.fields.setConfig(SubmissionConfigs.AUTHORS, [{ type: AuthorType.DiscordExternal, username: "Alex", id: author, iconURL: "" }]);
+    config.setConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID, room);
+    config.setConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID, first);
+    config.setConfig(GuildConfigs.REVIEW_BOARD_PAGES, { channel: room, board: first, ids: [page] });
+    const user = (id: string) => ({ id, displayName: id === author ? "Alex" : "Sam", user: { id, bot: false },
+        roles: { cache: new Set(["editors"]) }, permissions: new PermissionsBitField() });
+    const member = user(author);
+    members.clear();
+    members.set(author, member);
+    members.set(candidate, user(candidate));
+    const access = new PermissionsBitField(P.ViewChannel | P.SendMessagesInThreads | P.ReadMessageHistory);
+    const guild = holder.getGuild(), guildId = holder.getGuildId();
+    guild.roles.cache.get("staff")!.members.clear();
+    Object.assign(guild, {
+        members: { me: {}, fetch: async ({ user }: { user: string }) => members.get(user) },
+        channels: { fetch: async (id: string) => id === thread ? { id, guildId, parentId: forum, type: ChannelType.PublicThread,
+            isThread: () => true, permissionsFor: () => access } : null },
+    });
+    Object.assign(holder, { getGuild: () => guild, getSubmissionsChannelId: () => forum });
+    const click = async (message: string, command?: { stamp: string; value: string }) => {
+        let response: unknown;
+        const interaction = {
+            guildId, member, memberPermissions: member.permissions, channelId: room, user: member.user,
+            message: { id: message, flags: { has: (flag: number) => !!command && flag === MessageFlags.Ephemeral } },
+            inCachedGuild: () => true, inGuild: () => true, values: [command?.value ?? thread],
+            reply: async (r: { flags: number }) => { assert.equal(r.flags, MessageFlags.Ephemeral); response = r; },
+            deferReply: async (r: { flags: number }) => { assert.equal(r.flags, MessageFlags.Ephemeral); },
+            deferUpdate: async () => { assert.ok(command); },
+            editReply: async (r: unknown) => { response = r; },
+        } as never;
+        if (command) await new BoardSelectEditor().execute(holder, interaction, command.stamp);
+        else if (message === first) await new BoardAssignButton().execute(holder, interaction, thread);
+        else await new BoardSelectReview().execute(holder, interaction);
+        assert.ok(response);
+        return JSON.parse(JSON.stringify(response));
+    };
+    return { first, page, thread, author, candidate, click, item, member, members, holder, access };
+}
+
+test("the public board picks a review, privately offers eligible editors and commits a selected editor once", async () => {
+    const { first, page, thread, candidate, click, item, members } = boardFixture();
+    const pick = await click(first);
+    assert.match(screenText(pick), /Review 1500.*\n.*No editor assigned/s);
+    const menu = pick.components[0].components[0];
+    assert.equal(menu.custom_id, `rb-assign|${thread}/none:0/${item.revision.id}`);
+    assert.deepEqual(menu.options.map((o: { value: string }) => o.value), [`assign:${candidate}`]);
+    assert.equal((await click(page)).components[0].components[0].custom_id, menu.custom_id);
+    assert.equal(item.owner(), "");
+    members.delete(candidate);
+    assert.match(screenText(await click(first)), /Authors can’t review their own/);
+    members.set(candidate, { id: candidate, displayName: "Sam", user: { bot: false }, roles: { cache: new Set(["editors"]) } });
+    const command = { stamp: menu.custom_id.split("|")[1], value: menu.options[0].value };
+    assert.match((await click(page, command)).content, /Assigned to/);
+    assert.equal(item.owner(), candidate);
+    assert.match((await click(page, command)).content, /assignment changed/);
+    assert.equal(item.fields.getConfig(SubmissionConfigs.EDITOR_HISTORY).length, 1);
+    assert.equal((await click(first)).components.length, 0);
+});
+
+test("board choices recheck access, draft, author, workload and board page before changing a review", async () => {
+    for (const reason of ["role", "access", "draft", "capacity", "author", "retired", "closed"]) {
+        const { first, candidate, thread, click, item, member, holder, access } = boardFixture();
+        const menu = (await click(first)).components[0].components[0];
+        if (reason === "role") member.roles.cache.clear();
+        if (reason === "access") access.remove(P.ViewChannel);
+        if (reason === "draft") item.revision.id += "0";
+        if (reason === "closed") item.fields.setConfig(SubmissionConfigs.STATUS, SubmissionStatus.ACCEPTED);
+        if (reason === "capacity") holder.getBotState().setConfig(BotStateConfigs.EDITOR_CAPACITY, { [candidate]: 0 });
+        const answer = reason === "retired" ? await click(thread)
+            : await click(first, { stamp: menu.custom_id.split("|")[1], value: reason === "author" ? "claim" : menu.options[0].value });
+        assert.match(answer.content, /no longer available|draft changed|unavailable|cannot claim/);
+        assert.equal(item.owner(), "");
+    }
+});
 
 test("automatic picks wait for a reviewable submission and skip those already ready to publish", async () => {
     const { rotation, review, sent } = fixture();

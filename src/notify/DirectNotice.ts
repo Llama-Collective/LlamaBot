@@ -10,9 +10,9 @@ import { isThreadQuiet } from "./ThreadQuiet.js";
 import { actionLineText, actionState, statusTell, type ActionState, type StatusChange } from "./StatusNotices.js";
 
 const notices: Record<ActionState | "assignment", Pick<Page, "title" | "tone" | "pose">> = {
-    assignment: { title: "A review for you", pose: "review" },
+    assignment: { title: "A review for you", pose: "assignment" },
     review: { title: "Ready for review", pose: "review" },
-    ready: { title: "Ready to publish", tone: "ready", pose: "done" },
+    ready: { title: "Ready to publish", tone: "ready", pose: "ready" },
     hold: { title: "On hold", tone: "waiting", pose: "hold" },
     accepted: { title: "Published", tone: "ready", pose: "done" },
     rejected: { title: "Submission rejected", tone: "warning", pose: "rejected" },

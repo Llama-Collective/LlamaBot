@@ -1,4 +1,5 @@
 import { buttons, canIllustrate, card, clip, illustrate } from "../ui/Design.js";
+import { BoardAssignButton, BoardSelectReview } from "./BoardAssignment.js";
 import { queueShortcut } from "./ReviewQueue.js";
 import { openWorkload } from "../staff/StaffHome.js";
 import {
@@ -48,6 +49,7 @@ import { decideSuggestion } from "./Suggestions.js";
 
 const REFRESH_MS = 10 * 60_000;
 const SOON_MS = 60_000;
+const REVIEW_MS = 5_000;
 
 export type DecisionArgs = { accept: boolean; submissionId: string; id: string };
 
@@ -63,23 +65,23 @@ export const BoardIds = {
     ),
 } as const;
 
-type BoardClock = { refreshedAt: number; dirtyAt: number | null; queue: WorkQueue };
+type BoardClock = { refreshedAt: number; dueAt: number | null; queue: WorkQueue };
 const clocks = new WeakMap<GuildHolder, BoardClock>();
 
 function clock(holder: GuildHolder): BoardClock {
     let entry = clocks.get(holder);
     if (!entry) {
-        entry = { refreshedAt: 0, dirtyAt: null, queue: new WorkQueue() };
+        entry = { refreshedAt: 0, dueAt: null, queue: new WorkQueue() };
         clocks.set(holder, entry);
     }
     return entry;
 }
 
-/** Something changed in a submission: the board is redrawn within a minute or so. */
-export function markBoardDirty(holder: GuildHolder, now = Date.now()): void {
+/** Coalesce chat. Reviewer actions can bring an existing refresh forward, never push it back. */
+export function markBoardDirty(holder: GuildHolder, now = Date.now(), cause: "activity" | "review" = "activity"): void {
     if (!isFeatureOn(holder, "reviewBoard")) return;
     const entry = clock(holder);
-    if (entry.dirtyAt === null) entry.dirtyAt = now;
+    entry.dueAt = Math.min(entry.dueAt ?? Infinity, now + (cause === "review" ? REVIEW_MS : SOON_MS));
 }
 
 export function isStaff(interaction: Interaction, holder: GuildHolder): boolean {
@@ -111,11 +113,7 @@ export async function boardPages(
     if (options.assignments) controls.push(queueShortcut("assigned", "My reviews"));
     if (options.assignments && options.workload) controls.push(openWorkload());
     const menu = suggestionMenu(rows);
-    const components = [
-        ...(menu ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)] : []),
-        buttons(...controls),
-    ];
-    const header = await illustrate(embed, active ? "review" : "rest", options.art);
+    const header = await illustrate(embed, "board", options.art);
     const cards = waiting.map((row) => reviewEmbed(row, now));
     // A short, consistent stack per post. Reserve the whole header and page count even on follow-on posts.
     const groups = packBySize(
@@ -126,6 +124,13 @@ export async function boardPages(
     if (!groups.length) groups.push([]);
     return groups.map((group, index) => {
         const entries = group.map((i) => cards[i]);
+        const reviews = options.assignments ? group.map(i => waiting[i]) : [];
+        const direct = reviews.length === 1 ? [new BoardAssignButton().getBuilder(reviews[0])] : [];
+        const components = [
+            ...(index === 0 && menu ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)] : []),
+            buttons(...direct, ...controls),
+            ...(reviews.length > 1 ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new BoardSelectReview().getBuilder(reviews))] : []),
+        ];
         const embeds = index === 0 ? [embed, ...entries] : entries;
         if (groups.length > 1) {
             embeds[embeds.length - 1].setFooter({ text: `Review board  ·  ${index + 1} of ${groups.length}` });
@@ -134,7 +139,7 @@ export async function boardPages(
             ...header,
             embeds,
             files: index === 0 ? header.files : [],
-            components: index === 0 ? components : [buttons(...controls)],
+            components,
         };
     });
 }
@@ -190,7 +195,7 @@ export function refreshBoardIfDue(holder: GuildHolder, now = Date.now()): void {
     const channelId = holder.getConfigManager().getConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID);
     if (!channelId) return;
     const entry = clock(holder);
-    const due = now - entry.refreshedAt >= REFRESH_MS || (entry.dirtyAt !== null && now - entry.dirtyAt >= SOON_MS);
+    const due = now - entry.refreshedAt >= REFRESH_MS || (entry.dueAt !== null && now >= entry.dueAt);
     if (!due || entry.queue.inFlight) return;
     refreshBoard(holder, channelId).catch((error) => console.error("Failed to refresh the review board:", error));
 }
@@ -199,7 +204,7 @@ export function refreshBoardIfDue(holder: GuildHolder, now = Date.now()): void {
 export async function refreshBoard(holder: GuildHolder, channelId: Snowflake): Promise<void> {
     const entry = clock(holder);
     await entry.queue.run(async () => {
-        entry.dirtyAt = null;
+        entry.dueAt = null;
         try {
             await writeBoard(holder, channelId);
         } finally {

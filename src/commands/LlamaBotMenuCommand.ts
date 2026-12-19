@@ -1,3 +1,4 @@
+import { markBoardDirty } from "../review/BoardMessage.js";
 import { discordUrl } from "../ui/DiscordLimits.js";
 import { embedGroups } from "../ui/Messages.js";
 import { color } from "../ui/Colors.js";
@@ -192,6 +193,7 @@ export class LlamaBotMenuSelect implements Menu<string> {
                 config.setConfig(SubmissionConfigs.FEEDBACK, next.items);
                 config.setConfig(SubmissionConfigs.MESSAGE_LABELS, next.labels);
                 await submission.save();
+                markBoardDirty(guildHolder, Date.now(), "review");
                 await done(interaction, action === "feedback" ? "Marked as feedback for the post's authors." : "Marked as chatter; it is off the feedback list.");
                 submission.statusUpdated().catch(error => console.error("Failed to redraw the panel:", error));
                 return;

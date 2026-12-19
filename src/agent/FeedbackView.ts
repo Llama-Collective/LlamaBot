@@ -1,8 +1,9 @@
 import { ButtonBuilder, ButtonStyle, type ButtonInteraction } from "discord.js";
-import { button, buttons, page, replacePage, sectionPages, sendPrivatePage, type Page } from "../ui/Design.js";
+import { button, buttons, canIllustrate, page, replacePage, sectionPages, sendPrivatePage, type Page } from "../ui/Design.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { requestHealthScan } from "../health/ArchiveHealth.js";
+import { markBoardDirty } from "../review/BoardMessage.js";
 import type { Button } from "../interface/Button.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
@@ -42,7 +43,7 @@ export function feedbackPage(submission: Submission, requested = 0, now = Date.n
     if (index > 0) nav.push(button(FeedbackIds.list.write(index - 1), "Previous"));
     if (index + 1 < pages) nav.push(button(FeedbackIds.list.write(index + 1), "Next"));
     return {
-        title: open ? `Feedback · ${open} open` : "All feedback addressed", tone: open ? "teal" : "ready",
+        title: open ? `Feedback · ${open} open` : "All feedback addressed", tone: open ? "teal" : "ready", pose: "feedback",
         sections: chunks[index],
         controls: nav.length ? [buttons(...nav)] : [],
         footer: pages > 1 ? `Page ${index + 1} of ${pages}` : undefined,
@@ -50,7 +51,7 @@ export function feedbackPage(submission: Submission, requested = 0, now = Date.n
 }
 
 async function redraw(interaction: ButtonInteraction, submission: Submission, index: number) {
-    await interaction.update(replacePage(await page(feedbackPage(submission, index)), interaction.message));
+    await interaction.update(replacePage(await page(feedbackPage(submission, index), canIllustrate(interaction.appPermissions)), interaction.message));
 }
 
 async function involved(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<Submission | null> {
@@ -111,6 +112,7 @@ export class FeedbackActionButton implements Button<FeedbackActionArgs> {
         if (changed) {
             config.setConfig(SubmissionConfigs.FEEDBACK, items.map(entry => entry.id === args.id ? correctItem(entry, args.action, interaction.user.id, Date.now()) : entry));
             await submission.save();
+            markBoardDirty(guildHolder, Date.now(), "review");
             if (item.report) requestHealthScan(guildHolder);
         }
         await redraw(interaction, submission, Math.floor(Math.max(0, index) / FEEDBACK_PAGE));

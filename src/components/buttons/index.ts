@@ -17,6 +17,7 @@ import { AltTextButton } from "../../health/AltTextView.js";
 import { ReportButton } from "../../health/ProblemReport.js";
 import { TidyButton } from "../../health/HealthReview.js";
 import { EditorButton } from "../../review/AssignmentControls.js";
+import { BoardAssignButton } from "../../review/BoardAssignment.js";
 import { AiEditDecisionButton } from "../../agent/AiEdit.js";
 import { TestWithCreaButton } from "./TestWithCreaButton.js";
 import { PanelDiffButton } from "./PanelDiffButton.js";
@@ -75,6 +76,7 @@ export function getButtons() {
         new ReportButton(),
         new TidyButton(),
         new EditorButton(),
+        new BoardAssignButton(),
         new EditSubmissionButton(),
         new MakeRevisionCurrentButton(),
         new AddAuthorButton(),

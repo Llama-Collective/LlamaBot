@@ -135,7 +135,7 @@ export async function designExamples(art = true) {
             getRevisionById: async () => ({ messageIds: [channel], timestamp: now - day }),
         }),
     } as unknown as Submission;
-    const balance = { state: "open", submission: 82.5, archive: 940 } as const;
+    const balance = { state: "open", submission: 82.5 } as const;
     const panel = async () => (await StarterEmbed.create(submission, undefined, balance)).payload(art);
     data["New submission"] = await panel();
     config.setConfig(C.PENDING_CHANGES, [
@@ -200,7 +200,7 @@ export async function designExamples(art = true) {
     );
     const { creditLine } = await import("../crea/TestingCredits.js");
     data["Test with Crea"] = await page(
-        testingPage("https://example.invalid", Math.floor(now / 1000) + 900, creditLine(balance, "participant")), art
+        testingPage("https://example.invalid", Math.floor(now / 1000) + 900, creditLine(balance, "private")), art
     );
     config.setConfig(C.ON_HOLD, true);
     config.setConfig(C.HOLD_REASON, "Check whether the lamp still switches off after a chunk reload.");
@@ -517,5 +517,15 @@ export async function designExamples(art = true) {
     config.setConfig(C.LOCK_REASON, "An editor is checking the published files.");
     config.setConfig(C.STATUS, SubmissionStatus.ACCEPTED);
     data["Republishing locked"] = await panel();
+    config.setConfig(C.IS_LOCKED, false);
+    config.setConfig(C.STATUS, SubmissionStatus.NEED_ENDORSEMENT);
+    config.setConfig(C.ENDORSERS, []);
+    config.setConfig(C.CREA_RECORD, { id: "AAAAAAAAAAAAAAAAAAAAAA", people: 1, conversations: 0, timelines: 1, lastActivity: now });
+    data["Crea · Manual session"] = await panel();
+    config.setConfig(C.CREA_RECORD, { id: "AAAAAAAAAAAAAAAAAAAAAA", people: 2, conversations: 1, timelines: 2, lastActivity: now });
+    data["Crea · Assistant findings"] = await (await StarterEmbed.create(submission, undefined, balance, {
+        at: now, tried: "Switched the lever on and off.", observed: "The lamp lit at tick 4 and went dark at tick 19.",
+        next: "Move the lever to the other side.", tester: "Alex", revision: "1", conversation: "example",
+    })).payload(art);
     return data;
 }

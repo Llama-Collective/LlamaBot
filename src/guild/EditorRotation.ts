@@ -109,7 +109,7 @@ export class EditorRotation {
     async change(submission: Submission, request: EditorRequest): Promise<string> {
         const result = await this.changes.run(() => this.apply(submission, request));
         if (typeof result === "string") return result;
-        markBoardDirty(this.guildHolder);
+        markBoardDirty(this.guildHolder, Date.now(), "review");
         if (result.from) await clearAssignmentLine(submission, result.from);
         const config = submission.getConfigManager();
         if (result.to && result.to !== request.by && config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR) === result.to) {

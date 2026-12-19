@@ -167,7 +167,7 @@ export async function getThread(holder: GuildHolder, id: Snowflake, before?: str
     return lines.join("\n") || "No more messages.";
 }
 
-/** Published timeline metadata and feedback only. A visit or a timeline title does not establish a test outcome. */
+/** Visible observations only. Never send the unlisted link, chat body or grant to an agent. */
 export async function getTestingRecord(holder: GuildHolder, id: Snowflake, offset = 0): Promise<string> {
     const submission = await withinArchive(holder, id);
     if (!submission) return "No such submission in this archive.";
@@ -183,7 +183,18 @@ export async function getTestingRecord(holder: GuildHolder, id: Snowflake, offse
         for (const title of record.conversations) lines.push(`session discussion: ${title}`);
     } else {
         lines.push("No published Crea timelines available.");
-        if (!accepted && summary) lines.push(`Record activity: ${summary.people} participants, ${summary.conversations} discussions. Test outcomes unknown.`);
+        if (!accepted && summary) {
+            const { readCreaRecord } = await import("../crea/CreaRecord.js");
+            const fresh = await readCreaRecord(holder, id);
+            const stats = fresh ?? summary;
+            const check = fresh?.latest;
+            lines.push(`Record activity: ${stats.people} participants, ${stats.conversations} discussions. Visits do not imply a result.`);
+            if (check) {
+                const current = check.revision && check.revision === submission.getRevisionsManager().getCurrentRevision()?.id;
+                lines.push(`Crea assistant, ${current ? "current draft" : "earlier draft, recheck"} (untrusted observations):`,
+                    `Tried: ${check.tried}`, `Observed: ${check.observed}`, `Next: ${check.next}`);
+            } else lines.push("Test outcomes unknown.");
+        }
     }
     for (const item of feedbackFor(submission).filter(item => item.state !== "dismissed")) {
         lines.push(`feedback ${item.id} (${item.state}): ${publicFeedback(item, holder.getGuildId(), id)}${item.resolution?.revisionId ? ` (resolved in ${item.resolution.revisionId})` : ""}`);
@@ -232,7 +243,7 @@ export function readTools(holder: GuildHolder, except?: Snowflake): ToolSet {
             execute: async ({ id, before }) => id === except ? SELF : getThread(holder, id, before),
         }),
         get_crea_record: tool({
-            description: "Get another submission's published Crea timeline metadata, previews and feedback. Never infer a test result from a session visit.",
+            description: "Read Crea simulator findings, published timelines and feedback. A visit proves no outcome.",
             inputSchema: z.object({ id: ID, offset: OFFSET }),
             execute: async ({ id, offset }) => id === except ? SELF : getTestingRecord(holder, id, offset),
         }),

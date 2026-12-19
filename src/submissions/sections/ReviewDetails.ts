@@ -12,6 +12,7 @@ import { RenameButton } from "../../components/buttons/RenameButton.js";
 import { PublishButton } from "../../components/buttons/PublishButton.js";
 import { TestWithCreaButton } from "../../components/buttons/TestWithCreaButton.js";
 import { cachedTestingCredits, creditLine, refreshTestingCredits, type TestingCredits } from "../../crea/TestingCredits.js";
+import { refreshCreaRecord } from "../../crea/CreaRecord.js";
 import type { GuildHolder } from "../../GuildHolder.js";
 import type { Button } from "../../interface/Button.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
@@ -106,7 +107,7 @@ export function reviewDetails(submission: Submission, extras: PanelExtras, acces
     group("Review", review, reviewers.join("\n"), access.staff ? part("assignment")[0] : undefined);
     group("Suggestions", [...part("prereview"), ...(!rejected ? part("pending") : [])]);
     if (draft && editable && TestWithCreaButton.shown(submission.getGuildHolder())) {
-        const line = creditLine(balance, access.staff ? "staff" : "participant");
+        const line = creditLine(balance, "private");
         group("Optional testing", [], line ? "-# " + line : "", new TestWithCreaButton().getBuilder());
     }
     if (editable && access.publish && submission.isPublishable()) {
@@ -132,8 +133,9 @@ export class ReviewDetailsButton implements Button<void> {
         if (!submission) return;
         const edit = canEditSubmission(interaction, submission);
         const refresh = edit ? refreshTestingCredits(submission) : null;
+        if (edit && submission.getConfigManager().getConfig(C.CREA_RECORD)) void refreshCreaRecord(holder, submission.getId());
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        if (edit && await dismissOldBotRequests(submission).catch(() => false)) markBoardDirty(holder);
+        if (edit && await dismissOldBotRequests(submission).catch(() => false)) markBoardDirty(holder, Date.now(), "review");
         const extras = await renderPanelSections(submission);
         const access = {
             edit,
@@ -149,8 +151,7 @@ export class ReviewDetailsButton implements Button<void> {
             // A slow credit lookup must never replace a menu the user already opened.
             const version = sent.editedTimestamp;
             void refresh.then(async (credits) => {
-                const audience = access.staff ? "staff" : "participant";
-                if (creditLine(initial, audience) === creditLine(credits, audience)) return;
+                if (creditLine(initial, "private") === creditLine(credits, "private")) return;
                 if ((await interaction.fetchReply()).editedTimestamp === version)
                     await interaction.editReply(await render(credits));
             }).catch(() => console.warn("Could not update testing credits in Post tools."));

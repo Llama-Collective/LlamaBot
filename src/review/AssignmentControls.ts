@@ -1,4 +1,4 @@
-import { card } from "../ui/Design.js";
+import { canIllustrate, card, clip, illustrate } from "../ui/Design.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import {
     ActionRowBuilder, MessageFlags, StringSelectMenuBuilder, escapeMarkdown,
@@ -48,12 +48,16 @@ function change(submission: Submission, interaction: RepliableInteraction, actio
     });
 }
 
-async function showEditors(holder: GuildHolder, interaction: ToolInteraction, submission: Submission) {
+export async function showEditors(holder: GuildHolder, interaction: ToolInteraction | AnySelectMenuInteraction, submission: Submission,
+    board?: { manage: boolean; menu: EditorMenu["getBuilder"] }) {
     const config = submission.getConfigManager();
     const current = config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR);
     const history = config.getConfig(SubmissionConfigs.EDITOR_HISTORY);
     const draft = submission.getRevisionsManager().getCurrentRevision()?.id ?? "none";
     const lines = [current ? `Assigned to <@${current}>` : "No editor assigned"];
+    if (board) {
+        lines.unshift(`**${escapeMarkdown(clip(config.getConfig(SubmissionConfigs.NAME) || "Submission", 130))}**  ·  <#${submission.getId()}>`, "");
+    }
     if (history.length) lines.push("\n**Recent changes**");
     for (const event of history.slice(-3).reverse()) {
         const actor = event.by === "bot" ? "LlamaBot" : `<@${event.by}>`;
@@ -63,7 +67,7 @@ async function showEditors(holder: GuildHolder, interaction: ToolInteraction, su
         lines.push(`<t:${Math.floor(event.at / 1000)}:R> · ${actor} · ${ACTIVITY[event.action]} · ${from}${to}${note}`);
     }
     const components: ActionRowBuilder<StringSelectMenuBuilder>[] = [];
-    const canChange = !current || current === interaction.user.id || isModerator(interaction) || isAdmin(interaction);
+    const canChange = !current || current === interaction.user.id || (board?.manage ?? (isModerator(interaction) || isAdmin(interaction)));
     if (current && !canChange) lines.push("The assigned editor or a moderator can hand off this review.");
     if (canChange && isOpenStatus(config.getConfig(SubmissionConfigs.STATUS))) {
         const channel = await submission.getSubmissionChannel(true);
@@ -72,18 +76,22 @@ async function showEditors(holder: GuildHolder, interaction: ToolInteraction, su
             const mayClaim = interaction.inCachedGuild() && isEditor(interaction, holder)
                 && holder.getEditorRotation().canReview(submission, channel, interaction.member);
             const others = choices.filter(choice => choice.id !== interaction.user.id || !!current);
-            const menu = new EditorMenu().getBuilder(`${assignmentStamp(current, history)}/${draft}`, current, others, mayClaim);
+            const stamp = `${assignmentStamp(current, history)}/${draft}`;
+            const menu = board ? board.menu(stamp, current, others, mayClaim) : new EditorMenu().getBuilder(stamp, current, others, mayClaim);
             if (menu.options.length) components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
-            if (!others.length) lines.push("\nNo other editors are available.");
+            if (!others.length && !mayClaim && !current) lines.push("\nNo eligible editor has room right now. Authors can’t review their own submission.");
+            else if (!others.length && !mayClaim) lines.push("\nNo other editors are available.");
+            else if (!others.length) lines.push("\nYou’re the only available editor for this review.");
             else lines.push("\n**Available editors**", ...others.slice(0,4).map(person => {
                 const usage = person.limit === null ? person.active : `${person.active}/${person.limit}`;
                 return `<@${person.id}>  ·  ${usage} open${person.interested ? "  ·  Subscribed" : ""}`;
             }));
-            if (mayClaim && !current) lines.push("\nYou can volunteer while assignments are paused.");
+            if (mayClaim && !current && capacityOf(holder, interaction.user.id).limit === 0)
+                lines.push("\nYou can volunteer while assignments are paused.");
         }
     }
-    const embed = card("Review assignment","blue",lines.join("\n"));
-    await interaction.editReply({ embeds:[embed], components, allowedMentions:{parse:[]} });
+    const embed = card(current ? "Manage editor" : "Assign editor", "blue", lines.join("\n"));
+    await interaction.editReply({ ...await illustrate(embed, "assignment", canIllustrate(interaction.appPermissions)), components });
 }
 
 export class EditorButton implements Button<void> {
