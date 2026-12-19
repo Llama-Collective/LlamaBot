@@ -1,10 +1,12 @@
+import { editMessage } from "../ui/Outbound.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { Message } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
 
-export const MESSAGE_LIMIT = 5;
+/** Shared by every staff account, including administrators, across channels and restarts. */
+export const MESSAGE_LIMIT = 30;
 export const REMOVAL_WINDOW = 10 * 60_000;
 export class RemovalDenied extends Error {}
 
@@ -16,7 +18,7 @@ export class RemovalDenied extends Error {}
 async function reserve<T>(holder: GuildHolder, kind: "messages" | "retraction", count: number, work: () => Promise<T>): Promise<T> {
     const cap = kind === "messages" ? MESSAGE_LIMIT : 1;
     const rule = kind === "messages"
-        ? `This server allows at most ${cap} message deletions every 10 minutes.`
+        ? `Staff can delete up to ${cap} messages every 10 minutes across this server.`
         : "This server allows one archive retraction every 10 minutes.";
     if (!Number.isSafeInteger(count) || count < 1 || count > cap) throw new RemovalDenied(rule);
     const file = path.join(holder.getGuildFolder(), `removal-${kind}.json`);
@@ -72,7 +74,7 @@ export function guardedRetraction<T>(holder: GuildHolder, work: () => Promise<T>
     return reserve(holder, "retraction", 1, work);
 }
 
-/** All non-move guild deletions go through this one path. Never delete a thread by deleting its root. */
+/** Every staff-selected deletion, including a selection of bot messages, spends the same allowance. */
 export async function removeMessages(holder: GuildHolder, messages: readonly Message[]): Promise<number> {
     if (!messages.length) return 0;
     if (messages.some(message => message.guildId !== holder.getGuildId() || message.id === message.channelId || message.hasThread)) {
@@ -88,10 +90,16 @@ export async function removeMessages(holder: GuildHolder, messages: readonly Mes
     });
 }
 
-/** Trim obsolete bot output if there is room. Otherwise retire just the bot's own outdated text in place. */
+/** Automatic cleanup of our own tracked output only. Never take message IDs from a staff request here. */
 export async function retireOutput(holder: GuildHolder, message: Message, text: string): Promise<void> {
-    if (message.guildId !== holder.getGuildId() || message.author.id !== holder.getBot().client.user?.id ||
-        message.webhookId || message.id === message.channelId || message.hasThread) return;
-    if (await removeMessages(holder, [message]).catch(() => 0)) return;
-    await message.edit({ content: text, embeds: [], components: [], attachments: [], allowedMentions: { parse: [] } });
+    const botId = holder.getBot().client.user?.id;
+    if (!botId || message.guildId !== holder.getGuildId() || message.author.id !== botId ||
+        message.webhookId || message.id === message.channelId || message.hasThread || message.pinned) return;
+    try {
+        await message.delete();
+        return;
+    } catch (error) {
+        if ((error as { code?: number })?.code === 10008) return; // already gone
+    }
+    await editMessage(message, { content: text, embeds: [], components: [], attachments: [], allowedMentions: { parse: [] } });
 }

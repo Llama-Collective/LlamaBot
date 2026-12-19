@@ -1,5 +1,4 @@
 import { color } from "../ui/Colors.js";
-import { MESSAGE_LIMIT, removeMessages } from "./RemovalLimits.js";
 import { ActionRowBuilder, Attachment, ButtonBuilder, ButtonInteraction, EmbedBuilder, Message, MessageFlags, Snowflake } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -90,8 +89,11 @@ export class AntiSpamSystem {
         }
     }
 
-    private async removeIfAllowed(message: Message, context: string): Promise<boolean> {
-        return removeMessages(this.guildHolder, [message]).then(count => count === 1, () => {
+    /** Only the spam detector calls this, for its own prompts or the account it is processing. */
+    private async removeIfAllowed(message: Message, context: string, authorId = this.guildHolder.getBot().client.user?.id): Promise<boolean> {
+        if (!authorId || message.guildId !== this.guildHolder.getGuildId() || message.author.id !== authorId ||
+            message.id === message.channelId || message.pinned || message.hasThread || message.webhookId || message.system) return false;
+        return message.delete().then(() => true, () => {
             console.warn("Skipped message removal in", context);
             return false;
         });
@@ -336,7 +338,11 @@ export class AntiSpamSystem {
                 }
 
                 const msg = await channel.messages.fetch(messageId).catch(() => null);
-                if (!msg) {
+                if (!msg || msg.guildId !== this.guildHolder.getGuildId() || msg.channelId !== channelId || msg.id !== messageId) {
+                    continue;
+                }
+                if (msg.author.id !== userData.id) {
+                    await this.removeIfAllowed(msg, 'spam warning cleanup');
                     continue;
                 }
 
@@ -352,7 +358,7 @@ export class AntiSpamSystem {
                     }
                 }
 
-                await this.removeIfAllowed(msg, 'spam timeout cleanup');
+                await this.removeIfAllowed(msg, 'spam timeout cleanup', userData.id);
             }
 
             userData.messagesToDeleteOnTimeout = [];
@@ -405,7 +411,7 @@ export class AntiSpamSystem {
         const embed = new EmbedBuilder()
             .setColor(color.warning)
             .setTitle(embedTitle)
-            .setDescription(text.join('\n'));
+            .setDescription(truncateStringWithEllipsis(text.join('\n'), 4096));
 
         const modChannel = await guild.channels.fetch(this.guildHolder.getConfigManager().getConfig(GuildConfigs.MOD_LOG_CHANNEL_ID)).catch(() => null);
         if (modChannel && modChannel.isSendable()) {
@@ -456,7 +462,7 @@ export class AntiSpamSystem {
                 return false;
             }
 
-            await this.removeIfAllowed(message, 'multichannel spam cleanup');
+            await this.removeIfAllowed(message, 'multichannel spam cleanup', message.author.id);
 
             if (pendingSpamUser.state === 'timing_out') {
                 return true;
@@ -501,7 +507,7 @@ export class AntiSpamSystem {
                 return false;
             }
 
-            await this.removeIfAllowed(message, 'pending spam cleanup');
+            await this.removeIfAllowed(message, 'pending spam cleanup', message.author.id);
 
             if (pendingSpamUser.state === 'timing_out') {
                 return true;
@@ -532,7 +538,7 @@ export class AntiSpamSystem {
         if (userData.attachmentsAllowedState === AttachmentsState.WARNED) {
             const pendingUser = this.getOrCreatePendingSpamUser(message.author.id);
             pendingUser.messageRefs.add(this.getMessageRef(message));
-            await this.removeIfAllowed(message, 'warned spam cleanup');
+            await this.removeIfAllowed(message, 'warned spam cleanup', userData.id);
             await this.timeoutUserForSpam(userData);
             return true;
         }
@@ -544,7 +550,8 @@ export class AntiSpamSystem {
 
     public async handleHoneypotMessage(message: Message): Promise<boolean> {
         const honeypotChannelId = this.guildHolder.getConfigManager().getConfig(GuildConfigs.HONEYPOT_CHANNEL_ID);
-        if (!honeypotChannelId || message.channel.id !== honeypotChannelId) {
+        if (!honeypotChannelId || message.channel.id !== honeypotChannelId || message.guildId !== this.guildHolder.getGuildId() ||
+            message.author.bot || message.webhookId || message.system) {
             return false;
         }
 
@@ -584,20 +591,17 @@ export class AntiSpamSystem {
                 return true;
             }
 
-            let deletedMessages = Number(await this.removeIfAllowed(message, 'honeypot trigger'));
-            // A timeout can still stop spam after the shared removal allowance runs out.
+            let deletedMessages = Number(await this.removeIfAllowed(message, 'honeypot trigger', message.author.id));
+            // Only recent messages from the member who triggered the timeout.
             if (deletedMessages) {
                 for (const channel of guild.channels.cache.values()) {
-                    if (deletedMessages >= MESSAGE_LIMIT) break;
                     if (!channel.isTextBased() || channel.isThread()) continue;
                     const fetched = await channel.messages.fetch({ limit: 100, cache: false }).catch(() => null);
                     if (!fetched) continue;
-                    const candidates = [...fetched.values()].filter(m => m.id !== message.id && m.author.id === message.author.id &&
-                        m.createdTimestamp > Date.now() - 60 * 60_000 && !m.hasThread).slice(0, MESSAGE_LIMIT - deletedMessages);
-                    if (!candidates.length) continue;
-                    const removed = await removeMessages(this.guildHolder, candidates).catch(() => 0);
-                    deletedMessages += removed;
-                    if (removed !== candidates.length) break;
+                    for (const candidate of fetched.values()) {
+                        if (candidate.id !== message.id && candidate.createdTimestamp > Date.now() - 60 * 60_000 &&
+                            await this.removeIfAllowed(candidate, 'honeypot cleanup', message.author.id)) deletedMessages++;
+                    }
                 }
             }
 
