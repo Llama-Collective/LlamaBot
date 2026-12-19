@@ -128,6 +128,15 @@ export type PendingPayload =
 /** When each person last looked at the submission (their last panel visit or message), for "since you last looked". */
 export type LastLooked = Record<Snowflake, { at: number; revisionId: Snowflake | null }>;
 
+/** Only the latest public edit, so file and metadata changes are visible even when the text did not change. */
+export type ReviewChange = {
+    at: number;
+    by: Snowflake | null;
+    subject: "Files" | "Images" | "Draft" | "Credits" | "Tags" | "Channel" | "Title" | "Relations" | "Timelines";
+    summary: string;
+    messageId?: Snowflake;
+};
+
 /** A staff-visible handoff record. Older submissions can have an assigned editor without any history. */
 export type EditorChange = {
     at: number;

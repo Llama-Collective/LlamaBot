@@ -1,3 +1,5 @@
+import { prepareReviewEdit } from "../../review/ReviewChange.js";
+import { isFeatureOn } from "../../features/Features.js";
 import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, AttachmentBuilder, EmbedBuilder, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
@@ -167,7 +169,8 @@ export class AddImageModal implements Modal {
         }
 
         const isFirstTime = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) === null;
-        const currentImages = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) ?? [];
+        const save = prepareReviewEdit(submission, interaction.user.id, "Images");
+        const currentImages = [...(submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) ?? [])];
         const ordinalClamped = Math.min(Math.max(1, ordinal), currentImages.length + 1);
         currentImages.splice(ordinalClamped - 1, 0, imageObj);
         submission.getConfigManager().setConfig(SubmissionConfigs.IMAGES, currentImages);
@@ -180,7 +183,7 @@ export class AddImageModal implements Modal {
             return
         }
 
-        await submission.save();
+        await save();
 
         await SetImagesMenu.sendImagesMenuAndButton(submission, interaction, true);
 
@@ -206,20 +209,21 @@ export class AddImageModal implements Modal {
         const row = new ActionRowBuilder().addComponents(editDescriptionButton);
 
 
+        const previewOnly = isFeatureOn(guildHolder, "panel");
         const upload = await interaction.followUp({
             content: message,
             embeds: [embed],
             files: [file],
             components: [row as any],
             allowedMentions: { parse: [] },
-            flags: MessageFlags.SuppressNotifications
+            flags: previewOnly ? MessageFlags.Ephemeral : MessageFlags.SuppressNotifications,
         })
 
-        if (upload.embeds.length === 1) {
+        if (!previewOnly && upload.embeds.length === 1) {
             const uploaded = upload.embeds[0];
             if (uploaded && uploaded.image?.url) {
                 (imageObj as Image).processedUrl = uploaded.image.url;
-                submission.save();
+                await submission.save();
             }
         }
 

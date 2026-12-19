@@ -1,5 +1,5 @@
 import { ButtonBuilder, ButtonInteraction, ButtonStyle } from "discord.js";
-import { changeReply } from "../../notify/ChangeReplies.js";
+import { editReceipt } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { canEditSubmission, replyEphemeral } from "../../utils/Util.js";
@@ -36,7 +36,7 @@ export class SkipAttachmentsButton implements Button {
             return;
         } else {
             submission.getConfigManager().setConfig(SubmissionConfigs.ATTACHMENTS, []);
-            await interaction.reply(changeReply(guildHolder, {
+            await interaction.reply(editReceipt(guildHolder, {
                 content: `<@${interaction.user.id}> skipped setting other attachments for this submission. You can still add attachments later.`,
             }));
         }

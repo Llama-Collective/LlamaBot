@@ -6,6 +6,7 @@ import { test, type TestContext } from "node:test";
 import { MessageFlags, type ButtonInteraction, type ModalSubmitInteraction, type AnySelectMenuInteraction } from "discord.js";
 import type { Menu } from "../interface/Menu.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
+import { SubmissionStatus } from "./SubmissionStatus.js";
 import { RevisionType } from "./Revision.js";
 import type { Submission as SubmissionType } from "./Submission.js";
 
@@ -344,6 +345,30 @@ test("Since you looked highlights the changed draft once without fetching old te
     assert.match(panel, /p-view/);
     assert.match(panel, /p-since/);
     assert.doesNotMatch(panel, /p-history|p-restore|p-diff/);
+});
+
+test("post-setup draft edits get one public summary without private instructions, duplicate saves or old text", async t => {
+    const f = await fixture(t, true);
+    const first = await edit(f.submission, null, "Earlier draft");
+    f.submission.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.NEED_ENDORSEMENT);
+    const updated = await saveDraft(f.submission, {
+        type: RevisionType.LLM, parentRevision: first.id, timestamp: Date.now(), records: {description: "Changed copy"}, styles:{}, references: [],
+    }, {by: editor, source: "ai-edit", summary: "Private instruction to shorten"});
+    assert.equal(f.controls.sent, 2);
+    const change = (await f.readConfig()).review_change;
+    assert.equal(change.by, editor);
+    assert.equal(change.subject, "Draft");
+    const content = (f.messages.get(change.messageId) as unknown as {content: string}).content;
+    assert.match(content, /edited the draft’s description/);
+    assert.doesNotMatch(content, /Private|Earlier|Changed copy/);
+    const repeat = await edit(f.submission, updated.id, "Changed copy");
+    assert.equal(repeat.id, updated.id);
+    await refreshDraft(f.submission);
+    await assert.rejects(edit(f.submission, first.id, "Stale"), DraftChanged);
+    assert.equal(f.controls.sent, 2);
+    assert.equal((await f.readConfig()).revisions.length, 1);
+    assert.deepEqual((await f.reload()).getConfigManager().getConfig(SubmissionConfigs.REVIEW_CHANGE), change);
+    assert.equal((await fs.readdir(f.files)).length, 1);
 });
 
 test("a summary made from the sections that changed", () => {

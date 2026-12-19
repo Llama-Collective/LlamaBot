@@ -5,7 +5,7 @@ import { fakeGuild } from "../testing/FakeGuild.js";
 import { routeNotice, THREAD_DAILY_CAP } from "./NoticePolicy.js";
 import type { NoticeCategory } from "./Notifier.js";
 
-const EVERY: NoticeCategory[] = ["panel", "status", "assignment", "subscribers", "revision", "crea", "activity", "upload", "upload-prompt", "publish", "archive-log", "comments", "autolookup", "chat", "thanks", "moderation", "dictionary", "command-output", "import", "move-convo", "digest"];
+const EVERY: NoticeCategory[] = ["panel", "status", "assignment", "subscribers", "revision", "crea", "activity", "upload", "upload-prompt", "review-change", "publish", "archive-log", "comments", "autolookup", "chat", "thanks", "moderation", "dictionary", "command-output", "import", "move-convo", "digest"];
 
 test("with quietBot off everything is posted and nothing is counted", () => {
     const guild = fakeGuild([]);
@@ -35,6 +35,8 @@ test("past the daily cap a thread's posts are dropped and counted as defects; th
     assert.equal(counts.current.threads[thread], THREAD_DAILY_CAP + 2);
     assert.equal(counts.current.capped, 1);
     assert.equal(counts.current.categories.revision, THREAD_DAILY_CAP);
+    assert.equal(routeNotice(guild, "review-change", thread), "post");
+    assert.equal(routeNotice(guild, "review-change", thread, true), "drop");
 });
 
 test("a thread an editor quietened keeps only the panel and the archive's own posts", () => {

@@ -23,17 +23,22 @@ export type AssignmentView = {
     seen: "new" | "current" | "changed";
 };
 
-export function assignmentView(id: string, history: readonly EditorChange[], looked: LastLooked, revision: string | null): AssignmentView {
+/** An edit can change what a reviewer must check without changing the draft's text token. */
+export function changedSince(look: LastLooked[string] | undefined, revision: string | null, editedAt = 0): boolean {
+    return !look || look.revisionId !== revision || look.at < editedAt;
+}
+
+export function assignmentView(id: string, history: readonly EditorChange[], looked: LastLooked, revision: string | null, editedAt?: number): AssignmentView {
     const last = history.at(-1);
     const since = last?.to === id ? last.at : null;
     const look = looked[id];
     if (!look || (since !== null && look.at < since)) return { id: id || null, since, seen: "new" };
-    return { id, since, seen: look.revisionId === revision ? "current" : "changed" };
+    return { id, since, seen: changedSince(look, revision, editedAt) ? "changed" : "current" };
 }
 
 export function assignmentLine(view: AssignmentView): string {
     if (!view.id) return "No editor assigned";
-    const activity = view.seen === "changed" ? "draft changed since last look" : view.seen === "current" ? "viewed this draft" : "awaiting first look";
+    const activity = view.seen === "changed" ? "changed since last look" : view.seen === "current" ? "viewed this draft" : "awaiting first look";
     return `Editor <@${view.id}> · ${activity}`;
 }
 

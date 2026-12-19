@@ -35,6 +35,8 @@ export type NoticeCategory =
     | "upload"
     /** The temporary reply asking what to do with an upload in a submission thread. */
     | "upload-prompt"
+    /** One public receipt for a saved edit to a reviewable submission. */
+    | "review-change"
     /** The archive post: its thread, its continuation and upload messages, and its mirrored comments. */
     | "publish"
     /** The archive's update and retraction log channel. */

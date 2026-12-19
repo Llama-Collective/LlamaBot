@@ -1,5 +1,6 @@
+import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { ActionRowBuilder, ForumChannel, Interaction, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
-import { changeReply } from "../../notify/ChangeReplies.js";
+import { editReceipt } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { canEditSubmission, canSetPrivilegedTags, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
@@ -100,7 +101,8 @@ export class SetTagsMenu implements Menu {
             }
         });
 
-        if (added.length || removed.length) {
+        const save = prepareReviewEdit(submission, interaction.user.id, "Tags");
+        if (tagsUnset || added.length || removed.length) {
             submission.getConfigManager().setConfig(SubmissionConfigs.TAGS, Array.from(newTagIds).map(tagId => {
                 const tag = availableTags.find(t => t.id === tagId);
                 return {
@@ -121,8 +123,12 @@ export class SetTagsMenu implements Menu {
         }
 
         if (str.length) {
-            await interaction.reply(changeReply(guildHolder, `<@${interaction.user.id}> ${str.join(' and ')} to tags`))
-            await submission.statusUpdated()
+            await interaction.reply(editReceipt(guildHolder, `<@${interaction.user.id}> ${str.join(' and ')} to tags`))
+        }
+        if (tagsUnset || str.length) {
+            if (!str.length) await acknowledgeSilently(interaction);
+            await save();
+            await submission.statusUpdated();
         }
 
         if (tagsUnset) {

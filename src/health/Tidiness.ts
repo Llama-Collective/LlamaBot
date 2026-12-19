@@ -1,3 +1,4 @@
+import { prepareReviewEdit } from "../review/ReviewChange.js";
 import { randomUUID } from "node:crypto";
 import { ChannelType, MessageFlags } from "discord.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -51,7 +52,9 @@ async function editDraft(holder: GuildHolder, change: Extract<Tidy, { kind: "sec
         if (!tag || !tags.some(item => item.name === change.from)) throw new Error(STALE);
         const next = tags.filter(item => item.name !== change.from);
         if (!next.some(item => item.id === tag.id)) next.push({ name: tag.name, id: tag.id });
+        const save = prepareReviewEdit(submission, editor, "Tags");
         config.setConfig(SubmissionConfigs.TAGS, next);
+        await save();
     } else {
         if (!Object.hasOwn(holder.getSchema().properties ?? {}, change.to) || !Object.hasOwn(revision.records, change.from)
             || JSON.stringify(revision.records[change.from]) !== JSON.stringify(data.records[change.from])) throw new Error(STALE);

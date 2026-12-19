@@ -1,3 +1,4 @@
+import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { authorControl, authorPage, extraAuthor, removedExtraAuthors } from "../AuthorControls.js";
 import { navigationButtons, optionText } from "./PickerPages.js";
 import { requireLimit, SELECT_OPTIONS } from "../../ui/DiscordLimits.js";
@@ -137,7 +138,9 @@ export class SetAuthorsMenu implements Menu {
         currentAuthors = [...currentAuthors.filter((author) => !removed.includes(author)), ...added];
         currentAuthors = await reclassifyAuthors(guildHolder, currentAuthors);
 
+        const save = prepareReviewEdit(submission, interaction.user.id, "Credits");
         submission.getConfigManager().setConfig(SubmissionConfigs.AUTHORS, currentAuthors);
+        await save();
 
         await SetAuthorsMenu.sendAuthorsMenuAndButton(submission, interaction, true);
         await this.announceChanges(submission, interaction, added, removed);
@@ -163,10 +166,12 @@ export class SetAuthorsMenu implements Menu {
             return;
         }
         await interaction.deferUpdate();
+        const save = prepareReviewEdit(submission, interaction.user.id, "Credits");
         submission.getConfigManager().setConfig(
             SubmissionConfigs.AUTHORS,
             current.filter((person) => !removed.includes(person))
         );
+        await save();
         await SetAuthorsMenu.sendAuthorsMenuAndButton(submission, interaction, true);
         await this.announceChanges(submission, interaction, [], removed);
         submission.checkReview();

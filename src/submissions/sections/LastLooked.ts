@@ -1,3 +1,5 @@
+import { lastReviewChange } from "../../review/ReviewChange.js";
+import { changedSince } from "../../review/AssignmentRules.js";
 import type { Snowflake } from "discord.js";
 import { isFeatureOn } from "../../features/Features.js";
 import type { Submission } from "../Submission.js";
@@ -25,7 +27,7 @@ export function recordLook(submission: Submission, userId: Snowflake, now: numbe
     const assigned = isFeatureOn(submission.getGuildHolder(), "editorAssignments") && config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR) === userId;
     if (assigned) markBoardDirty(submission.getGuildHolder());
     const shown = assigned || config.getConfig(SubmissionConfigs.ENDORSERS).some(endorser => endorser.id === userId);
-    if (shown && (!previous || previous.revisionId !== revisionId || now - previous.at > STALE_LOOK_MS)) schedulePanelRedraw(submission);
+    if (shown && (!previous || changedSince(previous, revisionId, lastReviewChange(submission)?.at) || now - previous.at > STALE_LOOK_MS)) schedulePanelRedraw(submission);
 }
 
 /**

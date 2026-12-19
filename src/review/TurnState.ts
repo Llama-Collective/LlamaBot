@@ -1,3 +1,6 @@
+import type { ReviewChange } from "../submissions/SubmissionState.js";
+import { changedSince } from "./AssignmentRules.js";
+
 /**
  * Whose turn it is on a submission (plan §11.6.2, decision 29): one state derived from what is recorded, never set by
  * hand, shown first in the panel (§11.3 F) and, later, on the staff review board. Pure: it reads a plain snapshot
@@ -39,6 +42,7 @@ export type TurnSnapshot = {
     /** Files posted in the thread and not yet adopted or dismissed. */
     candidates: readonly { at: number }[];
     /** When each person last looked (panel visit or message), and the revision that was current then. */
+    reviewChange?: ReviewChange | null;
     lastLooked: Readonly<Record<string, { at: number; revisionId: string | null }>>;
     now: number;
 };
@@ -101,7 +105,7 @@ export function deriveTurn(snapshot: TurnSnapshot): TurnState {
     const otherPending = snapshot.pendingChanges.filter(change => !authors.has(change.forUser));
     const outstanding = Math.max(0, snapshot.endorsementsRequired - snapshot.endorsersGiven.length);
     const current = snapshot.currentRevision;
-    const unseen = current === null ? 0 : snapshot.endorsersGiven.filter(id => snapshot.lastLooked[id]?.revisionId !== current.id).length;
+    const unseen = current === null ? 0 : snapshot.endorsersGiven.filter(id => changedSince(snapshot.lastLooked[id], current.id, snapshot.reviewChange?.at)).length;
 
     // Everything outstanding, whoever owes it; the line's own reason is moved to the front below.
     const needs: string[] = [];

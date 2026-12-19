@@ -1,3 +1,5 @@
+import { lastReviewChange } from "../../review/ReviewChange.js";
+import { changedSince } from "../../review/AssignmentRules.js";
 import { GuildConfigs } from "../../config/GuildConfigs.js";
 import { getAuthorsString } from "../../utils/AuthorUtils.js";
 import { registerPanelSection } from "../PanelSections.js";
@@ -6,7 +8,7 @@ import { countedEndorsers } from "../SubmissionRules.js";
 
 /**
  * The panel's reviewers line (plan §11.3 G): endorsements given and needed, each endorser with when they last looked
- * and whether the post has changed since (the current revision is not the one they saw).
+ * and whether the text, files or other details have changed since.
  */
 registerPanelSection({
     id: "reviewers",
@@ -19,11 +21,12 @@ registerPanelSection({
         const counted = countedEndorsers(endorsers, config.getConfig(SubmissionConfigs.AUTHORS), submission.getGuildHolder().getConfigManager().getConfig(GuildConfigs.SELF_ENDORSEMENT_DISALLOWED));
         const looked = config.getConfig(SubmissionConfigs.LAST_LOOKED);
         const current = submission.getRevisionsManager().getCurrentRevision()?.id ?? null;
+        const editedAt = lastReviewChange(submission)?.at;
         const people = endorsers.map(endorser => {
             const name = getAuthorsString([endorser]);
             const look = looked[endorser.id];
             if (!look) return name;
-            const changed = current !== null && look.revisionId !== current;
+            const changed = changedSince(look, current, editedAt);
             return `${name} looked <t:${Math.floor(look.at / 1000)}:R>${changed ? " (changed since)" : ""}`;
         });
         const tally = required > 0 ? `${counted.length}/${required}` : `${counted.length}`;

@@ -1,5 +1,6 @@
+import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { ActionRowBuilder, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
-import { changeReply } from "../../notify/ChangeReplies.js";
+import { editReceipt } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { canEditSubmission, escapeDiscordString, formatSize, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
@@ -197,7 +198,8 @@ export class AddAttachmentModal implements Modal {
             }
         }
 
-        const currentAttachments = submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? [];
+        const save = prepareReviewEdit(submission, interaction.user.id, "Files");
+        const currentAttachments = [...(submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? [])];
         const ordinalClamped = Math.min(Math.max(1, ordinal), currentAttachments.length + 1);
         currentAttachments.splice(ordinalClamped - 1, 0, attachmentObj);
 
@@ -234,7 +236,7 @@ export class AddAttachmentModal implements Modal {
             }
         }
 
-        await submission.save();
+        await save();
 
         await SetAttachmentsMenu.sendAttachmentsMenuAndButton(submission, interaction, true);
 
@@ -247,7 +249,7 @@ export class AddAttachmentModal implements Modal {
         const editDescriptionButton = new EditInfoMultipleButton().getBuilder(false);
         const row = new ActionRowBuilder().addComponents(editDescriptionButton);
 
-        await interaction.followUp(changeReply(guildHolder, {
+        await interaction.followUp(editReceipt(guildHolder, {
             content: truncateStringWithEllipsis(message, 2000),
             flags: [MessageFlags.SuppressEmbeds],
             allowedMentions: { parse: [] },
@@ -259,7 +261,7 @@ export class AddAttachmentModal implements Modal {
             let warningMessage = `⚠️ **Warning:** The attachment you just added is quite large (over ${formatSize(sizeWarningThreshold)}):\n`;
             warningMessage += `- ${escapeDiscordString(attachmentObj.name)} (${formatSize(attachmentObj.size)})\n`;
             warningMessage += `\nLarge attachments may contribute to Github's rate limits. Consider optimizing them or using external hosting services for very large files (EG mediafire or YouTube).`;
-            await interaction.followUp(changeReply(guildHolder, {
+            await interaction.followUp(editReceipt(guildHolder, {
                 content: warningMessage,
                 flags: [MessageFlags.SuppressEmbeds],
                 allowedMentions: { parse: [] },

@@ -54,6 +54,7 @@ export function reviewPreview(submission: Submission, snapshot: TurnSnapshot): B
     const thread = `https://discord.com/channels/${submission.getGuildHolder().getGuildId()}/${submission.getId()}`;
     const message = (id?: string) => (id && /^\d{15,20}$/.test(id) ? `${thread}/${id}` : undefined);
     const draft = snapshot.currentRevision;
+    const change = snapshot.reviewChange;
     // An unfinished link, mention or internal reference makes a poor excerpt.
     const summary = draft?.description?.split(/\r?\n/).find((line) => line.trim() && !/https?:|<[@#]|{{|^#|```/.test(line));
     return {
@@ -64,6 +65,7 @@ export function reviewPreview(submission: Submission, snapshot: TurnSnapshot): B
         description: summary && clip(summary, 150),
         draft: message(draft?.messageId),
         checklist: message(cfg.getConfig(C.STATUS_MESSAGE_ID)),
+        change: change && change.at >= (draft?.at ?? 0) ? { subject: change.subject, at: change.at, url: message(change.messageId) } : undefined,
     };
 }
 
@@ -90,7 +92,7 @@ export function reviewEmbed(row: BoardRow, now: number): EmbedBuilder {
     const progress = [
         need && "**" + need + "**",
         age && (stuck ? `**${age}**` : age),
-        row.assignment?.seen === "changed" && "Edited",
+        row.assignment?.seen === "changed" && "Needs another look",
     ]
         .filter(Boolean)
         .join("  ·  ");
@@ -102,6 +104,9 @@ export function reviewEmbed(row: BoardRow, now: number): EmbedBuilder {
         .filter(Boolean)
         .join("  ·  ");
     const details = [who, summary, preview.files && clip(preview.files, 110)].filter(Boolean).join("\n");
-    const actions = [progress, [editor, links].filter(Boolean).join("  ·  ")].filter(Boolean).join("\n");
+    const change = preview.change;
+    const label = change && text(change.subject, 24) + " updated";
+    const recent = change && `${change.url && postUrl.test(change.url) ? `[${label}](<${change.url}>)` : label} <t:${Math.floor(change.at / 1000)}:R>`;
+    const actions = [progress, recent, [editor, links].filter(Boolean).join("  ·  ")].filter(Boolean).join("\n");
     return embed.setDescription([details, actions].filter(Boolean).join("\n\n") || "Needs review");
 }

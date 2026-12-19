@@ -11,12 +11,14 @@ import { answerEphemeral, type Answerable } from "../interaction/Reply.js";
 import { routeNotice } from "./NoticePolicy.js";
 import { Notifier } from "./Notifier.js";
 
-/**
- * Replies that say what someone just changed ("<@x> added author …"). Today
- * they are public in the thread; once an archive turns quietBot on they go only to the person who acted (plan §11.2
- * rule 3, §16.7: `activity` is never posted; the panel shows the change). The words stay the same;
- * only who sees them changes. With quietBot off every helper here gives back exactly what the caller passed.
- */
+/** The panel gives reviewers a compact public notice. Only the person editing needs the detailed receipt. */
+export function privateReceipt(holder: GuildHolder): boolean {
+    return changesArePrivate(holder) || isFeatureOn(holder, "panel");
+}
+
+export function editReceipt(holder: GuildHolder, options: string | InteractionReplyOptions) {
+    return privateReceipt(holder) ? privateReply(options) : options;
+}
 
 /** Whether replies announcing a change are shown only to the person who made it. */
 export function changesArePrivate(holder: GuildHolder): boolean {
@@ -28,7 +30,10 @@ export function changesArePrivate(holder: GuildHolder): boolean {
  * the same message shown only to the person who acted, mentioning nobody (embeds stay suppressed where they were).
  */
 export function changeReply(holder: GuildHolder, options: string | InteractionReplyOptions): string | InteractionReplyOptions {
-    if (!changesArePrivate(holder)) return options;
+    return changesArePrivate(holder) ? privateReply(options) : options;
+}
+
+function privateReply(options: string | InteractionReplyOptions): InteractionReplyOptions {
     const base: InteractionReplyOptions = typeof options === "string" ? { content: options } : options;
     const suppressEmbeds = suppressesEmbeds(base.flags);
     return {
@@ -61,7 +66,7 @@ export async function postActivity(
     channel: Channel,
     options: MessageCreateOptions & { content: string },
 ): Promise<void> {
-    if (routeNotice(holder, "activity", channel.id) === "post") {
+    if (!privateReceipt(holder) && routeNotice(holder, "activity", channel.id) === "post") {
         await Notifier.send("activity", channel, options);
         return;
     }

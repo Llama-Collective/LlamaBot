@@ -1,5 +1,5 @@
 import { ButtonBuilder, ButtonInteraction, ButtonStyle } from "discord.js";
-import { changeReply } from "../../notify/ChangeReplies.js";
+import { editReceipt } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { canEditSubmission, replyEphemeral } from "../../utils/Util.js";
@@ -33,7 +33,7 @@ export class SkipImagesButton implements Button {
             return;
         } else {
             submission.getConfigManager().setConfig(SubmissionConfigs.IMAGES, []);
-            await interaction.reply(changeReply(guildHolder, {
+            await interaction.reply(editReceipt(guildHolder, {
                 content: `<@${interaction.user.id}> skipped setting images for this submission. You can still add images later.`,
             }));
         }

@@ -35,6 +35,10 @@ export class SetDescriptionButton implements Button {
 
         const data = taskID.length > 0 ? await guildHolder.getBot().getTempDataStore().getEntry(taskID) : null;
         const attachmentSetTaskData = data ? data.data as AttachmentAskDescriptionData : null;
+        if (taskID && (!attachmentSetTaskData || attachmentSetTaskData.areImages !== isImage)) {
+            await replyEphemeral(interaction, "This selection expired. Open the file picker again.");
+            return;
+        }
         const currentAttachments: BaseAttachment[] = submission.getConfigManager().getConfig(isImage ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS) || [];
 
         let attachmentIndex: number = -1;

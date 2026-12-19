@@ -1,3 +1,4 @@
+import { prepareReviewEdit } from "../review/ReviewChange.js";
 import { checkedInteraction } from "../interaction/CheckedInteraction.js";
 import { card } from "../ui/Design.js";
 import { beginTool, type ToolInteraction } from "../interaction/ToolInput.js";
@@ -114,8 +115,9 @@ export async function reviewCreaPublish(guildHolder: GuildHolder, interaction: T
         }
         const choice: CreaPublishChoice = { ...person, role: isAdmin(component) ? "admin" : "editor",
             leaveOut: component.customId === ids.all ? [] : leaveOut, at: Date.now() };
+        const save = prepareReviewEdit(submission, component.user.id, "Timelines");
         submission.getConfigManager().setConfig(SubmissionConfigs.CREA_PUBLISH, choice);
-        await submission.save();
+        await save();
         await interaction.editReply({ content: "Confirmed. Crea is making the copy…", components: [], embeds: [] });
         let outcome: string;
         try {

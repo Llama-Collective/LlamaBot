@@ -1,3 +1,4 @@
+import { prepareReviewEdit } from "../review/ReviewChange.js";
 import { editableText } from "../ui/DiscordLimits.js";
 import { clip } from "../ui/Design.js";
 import {
@@ -72,12 +73,13 @@ export class AltTextModal implements Modal<string> {
         const submission = await authorSubmission(holder, interaction);
         if (!submission) return;
         const images = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) ?? [];
+        const save = prepareReviewEdit(submission, interaction.user.id, "Images");
         if (imageVersion(images) !== version || !confirmAltText(submission, version, imageFields(submission).map((_, i) => interaction.fields.getTextInputValue(`image-${i}`)))) {
             await answerEphemeral(interaction, "The images or their descriptions changed. Open Alt text again to review them.");
             return;
         }
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        await submission.save();
+        await save();
         await interaction.editReply("Saved the image descriptions for the next publish.");
         await submission.statusUpdated();
     }

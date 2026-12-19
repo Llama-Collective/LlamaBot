@@ -1,3 +1,4 @@
+import { draftChange, reviewStarted, saveReviewChange } from "../review/ReviewChange.js";
 import { editExactMessage as editMessage } from "../ui/Outbound.js";
 import { retireOutput } from "../support/RemovalLimits.js";
 import { MessageFlags, RESTJSONErrorCodes, SnowflakeUtil, type Message, type Snowflake } from "discord.js";
@@ -20,16 +21,39 @@ export type NewRevision = Omit<Revision, "id" | "messageIds" | "by" | "summary" 
 
 /** Replace the one draft. parentRevision is only the expected edit token and never a history link. */
 export async function saveDraft(submission: Submission, input: NewRevision, meta: RevisionMeta): Promise<Revision> {
+    let reviewSummary = "";
+    let unchanged = false;
     const draft = await submission.getRevisionsManager().updateDraft(input.parentRevision, async current => {
+        const delta = describeChange(current?.records ?? null, input.records);
+        if (current && reviewStarted(submission) && (meta.by || meta.source === "trivial" || meta.source === "extraction")) {
+            const reordered = JSON.stringify(Object.keys(current.records)) !== JSON.stringify(Object.keys(input.records));
+            const formatting = JSON.stringify(current.styles) !== JSON.stringify(input.styles);
+            if (delta === "no text changes" && !reordered && !formatting && JSON.stringify(current.references) === JSON.stringify(input.references)) {
+                // A resubmitted form must not invalidate review visits or outstanding proposals.
+                unchanged = true;
+                return { draft: current, async rollback() {}, async finish() {} };
+            }
+            if (delta !== "no text changes") {
+                reviewSummary = meta.source === "trivial" ? "corrected typos or formatting in the draft" : draftChange(delta);
+            } else if (reordered || formatting) {
+                reviewSummary = reordered ? "reordered the draft sections" : "updated the draft formatting";
+            }
+        }
         const changed: Revision = {
             records: input.records, references: input.references, styles: input.styles,
             type: input.type, timestamp: input.timestamp, parentRevision: null,
             id: SnowflakeUtil.generate().toString(), messageIds: [],
             ...(meta.by ? { by: meta.by } : {}), source: meta.source,
-            summary: meta.summary ?? describeChange(current?.records ?? null, input.records),
+            summary: meta.summary ?? delta,
         };
         return display(submission, changed, current?.messageIds ?? []);
     });
+    if (unchanged) return draft;
+    if (reviewSummary) {
+        // updateDraft has already committed the new text and its Discord messages.
+        await saveReviewChange(submission, { by: meta.by, subject: "Draft", summary: reviewSummary })
+            .catch(() => console.warn("Could not save the draft change notice."));
+    }
     runRevisionHooks(submission, draft, meta);
     return draft;
 }

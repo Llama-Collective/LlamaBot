@@ -1,3 +1,6 @@
+import { changeLine, lastReviewChange } from "../../review/ReviewChange.js";
+import { MAX_DESCRIPTION, splitText } from "../../review/MessagePacking.js";
+import { clip } from "../../ui/Design.js";
 import { ButtonBuilder, ButtonInteraction, ButtonStyle, EmbedBuilder, MessageFlags } from "discord.js";
 import type { GuildHolder } from "../../GuildHolder.js";
 import type { Button } from "../../interface/Button.js";
@@ -44,8 +47,16 @@ export class PanelSinceButton implements Button {
             const change = previous.revisionId ? "The draft changed" : "The first draft is ready";
             const when = `<t:${Math.floor(current.timestamp / 1000)}:R>`;
             const who = current.by ? ` by <@${current.by}>` : "";
-            const summary = current.summary ? `\nLast edit${who} · ${current.summary.replaceAll("\n", " ").slice(0, 200)}` : "";
+            const summary = current.summary ? `\nLast edit${who} · ${clip(current.summary.replaceAll("\n", " "), 200)}` : "";
             sections.push(`**${change}** · ${when}${summary}\nUse **View post** to read it.`);
+        }
+
+        const latest = lastReviewChange(submission);
+        if (latest && latest.at > since && (latest.subject !== "Draft" || !current || current.id === previous.revisionId)) {
+            const link = latest.messageId && /^\d{15,20}$/.test(latest.messageId)
+                ? `[Latest change](<https://discord.com/channels/${guildHolder.getGuildId()}/${submission.getId()}/${latest.messageId}>)`
+                : "**Latest change**";
+            sections.push(`${link} · <t:${Math.floor(latest.at / 1000)}:R>\n${changeLine(latest)}`);
         }
 
         // Files posted in the thread since then.
@@ -62,8 +73,8 @@ export class PanelSinceButton implements Button {
         const resolved = feedback.filter(item => item.at <= since && item.resolvedAt !== undefined && item.resolvedAt > since);
         if (opened.length > 0 || resolved.length > 0) {
             const lines = [
-                ...opened.slice(0, LISTED).map(item => `- new ${item.kind === "question" ? "question" : "feedback"} from <@${item.authorId}>: ${item.text.slice(0, 150)}${item.state === "open" ? "" : ` (${item.state})`}`),
-                ...resolved.slice(0, LISTED).map(item => `- ${item.state}: ${item.text.slice(0, 150)}`),
+                ...opened.slice(0, LISTED).map(item => `- new ${item.kind === "question" ? "question" : "feedback"} from <@${item.authorId}>: ${clip(item.text, 150)}${item.state === "open" ? "" : ` (${item.state})`}`),
+                ...resolved.slice(0, LISTED).map(item => `- ${item.state}: ${clip(item.text, 150)}`),
             ];
             sections.push(`**Feedback**\n${lines.join("\n")}`);
         }
@@ -71,9 +82,9 @@ export class PanelSinceButton implements Button {
         if (sections.length === 1) {
             sections.push("Nothing has changed.");
         }
-        let text = sections.join("\n\n");
-        if (text.length > 4096) text = `${text.slice(0, 4095)}…`;
-        await sendEmbeds(interaction, [new EmbedBuilder().setColor(PANEL_COLOR).setTitle("Since you looked").setDescription(text)]);
+        const embeds = splitText(sections.join("\n\n"), MAX_DESCRIPTION).map((text, index) =>
+            new EmbedBuilder().setColor(PANEL_COLOR).setTitle(index ? "Since you looked · continued" : "Since you looked").setDescription(text));
+        await sendEmbeds(interaction, embeds);
         recordLook(submission, interaction.user.id);
     }
 }

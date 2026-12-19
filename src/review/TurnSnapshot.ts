@@ -1,3 +1,4 @@
+import { lastReviewChange } from "./ReviewChange.js";
 import { SnowflakeUtil } from "discord.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { feedbackFor } from "../agent/FeedbackAccess.js";
@@ -75,6 +76,7 @@ export async function readTurnSnapshot(submission: Submission, now: number = Dat
         pendingChanges: agent ? pendingChanges(submission) : [],
         candidates: isFeatureOn(holder, "fileCandidates") ? config.getConfig(SubmissionConfigs.CANDIDATES).filter(candidate => candidate.state === "open") : [],
         lastLooked: config.getConfig(SubmissionConfigs.LAST_LOOKED),
+        reviewChange: lastReviewChange(submission),
         now,
     };
 }

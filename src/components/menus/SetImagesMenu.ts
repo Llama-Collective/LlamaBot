@@ -1,3 +1,5 @@
+import { prepareReviewEdit } from "../../review/ReviewChange.js";
+import { isFeatureOn } from "../../features/Features.js";
 import { fileChoices } from "./PickerPages.js";
 import { requireLimit } from "../../ui/DiscordLimits.js";
 import { embedImageUrl } from "../../crea/PreviewImage.js";
@@ -165,6 +167,7 @@ export class SetImagesMenu implements Menu {
         }).catch(() => { });
 
         const isFirstTime = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) === null;
+        const save = prepareReviewEdit(submission, interaction.user.id, "Images");
         submission.getConfigManager().setConfig(SubmissionConfigs.IMAGES, newImages);
 
         try {
@@ -174,7 +177,7 @@ export class SetImagesMenu implements Menu {
             await interaction.editReply('Error processing image: ' + error.message);
             return
         }
-        await submission.save();
+        await save();
         await this.sendImagesMenuAndButton(submission, interaction, true);
 
         const files = [];
@@ -199,16 +202,18 @@ export class SetImagesMenu implements Menu {
 
         const row = newImages.length ? new ActionRowBuilder().addComponents(new EditInfoMultipleButton().getBuilder(true)) : null;
 
+        const previewOnly = isFeatureOn(submission.getGuildHolder(), "panel");
         const uploaded = await interaction.followUp({
             content: newImages.length === 0 ? `<@${interaction.user.id}> marked this submission as containing no images` : `<@${interaction.user.id}> set main image${newImages.length > 1 ? 's' : ''} for submission`,
             embeds,
             files,
-            flags: [MessageFlags.SuppressNotifications],
+            flags: previewOnly ? MessageFlags.Ephemeral : MessageFlags.SuppressNotifications,
+
             allowedMentions: { parse: [] },
             components: row ? [row as any] : [],
         }).catch(() => null);
 
-        if (uploaded && uploaded.embeds.length === newImages.length) {
+        if (!previewOnly && uploaded && uploaded.embeds.length === newImages.length) {
             for (let i = 0; i < newImages.length; i++) {
                 const uploadedAttachmentEmbed = uploaded.embeds[i];
                 if (uploadedAttachmentEmbed && uploadedAttachmentEmbed.title === clip(escapeDiscordString(newImages[i].name) || "Image", 256) && uploadedAttachmentEmbed.image?.url) {
@@ -216,7 +221,7 @@ export class SetImagesMenu implements Menu {
                     image.processedUrl = uploadedAttachmentEmbed.image.url;
                 }
             }
-            submission.save();
+            await submission.save();
         }
 
         await submission.statusUpdated();

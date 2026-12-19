@@ -1,3 +1,4 @@
+import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { editableText } from "../../ui/DiscordLimits.js";
 import { authorControl, authorIndex } from "../AuthorControls.js";
 import { LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
@@ -90,7 +91,7 @@ export class AuthorModal implements Modal {
             .setRequired(true)
 
         const orderLabel = new LabelBuilder()
-            .setLabel('Author ordinal:')
+            .setLabel('Position in credits')
             .setTextInputComponent(orderInput);
 
 
@@ -110,7 +111,7 @@ export class AuthorModal implements Modal {
         if (!submission) return;
 
         const isFirstTime = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) === null;
-        let authors = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) ?? await submission.getPotentialAuthorsFromMessageContent() ?? [];
+        let authors = [...(submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) ?? await submission.getPotentialAuthorsFromMessageContent() ?? [])];
         const existingAuthorIndex = authorIndex(authors, key);
         const existingAuthor = existingAuthorIndex !== -1 ? authors[existingAuthorIndex] : null;
         if (key.length && !existingAuthor) {
@@ -175,10 +176,6 @@ export class AuthorModal implements Modal {
         }
 
         if (existingAuthor) {
-            newAuthor = {
-                ...existingAuthor,
-                ...newAuthor,
-            }
 
             // remove old author from the list
             authors.splice(existingAuthorIndex, 1);
@@ -201,20 +198,15 @@ export class AuthorModal implements Modal {
 
         authors = await reclassifyAuthors(guildHolder, authors);
 
+        const save = prepareReviewEdit(submission, interaction.user.id, "Credits");
         submission.getConfigManager().setConfig(SubmissionConfigs.AUTHORS, authors);
+        await save();
 
         const channel = await submission.getSubmissionChannel();
         if (!channel) {
             replyEphemeral(interaction, 'Submission channel not found. Please try again later.');
             return;
         }
-        // channel.send({
-        //     content: `<@${interaction.user.id}> edited author: ${getAuthorsString([newAuthor])}${newAuthor.reason ? ` with reason: ${newAuthor.reason}` : ''}`,
-        //     flags: MessageFlags.SuppressNotifications
-        // });
-
-        // make changelog
-
         if (existingAuthor) {
             const changes = [];
             if (existingAuthorIndex !== newIndex) {

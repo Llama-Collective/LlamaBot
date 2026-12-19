@@ -34,7 +34,7 @@ function boardRow(submission: Submission, snapshot: TurnSnapshot, categories: Re
         turn: turn.turn,
         line: turn.line,
         assignment: assignments
-            ? assignmentView(assigned, history, snapshot.lastLooked, snapshot.currentRevision?.id ?? null)
+            ? assignmentView(assigned, history, snapshot.lastLooked, snapshot.currentRevision?.id ?? null, snapshot.reviewChange?.at)
             : undefined,
         waitingSince: turn.waitingSince,
         needsEndorsement: snapshot.endorsementsRequired > snapshot.endorsersGiven.length && snapshot.missingSettings.length === 0 && snapshot.currentRevision !== null,

@@ -1,3 +1,4 @@
+import { reviewStarted, saveReviewChange, titleChange } from "../review/ReviewChange.js";
 import { AnyThreadChannel, Snowflake } from "discord.js";
 import { refreshDraft } from "./RevisionPosting.js";
 import { getDiscordAuthorsFromIDs } from "../utils/AuthorLookup.js";
@@ -75,21 +76,19 @@ export class SubmissionAuthors {
     }
 
     public async handleThreadUpdate(oldThread: AnyThreadChannel, newThread: AnyThreadChannel) {
-        // check if name changed
-        if (oldThread.name !== newThread.name) {
-            this.submission.getConfigManager().setConfig(SubmissionConfigs.NAME, newThread.name);
+        if (oldThread.name !== newThread.name) await this.rename(oldThread.name, newThread.name, null);
+    }
 
-            const channel = await this.submission.getSubmissionChannel();
-            if (!channel) {
-                return; // No channel found, cannot update thread name
-            }
-
-            // update status
-            await this.submission.statusUpdated();
-            // update revisions
-            await this.submission.refreshDraft();
+    /** Discord echoes the bot's rename through threadUpdate. Only the first observation updates the draft. */
+    public async rename(old: string, name: string, by: Snowflake | null) {
+        const config = this.submission.getConfigManager();
+        if (config.getConfig(SubmissionConfigs.NAME) === name) return;
+        config.setConfig(SubmissionConfigs.NAME, name);
+        if (reviewStarted(this.submission)) {
+            await saveReviewChange(this.submission, { by, subject: "Title", summary: titleChange(old, name) });
         }
-
+        await this.submission.statusUpdated();
+        await this.submission.refreshDraft();
     }
 
     public async refreshDraft() {

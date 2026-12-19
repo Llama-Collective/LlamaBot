@@ -1,3 +1,4 @@
+import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { editableText } from "../../ui/DiscordLimits.js";
 import { embedImageUrl } from "../../crea/PreviewImage.js";
 import { clip, color } from "../../ui/Design.js";
@@ -7,7 +8,7 @@ import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { canEditSubmission, deepClone, escapeDiscordString, replyEphemeral, truncateFileName, truncateStringWithEllipsis } from "../../utils/Util.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
-import { AttachmentAskDescriptionData, BaseAttachment } from "../../submissions/Attachment.js";
+import { AttachmentAskDescriptionData } from "../../submissions/Attachment.js";
 import { SetDescriptionButton } from "../buttons/SetDescriptionButton.js";
 import { SkipDescriptionButton } from "../buttons/SkipDescriptionButton.js";
 import { SetAttachmentsMenu } from "../menus/SetAttachmentsMenu.js";
@@ -39,7 +40,7 @@ export class AttachmentInfoModal implements Modal {
             .setRequired(true);
 
         const nameLabel = new LabelBuilder()
-            .setLabel('Attachment Name:')
+            .setLabel('Name')
             .setTextInputComponent(nameInput);
 
         const descriptionInput = new TextInputBuilder()
@@ -51,7 +52,7 @@ export class AttachmentInfoModal implements Modal {
             .setRequired(false);
 
         const descriptionLabel = new LabelBuilder()
-            .setLabel('Attachment Description:')
+            .setLabel('Description')
             .setTextInputComponent(descriptionInput);
 
         const orderInput = new TextInputBuilder()
@@ -62,7 +63,7 @@ export class AttachmentInfoModal implements Modal {
             .setRequired(true)
 
         const orderLabel = new LabelBuilder()
-            .setLabel('Ordinal:')
+            .setLabel('Position in list')
             .setTextInputComponent(orderInput);
 
 
@@ -88,7 +89,12 @@ export class AttachmentInfoModal implements Modal {
 
         const taskData = taskID.length > 0 ? await guildHolder.getBot().getTempDataStore().getEntry(taskID) : null;
         const attachmentSetTaskData = taskData ? taskData.data as AttachmentAskDescriptionData : null;
-        const currentAttachments: BaseAttachment[] = submission.getConfigManager().getConfig(isImage ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS) || [];
+        if (taskID && (!attachmentSetTaskData || attachmentSetTaskData.areImages !== isImage)) {
+            await replyEphemeral(interaction, "This selection expired. Open the file picker again.");
+            return;
+        }
+        const selected = submission.getConfigManager().getConfig(isImage ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS) ?? [];
+        const currentAttachments = selected.map(file => ({...file}));
         const toSetAttachments = attachmentSetTaskData ? attachmentSetTaskData.toSet : currentAttachments;
         let foundAttachmentIndex: number = -1;
         let foundAttachment = null;
@@ -106,7 +112,7 @@ export class AttachmentInfoModal implements Modal {
         const name = interaction.fields.getTextInputValue('nameInput');
         const description = (interaction.fields.getTextInputValue('descriptionInput') || '').replace(/\n/g, ' ').trim();
         const ordinal = parseInt(interaction.fields.getTextInputValue('orderInput')) || 0;
-        const ordinalClamped = Math.min(Math.max(1, ordinal), toSetAttachments.length + 1);
+        const ordinalClamped = Math.min(Math.max(1, ordinal), toSetAttachments.length);
         if (description.length > 300) {
             replyEphemeral(interaction, 'Description cannot exceed 300 characters!');
             return;
@@ -120,11 +126,13 @@ export class AttachmentInfoModal implements Modal {
         const newName = editedFileName(foundAttachment.name, name);
         const renamed = newName !== foundAttachment.name;
 
-        if (!renamed && foundAttachment.description === description && ordinalClamped === foundAttachmentIndex + 1) {
+        if (!renamed && (foundAttachment.description ?? "") === description && ordinalClamped === foundAttachmentIndex + 1) {
             replyEphemeral(interaction, 'No changes were made to the attachment info.');
             return;
         }
 
+        if (!attachmentSetTaskData && interaction.isFromMessage()) await interaction.deferUpdate();
+        const save = prepareReviewEdit(submission, interaction.user.id, isImage ? "Images" : "Files");
         const oldFile = deepClone(foundAttachment);
         foundAttachment.name = newName;
         foundAttachment.description = description;
@@ -180,12 +188,6 @@ export class AttachmentInfoModal implements Modal {
                 }
             }
         } else if (currentAttachments.includes(foundAttachment)) {
-            if (isImage) {
-                submission.getConfigManager().setConfig(SubmissionConfigs.IMAGES, currentAttachments);
-            } else {
-                submission.getConfigManager().setConfig(SubmissionConfigs.ATTACHMENTS, currentAttachments);
-            }
-
             if (renamed) {
                 // rename the file on disk
                 if (isImage) {
@@ -195,7 +197,9 @@ export class AttachmentInfoModal implements Modal {
                 }
             }
 
-            await submission.save();
+            submission.getConfigManager().setConfig(isImage ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS, currentAttachments);
+            await save();
+            await submission.statusUpdated();
 
             if (interaction.isFromMessage()) {
                 await (new EditInfoMultipleButton()).sendAttachmentEditButtons(submission, isImage, interaction);

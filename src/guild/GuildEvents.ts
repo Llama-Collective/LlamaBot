@@ -310,8 +310,8 @@ export class GuildEvents {
             const submissionId = newThread.id;
             try {
                 const submission = await this.guildHolder.getSubmissionsManager().getSubmission(submissionId);
-                if (submission) {
-                    await submission.handleThreadUpdate(oldThread, newThread);
+                if (submission && oldThread.name !== newThread.name) {
+                    await submission.run(() => submission.handleThreadUpdate(oldThread, newThread));
                 }
             } catch (e) {
                 console.error('Error handling submission thread deletion:', e);

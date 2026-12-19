@@ -5,6 +5,7 @@ import { MessageFlags, type AnyThreadChannel, type ButtonInteraction, type Messa
 import { ConfigManager } from "../config/ConfigManager.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import { AuthorType } from "../submissions/Author.js";
 import type { Submission } from "../submissions/Submission.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
 import { splitCustomId } from "../components/CustomIds.js";
@@ -15,7 +16,7 @@ import { outbound } from "../ui/Outbound.js";
 import { page } from "../ui/Design.js";
 const { captureMessage } = await import("./CandidateCapture.js");
 const { UploadPromptButton } = await import("./CandidateComponents.js");
-const { addCandidate, candidatesView, dismissCandidate } = await import("./CandidatesView.js");
+const { addCandidate, candidatesView, dismissCandidate, replaceCandidate } = await import("./CandidatesView.js");
 const { askAboutUpload, currentUpload, leaveUploadOut, reconcileUploadPrompts, retireQuietPrompts, uploadRemoved } =
     await import("./UploadPrompt.js");
 
@@ -26,9 +27,11 @@ const first = "400000000000000004",
     second = "400000000000000005";
 
 let guildCounter = 100000000000000100n;
+const designer = { id: actor, type: AuthorType.DiscordInGuild, username: "sol", displayName: "Sol", iconURL: "" } as const;
 function fixture() {
-    const holder = fakeGuild(["fileCandidates", "quietBot"], String(++guildCounter));
+    const holder = fakeGuild(["panel", "fileCandidates", "quietBot"], String(++guildCounter));
     const cfg = new ConfigManager("never-written.json");
+    cfg.setConfig(C.AUTHORS, [designer]);
     const guildId = holder.getGuildId();
     const deleted: string[] = [],
         edited: string[] = [],
@@ -158,7 +161,44 @@ function fixture() {
     };
 }
 
-test("one silent reply per new human batch, no replay or starter, quiet threads and old lookups stay silent", async () => {
+test("only credited authors get questions, even if the uploader owns the thread and can edit it", async () => {
+    const f = fixture();
+    const other = "900000000000000009";
+    for (const [i, authors] of [
+        null,
+        [],
+        [{ ...designer, id: other }],
+        [{ ...designer, dontDisplay: true }],
+        [{ type: AuthorType.Unknown, username: designer.username } as const],
+    ].entries()) {
+        f.cfg.setConfig(C.AUTHORS, authors);
+        await runMessageHooks(f.sub, f.source(String(BigInt(first) + BigInt(i)), 1));
+    }
+    assert.equal(f.replies.length, 0);
+    assert.equal(f.files().length, 5);
+    assert.ok(f.files().every((file) => file.state === "open" && !file.promptId));
+    f.cfg.setConfig(C.AUTHORS, [designer, { ...designer, id: other }]);
+    const input = f.source("800000000000000008", 1);
+    Object.assign(input.author, { id: other });
+    await runMessageHooks(f.sub, input);
+    assert.equal(f.replies.length, 1);
+    const [prompt] = f.sent.values();
+    assert.ok(currentUpload(f.sub, prompt, input.id));
+    f.cfg.setConfig(C.AUTHORS, [designer]);
+    assert.equal(currentUpload(f.sub, prompt, input.id), false);
+    await f.refresh();
+    assert.deepEqual(f.deleted, [prompt.id]);
+    assert.ok(f.files().every((file) => file.state === "open" && !file.promptId));
+});
+
+test("a visible Discord credit from a legacy submission still gets the upload question", async () => {
+    const f = fixture();
+    f.cfg.setConfig(C.AUTHORS, [{ ...designer, type: "discord-in-server" }] as never);
+    await runMessageHooks(f.sub, f.source());
+    assert.equal(f.replies.length, 1);
+});
+
+test("one silent reply per new author batch, no replay or starter, quiet threads and old lookups stay silent", async () => {
     const f = fixture();
     const input = f.source();
     await runMessageHooks(f.sub, input);
@@ -238,6 +278,41 @@ test("the choice checks edit access, opens only that upload, and leaves unrelate
     assert.equal(await leaveUploadOut(f.sub, b, second, actor), true);
     assert.deepEqual(f.deleted, [a.id, b.id]);
     assert.ok(f.files().every((c) => !c.promptId));
+});
+
+test("a replacement gets one durable notice, independent of decisions about the other upload", async () => {
+    const f = fixture();
+    const notices: string[] = [];
+    Object.assign(f.thread, {
+        isSendable: () => true,
+        send: async ({ content }: { content: string }) => {
+            notices.push(content);
+            return { id: "900000000000000019" };
+        },
+    });
+    f.cfg.setConfig(C.STATUS, SubmissionStatus.NEED_ENDORSEMENT);
+    f.cfg.setConfig(C.ATTACHMENTS, [
+        { id: "previous", name: "earlier.litematic", contentType: "application/octet-stream" },
+    ] as never);
+    await runMessageHooks(f.sub, f.source());
+    const [a, b] = f.files();
+    const { interaction } = f.click([...f.sent.values()][0]);
+    const replace = () => replaceCandidate(interaction, f.sub, { messageId: first }, a.id, "previous");
+    const process = f.sub.processAttachments;
+    f.sub.processAttachments = async () => {
+        f.sub.processAttachments = process;
+        throw Error("unavailable");
+    };
+    await replace();
+    assert.equal(notices.length, 0);
+    assert.equal(f.cfg.getConfig(C.ATTACHMENTS)?.[0].id, "previous");
+    await replace();
+    assert.deepEqual(notices, ["<@" + actor + "> replaced `earlier.litematic` with `upload-4-0.litematic`."]);
+    assert.equal(f.deleted.length, 0);
+    await replace();
+    await dismissCandidate(interaction, f.sub, { messageId: first }, b.id);
+    assert.equal(notices.length, 1);
+    assert.deepEqual(f.deleted, [a.promptId]);
 });
 
 test("add and dismiss retire the question only on the final decision, including after reload", async () => {

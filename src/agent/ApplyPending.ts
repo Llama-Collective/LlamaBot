@@ -1,3 +1,4 @@
+import { prepareReviewEdit } from "../review/ReviewChange.js";
 import { ChannelType, type ForumChannel, type GuildForumTag, type Interaction, type Snowflake } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { canEditSubmission, canSetPrivilegedTags } from "../permissions/Permissions.js";
@@ -20,8 +21,8 @@ import { tagReferencesInSubmissionRecords } from "../utils/ReferenceUtils.js";
 /**
  * Applies a confirmed change (decision 68) exactly as the button or menu the person would otherwise press: the same
  * permission checks (canEditSubmission, and canSetPrivilegedTags for privileged tags), the same settings written, the
- * same processing of images and attachments, then the panel redrawn and the review checked. Nothing is posted in the
- * thread here: the panel shows the result, and History shows revisions. Each function returns what to tell the person.
+ * same processing of images and attachments, then the panel redrawn and the review checked. A confirmed edit after
+ * setup gets the same short thread notice as a picker edit. The detailed receipt goes to the person who confirmed.
  */
 
 /** Applies the change for the person who confirmed it; the answer to show them. */
@@ -33,9 +34,9 @@ export async function applyPending(interaction: Interaction, submission: Submiss
             if (!open) return { ok: false, message: "Those questions are already answered. Your choices are unchanged." };
             return applyChecklist(interaction, submission, open);
         }
-        case "authors": return applyAuthors(submission, change.add, change.remove);
+        case "authors": return applyAuthors(submission, change.add, change.remove, interaction.user.id);
         case "tags": return applyTagChange(interaction, submission, change.add, change.remove);
-        case "channel": return applyChannel(submission, change.archiveChannelId);
+        case "channel": return applyChannel(submission, change.archiveChannelId, interaction.user.id);
         case "edit": return applyEdit(submission, interaction.user.id, change.baseRevisionId, change.records, change.styles, change.source, change.summary);
         case "adopt":
         case "alt":
@@ -63,7 +64,7 @@ async function applyChecklist(interaction: Interaction, submission: Submission, 
         done.push("authors");
     }
     if (change.archiveChannelId) {
-        const result = await applyChannel(submission, change.archiveChannelId, false);
+        const result = await applyChannel(submission, change.archiveChannelId);
         if (result.ok) done.push("channel"); else problems.push(result.message);
     }
     if (change.tags) {
@@ -109,7 +110,7 @@ async function applyChecklist(interaction: Interaction, submission: Submission, 
     return { ok: done.length > 0, message };
 }
 
-async function applyAuthors(submission: Submission, add: readonly Author[], remove: readonly string[]): Promise<{ ok: boolean; message: string }> {
+async function applyAuthors(submission: Submission, add: readonly Author[], remove: readonly string[], by: Snowflake): Promise<{ ok: boolean; message: string }> {
     const config = submission.getConfigManager();
     const current: Author[] = config.getConfig(SubmissionConfigs.AUTHORS) ?? await submission.getPotentialAuthorsFromMessageContent();
     const keys = new Set(remove);
@@ -117,7 +118,9 @@ async function applyAuthors(submission: Submission, add: readonly Author[], remo
     for (const author of add) {
         if (!next.some(other => getAuthorKey(other) === getAuthorKey(author))) next.push(author);
     }
+    const save = prepareReviewEdit(submission, by, "Credits");
     config.setConfig(SubmissionConfigs.AUTHORS, await reclassifyAuthors(submission.getGuildHolder(), next));
+    await save();
     await submission.statusUpdated();
     submission.checkReview().catch(error => console.error("Failed to check the review:", error));
     await submission.onAuthorsUpdated();
@@ -154,7 +157,9 @@ async function applyTagChange(interaction: Interaction, submission: Submission, 
     }
     const current = (config.getConfig(SubmissionConfigs.TAGS) ?? []).map(tag => tag.id);
     const wanted = [...current.filter(id => !remove.includes(id)), ...add.filter(id => !current.includes(id))];
+    const save = prepareReviewEdit(submission, interaction.user.id, "Tags");
     const { added, removed } = setTags(interaction, submission, channel, wanted);
+    await save();
     await submission.statusUpdated();
     submission.checkReview().catch(error => console.error("Failed to check the review:", error));
     const parts = [added.length ? `added ${added.join(", ")}` : "", removed.length ? `removed ${removed.join(", ")}` : ""].filter(part => part);
@@ -162,12 +167,13 @@ async function applyTagChange(interaction: Interaction, submission: Submission, 
 }
 
 /** The archive channel set as its menu sets it, with the tags moved to the new channel's tags of the same name. */
-async function applyChannel(submission: Submission, channelId: Snowflake, refresh = true): Promise<{ ok: boolean; message: string }> {
+async function applyChannel(submission: Submission, channelId: Snowflake, by?: Snowflake): Promise<{ ok: boolean; message: string }> {
     const holder = submission.getGuildHolder();
     const known = await holder.getRepositoryManager().getChannelReferences();
     const channel = known.some(ref => ref.id === channelId) ? await forum(holder, channelId) : null;
     if (!channel) return { ok: false, message: "That archive channel was not found." };
     const config = submission.getConfigManager();
+    const save = by ? prepareReviewEdit(submission, by, "Channel") : null;
     config.setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, channelId);
     const tags = config.getConfig(SubmissionConfigs.TAGS);
     const dropped: string[] = [];
@@ -179,7 +185,8 @@ async function applyChannel(submission: Submission, channelId: Snowflake, refres
         }
         config.setConfig(SubmissionConfigs.TAGS, moved);
     }
-    if (refresh) {
+    if (save) {
+        await save();
         await submission.statusUpdated();
         submission.checkReview().catch(error => console.error("Failed to check the review:", error));
     }

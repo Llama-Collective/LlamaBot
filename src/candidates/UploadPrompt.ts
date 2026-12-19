@@ -9,6 +9,7 @@ import { isOpenStatus } from "../submissions/SubmissionRules.js";
 import type { Candidate } from "../submissions/SubmissionState.js";
 import { retireOutput } from "../support/RemovalLimits.js";
 import { button, buttons, silent } from "../ui/Design.js";
+import { isCreditedAuthor } from "../utils/AuthorUtils.js";
 import { CandidateIds, type UploadChoice } from "./CandidateIds.js";
 import { decided, parseCandidateId } from "./CandidateRules.js";
 
@@ -70,7 +71,7 @@ function matchesReply(submission: Submission, reply: Message, source: string, id
     );
 }
 
-/** Called once from the live message hook. No history scans, backfills or pings. */
+/** Only a credited author's new upload gets a question. Other suggestions stay in Posted files. */
 export async function askAboutUpload(submission: Submission, source: Message): Promise<void> {
     if (
         !active(submission) ||
@@ -79,11 +80,12 @@ export async function askAboutUpload(submission: Submission, source: Message): P
         source.id === source.channelId ||
         source.author.bot ||
         source.webhookId ||
-        source.system
+        source.system ||
+        !isCreditedAuthor(submission.getConfigManager().getConfig(C.AUTHORS), source.author.id)
     )
         return;
     const batch = files(submission).filter((c) => c.messageId === source.id && c.state === "open");
-    if (!batch.length || batch.some((c) => c.promptId)) return;
+    if (!batch.length || batch.some((c) => c.promptId || c.authorId !== source.author.id)) return;
     if (routeNotice(submission.getGuildHolder(), "upload-prompt", source.channelId, isThreadQuiet(submission)) !== "post") return;
     const reply = await Notifier.reply("upload-prompt", source, uploadQuestion(source.id, batch.length > 1)).catch(() => null);
     if (!reply) return; // More → Posted files is still available.
@@ -106,9 +108,16 @@ export async function askAboutUpload(submission: Submission, source: Message): P
 }
 
 export function currentUpload(submission: Submission, prompt: Message, messageId: string): boolean {
+    const authors = submission.getConfigManager().getConfig(C.AUTHORS);
     return (
         active(submission) &&
-        files(submission).some((c) => c.messageId === messageId && c.state === "open" && c.promptId === prompt.id) &&
+        files(submission).some(
+            (c) =>
+                c.messageId === messageId &&
+                c.state === "open" &&
+                c.promptId === prompt.id &&
+                isCreditedAuthor(authors, c.authorId)
+        ) &&
         matchesReply(submission, prompt, messageId, prompt.id)
     );
 }
@@ -165,6 +174,7 @@ export async function reconcileUploadPrompts(submission: Submission, thread: Any
     )
         return;
     const cfg = submission.getConfigManager();
+    const authors = cfg.getConfig(C.AUTHORS);
     const selected = new Set([...(cfg.getConfig(C.ATTACHMENTS) ?? []), ...(cfg.getConfig(C.IMAGES) ?? [])].map((f) => f.id));
     let changed = false;
     const receipts = new Map<string, string>();
@@ -183,7 +193,7 @@ export async function reconcileUploadPrompts(submission: Submission, thread: Any
             changed = true;
             return { ...c, state: "adopted" as const, decidedAt: Date.now() };
         }
-        if (c.promptId) remaining.add(c.promptId);
+        if (c.promptId && isCreditedAuthor(authors, c.authorId)) remaining.add(c.promptId);
         return c;
     });
     if (changed) {

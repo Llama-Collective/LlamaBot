@@ -40,6 +40,15 @@ test("missing endorsements are the reviewers' turn, waiting since the current re
     assert.deepEqual(state.needs, ["1 more endorsement"]);
 });
 
+test("a file edit after an endorsement leaves the vote and waiting time in place while marking the update unseen", () => {
+    const reviewChange = { at: NOW, by: ALICE, subject: "Files" as const, summary: "updated the files" };
+    const result = deriveTurn(snapshot({reviewChange}));
+    assert.equal(result.waitingSince, NOW - 2 * DAY);
+    assert.deepEqual(result.needs, ["1 more endorsement", "1 endorser has not seen the latest draft"]);
+    const looked = deriveTurn(snapshot({reviewChange, lastLooked: {[BOB]: {at:NOW, revisionId:"rev-3"}}}));
+    assert.deepEqual(looked.needs, ["1 more endorsement"]);
+});
+
 test("the endorsement count is pluralised", () => {
     const state = deriveTurn(snapshot({ endorsersGiven: [], endorsementsRequired: 3 }));
     assert.equal(state.line, "Needs 3 more endorsements · then the author can publish");

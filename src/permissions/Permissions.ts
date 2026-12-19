@@ -8,7 +8,7 @@ import { SysAdmin } from "../Bot.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { GrantRole } from "../crea/CreaGrant.js";
-import { AuthorType } from "../submissions/Author.js";
+import { isCreditedAuthor } from "../utils/AuthorUtils.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 
@@ -60,19 +60,7 @@ export function isAuthor(interaction: Interaction, submission: Submission): bool
         return true
     }
 
-    // Check if the interaction is from the author of the submission
-    const authors = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS);
-    if (authors && authors.length > 0) {
-        for (const author of authors) {
-            if (author.type === AuthorType.Unknown) continue; // Skip unknown authors
-            if (author.dontDisplay) continue; // Skip authors that don't want to be displayed
-            if (author.id === interaction.member.user.id) {
-                return true;
-            }
-        }
-    }
-
-    return false
+    return isCreditedAuthor(submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS), interaction.member.user.id);
 }
 
 /**
@@ -149,8 +137,7 @@ export function memberCanEditSubmission(member: GuildMember, submission: Submiss
     const roles = config.getConfig(GuildConfigs.ENDORSE_ROLE_IDS);
     if (roles.some(roleId => member.roles.cache.has(roleId))) return true;
     if (threadOwnerId !== null && member.id === threadOwnerId) return true;
-    const authors = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) ?? [];
-    return authors.some(author => author.type !== AuthorType.Unknown && !author.dontDisplay && author.id === member.id);
+    return isCreditedAuthor(submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS), member.id);
 }
 
 export function canPublishSubmission(interaction: Interaction, submission: Submission): boolean {

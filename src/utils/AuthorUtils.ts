@@ -8,6 +8,12 @@ export function isDiscordAuthor(author: Author): author is DiscordAuthor {
     return author.type === AuthorType.DiscordInGuild || author.type === AuthorType.DiscordLeftGuild || author.type === AuthorType.DiscordExternal || author.type === AuthorType.DiscordDeleted;
 }
 
+/** Explicit credit on this submission. Thread ownership and staff permissions are separate. */
+export function isCreditedAuthor(authors: readonly Author[] | null, userId: string): boolean {
+    // Keep the original permission rule for older Discord author types such as discord-in-server.
+    return !!userId && !!authors?.some(author => author.type !== AuthorType.Unknown && !author.dontDisplay && author.id === userId);
+}
+
 export function getAuthorsString(authors: Author[] | null): string {
     if (!authors || authors.length === 0) {
         return 'No authors';

@@ -15,12 +15,8 @@ export async function changeImageName(processed_folder: string, oldImage: BaseAt
 
     const oldPath = safeJoinPath(processed_folder, getFileKey(oldImage, 'png'));
     const newPath = safeJoinPath(processed_folder, getFileKey(newImage, 'png'));
-    try {
-        await fs.rename(oldPath, newPath);
-        newImage.path = getFileKey(newImage, 'png');
-    } catch (error) {
-        console.error(`Failed to rename image file from ${oldPath} to ${newPath}:`, error);
-    }
+    await fs.rename(oldPath, newPath);
+    newImage.path = getFileKey(newImage, 'png');
 }
 
 export async function optimizeImage(path: string, processedPath: string): Promise<{
@@ -142,7 +138,6 @@ export async function processImageForDiscord(file_path: string, temp_dir: string
         } else if (num_images === 3) { // Three images
             if (image_idx === 0) { // First image is large
                 newWidth = Math.floor(newWidth / 2) - 15;
-                newHeight = newHeight;
             } else { // Other two images are small
                 newWidth = Math.floor(newWidth / 2) - 15;
                 newHeight = Math.floor(newHeight / 2) - 10;

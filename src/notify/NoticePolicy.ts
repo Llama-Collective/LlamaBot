@@ -15,7 +15,7 @@ export type NoticeRoute = "post" | "drop";
 /** Posted as before, even in a quiet archive (decisions 65, 67, 75, 113; the archive's own channels and moderation). */
 const ALWAYS: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>([
     "panel", "subscribers", "autolookup", "crea", "publish", "archive-log", "upload", "moderation", "dictionary",
-    "command-output", "import", "move-convo", "chat", "revision", "digest", "upload-prompt",
+    "command-output", "import", "move-convo", "chat", "revision", "digest", "upload-prompt", "review-change",
 ]);
 
 /** Never posted in a quiet archive: the panel and DMs carry them. */
@@ -24,8 +24,8 @@ const NEVER: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>(["status", "a
 /** Kept even in a thread an editor quietened: the panel and the exceptions the owner asked for stay, nothing else. */
 const IN_QUIET_THREAD: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>(["panel", "publish", "archive-log", "moderation", "move-convo"]);
 
-/** Temporary upload questions use the ordinary quiet-thread allowance. More always reaches the files. */
-const UNCAPPED: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>(["panel", "subscribers", "autolookup", "publish", "archive-log", "moderation", "move-convo", "import", "digest"]);
+/** A saved edit must stay visible even when temporary upload questions have used the day's allowance. */
+const UNCAPPED: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>(["panel", "subscribers", "autolookup", "publish", "archive-log", "moderation", "move-convo", "import", "digest", "review-change"]);
 
 /** At most this many capped posts per thread per day; more is a defect (logged), not normal behaviour (§11.7). */
 export const THREAD_DAILY_CAP = 3;

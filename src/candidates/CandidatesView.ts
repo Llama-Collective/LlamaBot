@@ -1,3 +1,4 @@
+import { prepareReviewEdit } from "../review/ReviewChange.js";
 import fs from "fs/promises";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, type ButtonInteraction, type MessageActionRowComponentBuilder, type RepliableInteraction, type StringSelectMenuInteraction } from "discord.js";
 import { button, buttons, count, page, replacePage, sendPrivatePage, type Page } from "../ui/Design.js";
@@ -37,10 +38,10 @@ function candidates(submission: Submission): Candidate[] {
     return submission.getConfigManager().getConfig(SubmissionConfigs.CANDIDATES) ?? [];
 }
 
-async function saveCandidate(submission: Submission, candidate: Candidate): Promise<void> {
+async function saveCandidate(submission: Submission, candidate: Candidate, save = () => submission.save()): Promise<void> {
     const list = candidates(submission).map(existing => existing.id === candidate.id ? candidate : existing);
     submission.getConfigManager().setConfig(SubmissionConfigs.CANDIDATES, list);
-    await submission.save();
+    await save();
     // A missing pinned checklist should never leave a finished question in the discussion.
     if (candidate.promptId) {
         const thread = await submission.getSubmissionChannel(true);
@@ -232,6 +233,7 @@ export async function adoptCandidate(interaction: CandidateInteraction, submissi
         return;
     }
 
+    const save = prepareReviewEdit(submission, interaction.user.id, images ? "Images" : "Files");
     const failure = await setFiles(submission, images, result.list).catch((error: unknown) => error instanceof Error ? error.message : String(error));
     if (failure) {
         // Processing deleted the replaced file from disk; it is downloaded again with the list put back.
@@ -243,7 +245,7 @@ export async function adoptCandidate(interaction: CandidateInteraction, submissi
     }
 
     const confirmed = isAttachmentZip(file) ? { ...candidate, name: file.name, kind: postFileKind(file), summary: zipSummary(file) } : candidate;
-    await saveCandidate(submission, decided(confirmed, "adopted", interaction.user.id, Date.now(), result.replaced?.name));
+    await saveCandidate(submission, decided(confirmed, "adopted", interaction.user.id, Date.now(), result.replaced?.name), save);
     await submission.statusUpdated().catch(error => console.error("Failed to redraw the panel:", error));
     submission.checkReview().catch(error => console.error("Failed to check the submission's review:", error));
     const done = result.replaced

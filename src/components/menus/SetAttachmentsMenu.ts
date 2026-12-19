@@ -1,9 +1,10 @@
+import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { fileChoices } from "./PickerPages.js";
 import { requireLimit } from "../../ui/DiscordLimits.js";
 import { embedImageUrl } from "../../crea/PreviewImage.js";
 import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, ButtonInteraction, EmbedBuilder, Interaction, MessageFlags, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
-import { changeReply, changesArePrivate } from "../../notify/ChangeReplies.js";
+import { editReceipt, privateReceipt } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { canEditSubmission, escapeDiscordString, formatSize, reorderToPreserveOldOrder, replyEphemeral, replyReplace, splitIntoChunks, truncateFileName, truncateStringWithEllipsis } from "../../utils/Util.js";
@@ -140,6 +141,7 @@ export class SetAttachmentsMenu implements Menu {
             files: [],
         }).catch(() => { });
 
+        const save = prepareReviewEdit(submission, interaction.user.id, "Files");
         submission.getConfigManager().setConfig(SubmissionConfigs.ATTACHMENTS, newAttachments);
         try {
             await submission.processAttachments()
@@ -173,7 +175,7 @@ export class SetAttachmentsMenu implements Menu {
 
         const newAttachmentsProcessed = submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? [];
 
-        submission.save()
+        await save();
 
         const rows: ActionRowBuilder<any>[] = [];
 
@@ -191,7 +193,7 @@ export class SetAttachmentsMenu implements Menu {
         await this.sendAttachmentsMenuAndButton(submission, interaction, true);
 
         const holder = submission.getGuildHolder();
-        await interaction.followUp(changeReply(holder, {
+        await interaction.followUp(editReceipt(holder, {
             content: split[0],
             flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications],
             allowedMentions: { parse: [] },
@@ -200,9 +202,9 @@ export class SetAttachmentsMenu implements Menu {
 
 
         for (let i = 1; i < split.length; i++) {
-            if (changesArePrivate(holder)) {
+            if (privateReceipt(holder)) {
                 // quietBot: the rest of the list goes to the person who set it, like its first part.
-                await interaction.followUp(changeReply(holder, {
+                await interaction.followUp(editReceipt(holder, {
                     content: split[i],
                     flags: [MessageFlags.SuppressEmbeds],
                     components: i === split.length - 1 ? rows : []
@@ -226,7 +228,7 @@ export class SetAttachmentsMenu implements Menu {
                 warningMessage += `- ${escapeDiscordString(att.name)} (${formatSize(att.size || 0)})\n`;
             });
             warningMessage += `\nLarge attachments may contribute to Github's rate limits. Consider optimizing them or using external hosting services for very large files (EG mediafire or YouTube).`;
-            await interaction.followUp(changeReply(holder, {
+            await interaction.followUp(editReceipt(holder, {
                 content: warningMessage,
                 flags: [MessageFlags.SuppressEmbeds],
                 allowedMentions: { parse: [] },

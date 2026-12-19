@@ -1,3 +1,4 @@
+import { prepareReviewEdit } from "./ReviewChange.js";
 import { SnowflakeUtil, type Snowflake } from "discord.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -58,6 +59,9 @@ export async function decideSuggestion(submission: Submission, id: string, accep
     const known = config.getConfig(SubmissionConfigs.STAFF_SUGGESTIONS) ?? [];
     const suggestion = known.find(entry => entry.id === id);
     if (!suggestion || suggestion.state !== "open") return "That suggestion was already decided.";
+    const save = accept && suggestion.kind !== "move"
+        ? prepareReviewEdit(submission, decidedBy, suggestion.kind === "tag" ? "Tags" : "Relations")
+        : () => submission.save();
     if (accept) {
         const run = accepters.get(suggestion.kind);
         if (!run) return "This kind of suggestion cannot be applied here.";
@@ -69,7 +73,7 @@ export async function decideSuggestion(submission: Submission, id: string, accep
     }
     const decided: StaffSuggestion = { ...suggestion, state: accept ? "accepted" : "rejected", decidedBy };
     config.setConfig(SubmissionConfigs.STAFF_SUGGESTIONS, known.map(entry => entry.id === id ? decided : entry));
-    await submission.save();
+    await save();
     return null;
 }
 

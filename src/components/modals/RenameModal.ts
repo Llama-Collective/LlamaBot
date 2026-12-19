@@ -4,7 +4,7 @@ import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { canEditSubmission, escapeDiscordString } from "../../utils/Util.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
-import { changesArePrivate, postActivity } from "../../notify/ChangeReplies.js";
+import { privateReceipt, postActivity } from "../../notify/ChangeReplies.js";
 import { answerEphemeral } from "../../interaction/Reply.js";
 import { CustomIds } from "../CustomIds.js";
 
@@ -55,16 +55,18 @@ export class RenameModal implements Modal {
         }
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         const old = thread.name;
+        let renamed;
         try {
-            await thread.setName(name, `Renamed by ${interaction.user.username}`);
+            renamed = await thread.setName(name, `Renamed by ${interaction.user.username}`);
         } catch (error) {
             console.error("Failed to rename a submission thread:", error);
             await interaction.editReply({ content: "The thread could not be renamed. The bot may be missing the Manage Threads permission." });
             return;
         }
-        await interaction.editReply({ content: `Renamed to **${escapeDiscordString(name)}**.` });
-        // In a quiet archive the change is shown only to the person who made it, which the reply above already does.
-        if (!changesArePrivate(guildHolder) && thread.isSendable()) {
+        await submission.recordRename(old, renamed.name, interaction.user.id);
+        await interaction.editReply({ content: `Renamed to **${escapeDiscordString(renamed.name)}**.` });
+        // Older archives have no panel receipt.
+        if (!privateReceipt(guildHolder) && thread.isSendable()) {
             await postActivity(guildHolder, interaction, thread, {
                 content: `<@${interaction.user.id}> renamed the submission from **${escapeDiscordString(old)}** to **${escapeDiscordString(name)}**`,
                 flags: [MessageFlags.SuppressNotifications],

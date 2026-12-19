@@ -1,3 +1,4 @@
+import { lastReviewChange } from "../../review/ReviewChange.js";
 import { ButtonBuilder, ButtonStyle } from "discord.js";
 import { bare } from "../../components/CustomIds.js";
 import { isFeatureOn } from "../../features/Features.js";
@@ -23,7 +24,7 @@ registerPanelSection({
         if (!isOpenStatus(config.getConfig(SubmissionConfigs.STATUS))) return null;
         const revision = submission.getRevisionsManager().getCurrentRevision()?.id ?? null;
         if (!revision && !editor) return null;
-        const view = assignmentView(editor, config.getConfig(SubmissionConfigs.EDITOR_HISTORY), config.getConfig(SubmissionConfigs.LAST_LOOKED), revision);
+        const view = assignmentView(editor, config.getConfig(SubmissionConfigs.EDITOR_HISTORY), config.getConfig(SubmissionConfigs.LAST_LOOKED), revision, lastReviewChange(submission)?.at);
         return {
             lines: [assignmentLine(view)],
             buttons: [editorButton()],

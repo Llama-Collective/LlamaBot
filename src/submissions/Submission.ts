@@ -223,6 +223,10 @@ export class Submission {
         return this.authors.handleThreadUpdate(oldThread, newThread);
     }
 
+    public recordRename(old: string, name: string, by: Snowflake): Promise<void> {
+        return this.authors.rename(old, name, by);
+    }
+
     public refreshDraft(): Promise<void> {
         return this.authors.refreshDraft();
     }
@@ -256,7 +260,11 @@ export class Submission {
         return this.discarded;
     }
 
-    public async save() {
+    public async save(requireSuccess = false) {
+        if (requireSuccess) {
+            if (this.discarded) throw new Error("This submission was removed.");
+            return this.config.saveConfigOrThrow();
+        }
         if (this.discarded) return; // Its thread was deleted: never write it back.
         await this.config.saveConfig();
     }
