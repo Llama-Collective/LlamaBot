@@ -47,8 +47,10 @@ export async function checkConversation(holder: GuildHolder, thread: ThreadChann
             Object.keys(draft.records).length > 0 && !!source?.evidence.length && source.evidence.every(id => source.messages.includes(id)),
             created.generated ? "model" : "fallback");
         const files = await submission.getAttachments();
-        check("all three uploads are copied and selectable with their original uploader", message?.attachments.size === 3 &&
-            source?.uploads.length === 3 && ["sorter.litematic", "sorter_v2.litematic", "preview.png"].every(name =>
+        const originals = [...starter.attachments.values(), ...update.attachments.values()].map(file =>
+            file.name === "example.zip" ? "example.crea.zip" : file.name);
+        check("all uploads are copied and selectable with their original uploader", originals.length >= 3 && message?.attachments.size === originals.length &&
+            source?.uploads.length === originals.length && originals.every(name =>
                 files.some(file => file.name === name && "id" in file.author && file.author.id === botId)), files.map(file => file.name).join(", "));
         const panelId = config.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID);
         const panel = panelId && await post.messages.fetch({ message: panelId, force: true });
@@ -61,8 +63,8 @@ export async function checkConversation(holder: GuildHolder, thread: ThreadChann
         await submission.run(() => submission.save());
         const repeated = await makeConversationSubmission(holder, selected);
         check("a repeated conversation request reuses the same Discord post", repeated.reused && repeated.thread.id === post.id);
-        check("the source messages and attachments are still intact", (await thread.fetchStarterMessage({ force: true }))?.attachments.size === 2 &&
-            (await thread.messages.fetch({ message: update.id, force: true })).attachments.size === 1);
+        check("the source messages and attachments are still intact", (await thread.fetchStarterMessage({ force: true }))?.attachments.size === starter.attachments.size &&
+            (await thread.messages.fetch({ message: update.id, force: true })).attachments.size === update.attachments.size);
     } finally {
         const id = receipts()[key];
         if (id) {

@@ -5,6 +5,8 @@ import type { GuildHolder } from "../GuildHolder.js";
 import type { ConversationSource } from "../submissions/SubmissionState.js";
 import { DISCORD_ATTACHMENT_REGEX } from "../utils/attachments/AttachmentKinds.js";
 import { downloadToFile } from "../utils/attachments/Download.js";
+import { checkedUploadName } from "../utils/attachments/AttachmentAnalysis.js";
+import { uniqueFileName } from "../utils/attachments/FileNames.js";
 import { safeJoinPath } from "../utils/SafePath.js";
 import type { SourceMessage } from "./ConversationRules.js";
 
@@ -32,11 +34,7 @@ export function sourceUploads(rows: readonly SourceMessage[], channelId: string)
     const picked: Upload[] = [];
     for (const upload of eligible.sort((a, b) => Number(DEVICE.test(b.name)) - Number(DEVICE.test(a.name)))) {
         if (bytes + upload.size > MAX_BYTES || picked.length >= 10) continue;
-        const ext = path.extname(upload.name);
-        let name = upload.name;
-        for (let i = 2; picked.some(file => file.name.toLowerCase() === name.toLowerCase()); i++) {
-            name = `${path.basename(upload.name, ext)}_${i}${ext}`;
-        }
+        const name = uniqueFileName(upload.name, new Set(picked.map(file => file.name.toLowerCase())), 2);
         picked.push({ ...upload, name });
         bytes += upload.size;
     }
@@ -59,8 +57,10 @@ export async function copyConversationFiles(holder: GuildHolder, rows: readonly 
                 await downloadToFile(item.url, destination, item.size, { followRedirect: false, retry: { limit: 0 }, signal, timeout: { request: 10_000 } });
                 const bytes = await fs.readFile(destination);
                 if (bytes.length !== item.size) continue;
-                files.push(new AttachmentBuilder(bytes, { name: item.name }));
-                uploads.push({ name: item.name, by: item.by, messageId: item.messageId });
+                const checked = await checkedUploadName(item.name, destination);
+                const name = uniqueFileName(checked, new Set(uploads.map(file => file.name.toLowerCase())), 2);
+                files.push(new AttachmentBuilder(bytes, { name }));
+                uploads.push({ name, by: item.by, messageId: item.messageId });
             } catch {
                 // A failed download never blocks a text draft and its signed URL never goes into a log.
             }

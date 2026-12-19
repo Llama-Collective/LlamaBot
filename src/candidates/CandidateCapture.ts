@@ -9,12 +9,13 @@ import type { Candidate } from "../submissions/SubmissionState.js";
 import { filterAttachments } from "../utils/attachments/AttachmentKinds.js";
 import { getAttachmentsFromMessage } from "../utils/attachments/AttachmentSources.js";
 import { candidateId, candidateKind, cutText, goesToImages, guessRelation, type PostFile } from "./CandidateRules.js";
+import { scheduleZipPreview } from "./ZipPreview.js";
 
 /**
  * Files posted in a submission thread without the bot, captured quietly as candidates for the post (plan §11.6.3,
  * decisions 30, 70, 71). Capturing posts nothing and adds no reaction; it records who posted what, when and with which
- * words, and redraws the panel, whose Posted files section lists them. Nothing is downloaded here: Discord's file links
- * expire, so adopting a candidate fetches its message again for a fresh one.
+ * words, and redraws the panel, whose Posted files section lists them. A ZIP gets a bounded background preview.
+ * Adopting a candidate fetches its message again for a fresh file link.
  */
 
 /** How much of the message a candidate keeps as its note. */
@@ -88,6 +89,7 @@ export async function captureMessage(submission: Submission, message: Message): 
     if (added.length > 0) {
         config.setConfig(SubmissionConfigs.CANDIDATES, [...known, ...added]);
         await submission.save();
+        if (added.some(file => file.kind === "zip")) scheduleZipPreview(submission, message);
         await submission.statusUpdated().catch(error => console.error("Failed to redraw the panel after capturing files:", error));
     }
     return ofMessage;

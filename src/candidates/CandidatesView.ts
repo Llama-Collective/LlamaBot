@@ -13,7 +13,9 @@ import { safeJoinPath } from "../utils/SafePath.js";
 import { escapeDiscordString, formatSize, truncateStringWithEllipsis } from "../utils/StringUtils.js";
 import { messageFiles, postFilesFor } from "./CandidateCapture.js";
 import { CandidateIds, type CandidatesWhere } from "./CandidateIds.js";
-import { adoptIntoList, decided, goesToImages, openCandidates, parseCandidateId, replaceTargets } from "./CandidateRules.js";
+import { recordZipPreview } from "./ZipPreview.js";
+import { isAttachmentZip } from "../utils/attachments/AttachmentKinds.js";
+import { adoptIntoList, decided, goesToImages, openCandidates, parseCandidateId, postFileKind, replaceTargets, zipSummary } from "./CandidateRules.js";
 
 /**
  * The posted-files list (plan §11.6.3, decision 70), always ephemeral: a page of up to four candidates, each with
@@ -51,6 +53,7 @@ function describeCandidate(candidate: Candidate, number: number): string {
     if (typeof candidate.size === "number") parts.push(formatSize(candidate.size));
     if (candidate.state !== "open") parts.push(candidate.state);
     const lines = [parts.join(" · ")];
+    if (candidate.summary) lines.push(candidate.summary);
     if (candidate.relation === "update") lines.push("-# Likely an update of a file in the post");
     if (candidate.note) lines.push(`> ${escapeDiscordString(candidate.note)}`);
     return lines.join("\n");
@@ -70,7 +73,7 @@ function actionRow(submission: Submission, candidate: Candidate, number: number,
         .setCustomId(CandidateIds.add.write({ where, candidateId: candidate.id }))
         .setLabel(targets.length > 0 ? "Add" : `${number} · Add to the post`)
         .setStyle(targets.length > 0 ? ButtonStyle.Secondary : ButtonStyle.Primary));
-    if (candidate.kind === "schematic") {
+    if (candidate.kind === "schematic" || isAttachmentZip(candidate)) {
         row.addComponents(new ButtonBuilder()
             .setCustomId(CandidateIds.compare.write(candidate.id))
             .setLabel("Compare")
@@ -222,6 +225,12 @@ export async function adoptCandidate(interaction: CandidateInteraction, submissi
 
     const config = submission.getConfigManager();
     const before: (Attachment | Image)[] = (images ? config.getConfig(SubmissionConfigs.IMAGES) : config.getConfig(SubmissionConfigs.ATTACHMENTS)) ?? [];
+    if (replaceId && isAttachmentZip(file)) {
+        const target = before.find(existing => existing.id === replaceId);
+        if (!candidate.summary || candidate.kind === "zip" || !target || postFileKind(target) !== candidate.kind) {
+            return redraw(interaction, submission, where, "Check the ZIP with Compare first, or add it as a separate file.");
+        }
+    }
     const result = adoptIntoList<Attachment | Image>(before, file, replaceId);
     if (!result) {
         const why = before.some(existing => existing.id === file.id)
@@ -241,7 +250,8 @@ export async function adoptCandidate(interaction: CandidateInteraction, submissi
         return;
     }
 
-    saveCandidate(submission, decided(candidate, "adopted", interaction.user.id, Date.now(), result.replaced?.name));
+    const confirmed = isAttachmentZip(file) ? { ...candidate, name: file.name, kind: postFileKind(file), summary: zipSummary(file) } : candidate;
+    saveCandidate(submission, decided(confirmed, "adopted", interaction.user.id, Date.now(), result.replaced?.name));
     await submission.save();
     await submission.statusUpdated().catch(error => console.error("Failed to redraw the panel:", error));
     submission.checkReview().catch(error => console.error("Failed to check the submission's review:", error));
@@ -283,7 +293,8 @@ export async function dismissCandidate(interaction: CandidateInteraction, submis
 function describeFile(file: Attachment): string {
     const parts = [escapeDiscordString(file.name)];
     const read = file.litematic ?? file.schematic;
-    if (read?.error) parts.push(`could not be read: ${read.error}`);
+    if (isAttachmentZip(file)) parts.push(zipSummary(file));
+    else if (read?.error) parts.push(`could not be read: ${read.error}`);
     else if (read) {
         if (read.version) parts.push(`MC ${read.version}`);
         if (read.size) parts.push(read.size);
@@ -293,7 +304,7 @@ function describeFile(file: Attachment): string {
 }
 
 /**
- * Compare (schematics): the candidate downloaded into the submission's temporary folder and read as the bot reads the
+ * Compare schematics and ZIPs: the candidate downloaded into the submission's temporary folder and read as the bot reads the
  * post's files, beside the post's files of its kind. The download is deleted afterwards.
  */
 export async function compareCandidate(interaction: ButtonInteraction, submission: Submission, id: string): Promise<void> {
@@ -323,10 +334,14 @@ export async function compareCandidate(interaction: ButtonInteraction, submissio
     } finally {
         if (posted.path) await fs.rm(safeJoinPath(folder, posted.path), { force: true }).catch(() => { });
     }
-    const current = replaceTargets(candidate.kind, candidate.name, (submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? []) as Attachment[]);
+    if (isAttachmentZip(posted) && recordZipPreview(submission, candidate.messageId, [posted])) {
+        await submission.save();
+        await submission.statusUpdated();
+    }
+    const current = replaceTargets(postFileKind(posted), candidate.name, submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? []);
     const lines = [
         `**Posted:** ${describeFile(posted)}`,
-        current.length === 0 ? "**In the post:** no schematics" : `**In the post:**\n${current.slice(0, 5).map(found => `- ${describeFile(found)}`).join("\n")}`,
+        current.length === 0 ? "**In the post:** no matching files" : `**In the post:**\n${current.slice(0, 5).map(found => `- ${describeFile(found)}`).join("\n")}`,
     ];
     await interaction.editReply({ content: truncateStringWithEllipsis(lines.join("\n"), 2000), allowedMentions: { parse: [] } });
 }

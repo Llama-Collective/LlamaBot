@@ -51,7 +51,7 @@ export class PanelEditMenu implements Menu {
             if (authors !== null) options.push({ value: "channel", label: "Channel", description: "Where it is archived" });
             if (channel) options.push({ value: "tags", label: "Tags", description: "The archive channel's tags" });
             if (tags !== null) options.push({ value: "images", label: "Images", description: "The post's images" });
-            if (images !== null) options.push({ value: "attachments", label: "Attachments", description: "Schematics, worlds and other files" });
+            if (images !== null) options.push({ value: "attachments", label: "Attachments", description: "Schematics, Crea sessions, worlds and other files" });
             if (isFeatureOn(guildHolder, "fileCandidates")) options.push({ value: "files", label: "Posted files", description: "Files posted in the thread, to use in the post" });
         }
         if (isFeatureOn(guildHolder, "submissionAgent")) {

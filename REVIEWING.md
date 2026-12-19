@@ -33,6 +33,23 @@ draft gets the checklist and is excluded from editor assignment on that submissi
 The usual endorsement and publishing steps still apply. If the model is unavailable
 or the budget is exhausted, the first draft uses excerpts you can edit.
 
+## Attach a Crea session
+
+Upload a saved session as a ZIP. LlamaBot checks the contents and names its copy
+`sorter.crea.zip` even if the original was `sorter.zip`. Renaming the file keeps
+the full extension. Duplicate names become `sorter_1.crea.zip` and so on.
+The original Discord upload stays as you sent it.
+
+The picker and the published entry distinguish Crea sessions from Minecraft world
+downloads. A session can show its format, simulation mode, timelines, furthest tick,
+schematics, script count and saved test results. Those results come from the file.
+LlamaBot does not run the scripts or certify a pass. An upload with both a session
+and a world keeps both descriptions and is excluded from world optimization.
+
+Small Discord ZIPs get a preview automatically. Use **Compare** or select the file
+for a closer look if the preview is missing. Review saved sessions for private
+material before sharing them. The entire download goes into the archive.
+
 ## Pick up a review
 
 Start with **/review brief** for an overview of your archive and current work. Use

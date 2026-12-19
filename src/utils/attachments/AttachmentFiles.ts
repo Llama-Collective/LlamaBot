@@ -5,24 +5,58 @@ import type { Attachment, BaseAttachment } from '../../submissions/Attachment.js
 import { safeJoinPath } from '../SafePath.js'
 import { formatSize } from '../StringUtils.js'
 import { optimizeWorldsInZip } from '../WDLUtils.js'
-import { analyzeAttachments } from './AttachmentAnalysis.js'
+import { analyzeAttachments, checkedUploadName } from './AttachmentAnalysis.js'
 import { downloadToFile, DownloadTooLargeError, refreshAttachments } from './Download.js'
-import { getFileKey } from './FileNames.js'
+import { getFileKey, sessionFileName } from './FileNames.js'
+import { canOptimizeWorld, isAttachmentZip } from './AttachmentKinds.js'
 
 /** A submission's attachment files: downloading and analyzing them, renaming them, and optimizing world downloads. */
+
+/** A modal upload is re-posted by our webhook. Identify a ZIP before Discord assigns the copy's name.
+ * Reuse the downloaded bytes for normal processing, and remove the temporary file on any failure. */
+export async function relayUpload(file: Attachment, folder: string,
+    send: (name: string, source: string) => Promise<{ id: string; url: string } | undefined>): Promise<void> {
+    const zip = isAttachmentZip(file);
+    let temp: string | undefined;
+    try {
+        let source = file.url;
+        if (zip) {
+            await fs.mkdir(folder, { recursive: true });
+            temp = await fs.mkdtemp(safeJoinPath(folder, "relay-"));
+            source = safeJoinPath(temp, "input.zip");
+            file.hash = await downloadToFile(file.url, source, file.size, {
+                followRedirect: false, retry: { limit: 0 }, signal: AbortSignal.timeout(120_000),
+            });
+            file.name = await checkedUploadName(file.name, source);
+        }
+        const copy = await send(file.name, source);
+        if (copy) {
+            file.id = copy.id;
+            file.url = copy.url;
+        }
+        if (zip) {
+            const key = getFileKey(file);
+            await fs.rename(source, safeJoinPath(folder, key));
+            file.path = key;
+        }
+    } finally {
+        if (temp) await fs.rm(temp, { recursive: true, force: true });
+    }
+}
 
 export async function changeAttachmentName(attachments_folder: string, oldAttachment: BaseAttachment, newAttachment: BaseAttachment): Promise<void> {
     if (!newAttachment.canDownload || !newAttachment.path) {
         return;
     }
-    const oldPath = safeJoinPath(attachments_folder, getFileKey(oldAttachment));
+    const oldPath = safeJoinPath(attachments_folder, oldAttachment.path || getFileKey(oldAttachment));
     const newPath = safeJoinPath(attachments_folder, getFileKey(newAttachment));
 
     try {
         await fs.rename(oldPath, newPath);
         newAttachment.path = getFileKey(newAttachment);
     } catch (error) {
-        console.error(`Failed to rename image file from ${oldPath} to ${newPath}:`, error);
+        newAttachment.name = oldAttachment.name;
+        throw error;
     }
 }
 
@@ -34,13 +68,21 @@ export async function processAttachments(attachments: Attachment[], attachments_
         }
     }
 
+    // Discord still reports the original .zip on a later fetch. Reuse the identified file with this same upload id.
+    for (const attachment of attachments) {
+        if (!attachment.canDownload || attachment.path || !isAttachmentZip(attachment)) continue;
+        const normalized = getFileKey({ ...attachment, name: sessionFileName(attachment.name) });
+        if (normalized !== getFileKey(attachment) && await fs.access(safeJoinPath(attachments_folder, normalized)).then(() => true, () => false)) {
+            attachment.path = normalized;
+        }
+    }
     // Remove attachments that are already processed but not in the current list
     if (remove_old) {
         const existingFiles = await fs.readdir(attachments_folder);
         await Promise.all(existingFiles.map(async file => {
             // check if the file is in the attachments list
             const fileKey = file.toLowerCase();
-            if (!attachments.some(attachment => getFileKey(attachment) === fileKey)) {
+            if (!attachments.some(attachment => getFileKey(attachment) === fileKey || attachment.path?.toLowerCase() === fileKey)) {
                 const filePath = safeJoinPath(attachments_folder, file);
                 try {
                     await fs.unlink(filePath);
@@ -64,7 +106,6 @@ export async function processAttachments(attachments: Attachment[], attachments_
             if (!await fs.access(attachmentPath).then(() => true).catch(() => false)) {
                 try {
                     attachment.hash = await downloadToFile(attachmentURLsRefreshed[index], attachmentPath);
-                    attachment.path = key;
                 } catch (error) {
                     if (error instanceof DownloadTooLargeError) {
                         throw new Error(`Attachment ${attachment.name} is larger than the ${formatSize(error.maxBytes)} download limit.`);
@@ -72,6 +113,8 @@ export async function processAttachments(attachments: Attachment[], attachments_
                     throw new Error(`Failed to download attachment ${attachment.name} at ${attachmentURLsRefreshed[index]}, try reuploading the file directly to the thread.`);
                 }
             }
+            // A cached file (for example when the picker is opened a second time) also needs analysis.
+            attachment.path = key;
         }
     }));
 
@@ -93,7 +136,7 @@ export async function optimizeAttachments(
     await fs.mkdir(optimized_folder, { recursive: true });
 
     for (const attachment of attachments) {
-        if (attachment.wdl && attachment.path) {
+        if (attachment.wdl && attachment.path && canOptimizeWorld(attachment)) {
             const attachmentPath = safeJoinPath(attachments_folder, attachment.path);
             const optimizedPath = safeJoinPath(optimized_folder, attachment.path);
 

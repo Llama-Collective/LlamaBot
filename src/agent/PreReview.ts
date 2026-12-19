@@ -2,6 +2,7 @@ import { z } from "zod";
 import { isFeatureOn } from "../features/Features.js";
 import { readGuides } from "../guides/GuideStore.js";
 import { entryVersionRange } from "../health/VersionRange.js";
+import { sessionFileText } from "../crea/SessionAttachment.js";
 import { suggestRelations } from "../health/Relations.js";
 import type { Revision } from "../submissions/Revision.js";
 import type { Submission } from "../submissions/Submission.js";
@@ -54,7 +55,8 @@ export function schedulePreReview(submission: Submission): void {
 async function filesText(submission: Submission): Promise<string> {
     const config = submission.getConfigManager();
     const lines = (config.getConfig(SubmissionConfigs.ATTACHMENTS) ?? []).map(file => {
-        const facts = file.litematic ? ` · schematic ${file.litematic.size ?? "?"}, MC ${file.litematic.version ?? "?"}` : "";
+        const facts = file.creaSessions?.length ? ` · ${sessionFileText(file)} (file metadata only)`
+            : file.litematic ? ` · schematic ${file.litematic.size ?? "?"}, MC ${file.litematic.version ?? "?"}` : "";
         return `${file.name}${facts}${file.description ? ` · ${file.description}` : ""}`;
     });
     const images = (config.getConfig(SubmissionConfigs.IMAGES) ?? []).length;

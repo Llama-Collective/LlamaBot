@@ -8,6 +8,7 @@ import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { Attachment, AttachmentAskDescriptionData } from "../../submissions/Attachment.js";
 import { SkipAttachmentsButton } from "../buttons/SkipAttachmentsButton.js";
 import { filterAttachments, getAttachmentDescriptionForMenus, getAttachmentsSetMessage, isAttachmentImage } from "../../utils/AttachmentUtils.js";
+import { zipPreviews } from "../../candidates/ZipPreview.js";
 import { AddAttachmentButton } from "../buttons/AddAttachmentButton.js";
 import { RefreshListButton } from "../buttons/RefreshListButton.js";
 import { SetDescriptionButton } from "../buttons/SetDescriptionButton.js";
@@ -25,7 +26,7 @@ export class SetAttachmentsMenu implements Menu {
         return this.customId.id;
     }
 
-    getBuilder(fileAttachments: Attachment[], currentFiles: Attachment[]): StringSelectMenuBuilder {
+    getBuilder(fileAttachments: Attachment[], currentFiles: Attachment[], previews = new Map<string, { name: string; summary: string }>()): StringSelectMenuBuilder {
         return new StringSelectMenuBuilder()
             .setCustomId(this.customId.write())
             .setMinValues(0)
@@ -34,9 +35,10 @@ export class SetAttachmentsMenu implements Menu {
             .addOptions(
                 fileAttachments.map(file => {
                     const matching = currentFiles.find(att => att.id === file.id);
-                    return new StringSelectMenuOptionBuilder().setLabel(truncateFileName(matching ? matching.name : file.name, 50))
+                    const preview = matching ? undefined : previews.get(file.id);
+                    return new StringSelectMenuOptionBuilder().setLabel(truncateFileName(matching?.name ?? preview?.name ?? file.name, 50))
                         .setValue(file.id)
-                        .setDescription(truncateStringWithEllipsis(getAttachmentDescriptionForMenus(matching ?? file), 100) || "No description")
+                        .setDescription(truncateStringWithEllipsis(preview?.summary || getAttachmentDescriptionForMenus(matching ?? file), 100) || "No description")
                         .setDefault(!!matching);
                 })
             )
@@ -75,7 +77,7 @@ export class SetAttachmentsMenu implements Menu {
             }
         }
 
-        return this.getBuilder(fileAttachments, currentAttachments);
+        return this.getBuilder(fileAttachments, currentAttachments, zipPreviews(submission));
     }
 
     async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction): Promise<void> {
@@ -95,8 +97,13 @@ export class SetAttachmentsMenu implements Menu {
         await interaction.deferUpdate()
         const attachments = await submission.getAttachments()
         const currentAttachments = submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? [];
+        const previews = zipPreviews(submission);
         const newAttachments = reorderToPreserveOldOrder(currentAttachments, interaction.values.map(id => {
-            return currentAttachments.find(attachment => attachment.id === id) ?? attachments.find(attachment => attachment.id === id);
+            const current = currentAttachments.find(attachment => attachment.id === id);
+            if (current) return current;
+            const file = attachments.find(attachment => attachment.id === id);
+            const preview = previews.get(id);
+            return file && preview ? { ...file, name: preview.name } : file;
         }).filter(o => !!o));
 
         const addedAttachmentsWithoutDescriptions = newAttachments.filter(newAtt => {
@@ -262,7 +269,7 @@ export class SetAttachmentsMenu implements Menu {
             }
 
             rows.push(secondRow);
-            await replyReplace(useUpdate, interaction, `Please choose other attachments (eg: Schematics/WDLs) for the submission. If you don't see the attachments you want, try uploading them to this channel and then press the refresh button below.`, rows);
+            await replyReplace(useUpdate, interaction, `Choose schematics, Crea sessions, world downloads or other attachments. ZIPs are identified by their contents. Upload any missing files here and press Refresh.`, rows);
         } else {
             const row = new ActionRowBuilder().addComponents(new RefreshListButton().getBuilder(false), new AddAttachmentButton().getBuilder());
             if (attachments === null) {

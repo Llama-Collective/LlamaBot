@@ -1,4 +1,6 @@
 import type { Candidate, CandidateKind, CandidateRelation } from "../submissions/SubmissionState.js";
+import type { Attachment } from "../submissions/Attachment.js";
+import { sessionFileText } from "../crea/SessionAttachment.js";
 import { escapeDiscordString } from "../utils/StringUtils.js";
 
 /**
@@ -8,7 +10,6 @@ import { escapeDiscordString } from "../utils/StringUtils.js";
  */
 
 const SCHEMATIC_EXTENSIONS = ["litematic", "schem", "schematic", "nbt"];
-const WORLD_EXTENSIONS = ["zip", "mcworld"];
 const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp"];
 const VIDEO_EXTENSIONS = ["mp4", "webm", "mov"];
 
@@ -26,7 +27,8 @@ export function extensionOf(name: string): string {
 export function candidateKind(name: string, contentType: string | null | undefined): CandidateKind {
     const ext = extensionOf(name);
     if (SCHEMATIC_EXTENSIONS.includes(ext)) return "schematic";
-    if (WORLD_EXTENSIONS.includes(ext)) return "world";
+    if (ext === "zip") return "zip";
+    if (ext === "mcworld") return "world";
     if (IMAGE_EXTENSIONS.includes(ext)) return "image";
     if (VIDEO_EXTENSIONS.includes(ext)) return "video";
     const type = (contentType ?? "").toLowerCase();
@@ -93,15 +95,27 @@ export function namesResemble(a: string, b: string): boolean {
 }
 
 /** A file the post has now, as far as candidates need it. */
-export type PostFile = { id: string; name: string; contentType: string };
+export type PostFile = Pick<Attachment, "id" | "name" | "contentType" | "creaSessions" | "wdl">;
+
+export function postFileKind(file: PostFile): CandidateKind {
+    if (file.creaSessions?.length) return "crea";
+    if (file.wdl) return "world";
+    return candidateKind(file.name, file.contentType);
+}
+
+export function zipSummary(file: Attachment): string {
+    if (file.creaSessions?.length) return sessionFileText(file, true);
+    if (file.wdl) return file.wdl.version ? `World download · MC ${file.wdl.version}` : "World download · version unavailable";
+    return "ZIP archive";
+}
 
 /**
  * How a posted file relates to the post, as far as its name tells: an update when someone who may edit posts a file of
  * the same kind whose name resembles one the post has; otherwise unknown (the agent may say more later).
  */
 export function guessRelation(fromEditor: boolean, kind: CandidateKind, name: string, current: readonly PostFile[]): CandidateRelation {
-    if (!fromEditor) return "unknown";
-    const update = current.some(file => candidateKind(file.name, file.contentType) === kind && namesResemble(file.name, name));
+    if (!fromEditor || kind === "zip") return "unknown";
+    const update = current.some(file => postFileKind(file) === kind && namesResemble(file.name, name));
     return update ? "update" : "unknown";
 }
 
@@ -115,7 +129,8 @@ export function goesToImages(kind: CandidateKind): boolean {
  * Replace is the default, so the likeliest target comes first). Empty when the post has none of its kind.
  */
 export function replaceTargets<T extends PostFile>(kind: CandidateKind, name: string, current: readonly T[]): T[] {
-    const sameKind = current.filter(file => candidateKind(file.name, file.contentType) === kind);
+    if (kind === "zip") return []; // Unknown contents cannot replace a world or a saved session.
+    const sameKind = current.filter(file => postFileKind(file) === kind);
     const resembling = sameKind.filter(file => namesResemble(file.name, name));
     return [...resembling, ...sameKind.filter(file => !resembling.includes(file))];
 }
@@ -161,7 +176,8 @@ export function revisionBefore(revisionIds: readonly string[], messageId: string
 export function candidateLabel(candidate: Candidate): string {
     const who = escapeDiscordString(candidate.authorName);
     const what = escapeDiscordString(candidate.name);
-    return `${who}: ${what}${candidate.fromEditor ? "" : " (suggestion)"}`;
+    const summary = candidate.summary ? ` · ${cutText(candidate.summary, 130)}` : "";
+    return `${who}: ${what}${candidate.fromEditor ? "" : " (suggestion)"}${summary}`;
 }
 
 /**

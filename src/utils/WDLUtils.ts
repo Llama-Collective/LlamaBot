@@ -6,6 +6,8 @@ import { spawn } from 'child_process';
 import yauzl from 'yauzl';
 import zlib from 'zlib';
 import nbt from 'prismarine-nbt';
+import type { CreaSessionMetadata } from '../crea/SessionAttachment.js';
+import { metadataBudget, readDirectory, sessionsInDirectory, type MetadataBudget } from './attachments/ZipDirectory.js';
 import { safeJoinPath, safeResolvePath, safeWorkspacePath } from './SafePath.js';
 
 const MAX_ENTRY_UNCOMPRESSED_BYTES = 1 * 1024 * 1024 * 1024; // 1 GB per entry
@@ -265,13 +267,21 @@ export async function optimizeWorldsInZip(zipPath: string, tempDir: string, outp
  * Analyze a WDL zip (file path or buffer) without writing to disk. Returns metadata with paths relative to the zip root.
  */
 export async function findWorldsInZip(zipSource: string | Buffer, budget?: ExtractionBudget): Promise<WorldMetadata[]> {
+    return (await inspectAttachmentZip(zipSource, budget)).worlds;
+}
+
+export type ZipContents = { worlds: WorldMetadata[]; sessions: CreaSessionMetadata[] };
+
+/** Inspect a ZIP once for both attachment types, independently of the original file name. */
+export async function inspectAttachmentZip(zipSource: string | Buffer, budget?: ExtractionBudget): Promise<ZipContents> {
     const sessionBudget: ExtractionBudget = budget ?? {
         remainingBytes: MAX_TOTAL_UNCOMPRESSED_BYTES,
-        perEntryLimit: MAX_ENTRY_UNCOMPRESSED_BYTES
+        perEntryLimit: MAX_ENTRY_UNCOMPRESSED_BYTES,
     };
-    const source: ZipSource = typeof zipSource === 'string' ? { zipPath: safeWorkspacePath(zipSource) } : { buffer: zipSource };
-    const worlds = await analyzeZipRecursive(source, '', sessionBudget);
-    return orderWorlds(worlds);
+    const source = typeof zipSource === 'string' ? { zipPath: safeWorkspacePath(zipSource) } : { buffer: zipSource };
+    const found: ZipContents = { worlds: [], sessions: [] };
+    await analyzeZipRecursive(source, '', sessionBudget, metadataBudget(), found);
+    return { worlds: orderWorlds(found.worlds), sessions: found.sessions };
 }
 
 // -------- Extraction --------
@@ -676,96 +686,47 @@ async function tryZipBinary(cwd: string, relativePaths: string[], outputZipPath:
 
 // -------- Read-only analysis (no writes) --------
 
-async function analyzeZipRecursive(source: ZipSource, relPath: string, budget: ExtractionBudget, depth: number = 0): Promise<WorldMetadata[]> {
-    if (depth > MAX_ZIP_NESTING_DEPTH) {
-        throw new Error(`Zip archives are nested more than ${MAX_ZIP_NESTING_DEPTH} levels deep (${relPath})`);
+async function analyzeZipRecursive(source: ZipSource, relPath: string, budget: ExtractionBudget, metadata: MetadataBudget,
+    found: ZipContents, depth = 0): Promise<void> {
+    if (depth > MAX_ZIP_NESTING_DEPTH) throw new Error(`Zip archives are nested more than ${MAX_ZIP_NESTING_DEPTH} levels deep`);
+    // Keep the file handle until the index (which is often last) tells us which other documents to inspect.
+    const zip = await openZipSource(source, false);
+    try {
+        const directory = await readDirectory(zip, metadata);
+        const { sessions, prefixes } = await sessionsInDirectory(directory, relPath, metadata, async (name, limit) => {
+            const entry = directory.documents.get(name);
+            if (!entry || entry.isEncrypted() || entry.uncompressedSize > Math.min(limit, metadata.jsonBytes, budget.perEntryLimit, budget.remainingBytes)
+                || entry.compressedSize > limit + 65536) return null;
+            metadata.jsonBytes -= entry.uncompressedSize;
+            try {
+                const bytes = await readEntryToBuffer(zip, entry, budget);
+                if (zlib.crc32(bytes) !== entry.crc32) return null;
+                return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+            } catch {
+                // Malformed optional metadata never discards other usable files or exposes submitted text in a log.
+                return null;
+            }
+        });
+        if (zip.entryCount > MAX_ENTRIES && !sessions.length) throw new Error(`Zip archive has too many entries (>${MAX_ENTRIES})`);
+        found.sessions.push(...sessions);
+        for (const [name, entry] of directory.payloads) {
+            // A session's own contents are not independent uploads. Never unpack its saved artifacts as world downloads.
+            if (prefixes.some(prefix => name.startsWith(prefix))) continue;
+            const world = Path.posix.basename(name).toLowerCase() === "level.dat";
+            const limit = world ? Math.min(budget.perEntryLimit, MAX_LEVEL_DAT_BYTES) : budget.perEntryLimit;
+            if (entry.uncompressedSize > limit) throw new Error(`Entry ${entry.fileName} exceeds per-file size limit (${entry.uncompressedSize} bytes)`);
+            if (entry.uncompressedSize > budget.remainingBytes) throw new Error('Archive uncompressed size exceeds safety limit');
+            const buffer = await readEntryToBuffer(zip, entry, budget);
+            if (world) {
+                const worldDir = Path.posix.dirname(name);
+                found.worlds.push(await parseWorldMetadataFromBuffer(relPath ? `${relPath}/${worldDir}` : worldDir, buffer));
+            } else {
+                await analyzeZipRecursive({ buffer }, combineRelPath(relPath, name), budget, metadata, found, depth + 1);
+            }
+        }
+    } finally {
+        zip.close();
     }
-    const zipfile = await openZipSource(source);
-    const results: WorldMetadata[] = [];
-
-    await new Promise<void>((resolve, reject) => {
-        let finished = false;
-        let entryCount = 0;
-
-        const fail = (error: unknown) => {
-            if (finished) return;
-            finished = true;
-            zipfile.close();
-            reject(error instanceof Error ? error : new Error(String(error)));
-        };
-
-        const succeed = () => {
-            if (finished) return;
-            finished = true;
-            zipfile.close();
-            resolve();
-        };
-
-        const handleEntry = async (entry: yauzl.Entry) => {
-            entryCount += 1;
-            if (entryCount > MAX_ENTRIES) throw new Error(`Zip archive has too many entries (>${MAX_ENTRIES})`);
-
-            const normalized = normalizeEntryPath(entry.fileName);
-            if (normalized.startsWith('../') || Path.posix.isAbsolute(normalized)) {
-                throw new Error(`Path traversal detected for entry ${entry.fileName}`);
-            }
-            if (normalized === '__MACOSX' || normalized.startsWith('__MACOSX/')) {
-                zipfile.readEntry();
-                return;
-            }
-
-            const mode = entry.externalFileAttributes >>> 16;
-            const isSymlink = (mode & 0o170000) === 0o120000;
-            if (isSymlink) throw new Error(`Symlink entries are not allowed (${entry.fileName})`);
-
-            const isDirectory = normalized.endsWith('/');
-            if (isDirectory) {
-                zipfile.readEntry();
-                return;
-            }
-
-            const baseName = Path.posix.basename(normalized).toLowerCase();
-            if (baseName === 'level.dat') {
-                if (entry.uncompressedSize > budget.perEntryLimit || entry.uncompressedSize > MAX_LEVEL_DAT_BYTES) {
-                    throw new Error(`Entry ${entry.fileName} exceeds per-file size limit (${entry.uncompressedSize} bytes)`);
-                }
-                if (entry.uncompressedSize > budget.remainingBytes) {
-                    throw new Error('Archive uncompressed size exceeds safety limit');
-                }
-                const buffer = await readEntryToBuffer(zipfile, entry, budget);
-                const worldDir = Path.posix.dirname(normalized);
-                const worldPath = relPath ? `${relPath}/${worldDir || '.'}` : (worldDir || '.');
-                const meta = await parseWorldMetadataFromBuffer(worldPath, buffer);
-                results.push(meta);
-                zipfile.readEntry();
-                return;
-            }
-
-            if (normalized.toLowerCase().endsWith('.zip')) {
-                if (entry.uncompressedSize > budget.perEntryLimit) {
-                    throw new Error(`Entry ${entry.fileName} exceeds per-file size limit (${entry.uncompressedSize} bytes)`);
-                }
-                if (entry.uncompressedSize > budget.remainingBytes) {
-                    throw new Error('Archive uncompressed size exceeds safety limit');
-                }
-                const buffer = await readEntryToBuffer(zipfile, entry, budget);
-                const nestedRel = combineRelPath(relPath, normalized);
-                const nestedResults = await analyzeZipRecursive({ buffer }, nestedRel, budget, depth + 1);
-                results.push(...nestedResults);
-                zipfile.readEntry();
-                return;
-            }
-
-            zipfile.readEntry();
-        };
-
-        zipfile.on('entry', (entry) => { handleEntry(entry).catch(fail); });
-        zipfile.on('end', () => succeed());
-        zipfile.on('error', (error) => fail(error));
-        zipfile.readEntry();
-    });
-
-    return results;
 }
 
 // -------- Shared helpers --------
@@ -790,8 +751,8 @@ function normalizeEntryPath(name: string): string {
     return Path.posix.normalize(name.replace(/\\/g, '/'));
 }
 
-function openZipSource(source: ZipSource): Promise<yauzl.ZipFile> {
-    const options = { lazyEntries: true, validateEntrySizes: true } as const;
+function openZipSource(source: ZipSource, autoClose = true): Promise<yauzl.ZipFile> {
+    const options = { lazyEntries: true, validateEntrySizes: true, autoClose } as const;
     if (source.zipPath) {
         return new Promise((resolve, reject) => {
             yauzl.open(source.zipPath as string, options, (err, zipfile) => {

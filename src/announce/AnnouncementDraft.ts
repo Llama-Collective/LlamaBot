@@ -1,3 +1,4 @@
+import { sessionFileText } from "../crea/SessionAttachment.js";
 import { onFreshSubmission } from "../agent/PendingStore.js";
 import { CREA_VERSION } from "../agent/PreReviewRules.js";
 import { feedbackFor } from "../agent/FeedbackAccess.js";
@@ -178,7 +179,8 @@ async function announcementMaterial(submission: Submission, facts: ChangeFacts, 
         facts: JSON.stringify(facts, null, 2),
         section_changes: sectionDiffs.join("\n\n") || "(no text changes)",
         post_now: current ? postToMarkdown(current.records, current.styles, styles).slice(0, 8000) : "",
-        files_now: attachments.map(file => `- ${file.name}${file.litematic ? ` (${JSON.stringify(file.litematic)})` : ""}`).join("\n") || "(none)",
+        files_now: attachments.map(file => `- ${file.name}${file.creaSessions?.length ? ` (${sessionFileText(file)} from file metadata)`
+            : file.litematic ? ` (${JSON.stringify(file.litematic)})` : ""}`).join("\n") || "(none)",
         revisions_since_last_publish: lines.join("\n") || "(none recorded)",
         feedback_resolved: resolved.map(item => `- ${item.text}${item.resolution?.note ? ` (${item.resolution.note})` : ""}`).join("\n") || "(none recorded)",
         authors: (config.getConfig(SubmissionConfigs.AUTHORS) ?? []).filter(author => !author.dontDisplay).map(author => (author as AllAuthorPropertiesAccessor).displayName ?? author.username).join(", "),

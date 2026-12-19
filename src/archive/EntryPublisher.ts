@@ -468,7 +468,9 @@ export class EntryPublisher {
 
         if (reanalyzeAttachments) {
             await reportStatus('Reanalyzing attachments');
+            const previousNames = newEntryData.attachments.map(file => file.name);
             await analyzeAttachments(newEntryData.attachments, entryFolderPath);
+            if (newEntryData.attachments.some((file, i) => file.name !== previousNames[i])) newEntryData.post.uploadMessageId = '';
         }
 
         if (existing && isSameChannel) {

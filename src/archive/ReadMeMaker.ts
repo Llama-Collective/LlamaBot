@@ -6,6 +6,7 @@ import { ArchiveComment } from "./ArchiveComments.js";
 import { ArchiveEntryData } from "./ArchiveEntry.js";
 import { localFigures } from "../health/Figures.js";
 import { relationLines } from "../health/EntryHealth.js";
+import { sessionDescription, sessionFileText } from "../crea/SessionAttachment.js";
 
 function altAttribute(text: string): string {
     return text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -13,7 +14,12 @@ function altAttribute(text: string): string {
 
 function formatAttachment(attachment: Attachment): string {
     const firstLine = (() => {
-        if (attachment.litematic) {
+        if (attachment.creaSessions?.length) {
+            const file = `[${escapeDiscordString(attachment.name)}](${encodeURI(attachment.path || '')})`;
+            const details = attachment.creaSessions.length > 1 ? attachment.creaSessions.map((session, index) =>
+                `\n  - Session ${index + 1} · ${sessionDescription(session)}`).join("") : "";
+            return `- ${file} · ${sessionFileText(attachment)}${details}`;
+        } else if (attachment.litematic) {
             return `- [${attachment.name}](${encodeURI(attachment.path || '')}): ` + (attachment.litematic.error || `MC ${attachment.litematic.version}, Size ${attachment.litematic.size} blocks`);
         } else if (attachment.wdl) {
             return `- [${attachment.name}](${encodeURI(attachment.path || '')}): ${attachment.wdl.error || `MC ${attachment.wdl.version}`}`;

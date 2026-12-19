@@ -1,6 +1,7 @@
 import { isFeatureOn } from "../features/Features.js";
 import { TestWithCreaButton } from "../components/buttons/TestWithCreaButton.js";
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, escapeMarkdown } from "discord.js";
+import { sessionFileText } from "../crea/SessionAttachment.js";
 import { recordLink } from "../crea/CreaRecord.js";
 import { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
@@ -111,9 +112,18 @@ export class StarterEmbed {
         }
 
         if (attachments !== null) {
-            description += `:white_check_mark: Finalized other attachments: ${attachments.length ? attachments.map(o => o.canDownload ? o.url : (o.url ? `[${o.name}](${o.url})` : o.name)).join(' , ') : 'No attachments'}\n`
+            const files = attachments.map(file => {
+                if (file.creaSessions?.length) return `[${escapeMarkdown(file.name)}](${file.url}) · ${sessionFileText(file, true)}`;
+                return file.canDownload ? file.url : (file.url ? `[${file.name}](${file.url})` : file.name);
+            });
+            description += `:white_check_mark: Finalized other attachments: ${files.length ? files.join(' , ') : 'No attachments'}\n`
         } else {
             description += ':four: Finalize other attachments\n'
+            if (isFeatureOn(submission.getGuildHolder(), "fileCandidates")) {
+                const previews = Object.values(configs.getConfig(SubmissionConfigs.STARTER_ZIPS));
+                for (const file of previews.slice(0, 3)) description += `- ${escapeMarkdown(file.name.slice(0, 55))} · ${file.summary}\n`;
+                if (previews.length > 3) description += `- ${previews.length - 3} more ZIPs in the file picker\n`;
+            }
         }
 
         if (requiresEndorsements) {

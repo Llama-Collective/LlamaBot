@@ -1,10 +1,14 @@
 import fs from 'fs/promises'
+import path from 'node:path'
 import got from 'got'
 import sharp from 'sharp'
 import type { Attachment } from '../../submissions/Attachment.js'
 import { MCMeta } from '../MCMeta.js'
 import { safeJoinPath } from '../SafePath.js'
-import { findWorldsInZip, parseNbtWithLimit } from '../WDLUtils.js'
+import { WorkQueue } from '../WorkQueue.js'
+import { escapeString } from '../StringUtils.js'
+import { getFileKey, sessionFileName, uniqueFileName } from './FileNames.js'
+import { inspectAttachmentZip, parseNbtWithLimit } from '../WDLUtils.js'
 import { isAttachmentImage, isAttachmentLitematic, isAttachmentSchematic, isAttachmentZip } from './AttachmentKinds.js'
 
 /** Reading what a downloaded attachment holds: Minecraft version and size of schematics and worlds, image size, video titles. */
@@ -15,6 +19,7 @@ import { isAttachmentImage, isAttachmentLitematic, isAttachmentSchematic, isAtta
  * A file over the limit keeps its attachment; only its version and size are not read.
  */
 const MAX_SCHEMATIC_NBT_BYTES = 256 * 1024 * 1024; // 256 MB
+const zipReads = new WorkQueue();
 
 /** noembed.com's description of a video link; every field may be missing. */
 type NoEmbedResponse = {
@@ -56,7 +61,9 @@ export async function analyzeYoutube(attachment: Attachment) {
 
 export async function analyzeAttachments(attachments: Attachment[], attachments_folder: string): Promise<Attachment[]> {
     const mcMeta = new MCMeta();
-    await mcMeta.fetchVersionData();
+    if (attachments.some(file => file.canDownload && file.path && (isAttachmentLitematic(file) || isAttachmentSchematic(file)))) {
+        await mcMeta.fetchVersionData();
+    }
 
     await Promise.all(attachments.map(async (attachment) => {
         if (attachment.canDownload && attachment.path) {
@@ -74,8 +81,17 @@ export async function analyzeAttachments(attachments: Attachment[], attachments_
                 // Process schematic files
                 await analyzeSchematic(attachment, attachmentPath, mcMeta);
             } else if (isAttachmentZip(attachment)) {
-                // Process zip files
-                await analyzeWDL(attachment, attachmentPath);
+                const previous = attachment.name;
+                await analyzeZip(attachment, attachmentPath);
+                if (attachment.creaSessions?.length) {
+                    try {
+                        await alignSessionFile(attachment, attachments_folder);
+                    } catch (error) {
+                        // Keep the old cache key usable on a filesystem failure.
+                        attachment.name = previous;
+                        throw error;
+                    }
+                }
             } else if (isAttachmentImage(attachment)) {
                 // Process image files
                 await analyzeImage(attachment, attachmentPath);
@@ -230,9 +246,47 @@ function compareSemver(a: string, b: string): number {
     return 0;
 }
 
-async function analyzeWDL(attachment: Attachment, attachmentPath: string): Promise<void> {
+/** The managed copy changes name, never the original URL. Reanalysis also handles paths inside an archive entry. */
+async function alignSessionFile(file: Attachment, folder: string): Promise<void> {
+    if (!file.path) return;
+    const old = safeJoinPath(folder, file.path);
+    const directory = path.dirname(file.path);
+    // Submissions and comments use id-prefixed cache keys. Published entries use their public filename.
+    let next = getFileKey(file);
+    let name = file.name;
+    if (directory !== ".") {
+        const used = new Set((await fs.readdir(path.dirname(old))).filter(entry => entry !== path.basename(old)).map(entry => entry.toLowerCase()));
+        name = uniqueFileName(escapeString(name), used);
+        next = path.join(directory, name);
+    }
+    const destination = safeJoinPath(folder, next);
+    if (old !== destination) await fs.rename(old, destination);
+    file.path = next;
+    file.name = name;
+}
+
+/** Use the same reader before sending a bot-owned copy to Discord. A plain ZIP stays a ZIP. */
+export async function checkedUploadName(name: string, source: string | Buffer): Promise<string> {
+    if (!isAttachmentZip({ name })) return name;
+    const contents = await zipReads.run(() => inspectAttachmentZip(source, {
+        remainingBytes: 32 * 1024 * 1024, perEntryLimit: 16 * 1024 * 1024,
+    })).catch(() => null);
+    return contents?.sessions.length ? sessionFileName(name) : name;
+}
+
+/** ZIPs are identified by what is inside. A mixed download preserves both types of metadata. */
+export async function analyzeZip(attachment: Attachment, source: string | Buffer, preview = false): Promise<void> {
+    const optimized = attachment.wdl?.optimized;
+    delete attachment.wdl;
+    delete attachment.wdls;
+    delete attachment.creaSessions;
     try {
-        const analysis = await findWorldsInZip(attachmentPath);
+        const { worlds: analysis, sessions } = await zipReads.run(() => inspectAttachmentZip(source, preview
+            ? { remainingBytes: 32 * 1024 * 1024, perEntryLimit: 16 * 1024 * 1024 } : undefined));
+        if (sessions.length) {
+            attachment.creaSessions = sessions;
+            attachment.name = sessionFileName(attachment.name);
+        }
 
         if (analysis.length === 0) {
             return;
@@ -240,9 +294,7 @@ async function analyzeWDL(attachment: Attachment, attachmentPath: string): Promi
 
         attachment.wdls = analysis;
 
-        if (!attachment.wdl) {
-            attachment.wdl = {};
-        }
+        attachment.wdl = optimized && !sessions.length ? { optimized } : {};
 
         let versions = new Set<string>();
         for (const world of analysis) {
@@ -260,8 +312,9 @@ async function analyzeWDL(attachment: Attachment, attachmentPath: string): Promi
         const versionsArray = Array.from(versions);
         versionsArray.sort(compareSemver);
 
-        attachment.wdl.version = versionsArray.join(', ');
-    } catch (error) {
-        console.error('Error processing WDL file:', error);
+        attachment.wdl.version = versionsArray.join(', ').replace(/[^a-z0-9. +,_-]/gi, "").slice(0, 128) || "Unknown";
+    } catch {
+        // An invalid or over-budget archive remains an ordinary attachment. Do not report arbitrary ZIP paths.
+        if (!preview) console.warn(`Could not identify ZIP attachment ${attachment.id}. Keeping it as a download.`);
     }
 }

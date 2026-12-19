@@ -3,7 +3,7 @@
  * it turns the features on, opens a submission through the real code paths and checks each milestone. Checks marked
  * "(model)" depend on a model call answering well; they verify that the call is made and its result lands.
  *
- *   npx tsx src/tools/featureScenario.ts <image.png> <device.litematic>
+ *   npx tsx src/tools/featureScenario.ts <image.png> <device.litematic> [synthetic-session.zip]
  *
  * Leaves the features on in the test guild (it is the owner's place to try them), and cleans up its submission.
  */
@@ -41,6 +41,7 @@ import { RevisionType } from '../submissions/Revision.js';
 import { changeFacts, draftAnnouncement } from '../announce/AnnouncementDraft.js';
 import { checkDraft } from '../announce/AnnouncementCheck.js';
 import { checkConversation } from './conversationScenario.js';
+import { checkArchivedSession, checkSessionPreview, sessionFixture } from './sessionAttachmentScenario.js';
 import { assertTestGuildOnly, check, cleanupExample, endorseAsBot, fillSubmission, finish, startSubmission, testGuild, waitFor } from './scenarioKit.js';
 
 const FEATURES: BotFeature[] = ['quietBot', 'panel', 'fileCandidates', 'messageMenu', 'submissionAgent', 'aiAnnouncements', 'reviewBoard', 'editorAssignments', 'archiveHealth', 'testingGuides', 'conversationSubmissions'];
@@ -51,9 +52,10 @@ async function botMessages(thread: ThreadChannel, botId: string): Promise<Messag
 }
 
 async function main(): Promise<void> {
-    const [imagePath, litematicPath] = process.argv.slice(2);
+    const [imagePath, litematicPath, sessionPath] = process.argv.slice(2);
     if (!imagePath || !litematicPath) throw new Error('usage: featureScenario.ts <image.png> <device.litematic>');
     await assertTestGuildOnly();
+    const example = sessionPath ? await sessionFixture(sessionPath) : undefined;
     const bot = new Bot();
     await bot.start();
     const holder = await testGuild(bot);
@@ -67,13 +69,19 @@ async function main(): Promise<void> {
         check('features on', FEATURES.every(feature => featureOn(config, feature)), FEATURES.join(', '));
 
         // L1, L2, L5: a new submission in a quiet archive, the agent's checklist, the first draft in place with its line.
-        const { thread, submission } = await startSubmission(holder, imagePath, litematicPath, opened => { made.thread = opened; });
+        const { thread, submission } = await startSubmission(holder, imagePath, litematicPath, opened => { made.thread = opened; }, example);
         const sconfig = submission.getConfigManager();
         const checklist = await waitFor('the checklist proposal', async () => (sconfig.getConfig(SubmissionConfigs.PENDING_CHANGES) ?? []).find(change => change.kind === 'checklist'), 120_000);
         check('(model) the agent proposed the checklist for the thread owner', !!checklist && checklist.forUser === thread.ownerId, checklist ? `${checklist.summary}: ${Object.keys(checklist.reasons).join(', ')}` : 'none');
         const quiet = (await botMessages(thread, botId)).filter(message => !message.system && message.id !== thread.id && message.id !== sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID));
         check('a new submission in a quiet archive gets no welcome messages', quiet.length === 0, quiet.map(message => JSON.stringify({ type: message.type, content: message.content.slice(0, 60), embeds: message.embeds.map(embed => (embed.title ?? embed.description ?? '').slice(0, 60)), files: [...message.attachments.values()].map(file => file.name), components: message.components.length, flags: message.flags.bitfield })).join(' | '));
+        if (example) await checkSessionPreview(submission, thread);
         await fillSubmission(holder, thread, submission);
+        if (example) {
+            const selected = sconfig.getConfig(SubmissionConfigs.ATTACHMENTS)?.find(file => file.name === "example.crea.zip");
+            check("the renamed Crea upload was analyzed and excluded from world optimization",
+                selected?.creaSessions?.[0]?.shape === "Light" && !!selected.path?.endsWith("example.crea.zip") && !selected.wdl && !submission.shouldOptimizeAttachments());
+        }
         const firstRef = submission.getRevisionsManager().getCurrentRevision();
         const first = firstRef ? await submission.getRevisionsManager().getRevisionById(firstRef.id) : null;
         check('first revision has an id of its own (not a message id)', !!first && !first.messageIds.includes(first.id), first?.id ?? '');
@@ -114,15 +122,25 @@ async function main(): Promise<void> {
 
         // L4: a file posted in the thread is captured silently as a candidate and listed in the panel.
         const before = (await botMessages(thread, botId)).length;
-        const posted = await thread.send({ content: 'here is a fixed version', files: [new AttachmentBuilder(litematicPath, { name: 'sorter_v2.litematic' })] });
+        const posted = await thread.send({ content: 'here is a fixed version', files: [
+            new AttachmentBuilder(litematicPath, { name: 'sorter_v2.litematic' }),
+            ...(example ? [new AttachmentBuilder(example, { name: 'example_v2.crea.zip' })] : []),
+        ] });
         await submission.run(() => runMessageHooks(submission, posted));
         check('a file the bot itself posts is not a candidate', !(sconfig.getConfig(SubmissionConfigs.CANDIDATES) ?? []).some(entry => entry.messageId === posted.id));
         // As if a person had posted it (the scenario can post only as the bot).
         await submission.run(() => captureMessage(submission, posted));
-        const candidate = (sconfig.getConfig(SubmissionConfigs.CANDIDATES) ?? []).find(entry => entry.messageId === posted.id);
+        const candidate = (sconfig.getConfig(SubmissionConfigs.CANDIDATES) ?? []).find(entry => entry.messageId === posted.id && entry.name.endsWith('.litematic'));
         check('the posted file is a candidate', !!candidate && candidate.kind === 'schematic' && candidate.state === 'open', candidate?.name ?? 'none');
         const after = (await botMessages(thread, botId)).length;
         check('capturing posted nothing (only the scenario\'s own message is new)', after === before + 1, `${before} → ${after}`);
+        if (example) {
+            const preview = await waitFor("the posted session preview", async () => sconfig.getConfig(SubmissionConfigs.CANDIDATES)
+                .find(item => item.messageId === posted.id && item.kind === "crea"), 60_000);
+            check("a separately posted .crea.zip becomes a session candidate without being adopted",
+                !!preview?.summary?.includes("up to tick 3") && preview.state === "open" &&
+                !sconfig.getConfig(SubmissionConfigs.ATTACHMENTS)?.some(file => file.name === preview.name));
+        }
 
         // L6: the feedback list from a batch of the thread, and the pre-review of the current draft.
         const asked = await thread.send({ content: 'Question for the reviewers: should this sorter also handle unstackable items like tools, or is that out of scope for this channel?' });
@@ -239,6 +257,7 @@ async function main(): Promise<void> {
         check('the saved entry contains the confirmed alt text and version range', published?.images[0]?.alt === altText && published.versionRange?.min === '1.21' && published.records.versions === '1.21+');
         check('the saved entry includes a local figure without expiry parameters', !!entry && !!copy && !copy.url.includes('?') && (await fs.stat(path.join(entry.entry.getFolderPath(), copy.path))).size > 0);
         check('the publication push succeeded', !holder.getRepositoryManager().getLastPushError());
+        if (example && entry) await checkArchivedSession(holder, entry.entry, example);
         check('the action line is gone once published', sconfig.getConfig(SubmissionConfigs.ACTION_LINE) === null);
         const log = holder.getBotState().getConfig(BotStateConfigs.ANNOUNCEMENT_LOG)[submission.getId()];
         check('the update was announced and remembered for merging', !config.getConfig(GuildConfigs.LOGS_CHANNEL_ID) || !!log, log ? log.title : 'no updates channel');

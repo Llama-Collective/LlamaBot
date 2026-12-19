@@ -9,7 +9,7 @@ import { SetDescriptionButton } from "../buttons/SetDescriptionButton.js";
 import { SkipDescriptionButton } from "../buttons/SkipDescriptionButton.js";
 import { SetAttachmentsMenu } from "../menus/SetAttachmentsMenu.js";
 import { SetImagesMenu } from "../menus/SetImagesMenu.js";
-import { changeAttachmentName, changeImageName, getAttachmentDescriptionForMenus, getFileExtension, getFileNameWithoutExtension, isAttachmentImage } from "../../utils/AttachmentUtils.js";
+import { changeAttachmentName, changeImageName, getAttachmentDescriptionForMenus, editedFileName, getFileNameWithoutExtension, isAttachmentImage } from "../../utils/AttachmentUtils.js";
 import { EditInfoMultipleButton } from "../buttons/EditInfoMultipleButton.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds, type AttachmentInfoArgs } from "../CustomIds.js";
@@ -31,7 +31,7 @@ export class AttachmentInfoModal implements Modal {
             .setCustomId('nameInput')
             .setPlaceholder('Attachment Name')
             .setMaxLength(100)
-            .setValue(getFileNameWithoutExtension(attachmentName))
+            .setValue(getFileNameWithoutExtension(attachmentName).slice(0, 100))
             .setStyle(TextInputStyle.Short)
             .setRequired(true);
 
@@ -114,16 +114,16 @@ export class AttachmentInfoModal implements Modal {
             return;
         }
 
-        const oldFileNameWithoutExt = getFileNameWithoutExtension(foundAttachment.name);
-        const oldFileExtension = getFileExtension(foundAttachment.name);
+        const newName = editedFileName(foundAttachment.name, name);
+        const renamed = newName !== foundAttachment.name;
 
-        if (oldFileNameWithoutExt === name && foundAttachment.description === description && ordinalClamped === foundAttachmentIndex + 1) {
+        if (!renamed && foundAttachment.description === description && ordinalClamped === foundAttachmentIndex + 1) {
             replyEphemeral(interaction, 'No changes were made to the attachment info.');
             return;
         }
 
         const oldFile = deepClone(foundAttachment);
-        foundAttachment.name = oldFileExtension ? `${name}.${oldFileExtension}` : name;
+        foundAttachment.name = newName;
         foundAttachment.description = description;
 
         // update ordinal
@@ -183,7 +183,7 @@ export class AttachmentInfoModal implements Modal {
                 submission.getConfigManager().setConfig(SubmissionConfigs.ATTACHMENTS, currentAttachments);
             }
 
-            if (oldFileNameWithoutExt !== name) {
+            if (renamed) {
                 // rename the file on disk
                 if (isImage) {
                     await changeImageName(submission.getProcessedImagesFolder(), oldFile, foundAttachment);
@@ -199,7 +199,7 @@ export class AttachmentInfoModal implements Modal {
             }
 
             const message = [`<@${interaction.user.id}> updated info for ${isImage ? 'image' : 'attachment'} **${escapeDiscordString(foundAttachment.name)}**:`];
-            if (oldFileNameWithoutExt !== name) {
+            if (renamed) {
                 message.push(`- Name changed: ${escapeDiscordString(oldFile.name)} → ${escapeDiscordString(foundAttachment.name)}`);
             }
             if (oldFile.description !== description) {

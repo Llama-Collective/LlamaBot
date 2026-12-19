@@ -1,3 +1,4 @@
+import { sessionFileText } from "../crea/SessionAttachment.js";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import type { Snowflake } from "discord.js";
@@ -114,7 +115,7 @@ export async function getPost(holder: GuildHolder, code: string, offset = 0): Pr
         `channel: ${found.channelRef.name} (${found.channelRef.code}, ${found.channelRef.category})`,
         `tags: ${data.tags.map(tag => tag.name).join(", ") || "none"}`,
         `authors: ${data.authors.filter(author => !author.dontDisplay).map(getAuthorName).join(", ") || "none"}`,
-        `files: ${data.attachments.map(file => file.name).join(", ") || "none"}`,
+        `files: ${data.attachments.map(file => file.creaSessions?.length ? `${file.name} · ${sessionFileText(file)}` : file.name).join(", ") || "none"}`,
         `images: ${data.images.map(image => image.alt || image.name).join(", ") || "none"}`,
         `links: ${data.relations?.map(link => `${link.kind} ${link.code}`).join(", ") || "none"}`,
         Number.isFinite(data.updatedAt) && `updated ${new Date(data.updatedAt).toISOString().slice(0, 10)}`,

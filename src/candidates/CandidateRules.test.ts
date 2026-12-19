@@ -41,7 +41,8 @@ test("files are classified by name first, then by content type", () => {
     assert.equal(candidateKind("Sorter.SCHEM", "application/octet-stream"), "schematic");
     assert.equal(candidateKind("door.schematic", ""), "schematic");
     assert.equal(candidateKind("farm.nbt", undefined), "schematic");
-    assert.equal(candidateKind("world.zip", "application/zip"), "world");
+    assert.equal(candidateKind("world.zip", "application/zip"), "zip");
+    assert.equal(candidateKind("demo.crea.zip", "application/zip"), "zip");
     assert.equal(candidateKind("world.mcworld", null), "world");
     for (const name of ["a.png", "a.jpg", "a.jpeg", "a.gif", "a.webp"]) assert.equal(candidateKind(name, null), "image", name);
     for (const name of ["a.mp4", "a.webm", "a.mov"]) assert.equal(candidateKind(name, null), "video", name);
@@ -90,7 +91,7 @@ test("an editor's file of the same kind with a resembling name is an update; any
 test("replace targets are the post's files of the kind, resembling names first", () => {
     const current = [
         { id: "1", name: "door.litematic", contentType: "discord" },
-        { id: "2", name: "world.zip", contentType: "discord" },
+        { id: "2", name: "world.zip", contentType: "discord", wdl: { version: "1.21" } },
         { id: "3", name: "sorter.litematic", contentType: "discord" },
     ];
     assert.deepEqual(replaceTargets("schematic", "sorter_v4.litematic", current).map(file => file.id), ["3", "1"]);

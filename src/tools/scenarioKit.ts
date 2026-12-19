@@ -94,7 +94,7 @@ export async function openSubmission(holder: GuildHolder, imagePath: string, lit
 }
 
 /** The thread posted and the submission started, with its status panel; nothing filled in yet. */
-export async function startSubmission(holder: GuildHolder, imagePath: string, litematicPath: string, opened: (thread: ThreadChannel) => void): Promise<{ readonly thread: ThreadChannel; readonly submission: Submission }> {
+export async function startSubmission(holder: GuildHolder, imagePath: string, litematicPath: string, opened: (thread: ThreadChannel) => void, session?: Buffer): Promise<{ readonly thread: ThreadChannel; readonly submission: Submission }> {
     const forum = await holder.getGuild().channels.fetch(holder.getSubmissionsChannelId());
     if (!forum || forum.type !== ChannelType.GuildForum) throw new Error('The submissions channel is not a forum');
     const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
@@ -102,7 +102,8 @@ export async function startSubmission(holder: GuildHolder, imagePath: string, li
         name: `Scenario ${stamp}`,
         message: {
             content: 'Automated staging scenario. A compact 2-wide item sorter: it filters one item type per slice into a chest and passes everything else on. Throughput about 3.3 items per second (hopper speed). Works in Java 1.21+.',
-            files: [new AttachmentBuilder(imagePath, { name: 'preview.png' }), new AttachmentBuilder(litematicPath, { name: 'sorter.litematic' })],
+            files: [new AttachmentBuilder(imagePath, { name: 'preview.png' }), new AttachmentBuilder(litematicPath, { name: 'sorter.litematic' }),
+                ...(session ? [new AttachmentBuilder(session, { name: 'example.zip' })] : [])],
         },
     });
     opened(thread);
@@ -125,8 +126,8 @@ export async function fillSubmission(holder: GuildHolder, thread: ThreadChannel,
     const starter = await thread.fetchStarterMessage() as Message;
     const files = getAttachmentsFromMessage(starter);
     const images = files.filter(file => file.name.endsWith('.png')) as Image[];
-    const attachments = files.filter(file => file.name.endsWith('.litematic')) as Attachment[];
-    check('files found in the starter message', images.length === 1 && attachments.length === 1, files.map(file => file.name).join(', '));
+    const attachments = files.filter(file => file.name.endsWith('.litematic') || file.name === 'example.zip') as Attachment[];
+    check('files found in the starter message', images.length === 1 && attachments.some(file => file.name === 'sorter.litematic'), files.map(file => file.name).join(', '));
     const channels = await holder.getRepositoryManager().getChannelReferences();
     const archiveChannel = channels[0];
     if (!archiveChannel) throw new Error('The test guild has no archive channels');
@@ -142,7 +143,7 @@ export async function fillSubmission(holder: GuildHolder, thread: ThreadChannel,
         await submission.processAttachments();
     });
     const storedImage = config.getConfig(SubmissionConfigs.IMAGES)?.[0];
-    const storedAttachment = config.getConfig(SubmissionConfigs.ATTACHMENTS)?.[0];
+    const storedAttachment = config.getConfig(SubmissionConfigs.ATTACHMENTS)?.find(file => file.name === 'sorter.litematic');
     check('image downloaded and processed', !!storedImage?.path && !!storedImage.width, `${storedImage?.width}x${storedImage?.height}`);
     check('litematic downloaded and analysed', !!storedAttachment?.path && !!storedAttachment.hash && !!storedAttachment.litematic, JSON.stringify(storedAttachment?.litematic ?? null));
 

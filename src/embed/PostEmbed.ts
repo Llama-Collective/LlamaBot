@@ -5,7 +5,7 @@ import { ArchiveEntryData } from "../archive/ArchiveEntry.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { GuildHolder } from "../GuildHolder.js";
 import fs from "fs/promises";
-import { getAttachmentCategory, getAttachmentPostMessage, getFileExtension, processImageForDiscord } from "../utils/AttachmentUtils.js";
+import { groupedAttachments, getAttachmentPostMessage, getFileExtension, processImageForDiscord } from "../utils/AttachmentUtils.js";
 import { postToMarkdown } from "../utils/MarkdownUtils.js";
 import { transformOutputWithReferencesForDiscord } from "../utils/ReferenceUtils.js";
 import { buildEntrySlug } from "../utils/SlugUtils.js";
@@ -67,37 +67,7 @@ export class PostEmbed {
             });
         }
 
-        const litematics: Attachment[] = []
-        const schematics: Attachment[] = []
-        const wdls: Attachment[] = []
-        const videos: Attachment[] = []
-        const images: Attachment[] = []
-        const others: Attachment[] = []
-        const attachments = entryData.attachments;
         let description = `## Files for ${entryData.name}\n`;
-        attachments.forEach(attachment => {
-            switch (getAttachmentCategory(attachment)) {
-                case 'video':
-                    videos.push(attachment);
-                    break;
-                case 'litematic':
-                    litematics.push(attachment);
-                    break;
-                case 'schematic':
-                    schematics.push(attachment);
-                    break;
-                case 'wdl':
-                    wdls.push(attachment);
-                    break;
-                case 'image':
-                    images.push(attachment);
-                    break;
-                default:
-                    others.push(attachment);
-                    break;
-            }
-        });
-
         const githubURL = guildHolder.getConfigManager().getConfig(GuildConfigs.GITHUB_REPO_URL);
         // parse the URL to get the repo name and owner
         const { owner, project } = getGithubOwnerAndProject(githubURL);
@@ -115,72 +85,16 @@ export class PostEmbed {
             return `${rawURL}/${attachment.path}`;
         }
         
-        if (litematics.length) {
-            description += '### Litematics\n'
-            litematics.forEach(attachment => {
+        for (const [heading, attachments] of groupedAttachments(entryData.attachments)) {
+            description += `### ${heading}\n`;
+            for (const attachment of attachments) {
                 const githubLink = getAttachmentGithubURL(attachment);
                 description += getAttachmentPostMessage(attachment, {
-                    uploadedURL: attachmentURLs.get(attachment.name) || attachment.url,
-                    githubLink
+                    uploadedURL: attachmentURLs.get(attachment.name) || (attachment.creaSessions?.length && githubLink) || attachment.url,
+                    githubLink,
                 });
-            })
+            }
         }
-
-        if (schematics.length) {
-            description += '### Schematics\n'
-            schematics.forEach(attachment => {
-                const githubLink = getAttachmentGithubURL(attachment);
-                description += getAttachmentPostMessage(attachment, {
-                    uploadedURL: attachmentURLs.get(attachment.name) || attachment.url,
-                    githubLink
-                });
-            })
-        }
-
-        if (wdls.length) {
-            description += '### WDLs\n'
-            wdls.forEach(attachment => {
-                const githubLink = getAttachmentGithubURL(attachment);
-                description += getAttachmentPostMessage(attachment, {
-                    uploadedURL: attachmentURLs.get(attachment.name) || attachment.url,
-                    githubLink
-                });
-            })
-        }
-
-        if (videos.length) {
-            description += '### Videos\n'
-            videos.forEach(attachment => {
-                const githubLink = getAttachmentGithubURL(attachment);
-                description += getAttachmentPostMessage(attachment, {
-                    uploadedURL: attachmentURLs.get(attachment.name) || attachment.url,
-                    githubLink
-                });
-            })
-        }
-
-        if (images.length) {
-            description += '### Images\n'
-            images.forEach(attachment => {
-                const githubLink = getAttachmentGithubURL(attachment);
-                description += getAttachmentPostMessage(attachment, {
-                    uploadedURL: attachmentURLs.get(attachment.name) || attachment.url,
-                    githubLink
-                });
-            })
-        }
-
-        if (others.length) {
-            description += '### Other files\n'
-            others.forEach(attachment => {
-                const githubLink = getAttachmentGithubURL(attachment);
-                description += getAttachmentPostMessage(attachment, {
-                    uploadedURL: attachmentURLs.get(attachment.name) || attachment.url,
-                    githubLink
-                });
-            })
-        }
-
         return description;
     }
 

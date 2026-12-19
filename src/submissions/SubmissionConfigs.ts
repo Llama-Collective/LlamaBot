@@ -140,6 +140,8 @@ export const SubmissionConfigs = {
 
     /** Files posted in the thread, kept as candidates (fileCandidates). */
     CANDIDATES: new Config<Candidate[]>("candidates", []),
+    /** Bounded summaries only. The normal attachment reader records full metadata on selection. */
+    STARTER_ZIPS: new Config<Record<string, { name: string; summary: string }>>("starter_zips", {}),
 
     /** The feedback list (submissionAgent, decision 72). */
     FEEDBACK: new Config<FeedbackItem[]>("feedback", []),

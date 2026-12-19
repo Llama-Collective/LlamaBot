@@ -1,6 +1,7 @@
-import type { Attachment, BaseAttachment } from '../../submissions/Attachment.js'
+import type { Attachment } from '../../submissions/Attachment.js'
 import { escapeDiscordString, escapeString, formatSize } from '../StringUtils.js'
-import { getAttachmentCategory, isAttachmentVideo, isAttachmentViewable } from './AttachmentKinds.js'
+import { sessionFileText } from '../../crea/SessionAttachment.js'
+import { groupedAttachments, isAttachmentVideo, isAttachmentViewable } from './AttachmentKinds.js'
 
 /** How attachments are listed: in the submission thread, in the archive post, in menus, and their "View" links. */
 
@@ -14,7 +15,7 @@ const MAX_VIEWER_URL_LENGTH = 512;
  * fileUrl must be a direct, CORS-enabled download (raw/media.githubusercontent.com)
  * whose last path segment is the file name with its extension.
  */
-export function getCreaURL(fileUrl: string): string {
+export function getCreaURL(fileUrl: string, session = false): string {
     let normalizedFileUrl = fileUrl;
     try {
         // Percent-encode any raw characters (spaces etc.) in the file path itself.
@@ -29,7 +30,8 @@ export function getCreaURL(fileUrl: string): string {
     if (link.href.length <= MAX_VIEWER_URL_LENGTH) {
         return link.href;
     }
-    return LEGACY_VIEWER_URL + fileUrl;
+    // The old renderer cannot open a session. Keep the download link when the viewer URL exceeds Discord's limit.
+    return session ? "" : LEGACY_VIEWER_URL + fileUrl;
 }
 
 // Public base URL of the bot API (APIServer). Crea is allowed to fetch attachment files from it without auth.
@@ -43,7 +45,14 @@ export function getSubmissionAttachmentApiURL(serverId: string, submissionId: st
     return `${BOT_API_PUBLIC_URL}/server/${encodeURIComponent(serverId)}/submission/${encodeURIComponent(submissionId)}/attachments/${encodeURIComponent(attachment.id)}/${encodeURIComponent(attachment.name)}`;
 }
 
-export function getAttachmentDescriptionForMenus(attachment: BaseAttachment): string {
+function viewer(fileUrl: string | null | undefined, session: boolean): string {
+    const url = fileUrl && getCreaURL(fileUrl, session);
+    return url ? ` [[${session ? "Open in Crea" : "View"}]](${url})` : "";
+}
+
+export function getAttachmentDescriptionForMenus(attachment: Attachment): string {
+    const session = sessionFileText(attachment, true);
+    if (session) return session + (attachment.description ? ` · ${attachment.description}` : "");
     const dateTime = new Date(attachment.timestamp).toLocaleString([], {
         timeZoneName: 'short'
     });
@@ -71,9 +80,7 @@ export function getAttachmentPostMessage(
     const timestamp = `<t:${Math.floor(attachment.timestamp / 1000)}:s>`;
     const uploadedURL = options.uploadedURL || attachment.url;
     const githubMirror = options.githubLink ? ` [[Github Mirror]](${options.githubLink})` : '';
-    const viewerLink = options.githubLink
-            ? ` [[View]](${getCreaURL(options.githubLink)})`
-            : '';
+    const viewerLink = viewer(options.githubLink, !!attachment.creaSessions?.length);
 
     let message = '';
     if (attachment.contentType === 'bilibili') {
@@ -87,6 +94,8 @@ export function getAttachmentPostMessage(
         }
     } else if (attachment.contentType === 'mediafire') {
         message = `- [${escapeDiscordString(attachment.name)}](${attachment.url}): Mediafire link, ${timestamp}\n`;
+    } else if (attachment.creaSessions?.length) {
+        message = `- ${uploadedURL}${viewerLink} · ${sessionFileText(attachment)}, ${timestamp}\n`;
     } else if (attachment.litematic) {
         message = `- ${uploadedURL}${viewerLink}: MC ${attachment.litematic?.version || "Version Unknown"}, Size ${attachment.litematic?.size || "Unknown"}, ${timestamp}\n`;
     } else if (attachment.schematic) {
@@ -135,7 +144,7 @@ export function getAttachmentSetMessage(attachment: Attachment, options: Attachm
     }
 
     if (options.serverId && options.submissionId && isAttachmentViewable(attachment)) {
-        linkOrName += ` [[View]](${getCreaURL(getSubmissionAttachmentApiURL(options.serverId, options.submissionId, attachment))})`;
+        linkOrName += viewer(getSubmissionAttachmentApiURL(options.serverId, options.submissionId, attachment), !!attachment.creaSessions?.length);
     }
 
     let message = '';
@@ -148,6 +157,8 @@ export function getAttachmentSetMessage(attachment: Attachment, options: Attachm
             const authorship = attachment.youtube.author_url !== '#' ? ` by [${escapeDiscordString(attachment.youtube.author_name)}](${attachment.youtube.author_url})` : ` by ${escapeDiscordString(attachment.youtube.author_name)}`;
             message = `- [${escapeDiscordString(attachment.youtube.title)}](${attachment.url}): YouTube video${authorship}\n`;
         }
+    } else if (attachment.creaSessions?.length) {
+        message = `- ${linkOrName} · ${sessionFileText(attachment)}${sizeSuffix}, ${timestamp}\n`;
     } else if (attachment.wdl) {
         message = `- ${linkOrName}: ${attachment.wdl?.error || `MC ${attachment.wdl?.version}`}${sizeSuffix}, ${timestamp}\n`;
     } else if (attachment.litematic) {
@@ -177,76 +188,10 @@ export function getAttachmentsSetMessage(attachments: Attachment[], options: Att
     if (attachments.length === 0) {
         return 'No attachments set.';
     }
-    const litematics: Attachment[] = []
-    const schematics: Attachment[] = []
-    const wdls: Attachment[] = []
-    const videos: Attachment[] = []
-    const images: Attachment[] = []
-    const others: Attachment[] = []
-    attachments.forEach(attachment => {
-        switch (getAttachmentCategory(attachment)) {
-            case 'litematic':
-                litematics.push(attachment);
-                break;
-            case 'schematic':
-                schematics.push(attachment);
-                break;
-            case 'wdl':
-                wdls.push(attachment);
-                break;
-            case 'video':
-                videos.push(attachment);
-                break;
-            case 'image':
-                images.push(attachment);
-                break;
-            case 'other':
-                others.push(attachment);
-                break;
-        }
-    })
-
     let description = '';
-    if (litematics.length) {
-        description += '**Litematics:**\n'
-        litematics.forEach(attachment => {
-            description += getAttachmentSetMessage(attachment, options);
-        })
-    }
-
-    if (schematics.length) {
-        description += '**Schematics:**\n'
-        schematics.forEach(attachment => {
-            description += getAttachmentSetMessage(attachment, options);
-        })
-    }
-
-    if (wdls.length) {
-        description += '**WDLs:**\n'
-        wdls.forEach(attachment => {
-            description += getAttachmentSetMessage(attachment, options);
-        })
-    }
-
-    if (videos.length) {
-        description += '**Videos:**\n'
-        videos.forEach(attachment => {
-            description += getAttachmentSetMessage(attachment, options);
-        })
-    }
-
-    if (images.length) {
-        description += '**Images:**\n'
-        images.forEach(attachment => {
-            description += getAttachmentSetMessage(attachment, options);
-        })
-    }
-
-    if (others.length) {
-        description += '**Other files:**\n'
-        others.forEach(attachment => {
-            description += getAttachmentSetMessage(attachment, options);
-        })
+    for (const [heading, files] of groupedAttachments(attachments)) {
+        description += `**${heading}:**\n`;
+        for (const file of files) description += getAttachmentSetMessage(file, options);
     }
     return description;
 }

@@ -7,6 +7,7 @@ import { getFileExtension } from './FileNames.js'
 export const DISCORD_ATTACHMENT_REGEX = /^https:\/\/(?:cdn\.discordapp\.com|media\.discordapp\.net)\/attachments\//;
 
 export function isAttachmentImage(attachment: BaseAttachment): boolean {
+    if (isAttachmentZip(attachment)) return false;
     // check content type
     if (attachment.contentType.startsWith('image/')) {
         return true;
@@ -32,7 +33,7 @@ export function isAttachmentSchematic(attachment: BaseAttachment): boolean {
     return ext === 'schematic' || ext === 'schem' || ext === 'nbt';
 }
 
-export function isAttachmentZip(attachment: BaseAttachment): boolean {
+export function isAttachmentZip(attachment: Pick<BaseAttachment, "name">): boolean {
     const ext = getFileExtension(attachment.name);
     return ext === 'zip';
 }
@@ -108,9 +109,33 @@ export function filterAttachmentsForViewer(attachments: Attachment[]): Attachmen
     })
 }
 
-export type AttachmentCategory = 'video' | 'image' | 'wdl' | 'litematic' | 'schematic' | 'other';
+/** One order and one set of names for the submission and the published post. */
+export const ATTACHMENT_GROUPS = {
+    litematic: "Litematics", schematic: "Schematics", crea: "Crea sessions",
+    wdl: "WDLs", video: "Videos", image: "Images", other: "Other files",
+} as const;
+export type AttachmentCategory = keyof typeof ATTACHMENT_GROUPS;
+
+export function groupedAttachments(attachments: readonly Attachment[]): [string, Attachment[]][] {
+    const groups = new Map<AttachmentCategory, Attachment[]>();
+    for (const attachment of attachments) {
+        const key = getAttachmentCategory(attachment);
+        const group = groups.get(key) ?? [];
+        group.push(attachment);
+        groups.set(key, group);
+    }
+    return (Object.keys(ATTACHMENT_GROUPS) as AttachmentCategory[])
+        .filter(key => groups.has(key)).map(key => [ATTACHMENT_GROUPS[key], groups.get(key)!]);
+}
+
+/** Never rewrite a Crea session, including a ZIP that also contains a Minecraft world. */
+export function canOptimizeWorld(attachment: Attachment): boolean {
+    return !!attachment.wdl && !attachment.creaSessions?.length && !attachment.wdl.error && !attachment.wdl.optimized;
+}
 
 export function getAttachmentCategory(attachment: Attachment): AttachmentCategory {
+    if (attachment.creaSessions?.length) return 'crea';
+    if (attachment.wdl) return 'wdl';
     if (
         attachment.contentType === 'youtube' ||
         attachment.contentType === 'bilibili' ||
@@ -120,9 +145,6 @@ export function getAttachmentCategory(attachment: Attachment): AttachmentCategor
     }
     if (isAttachmentImage(attachment)) {
         return 'image';
-    }
-    if (attachment.wdl) {
-        return 'wdl';
     }
     if (attachment.litematic || isAttachmentLitematic(attachment)) {
         return 'litematic';
@@ -136,10 +158,11 @@ export function getAttachmentCategory(attachment: Attachment): AttachmentCategor
 }
 
 /**
- * Whether the attachment is a schematic, litematic or world download that Crea can open.
+ * Whether the attachment is a saved session, schematic, litematic or world download that Crea can open.
  */
 export function isAttachmentViewable(attachment: Attachment): boolean {
     if (!attachment.canDownload) return false;
+    if (attachment.creaSessions?.length) return true;
     if (attachment.litematic) return !attachment.litematic.error;
     if (attachment.schematic) return !attachment.schematic.error;
     if (attachment.wdl) return !attachment.wdl.error;

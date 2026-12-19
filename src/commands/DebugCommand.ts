@@ -12,7 +12,8 @@ import Path from "path";
 import { Notifier } from "../notify/Notifier.js";
 import { DICTIONARY_STATUS_TAGS, mergeForumTags } from "../guild/ForumTags.js";
 import { describeSwapAuthor, isSwapTarget } from "../maintenance/AuthorSwap.js";
-import { analyzeWdlDownload, formatDebugSize, isLikelyImage, optimizeImageDownload, optimizeWdlDownload } from "../maintenance/DebugFiles.js";
+import { analyzeZipDownload, formatDebugSize, isLikelyImage, optimizeImageDownload, optimizeWdlDownload } from "../maintenance/DebugFiles.js";
+import { sessionDescription } from "../crea/SessionAttachment.js";
 import { importDictionaryEntries } from "../maintenance/DictionaryImport.js";
 import { archiveAuthorsReport, hasArchiveChannels, memberStats, submissionsReport } from "../maintenance/Exports.js";
 import { refreshAllRevisions } from "../maintenance/RevisionRefresh.js";
@@ -193,11 +194,11 @@ export class DebugCommand implements Command {
             .addSubcommand(sub =>
                 sub
                     .setName('analyzewdl')
-                    .setDescription('Analyze a WDL zip and report world metadata (no writes)')
+                    .setDescription('Inspect a ZIP for Minecraft worlds and Crea sessions')
                     .addAttachmentOption(opt =>
                         opt
                             .setName('zip')
-                            .setDescription('Zip containing one or more world downloads')
+                            .setDescription('ZIP containing worlds or saved Crea sessions')
                             .setRequired(true)
                     )
             )
@@ -706,7 +707,7 @@ export class DebugCommand implements Command {
         await interaction.deferReply();
 
         try {
-            const worlds = await analyzeWdlDownload(attachment.url, attachment.id);
+            const { worlds, sessions } = await analyzeZipDownload(attachment.url, attachment.id);
 
             const summaryLines = worlds.map((w, idx) => {
                 const label = Path.basename(w.path) || `world-${idx + 1}`;
@@ -715,14 +716,16 @@ export class DebugCommand implements Command {
                 return `${label}${name}: ${details}`;
             });
 
+            summaryLines.unshift(...sessions.map((session, index) => `Session ${index + 1} · ${sessionDescription(session)}`));
             const limitedSummary = summaryLines.slice(0, 20).join('\n');
             const truncated = summaryLines.length > 20 ? `\n...and ${summaryLines.length - 20} more` : '';
 
-            const analysisJson = Buffer.from(JSON.stringify(worlds, null, 2));
-            const analysisAttachment = new AttachmentBuilder(analysisJson, { name: 'wdl-analysis.json' });
+            const analysisJson = Buffer.from(JSON.stringify(sessions.length ? { worlds, sessions } : worlds, null, 2));
+            const analysisAttachment = new AttachmentBuilder(analysisJson, { name: sessions.length ? 'zip-analysis.json' : 'wdl-analysis.json' });
 
             await interaction.editReply({
-                content: `Found ${worlds.length} world${worlds.length === 1 ? '' : 's'}.\n${limitedSummary}${truncated}`,
+                content: `Found ${worlds.length} world${worlds.length === 1 ? '' : 's'} and ${sessions.length} Crea session${sessions.length === 1 ? '' : 's'}.\n${limitedSummary}${truncated}`.slice(0, 2000),
+                allowedMentions: { parse: [] },
                 files: [analysisAttachment]
             });
         } catch (error: any) {

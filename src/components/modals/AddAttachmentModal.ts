@@ -13,6 +13,7 @@ import { GuildConfigs } from "../../config/GuildConfigs.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds } from "../CustomIds.js";
 import { Notifier } from "../../notify/Notifier.js";
+import { relayUpload } from "../../utils/attachments/AttachmentFiles.js";
 
 export class AddAttachmentModal implements Modal {
     readonly customId = CustomIds.addAttachmentModal;
@@ -138,6 +139,7 @@ export class AddAttachmentModal implements Modal {
         const attachmentObj: Attachment = !uploadedAttachment ? textAttachments[0] : {
             id: uploadedAttachment.id,
             name: uploadedAttachment.name,
+            size: uploadedAttachment.size,
             url: uploadedAttachment.url,
             timestamp: Date.now(),
             author: {
@@ -169,36 +171,29 @@ export class AddAttachmentModal implements Modal {
         });
 
         if (uploadedAttachment) {
-            const webhook = await submissionChannel.parent.createWebhook({
-                name: 'LlamaBot Attachment Uploader',
-            });
-
+            const parent = submissionChannel.parent;
             const member = interaction.guild?.members.cache.get(interaction.user.id);
-
-            const message = await Notifier.webhook('upload', webhook, {
-                username: member?.displayName || interaction.user.username,
-                avatarURL: member?.displayAvatarURL(),
-                content: description.length > 0 ? `Description: ${description}` : '',
-                allowedMentions: { parse: [] },
-                threadId: submissionChannel.id,
-                flags: [MessageFlags.SuppressEmbeds],
-                files: [
-                    {
-                        name: attachmentObj.name,
-                        attachment: attachmentObj.url
+            try {
+                await relayUpload(attachmentObj, submission.getAttachmentFolder(), async (name, source) => {
+                    const webhook = await parent.createWebhook({ name: 'LlamaBot Attachment Uploader' });
+                    try {
+                        const message = await Notifier.webhook('upload', webhook, {
+                            username: member?.displayName || interaction.user.username,
+                            avatarURL: member?.displayAvatarURL(),
+                            content: description.length > 0 ? `Description: ${description}` : '',
+                            allowedMentions: { parse: [] },
+                            threadId: submissionChannel.id,
+                            flags: [MessageFlags.SuppressEmbeds],
+                            files: [{ name, attachment: source }],
+                        });
+                        return message.attachments.first();
+                    } finally {
+                        await webhook.delete().catch(() => { /* ignore */ });
                     }
-                ]
-            }).catch((e) => {
-                console.log("Failed to post with webhook", e)
-            });
-
-            await webhook.delete().catch(() => { /* ignore */ });
-
-            // set new URL from message attachment
-            const msgAttachment = message?.attachments.first();
-            if (msgAttachment) {
-                attachmentObj.url = msgAttachment.url;
-                attachmentObj.id = msgAttachment.id;
+                });
+            } catch {
+                await interaction.editReply({ content: "I couldn’t copy the uploaded file. Try uploading it directly in the submission thread." });
+                return;
             }
         }
 

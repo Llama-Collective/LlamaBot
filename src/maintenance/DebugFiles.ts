@@ -3,7 +3,7 @@ import got from "got";
 import Path from "path";
 import { optimizeImage } from "../utils/attachments/Images.js";
 import { safeJoinPath } from "../utils/SafePath.js";
-import { findWorldsInZip, optimizeWorldsInZip, WorldMetadata } from "../utils/WDLUtils.js";
+import { inspectAttachmentZip, optimizeWorldsInZip, WorldMetadata, type ZipContents } from "../utils/WDLUtils.js";
 
 /**
  * The /debug file tools: optimizing or analyzing a world download, and optimizing an image, given as an attachment.
@@ -45,6 +45,9 @@ export async function optimizeWdlDownload(url: string, attachmentId: string): Pr
         const inputPath = safeJoinPath(session, 'input.zip');
         await download(url, inputPath);
         const inputStats = await fs.stat(inputPath).catch(() => null);
+        if ((await inspectAttachmentZip(inputPath)).sessions.length) {
+            throw new Error("This download contains a Crea session. World optimization would alter the saved session.");
+        }
 
         const outputTarget = safeJoinPath(session, 'optimized.zip');
         const { zipPath, worlds } = await optimizeWorldsInZip(inputPath, session, outputTarget);
@@ -54,12 +57,12 @@ export async function optimizeWdlDownload(url: string, attachmentId: string): Pr
     });
 }
 
-/** The worlds a zip holds, read without changing anything. */
-export async function analyzeWdlDownload(url: string, attachmentId: string): Promise<WorldMetadata[]> {
+/** The worlds and sessions a ZIP holds, read without changing anything. */
+export async function analyzeZipDownload(url: string, attachmentId: string): Promise<ZipContents> {
     return inDebugSession(attachmentId, async session => {
         const inputPath = safeJoinPath(session, 'input.zip');
         await download(url, inputPath);
-        return findWorldsInZip(inputPath);
+        return inspectAttachmentZip(inputPath);
     });
 }
 

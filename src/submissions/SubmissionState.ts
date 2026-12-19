@@ -43,7 +43,7 @@ export type RevisionLine = {
     text: string;
 };
 
-export type CandidateKind = "schematic" | "world" | "image" | "video" | "other";
+export type CandidateKind = "schematic" | "world" | "crea" | "zip" | "image" | "video" | "other";
 
 /** How a posted file relates to the post's current one (§11.6.3), as far as anyone knows. */
 export type CandidateRelation = "unknown" | "update" | "fix" | "variant" | "unrelated";

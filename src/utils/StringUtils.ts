@@ -115,7 +115,7 @@ export function truncateFileName(fileName: string, maxLength: number): string {
     if (fileName.length <= maxLength) {
         return fileName;
     }
-    const extension = Path.extname(fileName);
+    const extension = fileName.toLowerCase().endsWith(".crea.zip") ? fileName.slice(-9) : Path.extname(fileName);
     const baseName = Path.basename(fileName, extension);
     const truncatedBaseName = baseName.slice(0, Math.max(0, maxLength - extension.length - 3)); // Leave space for "..."
     let newName = `${truncatedBaseName}...${extension}`;

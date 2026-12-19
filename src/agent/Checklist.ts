@@ -33,7 +33,7 @@ const ANSWER = z.object({
     tagsReason: z.string(),
     imageIds: z.array(z.string()).describe("Ids of the starter's images that show the device; at most 5."),
     imagesReason: z.string(),
-    attachmentIds: z.array(z.string()).describe("Ids of the starter's other files (schematics, worlds, videos) that belong to the post."),
+    attachmentIds: z.array(z.string()).describe("Ids of the starter's other files (schematics, Crea sessions, worlds, videos) that belong to the post."),
     attachmentsReason: z.string(),
 });
 

@@ -9,6 +9,7 @@ import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { draftAltText } from "../health/AltText.js";
 import { getDiscordAuthorsFromIDs } from "../utils/AuthorLookup.js";
 import { AuthorType, type Author } from "./Author.js";
+import { canOptimizeWorld } from "../utils/attachments/AttachmentKinds.js";
 
 /**
  * A submission's files: the attachments found in its thread (cached for five minutes), and the images and
@@ -83,9 +84,7 @@ export class SubmissionMedia {
 
     public shouldOptimizeAttachments(): boolean {
         const attachments = this.submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) || [];
-        return attachments.some((att: Attachment) => {
-            return att.wdl && !att.wdl.optimized;
-        });
+        return attachments.some(canOptimizeWorld);
     }
 
     public async optimizeAttachments(progressCallback?: (message: string) => Promise<void>) {
