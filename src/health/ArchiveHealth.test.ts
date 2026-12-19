@@ -72,6 +72,19 @@ test("a report is a single feedback item visible on the board and digest, only f
     assert.deepEqual(await renderDigestSections(holder, Date.now()), []);
 });
 
+test("the shared board hides an empty health report but keeps real cleanup work and the digest", async t=>{
+    const {holder,state}=await fixture(t);
+    const current=await scanHealth(holder);
+    assert.ok(current && current.pending.length);
+    state.setConfig(HEALTH,{...current,issues:[]});
+    const pending=await renderBoardSections(holder,Date.now());
+    assert.match(pending[0].lines.join(" "),/cleanup suggestion/);
+    assert.doesNotMatch(pending[0].lines.join(" "),/No open issues/);
+    state.setConfig(HEALTH,{...current,issues:[],pending:[]});
+    assert.deepEqual(await renderBoardSections(holder,Date.now()),[]);
+    assert.match((await renderDigestSections(holder,Date.now()))[0].lines.join(" "),/No open issues/);
+});
+
 test("a batch decision applies once across simultaneous editors, preserves text and leaves no duplicate suggestion", async t => {
     const { holder, state, entry, folder, commits } = await fixture(t);
     const snapshot = (await scanHealth(holder))!;

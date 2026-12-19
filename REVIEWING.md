@@ -225,7 +225,12 @@ The entire download goes into the archive.
 
 Start with **/review brief** for an overview of your archive and current work. Use
 **/review queue** to open the private queue. The shared review board is a single message
-in the staff channel. It puts submissions waiting at least seven days first.
+in the staff channel. It shows the six longest waits, with the age in bold
+after a week. Follow a title to its submission. **Open queue** lists every
+page. **My reviews** includes assignments waiting on authors, and **Workload**
+shows who has room to take a review. These controls depend on the enabled features.
+If suggestions are waiting, choose one in the menu to check its evidence.
+**More suggestions** opens the next page for you without changing the shared board.
 
 | Task | In Discord |
 | --- | --- |

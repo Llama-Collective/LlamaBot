@@ -1,7 +1,18 @@
-import { color } from "../ui/Colors.js";
+import { buttons, canIllustrate, card, clip, illustrate } from "../ui/Design.js";
+import { queueShortcut } from "./ReviewQueue.js";
+import { openWorkload } from "../staff/StaffHome.js";
 import {
-    ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, StringSelectMenuBuilder,
-    RESTJSONErrorCodes, type AnySelectMenuInteraction, type ButtonInteraction, type Interaction, type Snowflake,
+    ActionRowBuilder,
+    ButtonBuilder,
+    ButtonStyle,
+    ChannelType,
+    MessageFlags,
+    StringSelectMenuBuilder,
+    RESTJSONErrorCodes,
+    type AnySelectMenuInteraction,
+    type ButtonInteraction,
+    type Interaction,
+    type Snowflake,
 } from "discord.js";
 import { bare, codec } from "../components/CustomIds.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -18,7 +29,7 @@ import { onRevisionPosted, onSubmissionMessage, onSubmissionStarted } from "../s
 import { WorkQueue } from "../utils/WorkQueue.js";
 import { renderBoardSections } from "./BoardSections.js";
 import { collectRows } from "./BoardRows.js";
-import { boardText, type BoardRow } from "./ReviewBoard.js";
+import { boardRows, boardText, isStuck, type BoardRow } from "./ReviewBoard.js";
 import { decideSuggestion } from "./Suggestions.js";
 
 /**
@@ -36,9 +47,14 @@ export type DecisionArgs = { accept: boolean; submissionId: string; id: string }
 
 export const BoardIds = {
     suggestions: bare("rb-sg"),
-    decide: codec<DecisionArgs>("rb-d",
-        value => [value.accept ? "a" : "r", value.submissionId, value.id],
-        args => args.length >= 3 && (args[0] === "a" || args[0] === "r") ? { accept: args[0] === "a", submissionId: args[1], id: args[2] } : null),
+    decide: codec<DecisionArgs>(
+        "rb-d",
+        (value) => [value.accept ? "a" : "r", value.submissionId, value.id],
+        (args) =>
+            args.length >= 3 && (args[0] === "a" || args[0] === "r")
+                ? { accept: args[0] === "a", submissionId: args[1], id: args[2] }
+                : null
+    ),
 } as const;
 
 type BoardClock = { refreshedAt: number; dirtyAt: number | null; queue: WorkQueue };
@@ -69,27 +85,60 @@ function canDecide(interaction: Interaction, holder: GuildHolder, suggestion: St
     return suggestion.kind === "move" ? isStaff(interaction, holder) : isEditor(interaction, holder) || isAdmin(interaction);
 }
 
-/** The board's embed and its suggestion menu. */
-export async function boardMessage(holder: GuildHolder, now = Date.now()): Promise<{ embeds: EmbedBuilder[]; components: ActionRowBuilder<StringSelectMenuBuilder>[] }> {
-    const { rows } = await collectRows(holder, now);
-    const extra = await renderBoardSections(holder, now);
-    const embed = new EmbedBuilder()
-        .setTitle("Review board").setColor(color.teal)
-        .setDescription(boardText(rows, "all", null, now, extra))
-        .setFooter({ text: "View all pages with /review queue · Updated" })
-        .setTimestamp(now);
+/** Keep the existing shared message editable by older clients and put queue actions below the summary. */
+export async function boardCard(
+    rows: readonly BoardRow[],
+    now: number,
+    extra: readonly { title: string; lines: string[] }[],
+    options: { assignments: boolean; workload: boolean; art: boolean }
+) {
+    const waiting = boardRows(rows, "all", null, now);
+    const pending = rows.some((row) => row.suggestions.length > 0);
+    const overdue = waiting.some((row) => isStuck(row, now));
+    const active = waiting.length > 0 || pending || extra.length > 0;
+    const embed = card("Review board", overdue ? "waiting" : active ? "teal" : "muted", boardText(rows, "all", null, now, extra));
+    const controls = [queueShortcut("all", "Open queue", ButtonStyle.Primary)];
+    if (options.assignments) controls.push(queueShortcut("assigned", "My reviews"));
+    if (options.assignments && options.workload) controls.push(openWorkload());
     const menu = suggestionMenu(rows);
-    return { embeds: [embed], components: menu ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)] : [] };
+    const components = [
+        ...(menu ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)] : []),
+        buttons(...controls),
+    ];
+    return { ...(await illustrate(embed, active ? "review" : "rest", options.art)), components };
 }
 
-function suggestionMenu(rows: readonly BoardRow[]): StringSelectMenuBuilder | null {
-    const options = rows.flatMap(row => row.suggestions.map(suggestion => ({
-        label: `${row.name}`.slice(0, 100) || "Unnamed",
-        description: suggestion.text.slice(0, 100),
-        value: `${row.id}:${suggestion.id}`,
-    }))).slice(0, 25);
-    if (options.length === 0) return null;
-    return new StringSelectMenuBuilder().setCustomId(BoardIds.suggestions.write()).setPlaceholder("Review a suggestion").addOptions(options);
+export async function boardMessage(holder: GuildHolder, now = Date.now(), art = false) {
+    const { rows } = await collectRows(holder, now);
+    const extra = await renderBoardSections(holder, now);
+    return boardCard(rows, now, extra, {
+        art,
+        assignments: isFeatureOn(holder, "editorAssignments"),
+        workload: isFeatureOn(holder, "staffAssistant"),
+    });
+}
+
+/** Preserve legacy decision ids. The menu itself pages without moving the shared board for other reviewers. */
+export function suggestionMenu(rows: readonly BoardRow[], request = 1): StringSelectMenuBuilder | null {
+    const choices = rows.flatMap((row) => row.suggestions.map((suggestion) => ({ row, suggestion })));
+    if (!choices.length) return null;
+    const size = choices.length <= 25 ? 25 : 23;
+    const pages = Math.ceil(choices.length / size);
+    const index = Math.min(pages, Math.max(1, request));
+    const suffix = pages > 1 ? `  ·  ${index}/${pages}` : "";
+    const menu = new StringSelectMenuBuilder()
+        .setCustomId(BoardIds.suggestions.write())
+        .setPlaceholder("Review a suggestion" + suffix);
+    if (index > 1) menu.addOptions({ label: "Previous suggestions", value: `page:${index - 1}` });
+    for (const { row, suggestion } of choices.slice((index - 1) * size, index * size)) {
+        menu.addOptions({
+            label: clip(row.name.replace(/\s+/g, " ").trim() || "Untitled", 100),
+            description: clip(suggestion.text.replace(/\s+/g, " ").trim() || "Review details", 100),
+            value: `${row.id}:${suggestion.id}`,
+        });
+    }
+    if (index < pages) menu.addOptions({ label: "More suggestions", value: `page:${index + 1}` });
+    return menu;
 }
 
 /** Redraws the board when due. Called from the guild's loop every second; costs nothing with the flag off. */
@@ -100,7 +149,7 @@ export function refreshBoardIfDue(holder: GuildHolder, now = Date.now()): void {
     const entry = clock(holder);
     const due = now - entry.refreshedAt >= REFRESH_MS || (entry.dirtyAt !== null && now - entry.dirtyAt >= SOON_MS);
     if (!due || entry.queue.inFlight) return;
-    refreshBoard(holder, channelId).catch(error => console.error("Failed to refresh the review board:", error));
+    refreshBoard(holder, channelId).catch((error) => console.error("Failed to refresh the review board:", error));
 }
 
 /** A scheduled redraw and a requested one can overlap. Read the rows only after the previous edit finishes. */
@@ -118,11 +167,13 @@ export async function refreshBoard(holder: GuildHolder, channelId: Snowflake): P
 
 async function writeBoard(holder: GuildHolder, channelId: Snowflake): Promise<void> {
     const config = holder.getConfigManager();
-    const current = () => isFeatureOn(holder, "reviewBoard") && config.getConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID) === channelId;
+    const current = () =>
+        isFeatureOn(holder, "reviewBoard") && config.getConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID) === channelId;
     if (!current()) return;
     const channel = await holder.getGuild().channels.fetch(channelId);
     if (!channel || channel.type !== ChannelType.GuildText) return;
-    const content = { ...await boardMessage(holder), allowedMentions: { parse: [] } };
+    const me = holder.getGuild().members?.me;
+    const content = await boardMessage(holder, Date.now(), !!me && canIllustrate(channel.permissionsFor(me)));
     if (!current()) return;
     const messageId = config.getConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID);
     if (messageId) {
@@ -157,8 +208,23 @@ export class BoardSuggestionMenu implements Menu<void> {
             return;
         }
         const [submissionId, id] = (interaction.values[0] ?? "").split(":");
+        if (submissionId === "page" && /^\d{1,8}$/.test(id)) {
+            if (interaction.message.flags.has(MessageFlags.Ephemeral)) await interaction.deferUpdate();
+            else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+            const { rows } = await collectRows(guildHolder);
+            const menu = suggestionMenu(rows, Number(id));
+            await interaction.editReply({
+                content: menu ? "Choose a suggestion to review." : "No open suggestions.",
+                components: menu ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)] : [],
+                allowedMentions: { parse: [] },
+            });
+            return;
+        }
         const submission = submissionId ? await guildHolder.getSubmissionsManager().getSubmission(submissionId) : null;
-        const suggestion = submission?.getConfigManager().getConfig(SubmissionConfigs.STAFF_SUGGESTIONS).find(entry => entry.id === id);
+        const suggestion = submission
+            ?.getConfigManager()
+            .getConfig(SubmissionConfigs.STAFF_SUGGESTIONS)
+            .find((entry) => entry.id === id);
         if (!submission || !suggestion || suggestion.state !== "open") {
             await answerEphemeral(interaction, "That suggestion was already decided.");
             return;
@@ -169,10 +235,20 @@ export class BoardSuggestionMenu implements Menu<void> {
         }
         const url = submission.getConfigManager().getConfig(SubmissionConfigs.SUBMISSION_THREAD_URL);
         const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder().setCustomId(BoardIds.decide.write({ accept: true, submissionId, id })).setLabel("Accept").setStyle(ButtonStyle.Success),
-            new ButtonBuilder().setCustomId(BoardIds.decide.write({ accept: false, submissionId, id })).setLabel("Reject").setStyle(ButtonStyle.Secondary),
+            new ButtonBuilder()
+                .setCustomId(BoardIds.decide.write({ accept: true, submissionId, id }))
+                .setLabel("Accept")
+                .setStyle(ButtonStyle.Success),
+            new ButtonBuilder()
+                .setCustomId(BoardIds.decide.write({ accept: false, submissionId, id }))
+                .setLabel("Reject")
+                .setStyle(ButtonStyle.Secondary)
         );
-        await answerEphemeral(interaction, `**${suggestion.text}**\n[Open submission](${url})\n${suggestion.evidence || "No supporting notes."}`,{components:[row]});
+        await answerEphemeral(
+            interaction,
+            `**${suggestion.text}**\n[Open submission](${url})\n${suggestion.evidence || "No supporting notes."}`,
+            { components: [row] }
+        );
     }
 }
 
@@ -186,7 +262,10 @@ export class BoardDecisionButton implements Button<DecisionArgs> {
     }
 
     getBuilder(args: DecisionArgs): ButtonBuilder {
-        return new ButtonBuilder().setCustomId(this.customId.write(args)).setLabel(args.accept ? "Accept" : "Reject").setStyle(ButtonStyle.Secondary);
+        return new ButtonBuilder()
+            .setCustomId(this.customId.write(args))
+            .setLabel(args.accept ? "Accept" : "Reject")
+            .setStyle(ButtonStyle.Secondary);
     }
 
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, args: DecisionArgs): Promise<void> {
@@ -200,7 +279,10 @@ export class BoardDecisionButton implements Button<DecisionArgs> {
             await interaction.editReply({ content: "That submission no longer exists.", components: [] });
             return;
         }
-        const suggestion = submission.getConfigManager().getConfig(SubmissionConfigs.STAFF_SUGGESTIONS).find(entry => entry.id === args.id);
+        const suggestion = submission
+            .getConfigManager()
+            .getConfig(SubmissionConfigs.STAFF_SUGGESTIONS)
+            .find((entry) => entry.id === args.id);
         if (!suggestion || !canDecide(interaction, guildHolder, suggestion)) {
             await interaction.editReply({ content: "That suggestion is no longer available to you.", components: [] });
             return;
@@ -217,11 +299,11 @@ export class BoardDecisionButton implements Button<DecisionArgs> {
         }
         await interaction.editReply({ content: done, components: [], allowedMentions: { parse: [] } });
         markBoardDirty(guildHolder);
-        await submission.statusUpdated().catch(() => { });
+        await submission.statusUpdated().catch(() => {});
     }
 }
 
 // Activity in a submission redraws the board soon.
-onSubmissionStarted("review-board", async submission => markBoardDirty(submission.getGuildHolder()));
-onRevisionPosted("review-board", async submission => markBoardDirty(submission.getGuildHolder()));
-onSubmissionMessage("review-board", async submission => markBoardDirty(submission.getGuildHolder()));
+onSubmissionStarted("review-board", async (submission) => markBoardDirty(submission.getGuildHolder()));
+onRevisionPosted("review-board", async (submission) => markBoardDirty(submission.getGuildHolder()));
+onSubmissionMessage("review-board", async (submission) => markBoardDirty(submission.getGuildHolder()));

@@ -1,3 +1,5 @@
+import { escapeMarkdown } from "discord.js";
+import { clip, count } from "../ui/Design.js";
 import type { Turn } from "./TurnState.js";
 import { assignmentLine, type AssignmentView } from "./AssignmentRules.js";
 
@@ -38,7 +40,7 @@ export type BoardFilter = "all" | "mine" | "never" | "assigned" | "unassigned";
 /** The rows the board lists, in its order: stuck first, then by the longest wait. */
 export function boardRows(rows: readonly BoardRow[], filter: BoardFilter, viewer: string | null, now: number): BoardRow[] {
     return rows
-        .filter(row => {
+        .filter((row) => {
             if (filter === "assigned") return viewer !== null && row.assignment?.id === viewer;
             if (row.turn !== "reviewers" && row.turn !== "editor") return false;
             if (filter === "unassigned") return row.assignment?.id === null;
@@ -47,7 +49,8 @@ export function boardRows(rows: readonly BoardRow[], filter: BoardFilter, viewer
             return true;
         })
         .sort((a, b) => {
-            const stuckA = isStuck(a, now), stuckB = isStuck(b, now);
+            const stuckA = isStuck(a, now),
+                stuckB = isStuck(b, now);
             if (stuckA !== stuckB) return stuckA ? -1 : 1;
             if (filter === "assigned" && (a.turn === "author") !== (b.turn === "author")) return a.turn === "author" ? 1 : -1;
             return (a.waitingSince ?? now) - (b.waitingSince ?? now);
@@ -76,59 +79,104 @@ export function rowLine(row: BoardRow, now: number): string {
     return `• ${category}[${name}](${row.url}) · ${line}${wait ? ` · ${wait}` : ""}${assignment}`;
 }
 
-/** The board's sections as Markdown lines, cut to fit an embed (4,096 characters). */
-export function boardText(rows: readonly BoardRow[], filter: BoardFilter, viewer: string | null, now: number, extra: readonly { title: string; lines: string[] }[] = [], limit = 4000, unassignedTotal?: number): string {
+/** Compact labels shared by the board and queue. Keep the underlying turn unchanged. */
+export function reviewNeed(row: BoardRow): string {
+    const text = row.line.replace(/\s+/g, " ").replace(" · then the author can publish", "").trim();
+    const remaining = text.match(/^Needs (\d+) (?:more )?endorsements?$/i);
+    if (remaining) return `${remaining[1]} endorsement${remaining[1] === "1" ? "" : "s"} left`;
+    if (/^On hold by an editor:/.test(text)) return "On hold";
+    if (/^Locked by an editor:/.test(text)) return "Locked";
+    return text;
+}
+
+function boardEntry(row: BoardRow, now: number) {
+    const name = escapeMarkdown(
+        clip(
+            row.name
+                .replace(/[\[\]\r\n]+/g, " ")
+                .replace(/\s+/g, " ")
+                .trim() || "Untitled",
+            64
+        )
+    );
+    const category = row.category && /^[\w-]{1,12}$/.test(row.category) ? "`" + row.category + "`  " : "";
+    const link = /^https:\/\/[^\s<>]{1,240}$/.test(row.url) ? `[${name}](<${row.url}>)` : name;
+    const assignment = row.assignment;
+    const editor = assignment?.id ? `<@${assignment.id}>` : "";
+    const age = waited(row.waitingSince, now)
+        .replace(/ hours?$/, "h")
+        .replace(/ days?$/, "d");
+    const status = assignment?.id && assignment.seen === "changed" ? "Edited" : "";
+    const need = escapeMarkdown(clip(reviewNeed(row), 70));
+    const detail = [need, isStuck(row, now) ? `**${age}**` : age, editor].filter(Boolean).join("  ·  ");
+    return `${category}**${link}**${status ? "  ·  " + status : ""}\n${detail}`;
+}
+
+/** A short overview of the oldest work. Whole rows and links stay together. The queue keeps every page. */
+export function boardText(
+    rows: readonly BoardRow[],
+    filter: BoardFilter,
+    viewer: string | null,
+    now: number,
+    extra: readonly { title: string; lines: string[] }[] = [],
+    limit = 4000
+): string {
     const listed = boardRows(rows, filter, viewer, now);
-    const groups: [string, BoardRow[]][] = [
-        ["Stuck (waiting 7 days or more)", listed.filter(row => isStuck(row, now))],
-        ["Waiting on reviewers", listed.filter(row => !isStuck(row, now) && row.turn === "reviewers")],
-        ["Waiting on an editor", listed.filter(row => !isStuck(row, now) && row.turn === "editor")],
-        ["Waiting on the author", listed.filter(row => !isStuck(row, now) && row.turn === "author")],
-    ];
-    const out: string[] = [];
-    let shown = 0;
-    const sectionLines = extra.flatMap(section => [`**${section.title}**`, ...section.lines]);
-    const reserved = Math.min(Math.floor(limit / 3), sectionLines.join("\n").length + (sectionLines.length ? 1 : 0));
-    let available = limit - reserved;
+    const unassigned = listed.filter((row) => row.assignment?.id === null).length;
+    const allOpen = unassigned > 0 && unassigned === listed.length;
+    const overdue = listed.filter((row) => isStuck(row, now)).length;
+    const waiting = rows.filter((row) => row.turn === "author").length;
+    const total = listed.length;
+    const workload = allOpen
+        ? count(total, "unassigned review")
+        : unassigned
+          ? `${total} waiting  ·  ${unassigned} unassigned`
+          : count(total, "review") + " waiting";
+    const headline = total
+        ? workload + (overdue ? `${unassigned ? "\n" : "  ·  "}${overdue} overdue` : "")
+        : filter !== "all"
+          ? "Nothing matches."
+          : waiting
+            ? `No reviews due. ${count(waiting, "submission")} with ${waiting === 1 ? "its author" : "authors"}.`
+            : "No reviews waiting.";
+    const tail: string[] = [];
     let used = 0;
-    const push = (line: string): boolean => {
-        if (used + line.length + 40 > available) return false;
-        out.push(line);
-        used += line.length + 1;
+    function append(value: string) {
+        if (!value || value.length + used + 2 > Math.min(1050, Math.floor(limit / 3))) return false;
+        used += value.length + 2;
+        tail.push(value);
         return true;
-    };
-    if (listed.length === 0) push(filter === "all" ? "Nothing is waiting on reviewers or editors." : "Nothing matches.");
-    if (filter === "all" && listed.some(row => row.assignment)) {
-        const unassigned = unassignedTotal ?? listed.filter(row => row.assignment?.id === null).length;
-        push(`${unassigned} unassigned · /review queue filter:assigned for your reviews`);
     }
-    for (const [title, group] of groups) {
-        if (group.length === 0) continue;
-        if (!push(`**${title}**`)) break;
-        for (const row of group) {
-            if (!push(rowLine(row, now))) break;
-            shown++;
-        }
-    }
-    if (shown < listed.length) {
-        const more = `and ${listed.length - shown} more`;
-        out.push(more);
-        used += more.length + 1;
-    }
-    const suggestions = listed.flatMap(row => row.suggestions.map(suggestion => ({ row, suggestion })));
     if (filter === "all") {
-        const all = rows.flatMap(row => row.suggestions.map(suggestion => ({ row, suggestion })));
-        if (all.length > 0 && push(`**Suggestions to decide (${all.length})**`)) {
-            for (const { row, suggestion } of all) {
-                if (!push(`• ${row.name.replace(/[[\]]/g, "").slice(0, 60)}: ${suggestion.text}`)) break;
-            }
+        const suggestions = rows.flatMap((row) => row.suggestions);
+        if (suggestions.length) {
+            const sample = escapeMarkdown(clip(suggestions[0].text.replace(/\s+/g, " "), 110));
+            append(
+                "**" +
+                    count(suggestions.length, "suggestion") +
+                    " to review**" +
+                    (suggestions.length === 1 && sample ? "\n" + sample : "")
+            );
         }
-    } else if (suggestions.length > 0) {
-        push(`${suggestions.length} suggestion${suggestions.length === 1 ? "" : "s"} to decide on the board`);
+        for (const section of extra) {
+            const lines: string[] = [];
+            for (const line of section.lines) {
+                if (line.length + lines.join("\n").length > 640) break;
+                lines.push(line);
+            }
+            if (lines.length) append(`**${clip(section.title, 80)}**\n${lines.join("\n")}`);
+        }
     }
-    available = limit;
-    for (const line of sectionLines) if (!push(line)) break;
-    return out.join("\n");
+    const result = [headline];
+    let shown = 0;
+    for (const row of listed.slice(0, 6)) {
+        const entry = boardEntry(row, now);
+        if (result.join("\n\n").length + entry.length + used + 56 > limit) break;
+        result.push(entry);
+        shown++;
+    }
+    if (shown < total) result.push(`${total - shown} more in the queue`);
+    return clip([...result, ...tail].join("\n\n"), limit);
 }
 
 /** The median of the numbers, or null for none. */
@@ -150,20 +198,31 @@ export type DigestNumbers = {
 
 export function digestNumbers(rows: readonly BoardRow[], now: number): DigestNumbers {
     const waiting = boardRows(rows, "all", null, now);
-    const backlog = waiting.filter(row => row.needsEndorsement);
+    const backlog = waiting.filter((row) => row.needsEndorsement);
     return {
         backlog: backlog.length,
-        medianWait: median(backlog.flatMap(row => row.waitingSince === null ? [] : [now - row.waitingSince])),
-        stuck: waiting.filter(row => isStuck(row, now)).length,
-        oldest: [...waiting].filter(row => row.waitingSince !== null).sort((a, b) => a.waitingSince! - b.waitingSince!).slice(0, 3),
+        medianWait: median(backlog.flatMap((row) => (row.waitingSince === null ? [] : [now - row.waitingSince]))),
+        stuck: waiting.filter((row) => isStuck(row, now)).length,
+        oldest: [...waiting]
+            .filter((row) => row.waitingSince !== null)
+            .sort((a, b) => a.waitingSince! - b.waitingSince!)
+            .slice(0, 3),
     };
 }
 
 /** What a reviewer's own digest lists: the waiting submissions they have not endorsed and did not write. */
-export function waitingOn(rows: readonly BoardRow[], reviewer: string, endorsedBy: (row: BoardRow) => readonly string[], authoredBy: (row: BoardRow) => readonly string[], now: number): BoardRow[] {
-    return boardRows(rows, "all", null, now).filter(row => {
-        if (authoredBy(row).includes(reviewer)) return false;
-        if (row.assignment?.id === reviewer) return true;
-        return row.turn === "reviewers" && !endorsedBy(row).includes(reviewer);
-    }).sort((a, b) => Number(b.assignment?.id === reviewer) - Number(a.assignment?.id === reviewer));
+export function waitingOn(
+    rows: readonly BoardRow[],
+    reviewer: string,
+    endorsedBy: (row: BoardRow) => readonly string[],
+    authoredBy: (row: BoardRow) => readonly string[],
+    now: number
+): BoardRow[] {
+    return boardRows(rows, "all", null, now)
+        .filter((row) => {
+            if (authoredBy(row).includes(reviewer)) return false;
+            if (row.assignment?.id === reviewer) return true;
+            return row.turn === "reviewers" && !endorsedBy(row).includes(reviewer);
+        })
+        .sort((a, b) => Number(b.assignment?.id === reviewer) - Number(a.assignment?.id === reviewer));
 }

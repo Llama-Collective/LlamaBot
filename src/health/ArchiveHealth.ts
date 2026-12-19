@@ -181,5 +181,13 @@ const section = {
         return healthSummary(snapshot);
     },
 };
-registerBoardSection(section);
+// Keep the shared review board for actionable work. The full summary remains in the digest.
+registerBoardSection({...section,async lines(holder) {
+    if(!isFeatureOn(holder,"archiveHealth")) return [];
+    const snapshot=holder.getBotState().getConfig(HEALTH);
+    if(!snapshot) {requestHealthScan(holder);return [];}
+    if(!snapshot.issues.length && !snapshot.pending.length) return [];
+    const summary=healthSummary(snapshot);
+    return snapshot.issues.length?summary:summary.slice(1);
+}});
 registerDigestSection(section);

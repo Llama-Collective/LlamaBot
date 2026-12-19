@@ -15,6 +15,7 @@ import { page } from "../ui/Design.js";
 import { BOT_FEATURES, type BotFeature } from "../features/Features.js";
 
 export async function designExamples(art = true) {
+    const { boardCard } = await import("../review/BoardMessage.js");
     const { settingsPage, preparePreference } = await import("../preferences/Preferences.js");
     const { changePreview } = await import("../staff/Assistant.js");
     const { workloads, workloadPage } = await import("../review/QueueClaims.js");
@@ -303,5 +304,48 @@ export async function designExamples(art = true) {
         now + 600_000,
         await preparePreference(holder, reviewer, setting)
     );
+    const boardOptions = { assignments: true, workload: true, art };
+    const simple: BoardRow[] = ["One-bit indicator", "Silent item filter"].map((name, i) => ({
+        ...rows[0],
+        id: room + i,
+        name,
+        category: "IS",
+        waitingSince: now - (23 - i * 10) * 3600000,
+        line: "Needs 1 more endorsement · then the author can publish",
+    }));
+    const busy: BoardRow[] = [
+        "Meadow clock",
+        "Storage bus",
+        "Silent item filter",
+        "Signal strength reader",
+        "Minecart pickup",
+        "Pulse divider",
+        "Door lock",
+        "Lantern array",
+        "Auto loader",
+    ].map((name, i) => ({
+        ...simple[0],
+        id: room + i,
+        name,
+        category: ["RC", "IS", "SS"][i % 3],
+        line:
+            i === 3
+                ? "On hold by an editor: check the reset state"
+                : i % 3 !== 1
+                  ? simple[0].line
+                  : "Needs 2 more endorsements · then the author can publish",
+        turn: i === 3 ? "editor" : "reviewers",
+        waitingSince: now - (9 - i) * day,
+        assignment: { id: i % 3 === 1 ? null : me, seen: i === 2 ? "changed" : "new", since: now - day },
+        suggestions: i === 1 ? [{ kind: "tag", text: "Add the Tileable tag", evidence: "", id: "one" }] : [],
+    }));
+    data["Review board"] = await boardCard(simple, now, [], boardOptions);
+    data["Busy review board"] = await boardCard(
+        busy,
+        now,
+        [{ title: "Archive health", lines: ["2 reported problems"] }],
+        boardOptions
+    );
+    data["Empty review board"] = await boardCard([], now, [], boardOptions);
     return data;
 }

@@ -1,4 +1,4 @@
-import { escapeMarkdown, MessageFlags, type ButtonInteraction } from "discord.js";
+import { ButtonStyle, escapeMarkdown, MessageFlags, type ButtonInteraction } from "discord.js";
 import { one } from "../components/CustomIds.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -11,7 +11,7 @@ import { isStaff } from "./BoardMessage.js";
 import { collectRows } from "./BoardRows.js";
 import { renderBoardSections } from "./BoardSections.js";
 import { claimReview } from "./QueueClaims.js";
-import { boardRows, isStuck, waited, type BoardFilter, type BoardRow } from "./ReviewBoard.js";
+import { boardRows, isStuck, reviewNeed, waited, type BoardFilter, type BoardRow } from "./ReviewBoard.js";
 
 const queue = one("review-queue");
 const titles: Record<BoardFilter, string> = {
@@ -23,6 +23,10 @@ const titles: Record<BoardFilter, string> = {
 };
 type Filter = { filter: BoardFilter; category?: string; number: number };
 const PER_PAGE = 7;
+
+export function queueShortcut(filter: BoardFilter, label: string, style?: ButtonStyle) {
+    return button(queue.write(`page:${filter}:1:`), label, style);
+}
 
 export function queuePage(
     rows: readonly BoardRow[],
@@ -72,7 +76,7 @@ export function queuePage(
                     .filter(Boolean)
                     .join("  ·  ");
                 const hint = row.suggestions.length ? `  ·  ${count(row.suggestions.length, "suggestion")}` : "";
-                const next = clip(row.line.replace(" · then the author can publish", ""), 140);
+                const next = escapeMarkdown(clip(reviewNeed(row), 140));
                 return {
                     text: `**[${name}](<${row.url}>)**\n${next}` + (meta || hint ? `\n-# ${meta}${hint}` : ""),
                     divide: true,
@@ -95,6 +99,8 @@ export async function showQueue(holder: GuildHolder, interaction: ToolInteractio
     if (!isFeatureOn(holder, "reviewBoard") || (!staff && !isEndorser(interaction, holder))) {
         return answerEphemeral(interaction, "The review queue is for endorsers, editors and staff when enabled.");
     }
+    if (["assigned", "unassigned"].includes(options.filter) && !isFeatureOn(holder, "editorAssignments"))
+        return answerEphemeral(interaction, "Editor assignments are off. Open the review queue for the full list.");
     if (update && interaction.isButton() && interaction.message.flags.has(MessageFlags.Ephemeral))
         await interaction.deferUpdate();
     else await beginTool(interaction);
@@ -123,7 +129,7 @@ export class ReviewQueueButton implements Button<string> {
         return queue.id;
     }
     getBuilder() {
-        return button(queue.write("page:all:1:"), "Review queue");
+        return queueShortcut("all", "Review queue");
     }
     async execute(holder: GuildHolder, interaction: ButtonInteraction, action: string) {
         if (action.startsWith("claim:")) {

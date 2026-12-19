@@ -20,8 +20,8 @@ test("the board lists what waits on reviewers and editors, stuck first, then the
     ];
     assert.deepEqual(boardRows(rows, "all", null, NOW).map(entry => entry.id), ["c", "d", "a"]);
     const text = boardText(rows, "all", null, NOW);
-    assert.match(text, /^\*\*Stuck \(waiting 7 days or more\)\*\*\n• \[Sub c\]\(https:\/\/x\/c\) · Needs 1 more endorsement · 8 days/);
-    assert.ok(text.indexOf("**Waiting on reviewers**") < text.indexOf("**Waiting on an editor**"));
+    assert.match(text, /^3 reviews waiting  ·  1 overdue\n\n\*\*\[Sub c\]\(<https:\/\/x\/c>\)\*\*\n1 endorsement left  ·  \*\*8d\*\*/);
+    assert.ok(text.indexOf("Sub c") < text.indexOf("Sub d") && text.indexOf("Sub d") < text.indexOf("Sub a"));
     assert.ok(!text.includes("Sub b") && !text.includes("Sub e"));
 });
 
@@ -29,22 +29,22 @@ test("the filters: mine is what the viewer took part in; never reviewed is what 
     const rows = [row("a", { involved: ["10"], reviewed: true }), row("b"), row("c", { involved: ["20"], reviewed: true })];
     assert.deepEqual(boardRows(rows, "mine", "10", NOW).map(entry => entry.id), ["a"]);
     assert.deepEqual(boardRows(rows, "never", "10", NOW).map(entry => entry.id), ["b"]);
-    assert.equal(boardText([], "all", null, NOW), "Nothing is waiting on reviewers or editors.");
+    assert.equal(boardText([], "all", null, NOW), "No reviews waiting.");
     assert.equal(boardText(rows, "mine", "99", NOW), "Nothing matches.");
 });
 
 test("suggestions and extra sections are listed, and the text is cut to fit with a count of the rest", () => {
     const rows = [row("a", { suggestions: [{ id: "s", kind: "move", text: "Move 9 off-topic messages", evidence: "" }] })];
     const text = boardText(rows, "all", null, NOW, [{ title: "Archive health", lines: ["2 dead links"] }]);
-    assert.match(text, /\*\*Suggestions to decide \(1\)\*\*\n• Sub a: Move 9 off-topic messages/);
+    assert.match(text, /\*\*1 suggestion to review\*\*\nMove 9 off-topic messages/);
     assert.match(text, /\*\*Archive health\*\*\n2 dead links$/);
     const many = Array.from({ length: 200 }, (_, i) => row(`r${i}`));
     const cut = boardText(many, "all", null, NOW);
     assert.ok(cut.length <= 4000);
-    assert.match(cut, /and \d+ more$/);
+    assert.match(cut, /194 more in the queue$/);
     const health = boardText(many, "all", null, NOW, [{ title: "Archive health", lines: ["2 dead links"] }]);
     assert.ok(health.length <= 4000);
-    assert.match(health, /and \d+ more\n\*\*Archive health\*\*\n2 dead links$/);
+    assert.match(health, /194 more in the queue\n\n\*\*Archive health\*\*\n2 dead links$/);
 });
 
 test("the digest's numbers: backlog, median wait, stuck, the oldest three; and a reviewer's own list", () => {
@@ -75,7 +75,7 @@ test("editor filters include owned work waiting for its author and show unassign
     ];
     assert.deepEqual(boardRows(rows, "assigned", "e", NOW).map(item => item.id), ["c", "a"]);
     assert.deepEqual(boardRows(rows, "unassigned", "e", NOW).map(item => item.id), ["b"]);
-    assert.match(boardText(rows, "assigned", "e", NOW), /draft changed since last look/);
+    assert.match(boardText(rows, "assigned", "e", NOW), /Edited/);
     assert.match(boardText(rows, "all", null, NOW), /1 unassigned/);
     assert.deepEqual(waitingOn(rows, "e", () => [], () => [], NOW).map(item => item.id), ["c", "b"]);
     assert.equal(assignmentView("e", [{ by: "bot", action: "automatic", at: NOW, from: null, to: "e" }], { e: { at: NOW - DAY, revisionId: "1" } }, "1").seen, "new");
