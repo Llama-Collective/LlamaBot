@@ -11,7 +11,6 @@ import "../submissions/sections/LastLooked.js";
 import "../submissions/sections/NextStepSection.js";
 import "../submissions/sections/PanelActionsSection.js";
 import "../submissions/sections/ReviewersSection.js";
-import "../agent/Checklist.js";
 import "../agent/TypedRequests.js";
 import "../agent/RevisionAgent.js";
 import "../agent/FeedbackList.js";
