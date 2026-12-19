@@ -11,6 +11,9 @@ import { fileSummary, submissionFilesPage } from "../submissions/sections/Submis
 import type { Submission } from "../submissions/Submission.js";
 import type { Attachment } from "../submissions/Attachment.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
+import { getAttachmentPostMessage, getAttachmentSetMessage } from "../utils/attachments/AttachmentMessages.js";
+import { displayAttachmentLink } from "../utils/attachments/AttachmentKinds.js";
+import { outbound } from "./Outbound.js";
 
 type Component = {
     type: number;
@@ -36,6 +39,44 @@ const controls = (sample: Sample) =>
     flatten(sample.components)
         .filter((item) => item.custom_id)
         .map((item) => item.custom_id);
+
+test("every real gallery payload passes final preflight as a single Discord message", async () => {
+    for (const [name, sample] of Object.entries(await designExamples())) {
+        const parts = await outbound(sample as Parameters<typeof outbound>[0], "exact");
+        assert.equal(parts.length, 1, name);
+    }
+});
+
+test("selected uploads appear once and undecided uploads have their own question and picker", () => {
+    const status = samples["Checklist with uploads"];
+    const text = screenText(status);
+    for (const once of ["preview.png", "indicator.litematic", "timeline.zip", "timeline.crea.zip"]) {
+        assert.equal(text.split(once).length, 2, once);
+    }
+    assert.match(text, /timeline\.zip\?[^ ]+ \(timeline\.crea\.zip\)/);
+    assert.match(text, /2×2×1.*26\.4\.1/);
+    assert.match(text, /Light · 1 timeline · up to tick 3/);
+    assert.doesNotMatch(text, /Pre-review|No editor assigned|posted in the thread|world\.zip|notes\.zip|timeline-v2|Pending|Sol/);
+    assert.equal(controls(status).length, 3);
+    assert.equal(controls(samples["Upload question"]).length, 2);
+    assert.match(screenText(samples["Choose files"]), /timeline-v2\.crea\.zip[\s\S]*world\.zip[\s\S]*notes\.zip/);
+    assert.match(screenText(samples["Submission downloads"]), /2 × 2 × 1.*26\.4\.1/);
+});
+
+test("filenames on Discord downloads only get an alias when the saved name changed", () => {
+    const url = "https://cdn.discordapp.com/attachments/11/22/one%20bit.zip?ex=01&is=02&hm=a";
+    assert.equal(displayAttachmentLink(url, "one bit.zip"), url);
+    assert.equal(displayAttachmentLink(url, "one bit.crea.zip"), url + " (one bit.crea.zip)");
+    assert.equal(displayAttachmentLink(url.replace("%20", "%ZZ"), "one%ZZbit.zip"), url.replace("%20", "%ZZ"));
+    const file = { name: "one bit.zip", contentType: "application/zip", timestamp: 1, url, canDownload: true } as Attachment;
+    for (const render of [getAttachmentPostMessage, getAttachmentSetMessage]) {
+        const result = render(file);
+        assert.equal(result.split(url).length, 2);
+        assert.ok(result.includes(" " + url + " "));
+        assert.doesNotMatch(result, /one bit\.zip/);
+        assert.ok(render({ ...file, name: "one bit.crea.zip" }).includes(url + " (one bit.crea.zip)"));
+    }
+});
 
 test("Discord screens respect component, text, URL and row limits, without extra pings", () => {
     for (const [name, sample] of Object.entries(samples)) {
@@ -159,7 +200,7 @@ test("without Attach Files the content and controls survive and upgrades clear l
     assert.equal(clip("abc🦙def", 5), "abc…");
 });
 
-test("Discord sees literal attachment URLs on their own lines without a refresh call or a link button", async () => {
+test("Discord sees the signed URL once, with the new filename only when it changed", async () => {
     const expired = "https://cdn.discordapp.com/attachments/100000000000000000/200000000000000000/old.png?ex=00000000";
     const files = Array.from({ length: 6 }, (_, i) => ({
         name: `file-${i}.png`,
@@ -176,8 +217,10 @@ test("Discord sees literal attachment URLs on their own lines without a refresh 
     const first = await submissionFilesPage(sub);
     assert.equal(first.sections![0].action, undefined);
     assert.equal(called, false);
-    assert.ok(first.sections![0].text.split("\n").includes(expired));
-    assert.ok(fileSummary(files, 540, 2).split("\n").includes(expired));
+    assert.equal(first.sections![0].label, undefined);
+    assert.equal(first.sections![0].text.split("\n")[0], expired + " (file-0.png)");
+    assert.ok(fileSummary(files, 540, 2).startsWith(expired + " (file-0.png)"));
+    assert.equal(fileSummary([{ ...files[0], name: "old.png" }], 540, 2), expired);
     assert.doesNotMatch(fileSummary(files, 540, 2), /\]\(https:\/\/cdn\.discordapp\.com/);
     const target = first.sections![1].action!.toJSON();
     assert.ok("url" in target && target.url === files[1].url);
@@ -206,7 +249,12 @@ test("long raw attachment URLs paginate intact and never displace their filename
         assert.ok(output.length <= 4000);
         for (const section of part.sections!) {
             assert.equal(section.action, undefined);
-            lines.push(...section.text.split("\n").filter((s) => s.startsWith("https://")));
+            lines.push(
+                ...section.text
+                    .split("\n")
+                    .filter((s) => s.startsWith("https://"))
+                    .map((s) => s.split(" ")[0])
+            );
             assert.ok(output.includes(lines.at(-1)!));
         }
         if (!part.controls?.[0].components.some((b) => "label" in b.data && b.data.label === "Next")) break;

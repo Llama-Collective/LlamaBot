@@ -7,10 +7,12 @@ import { answerEphemeral } from "../interaction/Reply.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
 import { canEditSubmission } from "../permissions/Permissions.js";
 import type { Submission } from "../submissions/Submission.js";
-import { CandidateIds, type CandidateAction, type CandidateReplace, type CandidatesWhere } from "./CandidateIds.js";
-import { addCandidate, adoptCandidate, compareCandidate, dismissCandidate, redraw, replaceCandidate, showCandidates } from "./CandidatesView.js";
+import { CandidateIds, type CandidateAction, type CandidateReplace, type CandidatesWhere, type UploadChoice } from "./CandidateIds.js";
+import { addCandidate, adoptCandidate, compareCandidate, dismissCandidate, redraw, replaceCandidate, showCandidates, showMessageCandidates } from "./CandidatesView.js";
+import { currentUpload, leaveUploadOut, uploadButton } from "./UploadPrompt.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { escapeDiscordString } from "../utils/StringUtils.js";
+import { menuDestination } from "../components/menus/PickerPages.js";
 
 /**
  * The posted-files list's buttons and select (plan §11.6.3; ids in CandidateIds.ts). Each works only where the archive
@@ -26,6 +28,29 @@ async function guarded(guildHolder: GuildHolder, interaction: RepliableInteracti
         return null;
     }
     return withSubmission(guildHolder, interaction, edit ? canEditSubmission : null, { denied: DENIED });
+}
+
+export class UploadPromptButton implements Button<UploadChoice> {
+    readonly customId = CandidateIds.prompt;
+    getID() {
+        return this.customId.id;
+    }
+    getBuilder(value: UploadChoice, multiple = false) {
+        return uploadButton(value, multiple);
+    }
+    async execute(holder: GuildHolder, interaction: ButtonInteraction, { messageId, action }: UploadChoice) {
+        const submission = await guarded(holder, interaction, true);
+        if (!submission) return;
+        const expired = "This upload is no longer waiting. You can check More → Posted files.";
+        if (!currentUpload(submission, interaction.message, messageId)) return answerEphemeral(interaction, expired);
+        if (action === "review") return showMessageCandidates(interaction, submission, messageId);
+        if (submission.attachmentsProcessing || submission.imagesProcessing)
+            return answerEphemeral(interaction,"A file is still being added. Wait for it to finish before skipping the rest.");
+        await interaction.deferUpdate();
+        if (!await leaveUploadOut(submission, interaction.message, messageId, interaction.user.id)) {
+            await answerEphemeral(interaction, expired);
+        }
+    }
 }
 
 /** The panel's Posted files (n) button. */
@@ -101,6 +126,8 @@ export class CandidatePickMenu implements Menu<CandidateAction> {
             await redraw(interaction, submission, value.where, candidate ? `${escapeDiscordString(candidate.name)} was already ${candidate.state}.` : "That file is no longer listed.");
             return;
         }
+        const destination=menuDestination(target);
+        if(destination) return replaceCandidate(interaction,submission,value.where,candidate.id,"",destination.page);
         await adoptCandidate(interaction, submission, value.where, candidate, target);
     }
 }
@@ -158,7 +185,7 @@ export class CandidateCompareButton implements Button<string> {
 
 /** Every component of the list, for the routing lists in components/buttons and components/menus. */
 export function candidateButtons(): Button[] {
-    return [new CandidatesListButton(), new CandidatesPageButton(), new CandidateReplaceButton(), new CandidateAddButton(), new CandidateDismissButton(), new CandidateCompareButton()];
+    return [new UploadPromptButton(), new CandidatesListButton(), new CandidatesPageButton(), new CandidateReplaceButton(), new CandidateAddButton(), new CandidateDismissButton(), new CandidateCompareButton()];
 }
 
 export function candidateMenus(): Menu[] {

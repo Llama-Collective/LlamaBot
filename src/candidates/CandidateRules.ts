@@ -1,12 +1,12 @@
 import type { Candidate, CandidateKind, CandidateRelation } from "../submissions/SubmissionState.js";
 import type { Attachment } from "../submissions/Attachment.js";
 import { sessionFileText } from "../crea/SessionAttachment.js";
-import { escapeDiscordString } from "../utils/StringUtils.js";
+import { truncateStringWithEllipsis } from "../utils/StringUtils.js";
 
 /**
  * The pure parts of file candidates (plans/CREA_LLAMABOT_DEVICE_TESTING_2026-12-17.md §11.6.3, decisions 30, 70, 71):
  * what kind a posted file is, its stable id, whether its name resembles a file the post already has, which of the
- * post's files it would replace, and the panel's line. Nothing here touches Discord or the disk.
+ * post's files it would replace. Nothing here touches Discord or the disk.
  */
 
 const SCHEMATIC_EXTENSIONS = ["litematic", "schem", "schematic", "nbt"];
@@ -154,26 +154,10 @@ export function openCandidates(candidates: readonly Candidate[]): Candidate[] {
     return candidates.filter(candidate => candidate.state === "open").sort((a, b) => b.at - a.at);
 }
 
-/** "Bob: sorter_v4.litematic (suggestion)", for the panel and the list. */
-export function candidateLabel(candidate: Candidate): string {
-    const who = escapeDiscordString(candidate.authorName);
-    const what = escapeDiscordString(candidate.name);
-    const summary = candidate.summary ? ` · ${cutText(candidate.summary, 130)}` : "";
-    return `${who}: ${what}${candidate.fromEditor ? "" : " (suggestion)"}${summary}`;
-}
-
-/** Name at most max of the files waiting for a decision. */
-export function candidatesLine(open: readonly Candidate[], max = 3): string {
-    const count = `${open.length} file${open.length === 1 ? "" : "s"} posted in the thread`;
-    const named = open.slice(0, max).map(candidateLabel);
-    const more = open.length > max ? [`and ${open.length - max} more`] : [];
-    return [count, ...named, ...more].join(" · ");
-}
-
 /** The text a file was posted with, on one line and cut short. */
 export function cutText(text: string, max: number): string {
     const flat = text.replace(/\s+/g, " ").trim();
-    return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
+    return truncateStringWithEllipsis(flat, max, '…');
 }
 
 /** The candidate marked as decided by a person. */

@@ -372,5 +372,58 @@ export async function designExamples(art = true) {
     data["Empty review board"] = await boardCard([], now, [], boardOptions);
     data["Suggested answers"] = suggested;
     data["Review board continued"] = stack[1];
+    const { uploadQuestion } = await import("../candidates/UploadPrompt.js");
+    const upload = (id: string, name: string) =>
+        `https://cdn.discordapp.com/attachments/${room}/${id}/${name}?ex=1234&is=4567&hm=example`;
+    const batch = "100000000000000103";
+    config.setConfig(C.PENDING_CHANGES, []);
+    config.setConfig(C.FEEDBACK, []);
+    config.setConfig(C.ENDORSERS, []);
+    config.setConfig(C.POST, null);
+    config.setConfig(C.ASSIGNED_EDITOR, "");
+    config.setConfig(C.AUTHORS, [{ type: AuthorType.DiscordInGuild, id: me, displayName: "Sol", username: "sol", iconURL: "" }]);
+    config.setConfig(C.TAGS, [{ id: "1", name: "Tested & Functional" }]);
+    config.setConfig(C.IMAGES, [{ name: "preview.png", url: upload("100000000000000110", "preview.png"), size: 424 }] as never);
+    config.setConfig(C.ATTACHMENTS, [
+        {
+            id: "100000000000000111",
+            name: "indicator.litematic",
+            url: upload("100000000000000111", "indicator.litematic"),
+            size: 412,
+            litematic: { size: "2x2x1", version: "26.4.1" },
+        },
+        {
+            id: "100000000000000112",
+            name: "timeline.crea.zip",
+            url: upload("100000000000000112", "timeline.zip"),
+            size: 1385,
+            creaSessions: [{ shape: "Light", timelines: 1, maxTick: 3, appVersion: "0.0.2", scriptFiles: 0 }],
+        },
+    ] as never);
+    const base = config.getConfig(C.CANDIDATES)[0];
+    config.setConfig(
+        C.CANDIDATES,
+        [
+            { name: "timeline-v2.crea.zip", kind: "crea", summary: "Crea 0.0.2 · Light · 1 timeline · up to tick 3" },
+            { name: "world.zip", kind: "world", summary: "World download · MC 1.21.1" },
+            { name: "notes.zip", kind: "zip", summary: "ZIP archive" },
+        ].map(({ name, kind, summary }, i) => ({
+            ...base,
+            id: `${batch}:10000000000000012${i}`,
+            messageId: batch,
+            name,
+            summary,
+            url: upload(`10000000000000012${i}`, name),
+            kind,
+            note: "",
+            contentType: "application/zip",
+            size: [1203, 821, 155][i],
+        })) as never
+    );
+    Object.assign(submission, { getRequiredEndorsementsCount: () => 1 });
+    data["Checklist with uploads"] = await panel();
+    data["Upload question"] = uploadQuestion(batch, true);
+    data["Choose files"] = await page(candidatesView(submission, { messageId: batch }, true), art);
+    data["Submission downloads"] = await page(await submissionFilesPage(submission), art);
     return data;
 }

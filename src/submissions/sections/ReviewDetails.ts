@@ -25,6 +25,7 @@ import type { Submission } from "../Submission.js";
 import { SubmissionConfigs as C } from "../SubmissionConfigs.js";
 import { SubmissionStatus as Status } from "../SubmissionStatus.js";
 import { PanelIds } from "./PanelIds.js";
+import { refreshViewedPanel } from "../SubmissionPanel.js";
 
 const more = bare("p-more");
 export function panelPart(extras: PanelExtras, id: string) {
@@ -115,12 +116,18 @@ export class ReviewDetailsButton implements Button<void> {
         const submission = await withSubmission(holder, interaction, null);
         if (!submission) return;
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const view = reviewDetails(submission, await renderPanelSections(submission), {
-            edit: canEditSubmission(interaction, submission),
+        const extras = await renderPanelSections(submission);
+        const edit = canEditSubmission(interaction, submission);
+        const view = reviewDetails(submission, extras, {
+            edit,
             author: isAuthor(interaction, submission),
             publish: canPublishSubmission(interaction, submission),
             staff: isAdmin(interaction) || isModerator(interaction) || isEditor(interaction, holder),
         });
         await interaction.editReply(await page(view, canIllustrate(interaction.appPermissions)));
+        if (edit)
+            await refreshViewedPanel(submission, interaction.message, extras).catch(() =>
+                console.warn("The checklist could not be refreshed while opening More.")
+            );
     }
 }

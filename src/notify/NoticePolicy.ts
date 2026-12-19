@@ -15,7 +15,7 @@ export type NoticeRoute = "post" | "drop";
 /** Posted as before, even in a quiet archive (decisions 65, 67, 75, 113; the archive's own channels and moderation). */
 const ALWAYS: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>([
     "panel", "subscribers", "autolookup", "crea", "publish", "archive-log", "upload", "moderation", "dictionary",
-    "command-output", "import", "move-convo", "chat", "revision", "digest",
+    "command-output", "import", "move-convo", "chat", "revision", "digest", "upload-prompt",
 ]);
 
 /** Never posted in a quiet archive: the panel and DMs carry them. */
@@ -24,7 +24,7 @@ const NEVER: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>(["status", "a
 /** Kept even in a thread an editor quietened: the panel and the exceptions the owner asked for stay, nothing else. */
 const IN_QUIET_THREAD: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>(["panel", "publish", "archive-log", "moderation", "move-convo"]);
 
-/** Exempt from the per-thread cap: required by decisions 67 and 75, and the panel. */
+/** Temporary upload questions use the ordinary quiet-thread allowance. More always reaches the files. */
 const UNCAPPED: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>(["panel", "subscribers", "autolookup", "publish", "archive-log", "moderation", "move-convo", "import", "digest"]);
 
 /** At most this many capped posts per thread per day; more is a defect (logged), not normal behaviour (§11.7). */
@@ -47,7 +47,7 @@ export function routeNotice(holder: GuildHolder, category: NoticeCategory, threa
         const seen = today.get(key);
         const count = seen && seen.day === day ? seen.count : 0;
         if (count >= THREAD_DAILY_CAP) {
-            console.error(`Quiet bot: dropped a "${category}" post in thread ${threadId}: the thread had ${count} posts today (cap ${THREAD_DAILY_CAP}). This is a defect to fix.`);
+            if (category !== "upload-prompt") console.error(`Quiet bot: dropped a "${category}" post in thread ${threadId}: the thread had ${count} posts today (cap ${THREAD_DAILY_CAP}). This is a defect to fix.`);
             countNotice(holder, category, threadId, true);
             return "drop";
         }

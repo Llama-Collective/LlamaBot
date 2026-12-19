@@ -1,3 +1,4 @@
+import { retireQuietPrompts } from "../candidates/UploadPrompt.js";
 import type { ToolInteraction } from "../interaction/ToolInput.js";
 import { staffHome } from "./StaffHome.js";
 import { canIllustrate, page } from "../ui/Design.js";
@@ -204,6 +205,7 @@ export async function changeTarget(target: Target, task: Task, interaction: Butt
         case "quiet": case "unquiet":
             c.setConfig(C.QUIET, action === "quiet");
             await submission.save();
+            if (action === "quiet") await retireQuietPrompts(submission);
             return action === "quiet" ? "This thread is now quiet." : "This thread now follows the server’s notification settings.";
         case "endorse": case "unendorse": return (await setEndorsement(submission, member, action === "endorse")).text;
         case "publish":

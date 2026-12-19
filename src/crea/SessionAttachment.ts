@@ -111,9 +111,9 @@ export async function readCreaSession(path: string, prefix: string, names: Reado
 const amount = (n: number, label: string, plural = label + "s") => `${n.toLocaleString("en-US")} ${n === 1 ? label : plural}`;
 
 /** Deliberately omit filenames inside the archive, arbitrary labels, source text and result messages. */
-export function sessionDescription(session: CreaSessionMetadata, compact = false): string {
+export function sessionDescription(session: CreaSessionMetadata, compact = false, includeApp = true): string {
     const parts = [
-        release(session.appVersion) ? `Crea ${session.appVersion}` : "Crea session", session.shape,
+        ...(includeApp ? [release(session.appVersion) ? `Crea ${session.appVersion}` : "Crea session"] : []), session.shape,
         amount(session.timelines, "timeline"), `up to tick ${session.maxTick.toLocaleString("en-US")}`,
     ];
     const tests = session.tests;
@@ -133,8 +133,8 @@ export function sessionDescription(session: CreaSessionMetadata, compact = false
     return parts.join(" · ");
 }
 
-export function sessionSummary(sessions: readonly CreaSessionMetadata[], compact = false): string {
-    if (sessions.length === 1) return sessionDescription(sessions[0], compact);
+export function sessionSummary(sessions: readonly CreaSessionMetadata[], compact = false, includeApp = true): string {
+    if (sessions.length === 1) return sessionDescription(sessions[0], compact, includeApp);
     const total = sessions.reduce((n, session) => n + session.timelines, 0);
     const scripts = sessions.reduce((n, session) => n + session.scriptFiles, 0);
     const batches = sessions.reduce((n, session) => n + (session.tests?.batches ?? 0), 0);
@@ -143,8 +143,8 @@ export function sessionSummary(sessions: readonly CreaSessionMetadata[], compact
 }
 
 /** A ZIP can contain both saved sessions and world downloads. Show each upload only once. */
-export function sessionFileText(file: { creaSessions?: CreaSessionMetadata[]; wdls?: readonly unknown[] }, compact = false): string {
+export function sessionFileText(file: { creaSessions?: CreaSessionMetadata[]; wdls?: readonly unknown[] }, compact = false, includeApp = true): string {
     if (!file.creaSessions?.length) return "";
     const worlds = file.wdls?.length ?? 0;
-    return sessionSummary(file.creaSessions, compact) + (worlds ? ` · also ${amount(worlds, "world download")}` : "");
+    return sessionSummary(file.creaSessions, compact, includeApp) + (worlds ? ` · also ${amount(worlds, "world download")}` : "");
 }

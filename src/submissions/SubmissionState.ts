@@ -40,6 +40,8 @@ export type Candidate = {
     /** Stable: the message's id and the attachment's id (or the URL's position in the message). */
     id: string;
     messageId: Snowflake;
+    /** LlamaBot's temporary reply, shared only by the files on this upload. */
+    promptId?: Snowflake;
     authorId: Snowflake;
     authorName: string;
     at: number;

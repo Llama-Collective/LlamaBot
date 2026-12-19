@@ -10,11 +10,11 @@ import { filterAttachments } from "../utils/attachments/AttachmentKinds.js";
 import { getAttachmentsFromMessage } from "../utils/attachments/AttachmentSources.js";
 import { candidateId, candidateKind, cutText, goesToImages, guessRelation, type PostFile } from "./CandidateRules.js";
 import { scheduleZipPreview } from "./ZipPreview.js";
+import { askAboutUpload } from "./UploadPrompt.js";
 
 /**
- * Files posted in a submission thread without the bot, captured quietly as candidates for the post (plan §11.6.3,
- * decisions 30, 70, 71). Capturing posts nothing and adds no reaction; it records who posted what, when and with which
- * words, and redraws the panel, whose Posted files section lists them. A ZIP gets a bounded background preview.
+ * Only the live message hook asks the user about a new batch. Looking an older message up stays silent.
+ * A ZIP gets a bounded background preview.
  * Adopting a candidate fetches its message again for a fresh file link.
  */
 
@@ -47,10 +47,10 @@ export async function captureMessage(submission: Submission, message: Message): 
     const files = messageFiles(message);
     if (files.length === 0) return [];
     const config = submission.getConfigManager();
+    const member = await memberOf(message);
     const known = config.getConfig(SubmissionConfigs.CANDIDATES) ?? [];
     const inPost = new Set([...postFilesFor(submission, true), ...postFilesFor(submission, false)].map(file => file.id));
 
-    const member = await memberOf(message);
     const threadOwnerId = message.channel.isThread() ? message.channel.ownerId : null;
     const fromEditor = member !== null && memberCanEditSubmission(member, submission, threadOwnerId);
     const authorName = member?.displayName || message.author.displayName || message.author.username;
@@ -97,6 +97,9 @@ export async function captureMessage(submission: Submission, message: Message): 
 
 onSubmissionMessage("fileCandidates", async (submission, message) => {
     if (!isFeatureOn(submission.getGuildHolder(), "fileCandidates")) return;
-    if (message.author.bot) return;
-    await captureMessage(submission, message);
+    if (message.author.bot || message.system || message.webhookId || message.id === submission.getId() ||
+        message.channelId !== submission.getId() || message.guildId !== submission.getGuildHolder().getGuildId()) return;
+    if (submission.getConfigManager().getConfig(SubmissionConfigs.CANDIDATES).some(file => file.messageId === message.id)) return;
+    const batch = await captureMessage(submission, message);
+    if (batch.length) await askAboutUpload(submission, message);
 });

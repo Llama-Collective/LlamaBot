@@ -6,19 +6,18 @@ import { codec, bare } from "../components/CustomIds.js";
  * the list is redrawn in place after it. Candidate ids are `<message id>:<attachment id>`; whole ids stay under 100.
  */
 
-export type CandidatesWhere = { readonly page: number } | { readonly messageId: string };
+export type CandidatesWhere = { readonly page: number } | { readonly messageId: string; readonly offset?: number };
+export type UploadChoice = { messageId: string; action: "review" | "skip" };
 
 export function writeWhere(where: CandidatesWhere): string {
-    return "page" in where ? `a${where.page}` : `m${where.messageId}`;
+    return "page" in where ? `a${where.page}` : `m${where.messageId}${where.offset ? "." + where.offset : ""}`;
 }
 
 export function readWhere(text: string | undefined): CandidatesWhere | null {
     if (!text) return null;
-    if (text.startsWith("a")) {
-        const page = Number.parseInt(text.slice(1), 10);
-        return Number.isFinite(page) && page >= 0 ? { page } : null;
-    }
-    if (text.startsWith("m") && /^\d+$/.test(text.slice(1))) return { messageId: text.slice(1) };
+    if (/^a\d{1,8}$/.test(text)) return { page: Number(text.slice(1)) };
+    const one = /^m(\d{1,20})(?:\.(\d{1,2}))?$/.exec(text);
+    if (one) return one[2] ? { messageId: one[1], offset: Number(one[2]) } : { messageId: one[1] };
     return null;
 }
 
@@ -35,6 +34,8 @@ const action = (id: string) => codec<CandidateAction>(id,
     });
 
 export const CandidateIds = {
+    prompt: codec<UploadChoice>("c-upload", ({messageId, action}) => [messageId, action], ([messageId, action, ...rest]) =>
+        !rest.length && /^\d{1,20}$/.test(messageId) && (action === "review" || action === "skip") ? {messageId, action} : null),
     /** The panel's Posted files button. */
     list: bare("c-list"),
     page: codec<CandidatesWhere>("c-page", where => [writeWhere(where)], args => readWhere(args[0])),

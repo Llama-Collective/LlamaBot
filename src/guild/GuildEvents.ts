@@ -1,4 +1,5 @@
 import { agentQuestion, recall } from "../staff/AgentContext.js";
+import { uploadRemoved } from "../candidates/UploadPrompt.js";
 import { personalTopic } from "../preferences/SettingsTools.js";
 import { offerStaffTool, staffMention } from "../staff/Assistant.js";
 import { memberIsStaff } from "../permissions/Permissions.js";
@@ -246,6 +247,10 @@ export class GuildEvents {
             this.guildHolder.getRepositoryManager().handlePostMessageDelete(message).catch(e => {
                 console.error('Error handling post message:', e);
             });
+        } else if (channel?.isThread() && channel.parentId === this.guildHolder.getSubmissionsChannelId() &&
+            message.id !== channel.id && !message.author?.bot && isFeatureOn(this.guildHolder, "fileCandidates")) {
+            const submission = await this.guildHolder.getSubmissionsManager().getSubmission(channelId);
+            if (submission) await submission.run(() => uploadRemoved(submission, channel, message.id));
         }
     }
 

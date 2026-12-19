@@ -1,3 +1,7 @@
+import { statusTags } from "../guild/ForumTags.js";
+import { isOpenStatus } from "./SubmissionRules.js";
+import type { PanelExtras } from "./PanelSections.js";
+import { editMessage } from "../ui/Outbound.js";
 import { ChannelType, Message } from "discord.js";
 import { StarterEmbed } from "../embed/StarterEmbed.js";
 import { canIllustrate } from "../ui/Design.js";
@@ -34,9 +38,8 @@ export async function checkStatusMessage(submission: Submission) {
                     if (channel.appliedTags && channel.appliedTags.includes(newTag.id)) {
                         return;
                     }
-                    const tags = channel.appliedTags || [];
-                    tags.push(newTag?.id || '');
-                    await channel.setAppliedTags(tags);
+                    const tags = statusTags([newTag.id], channel.appliedTags);
+                    if (tags.includes(newTag.id)) await channel.setAppliedTags(tags);
                 }
             }
         }
@@ -44,16 +47,33 @@ export async function checkStatusMessage(submission: Submission) {
 }
 
 /** Redraws the panel message from the submission's current state. */
-export async function renderPanel(submission: Submission, message: Message) {
-    const starterEmbed = await StarterEmbed.create(submission);
+export async function renderPanel(submission: Submission, message: Message, existingPanel?:StarterEmbed) {
+    const starterEmbed = existingPanel ?? await StarterEmbed.create(submission);
     const channel = message.channel;
     const art = !channel.isDMBased() && canIllustrate(channel.permissionsFor(message.client.user));
     const options = await starterEmbed.payload(art);
     const icon = options.files[0]?.name;
     const existing = icon && message.attachments?.find(file => file.name === icon);
     // Keep the same Discord attachment across refreshes of the same state.
-    if (existing) await message.edit({ ...options, files: [], attachments: [{ id: existing.id }] });
-    else await message.edit(options);
+    if (existing) await editMessage(message, { ...options, files: [], attachments: [{ id: existing.id }] });
+    else await editMessage(message, options);
+}
+
+/** Upgrade a pre-existing checklist on demand. Never re-post it, ping anyone, unarchive a
+ * discussion or run the submission's status transition machinery just because More was opened. */
+export async function refreshViewedPanel(submission:Submission,message:Message,extras:PanelExtras):Promise<void> {
+    const cfg = submission.getConfigManager();
+    const holder = submission.getGuildHolder();
+    if (message.id !== cfg.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID) || message.channelId !== submission.getId() ||
+        message.guildId !== holder.getGuildId() || message.author.id !== holder.getBot().client.user?.id ||
+        message.webhookId || !message.channel.isThread() || message.channel.archived || message.channel.locked ||
+        !isOpenStatus(cfg.getConfig(SubmissionConfigs.STATUS))) return;
+    const previous=message.embeds[0];
+    const current=await StarterEmbed.create(submission,extras);
+    const data=current.getEmbed().data;
+    if (previous?.description===data.description && previous?.title===data.title &&
+        JSON.stringify(previous?.fields??[])===JSON.stringify(data.fields??[])) return;
+    await renderPanel(submission,message,current);
 }
 
 /** Sets the thread's status tags (status, locked, on hold), keeping every tag that is not a status tag. */
@@ -94,13 +114,17 @@ export async function updateTags(submission: Submission) {
         }
     }
 
+    const independent: string[] = [];
     currentTags.forEach(tagId => {
         const tag = availableTags.find(t => t.id === tagId);
         if (tag && !SubmissionTags.find(t => t.name === tag.name)) {
             // If the tag is not a standard submission tag, we keep it
-            newTags.push(tag.id);
+            independent.push(tag.id);
         }
     });
 
-    await channel.setAppliedTags(newTags)
+    const desired = statusTags(newTags,independent);
+    if (desired.length !== currentTags.length || desired.some(id => !currentTags.includes(id))) {
+        await channel.setAppliedTags(desired);
+    }
 }

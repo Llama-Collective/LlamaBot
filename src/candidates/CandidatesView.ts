@@ -14,7 +14,9 @@ import { safeJoinPath } from "../utils/SafePath.js";
 import { escapeDiscordString, formatSize, truncateStringWithEllipsis } from "../utils/StringUtils.js";
 import { messageFiles, postFilesFor } from "./CandidateCapture.js";
 import { CandidateIds, type CandidatesWhere } from "./CandidateIds.js";
+import { choiceMenu, optionText } from "../components/menus/PickerPages.js";
 import { recordZipPreview } from "./ZipPreview.js";
+import { reconcileUploadPrompts } from "./UploadPrompt.js";
 import { isAttachmentZip } from "../utils/attachments/AttachmentKinds.js";
 import { adoptIntoList, decided, goesToImages, openCandidates, parseCandidateId, postFileKind, replaceTargets, zipSummary } from "./CandidateRules.js";
 
@@ -35,16 +37,22 @@ function candidates(submission: Submission): Candidate[] {
     return submission.getConfigManager().getConfig(SubmissionConfigs.CANDIDATES) ?? [];
 }
 
-function saveCandidate(submission: Submission, candidate: Candidate): void {
+async function saveCandidate(submission: Submission, candidate: Candidate): Promise<void> {
     const list = candidates(submission).map(existing => existing.id === candidate.id ? candidate : existing);
     submission.getConfigManager().setConfig(SubmissionConfigs.CANDIDATES, list);
+    await submission.save();
+    // A missing pinned checklist should never leave a finished question in the discussion.
+    if (candidate.promptId) {
+        const thread = await submission.getSubmissionChannel(true);
+        if (thread) await reconcileUploadPrompts(submission,thread);
+    }
 }
 
 function findCandidate(submission: Submission, id: string): Candidate | null {
     return candidates(submission).find(candidate => candidate.id === id) ?? null;
 }
 
-function actionRow(candidate: Candidate, targets: readonly {id:string}[], where: CandidatesWhere): Row {
+function actionRow(candidate: Candidate, targets: readonly {id:string}[], where: CandidatesWhere, compared = false): Row {
     const row: Row = new ActionRowBuilder<MessageActionRowComponentBuilder>();
     if (targets.length > 0) {
         row.addComponents(button(CandidateIds.replace.write({ where, candidateId: candidate.id, target: targets.length === 1 ? targets[0].id : "" }),
@@ -54,7 +62,7 @@ function actionRow(candidate: Candidate, targets: readonly {id:string}[], where:
         .setCustomId(CandidateIds.add.write({ where, candidateId: candidate.id }))
         .setLabel(targets.length > 0 ? "Add" : "Add to post")
         .setStyle(targets.length > 0 ? ButtonStyle.Secondary : ButtonStyle.Primary));
-    if (candidate.kind === "schematic" || isAttachmentZip(candidate)) {
+    if (!compared && (candidate.kind === "schematic" || isAttachmentZip(candidate))) {
         row.addComponents(new ButtonBuilder()
             .setCustomId(CandidateIds.compare.write(candidate.id))
             .setLabel("Compare")
@@ -71,33 +79,36 @@ function actionRow(candidate: Candidate, targets: readonly {id:string}[], where:
 export function candidatesView(submission: Submission, where: CandidatesWhere, mayEdit: boolean, notice?: string): Page {
     const all = candidates(submission);
     const fromThread = "page" in where;
-    const list = fromThread ? openCandidates(all) : all.filter(c => "messageId" in where && c.messageId === where.messageId);
+    const list = openCandidates(all).filter(c => fromThread || c.messageId === where.messageId);
     const pages = Math.max(1, Math.ceil(list.length / CANDIDATES_PAGE_SIZE));
-    const index = fromThread ? Math.min(where.page, pages - 1) : 0;
+    const index = Math.max(0, Math.min(fromThread ? where.page : where.offset ?? 0, pages - 1));
+    const position = (n: number): CandidatesWhere => fromThread ? {page:n} : {messageId:where.messageId, offset:n};
     const start = index * CANDIDATES_PAGE_SIZE;
     const shown = list.slice(start, start + CANDIDATES_PAGE_SIZE);
     const nav = [];
-    if (fromThread && index > 0) nav.push(button(CandidateIds.page.write({page:index - 1}), "Previous"));
-    if (fromThread && index + 1 < pages) nav.push(button(CandidateIds.page.write({page:index + 1}), "Next"));
-    const title = list.length ? fromThread ? `${count(list.length, "file")} to review` : "Files in this message"
-        : fromThread ? "No files waiting" : "No files to add";
+    if (index > 0) nav.push(button(CandidateIds.page.write(position(index - 1)), "Previous"));
+    if (shown.some(candidate=>candidate.kind==="zip" && !candidate.summary))
+        nav.push(button(CandidateIds.page.write(position(index)), "Refresh ZIP details"));
+    if (index + 1 < pages) nav.push(button(CandidateIds.page.write(position(index + 1)), "Next"));
+    const title = list.length ? `${count(list.length, "file")} to review` : fromThread ? "No files waiting" : "Upload reviewed";
     return {
         title, description: notice, tone: shown.length ? "teal" : "muted",
         sections: shown.map(candidate => {
             const edit = mayEdit && candidate.state === "open";
             const targets = edit ? replaceTargets(candidate.kind, candidate.name, postFilesFor(submission, goesToImages(candidate.kind))) : [];
-            const meta = [escapeDiscordString(candidate.authorName), candidate.fromEditor ? "" : "Suggestion",
-                `<t:${Math.floor(candidate.at / 1000)}:R>`, candidate.size && formatSize(candidate.size),
-                candidate.state === "open" ? "" : candidate.state].filter(Boolean).join("  ·  ");
-            const replace = targets.length === 1 ? `Replaces **${escapeDiscordString(targets[0].name)}**` :
+            const meta = [fromThread && escapeDiscordString(candidate.authorName), candidate.fromEditor ? "" : "Suggestion",
+                fromThread && `<t:${Math.floor(candidate.at / 1000)}:R>`, candidate.size && formatSize(candidate.size)].filter(Boolean).join("  ·  ");
+            const replace = targets.length === 1 ? `Can replace **${escapeDiscordString(truncateStringWithEllipsis(targets[0].name, 80))}**` :
                 candidate.relation === "update" ? "Likely an update" : "";
             return {
-                label: escapeDiscordString(candidate.name), divide: true,
-                text: [`-# ${meta}`, candidate.summary, candidate.note && escapeDiscordString(candidate.note), replace].filter(Boolean).join("\n"),
-                controls: edit ? actionRow(candidate, targets, fromThread ? { page:index } : where) : undefined,
+                label: escapeDiscordString(truncateStringWithEllipsis(candidate.name, 105)), divide: true,
+                text: [candidate.summary ? truncateStringWithEllipsis(candidate.summary, 160) :
+                    candidate.kind==="zip" ? "Use Compare to check the contents." : "", replace,
+                    fromThread && candidate.note && escapeDiscordString(truncateStringWithEllipsis(candidate.note, 100)), meta && `-# ${meta}`].filter(Boolean).join("\n"),
+                controls: edit ? actionRow(candidate, targets, position(index)) : undefined,
             };
         }),
-        footer: [nav.length && `Page ${index+1} of ${pages}`, !fromThread && list.length > shown.length && "Open Posted files for the rest.",
+        footer: [pages>1 && `Page ${index+1} of ${pages}`,
             !mayEdit && shown.length && "Only authors, endorsers and staff can add files."].filter(Boolean).join("  ·  "),
         controls: nav.length ? [buttons(...nav)] : [],
     };
@@ -126,7 +137,7 @@ export async function redraw(interaction: CandidateInteraction, submission: Subm
 /** The candidate pressed on, if it is still open; otherwise the list is redrawn with why. */
 async function openCandidate(interaction: CandidateInteraction, submission: Submission, where: CandidatesWhere, id: string): Promise<Candidate | null> {
     const candidate = findCandidate(submission, id);
-    if (!candidate) {
+    if (!candidate || ("messageId" in where && where.messageId !== candidate.messageId)) {
         await redraw(interaction, submission, where, "That file is no longer listed.");
         return null;
     }
@@ -138,25 +149,21 @@ async function openCandidate(interaction: CandidateInteraction, submission: Subm
 }
 
 /** Replace: one target replaces at once; several show a select of which one. */
-export async function replaceCandidate(interaction: CandidateInteraction, submission: Submission, where: CandidatesWhere, id: string, target: string): Promise<void> {
+export async function replaceCandidate(interaction: CandidateInteraction, submission: Submission, where: CandidatesWhere, id: string, target: string, requested=0): Promise<void> {
     const candidate = await openCandidate(interaction, submission, where, id);
     if (!candidate) return;
     if (target) {
         await adoptCandidate(interaction, submission, where, candidate, target);
         return;
     }
-    const targets = replaceTargets(candidate.kind, candidate.name, postFilesFor(submission, goesToImages(candidate.kind))).slice(0, 25);
+    const targets = replaceTargets(candidate.kind, candidate.name, postFilesFor(submission, goesToImages(candidate.kind)));
     if (targets.length === 0) {
-        await adoptCandidate(interaction, submission, where, candidate, null);
-        return;
+        return redraw(interaction, submission, where, "There’s no longer a matching file to replace.");
     }
     const select = new StringSelectMenuBuilder()
         .setCustomId(CandidateIds.pick.write({ where, candidateId: candidate.id }))
-        .setPlaceholder("File to replace")
-        .addOptions(targets.map((file, index) => new StringSelectMenuOptionBuilder()
-            .setLabel(truncateStringWithEllipsis(file.name, 100))
-            .setValue(file.id)
-            .setDefault(index === 0)));
+        .setPlaceholder("File to replace");
+    choiceMenu(select, targets, file=>new StringSelectMenuOptionBuilder().setLabel(optionText(file.name,"File")).setValue(file.id), requested);
     const back = new ButtonBuilder().setCustomId(CandidateIds.page.write(where)).setLabel("Back").setStyle(ButtonStyle.Secondary);
     await interaction.update(replacePage(await page({
         title: "Which file should this replace?", description: escapeDiscordString(candidate.name),
@@ -184,11 +191,14 @@ export async function adoptCandidate(interaction: CandidateInteraction, submissi
     await interaction.editReply(replacePage(await page({title: "Adding file…", description: escapeDiscordString(candidate.name)}), interaction.message)).catch(() => { });
 
     const channel = await submission.getSubmissionChannel();
-    const message = channel ? await channel.messages.fetch(candidate.messageId).catch(() => null) : null;
+    const message = channel ? await channel.messages.fetch({ message: candidate.messageId, force: true }).catch(error => {
+        if (error?.code === 10008) return null;
+        return undefined;
+    }) : undefined;
+    if (message === undefined) return redraw(interaction, submission, where, "I couldn’t fetch this upload. Please try again.");
     const file = message ? messageFiles(message).find(found => found.id === ids.attachmentId) : undefined;
     if (!file) {
-        saveCandidate(submission, decided(candidate, "dismissed", interaction.user.id, Date.now()));
-        await submission.save();
+        await saveCandidate(submission, decided(candidate, "dismissed", interaction.user.id, Date.now()));
         await submission.statusUpdated().catch(error => console.error("Failed to redraw the panel:", error));
         await redraw(interaction, submission, where, `The message with ${escapeDiscordString(candidate.name)} was deleted, so the file is gone from the list.`);
         return;
@@ -196,6 +206,17 @@ export async function adoptCandidate(interaction: CandidateInteraction, submissi
 
     const config = submission.getConfigManager();
     const before: (Attachment | Image)[] = (images ? config.getConfig(SubmissionConfigs.IMAGES) : config.getConfig(SubmissionConfigs.ATTACHMENTS)) ?? [];
+    if (!replaceId && before.length >= (images ? 5 : 10)) {
+        return redraw(interaction, submission, where, images
+            ? "This post already has five images. Replace one or remove an image first."
+            : "This post already has ten files. Replace one or remove a file first.");
+    }
+    if (findCandidate(submission, candidate.id)?.state !== "open" || ("messageId" in where && where.messageId !== candidate.messageId)) {
+        return redraw(interaction, submission, where, "This file has already been reviewed.");
+    }
+    if (replaceId && !replaceTargets(candidate.kind, candidate.name, before).some(target => target.id === replaceId)) {
+        return redraw(interaction, submission, where, "The file to replace has changed. Choose it again.");
+    }
     if (replaceId && isAttachmentZip(file)) {
         const target = before.find(existing => existing.id === replaceId);
         if (!candidate.summary || candidate.kind === "zip" || !target || postFileKind(target) !== candidate.kind) {
@@ -222,8 +243,7 @@ export async function adoptCandidate(interaction: CandidateInteraction, submissi
     }
 
     const confirmed = isAttachmentZip(file) ? { ...candidate, name: file.name, kind: postFileKind(file), summary: zipSummary(file) } : candidate;
-    saveCandidate(submission, decided(confirmed, "adopted", interaction.user.id, Date.now(), result.replaced?.name));
-    await submission.save();
+    await saveCandidate(submission, decided(confirmed, "adopted", interaction.user.id, Date.now(), result.replaced?.name));
     await submission.statusUpdated().catch(error => console.error("Failed to redraw the panel:", error));
     submission.checkReview().catch(error => console.error("Failed to check the submission's review:", error));
     const done = result.replaced
@@ -254,10 +274,12 @@ export async function addCandidate(interaction: CandidateInteraction, submission
 export async function dismissCandidate(interaction: CandidateInteraction, submission: Submission, where: CandidatesWhere, id: string): Promise<void> {
     const candidate = await openCandidate(interaction, submission, where, id);
     if (!candidate) return;
-    saveCandidate(submission, decided(candidate, "dismissed", interaction.user.id, Date.now()));
-    await submission.save();
-    await redraw(interaction, submission, where, `Dismissed ${escapeDiscordString(candidate.name)}.`);
+    await interaction.deferUpdate();
+    const current=findCandidate(submission,id);
+    if(current?.state!=="open") return redraw(interaction,submission,where,"That file was already reviewed.");
+    await saveCandidate(submission, decided(current, "dismissed", interaction.user.id, Date.now()));
     await submission.statusUpdated().catch(error => console.error("Failed to redraw the panel:", error));
+    await redraw(interaction, submission, where, `Dismissed ${escapeDiscordString(candidate.name)}.`);
 }
 
 /** "name · MC 1.21.4 · 12x5x30 · 34.00 KB", as the bot reads schematics. */
@@ -287,10 +309,10 @@ export async function compareCandidate(interaction: ButtonInteraction, submissio
     }
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const channel = await submission.getSubmissionChannel();
-    const message = channel ? await channel.messages.fetch(candidate.messageId).catch(() => null) : null;
+    const message = channel ? await channel.messages.fetch({ message: candidate.messageId, force: true }).catch(() => null) : null;
     const file = message ? messageFiles(message).find(found => found.id === ids.attachmentId) : undefined;
     if (!file) {
-        await interaction.editReply("The message with this file was deleted.");
+        await interaction.editReply("I couldn’t fetch this upload. Check that the message is still in the thread.");
         return;
     }
     const folder = safeJoinPath(submission.getTempFolder(), "candidates");
@@ -310,12 +332,17 @@ export async function compareCandidate(interaction: ButtonInteraction, submissio
         await submission.statusUpdated();
     }
     const current = replaceTargets(postFileKind(posted), candidate.name, submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? []);
+    const latest=findCandidate(submission,id);
+    const where={messageId:candidate.messageId};
+    const decide=latest?.state==="open" && canEditSubmission(interaction,submission)
+        ? actionRow(latest,current,where,true) : undefined;
     await interaction.editReply(await page({
         title: "Compare files",
         sections: [
             { label: "Posted in this thread", text: describeFile(posted) },
             { label: "In the draft", text: current.slice(0,5).map(describeFile).join("\n") || "No matching files", divide: true },
         ],
+        controls:decide ? [decide] : [],
     }));
 }
 

@@ -1,4 +1,5 @@
 import { submissionContact } from "./SubmissionContact.js";
+import { reconcileUploadPrompts } from "../candidates/UploadPrompt.js";
 import { ActionRowBuilder, ButtonBuilder, escapeMarkdown } from "discord.js";
 import { PublishButton } from "../components/buttons/PublishButton.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -110,6 +111,7 @@ export async function statusUpdated(submission: Submission) {
         const status = config.getConfig(SubmissionConfigs.STATUS);
         const next = nextStatus(status, isPublishable(submission, true), isPublishable(submission));
         if (next) config.setConfig(SubmissionConfigs.STATUS, next);
+        await reconcileUploadPrompts(submission, channel).catch(() => console.warn("Could not close an upload prompt."));
         // Draw the actual status once, even in archives that also send status notices.
         await renderPanel(submission, message);
         if (next === SubmissionStatus.NEED_ENDORSEMENT) {

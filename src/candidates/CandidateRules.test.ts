@@ -5,7 +5,6 @@ import {
     adoptIntoList,
     candidateId,
     candidateKind,
-    candidatesLine,
     cutText,
     decided,
     guessRelation,
@@ -110,18 +109,6 @@ test("adopting replaces in place or adds at the end, and refuses doubles and mis
 test("open candidates come newest first", () => {
     const list = [candidate({ id: "x:1", at: 1 }), candidate({ id: "x:2", at: 3, state: "adopted" }), candidate({ id: "x:3", at: 2 })];
     assert.deepEqual(openCandidates(list).map(found => found.id), ["x:3", "x:1"]);
-});
-
-test("the panel line counts, names at most three, marks suggestions and escapes names", () => {
-    const one = [candidate({ authorName: "Bob", name: "sorter_v4.litematic" })];
-    assert.equal(candidatesLine(one), "1 file posted in the thread · Bob: sorter\\_v4.litematic (suggestion)");
-    const many = [
-        candidate({ authorName: "Bob", name: "a.litematic" }),
-        candidate({ authorName: "Alice", name: "b.png", fromEditor: true }),
-        candidate({ authorName: "Carol", name: "c.png" }),
-        candidate({ authorName: "Dan", name: "d.png" }),
-    ];
-    assert.equal(candidatesLine(many), "4 files posted in the thread · Bob: a.litematic (suggestion) · Alice: b.png · Carol: c.png (suggestion) · and 1 more");
 });
 
 test("notes are flattened and cut", () => {

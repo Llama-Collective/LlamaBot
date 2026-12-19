@@ -5,7 +5,7 @@ import type { GuildHolder } from "../../GuildHolder.js";
 import type { Button } from "../../interface/Button.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { button, buttons, clip, count, page, sectionPages, type Page } from "../../ui/Design.js";
-import { discordAttachmentLink } from "../../utils/attachments/AttachmentKinds.js";
+import { displayAttachmentLink } from "../../utils/attachments/AttachmentKinds.js";
 import { formatSize } from "../../utils/StringUtils.js";
 import type { Attachment } from "../Attachment.js";
 import { SubmissionConfigs as C } from "../SubmissionConfigs.js";
@@ -26,12 +26,16 @@ function safeLink(value: string | undefined): string | undefined {
 }
 
 const nameOf = (file: Attachment) => escapeMarkdown(clip((file.name || "File").replace(/[\n\r[\]]/g, " "), 64));
-export function fileInfo(file: Attachment): string {
+export function fileInfo(file: Attachment, compact = true): string {
+    const size = file.litematic?.size ?? file.schematic?.size;
+    const version = file.litematic?.version ?? file.schematic?.version;
+    // The chip already says Crea. Keep the app version in Open files.
+    const session = sessionFileText(file, compact, !compact || !/\.crea\.zip$/i.test(file.name));
     return (
-        sessionFileText(file, true) ||
+        session ||
         [
-            file.litematic?.size ?? file.schematic?.size,
-            file.litematic?.version ?? file.schematic?.version,
+            size?.replace(/(\d)\s*[x×]\s*(?=\d)/gi, compact ? "$1×" : "$1 × "),
+            version && `MC ${version}`,
             file.wdls?.length ? count(file.wdls.length, "world") : file.wdl?.version,
         ]
             .filter(Boolean)
@@ -45,21 +49,24 @@ export function fileSummary(files: Attachment[], budget: number, limit: number):
     const lines: string[] = [];
     let omitted = files.length;
     for (const file of files.slice(0, limit)) {
-        const direct = discordAttachmentLink(file.url);
-        const url = direct ?? safeLink(file.url);
+        const direct = displayAttachmentLink(file.url, file.name);
+        const url = direct ? undefined : safeLink(file.url);
         const label = nameOf(file);
         const info = clip(fileInfo(file), 130);
-        const link = !direct && url && url.length <= 512 ? `[${label}](${url})` : label;
-        const caption = info ? `${link}  ·  ${info}` : link;
-        if (caption.length > budget) break;
-        const showLink = direct && caption.length + direct.length + 1 <= budget;
-        const part = showLink ? caption + "\n" + direct : caption;
-        if (showLink || (!direct && (!url || link !== label))) omitted--;
+        const link = direct ?? (url && url.length <= 512 ? `[${label}](${url})` : label);
+        const caption = !info
+            ? link
+            : files.length > 1 || file.creaSessions?.length
+              ? `${link}\n\u2003${info}`
+              : `${link}  ·  ${info}`;
+        const part = caption.length <= budget ? caption : link;
+        if (part.length > budget) break;
+        if (!url || link !== label) omitted--;
         lines.push(part);
         budget -= part.length + 6;
     }
     if (omitted) lines.push(`${count(omitted, "more link")} in Open files`);
-    return lines.join("\n     ");
+    return lines.join("\n\u2003");
 }
 
 export function submissionFilesButton() {
@@ -74,11 +81,11 @@ export async function submissionFilesPage(submission: Submission, requested = 0)
     const selected = [...files, ...images];
     if (!selected.length) return { title: "No files selected", tone: "muted" };
     const sections = selected.map((file, i) => {
-        const direct = discordAttachmentLink(file.url);
-        const url = direct ?? safeLink(file.url);
+        const direct = displayAttachmentLink(file.url, file.name);
+        const url = direct ? undefined : safeLink(file.url);
         const label = nameOf(file);
         const kind = i >= files.length ? "Image" : "Attachment";
-        const info = [fileInfo(file) || kind, file.size && formatSize(file.size)].filter(Boolean).join("  ·  ");
+        const info = [fileInfo(file, false) || kind, file.size && formatSize(file.size)].filter(Boolean).join("  ·  ");
         const action =
             !direct && url && url.length <= 512
                 ? new ButtonBuilder()
@@ -87,8 +94,10 @@ export async function submissionFilesPage(submission: Submission, requested = 0)
                       .setLabel(file.canDownload && kind !== "Image" ? "Download" : "Open")
                 : undefined;
         const detail = file.description ? escapeMarkdown(clip(file.description, 180)) : "";
+        if (direct && direct.length <= 2600)
+            return { text: [direct, clip(info, 300), detail].filter(Boolean).join("\n"), divide: true };
         const link = action ? "" : url && url.length <= 2400 ? url : "Link unavailable";
-        return { label, text: [clip(info, 160), detail, link].filter(Boolean).join("\n"), divide: true, action };
+        return { label, text: [clip(info, 300), detail, link].filter(Boolean).join("\n"), divide: true, action };
     });
     const groups = sectionPages(sections, PER_PAGE, 3300);
     const pages = groups.length;

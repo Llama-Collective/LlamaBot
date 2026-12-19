@@ -4,10 +4,11 @@ import { TestWithCreaButton } from "../components/buttons/TestWithCreaButton.js"
 import { recordLink } from "../crea/CreaRecord.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { countedEndorsers } from "../submissions/SubmissionRules.js";
+import { AuthorType, type Author } from "../submissions/Author.js";
 import { submissionContact } from "../submissions/SubmissionContact.js";
 import { fileSummary, submissionFilesButton } from "../submissions/sections/SubmissionFiles.js";
 import { isFeatureOn } from "../features/Features.js";
-import { renderPanelSections } from "../submissions/PanelSections.js";
+import { renderPanelSections, type PanelExtras } from "../submissions/PanelSections.js";
 import { PanelIds } from "../submissions/sections/PanelIds.js";
 import { panelPart, ReviewDetailsButton, setupButtons } from "../submissions/sections/ReviewDetails.js";
 import type { Submission } from "../submissions/Submission.js";
@@ -38,6 +39,12 @@ function step(label: string, done: boolean, active: boolean, detail?: string) {
     return `${mark}  ${active ? `**${label}**` : label}${detail ? `   ·   ${detail}` : ""}`;
 }
 
+function compactCredits(people: Author[]) {
+    return people
+        .map((person) => (person.type === AuthorType.DiscordInGuild ? `<@${person.id}>` : getAuthorsString([person])))
+        .join(", ");
+}
+
 /** The pinned panel stays an embed so older messages can be redrawn in place. */
 export class StarterEmbed {
     constructor(
@@ -59,7 +66,7 @@ export class StarterEmbed {
         return { ...view, components: this.rows };
     }
 
-    static async create(submission: Submission): Promise<StarterEmbed> {
+    static async create(submission: Submission, sections?: PanelExtras): Promise<StarterEmbed> {
         const cfg = submission.getConfigManager();
         const channel = await submission.getSubmissionChannel();
         if (!channel) throw new Error("Submission channel not found");
@@ -73,7 +80,7 @@ export class StarterEmbed {
         const held = cfg.getConfig(C.ON_HOLD),
             locked = cfg.getConfig(C.IS_LOCKED);
         const source = cfg.getConfig(C.CONVERSATION);
-        const extras = await renderPanelSections(submission);
+        const extras = sections ?? (await renderPanelSections(submission));
         const draft = submission.getRevisionsManager().getCurrentRevision();
         const complete = [authors !== null, !!archive, tags !== null, images !== null, files !== null];
         const next = complete.indexOf(false);
@@ -128,14 +135,19 @@ export class StarterEmbed {
 
         const active = (index: number) => !paused && setup && next === index;
         const thanks = authors?.filter((author) => author.dontDisplay);
-        const credits = authors && getAuthorsString(authors.filter((author) => !author.dontDisplay));
+        const credits = authors && compactCredits(authors.filter((author) => !author.dontDisplay));
         const tagNames = tags?.map((tag) => escapeMarkdown(tag.name)).join(", ");
-        lines.push(step("Authors", authors !== null, active(0), credits ? clip(credits, 220) : undefined));
-        if (thanks?.length) lines.push(`     With help from ${clip(getAuthorsString(thanks), 150)}`);
+        lines.push(step("Authors", authors !== null, active(0), authors ? clip(credits || "Uncredited", 220) : undefined));
+        if (thanks?.length) lines.push(`     With help from ${clip(compactCredits(thanks), 150)}`);
         lines.push(step("Channel", !!archive, active(1), archive ? `<#${archive}>` : undefined));
         lines.push(step("Tags", tags !== null, active(2), tags ? clip(tagNames || "None", 170) : undefined));
         lines.push(step("Images", images !== null, active(3), images ? fileSummary(images, 540, 2) : undefined));
-        lines.push(step("Files", files !== null, active(4), files ? fileSummary(files, 920, 3) : undefined));
+        if (files?.length && (files.length > 1 || files[0].creaSessions?.length)) {
+            lines.push(step("Files", true, false), `\u2003${fileSummary(files, 920, 3)}`);
+        } else {
+            lines.push(step("Files", files !== null, active(4), files ? fileSummary(files, 920, 3) : undefined));
+        }
+        if (images?.length || files?.length) lines.push("");
         if (required || endorsers.length) {
             const names = endorsers.length
                 ? `  ·  ${clip(endorsers.map((person) => escapeMarkdown(getAuthorName(person))).join(", "), 160)}`
@@ -177,13 +189,13 @@ export class StarterEmbed {
         const pending = pendingPart?.buttons?.[0];
         const showSuggestion = !!(setup && pending && !files?.length && !images?.length);
         if (showSuggestion && pendingPart?.lines?.length) lines.push("", clip(pendingPart.lines[0], 140));
-        const candidates = panelPart(extras, "candidates")?.lines?.[0];
-        if (candidates) lines.push("", clip(candidates, 265));
         embed.setDescription(clip(lines.join("\n"), 4096));
 
         const testing = TestWithCreaButton.shown(holder);
         const record = testing && cfg.getConfig(C.CREA_RECORD);
-        const activity = (closed ? [] : [showSuggestion ? "" : "pending", "assignment", "archive-alt"])
+        const activity = (
+            closed ? [] : [showSuggestion ? "" : "pending", cfg.getConfig(C.ASSIGNED_EDITOR) ? "assignment" : "", "archive-alt"]
+        )
             .flatMap((id) => panelPart(extras, id)?.lines?.slice(0, 1) ?? [])
             .map((value) => clip(value, 140));
         if (record && record.people > 0) {
@@ -191,10 +203,17 @@ export class StarterEmbed {
                 `[Crea tests](${recordLink(record.id)})  ·  ${count(record.people, "participant")}  ·  ${count(record.conversations, "conversation")}`
             );
         }
-        const notes = ["feedback", "prereview"]
-            .flatMap((id) => panelPart(extras, id)?.buttons ?? [])
-            .flatMap((b) => ("label" in b.data && b.data.label ? [b.data.label] : []));
-        if (notes.length && !closed && !waitingOnAuthor) activity.push(notes.join("  ·  "));
+        const feedback = panelPart(extras, "feedback");
+        const feedbackButton = feedback?.buttons?.[0]?.data;
+        if (
+            feedback?.lines?.length &&
+            feedbackButton &&
+            "label" in feedbackButton &&
+            feedbackButton.label &&
+            !closed &&
+            !waitingOnAuthor
+        )
+            activity.push(`More → ${feedbackButton.label}`);
         if (activity.length) embed.addFields({ name: "Review", value: clip(activity.join("\n"), 915) });
 
         // One compact public row. Detailed controls are rebuilt for the person who asks for More.

@@ -1,3 +1,4 @@
+import { retireQuietPrompts } from "../candidates/UploadPrompt.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import { ChatInputCommandInteraction, InteractionContextType, SlashCommandBuilder, SlashCommandSubcommandBuilder } from "discord.js";
 import { isFeatureOn, type BotFeature } from "../features/Features.js";
@@ -68,8 +69,9 @@ const quiet: ReviewSubcommand = {
         config.setConfig(SubmissionConfigs.QUIET, on);
         await submission.save();
         await answerEphemeral(interaction, on
-            ? "This thread is now quiet: only the panel and direct messages remain."
+            ? "This thread is now quiet. The checklist and direct messages will still update."
             : "This thread is no longer quiet.");
+        if (on) await retireQuietPrompts(submission);
     },
 };
 

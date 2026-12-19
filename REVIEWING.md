@@ -156,11 +156,14 @@ each one you want to adjust. Other members cannot change your settings.
 
 ## Removal limits
 
-All staff, admins and automated cleanup share a rolling ten-minute allowance per
-server of **five deleted messages and one retraction**. It survives a restart.
-`/deleteconvo` refuses a selection over the limit in full. A failed Discord request
-can still consume its reservation. Timing out spam remains possible even when the
-bot must leave additional messages in place. The assistant has no message deletion
+All staff and admins share a rolling ten-minute allowance per server of
+**30 deleted messages and one retraction**. It survives a restart.
+`/deleteconvo` refuses the whole selection if it exceeds the remaining allowance,
+even when you mark bot messages. A failed Discord request can still consume its
+reservation. Verified moves have their own safeguards below.
+
+Automatic cleanup of LlamaBot’s own prompts, old board pages and detected spam
+leaves the staff allowance untouched. The assistant has no message deletion
 command. These limits apply to LlamaBot, independent of anyone’s own Discord controls.
 
 If the bot reports an interrupted removal, ask the server operator to check the
@@ -184,9 +187,18 @@ in 15 minutes. There is no bulk deletion tool for legacy imports.
 ## Edit the draft
 
 The pinned checklist shows completed choices, the next action and what’s left.
-Discord upload URLs sit on their own lines so the client can refresh them.
+Each Discord upload is a direct link. If the saved filename changed, it appears
+in parentheses next to the original.
 Choose **Open files** for the full list and file details. The draft, original
 discussion and published post are linked when available.
+
+When you upload files in a reply, LlamaBot asks once in the thread whether
+to include them. **Choose files** shows just that batch. You can compare,
+add, replace or dismiss files individually. **Leave out** skips the remaining
+files in that batch. Your original message stays, and the question disappears
+when the last decision is saved. Only people who can edit the post can decide.
+Previously uploaded files, uploads in a quiet thread and batches beyond the
+quiet bot’s daily message limit stay available under **More → Posted files**.
 
 **Review suggestions** shows the answers LlamaBot inferred from the opening
 message and its uploads. Confirm fills only unanswered items. Discard leaves
