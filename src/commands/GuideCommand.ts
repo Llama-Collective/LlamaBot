@@ -1,3 +1,4 @@
+import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import { randomUUID } from "node:crypto";
 import { ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, SlashCommandBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
 import { bare } from "../components/CustomIds.js";
@@ -57,17 +58,21 @@ export class GuideCommand implements Command {
     }
 
     async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
+        return this.run(guildHolder, interaction, interaction.options);
+    }
+
+    async run(guildHolder: GuildHolder, interaction: ToolInteraction, options: ToolFields): Promise<void> {
         if (!this.isAvailable(guildHolder)) return answerEphemeral(interaction, "Testing guides are turned off in this archive.");
-        const sub = interaction.options.getSubcommand();
+        const sub = options.getSubcommand();
         if (sub === "show") {
-            await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-            const code = interaction.options.getString("category", true).trim().toUpperCase();
+            await beginTool(interaction);
+            const code = options.getString("category", true).trim().toUpperCase();
             const channels = await guildHolder.getRepositoryManager().getChannelReferences();
             const channel = channels.find(candidate => candidate.code.toUpperCase() === code);
             if (!channel) return void await interaction.editReply("Use an archive channel code from this server.");
             const files = await readGuides(guildHolder);
             const items = files.items.filter(item => item.status === "accepted" && item.scope.category === channel.code);
-            const page = interaction.options.getInteger("page") ?? 1;
+            const page = options.getInteger("page") ?? 1;
             const pages = Math.max(1, Math.ceil(items.length / 6));
             if (page > pages) return void await interaction.editReply("No more accepted items on this page.");
             const text = renderGuide(channel.name, items.slice((page - 1) * 6, page * 6)).replace(/<!-- ([\w-]+) -->/g, "· \x60$1\x60");
@@ -88,10 +93,10 @@ export class GuideCommand implements Command {
             await interaction.showModal(new GuideCharterModal().getBuilder((await readGuides(guildHolder)).charter));
             return;
         }
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        await beginTool(interaction);
         if (sub === "review") {
-            const code = interaction.options.getString("category")?.trim().toUpperCase();
-            const page = interaction.options.getInteger("page") ?? 1;
+            const code = options.getString("category")?.trim().toUpperCase();
+            const page = options.getInteger("page") ?? 1;
             const files = await readGuides(guildHolder);
             const proposals = files.items.filter(item => reviewable(item) && (!code || item.scope.category.toUpperCase() === code));
             const item = proposals[page - 1];
@@ -109,15 +114,15 @@ export class GuideCommand implements Command {
         const by = interaction.user.id;
         let outcome = "Nothing changed: no such item, or it is not in a state that allows it.";
         if (sub === "add") {
-            const input = interaction.options.getString("category", true).trim().toUpperCase();
+            const input = options.getString("category", true).trim().toUpperCase();
             const code = (await guildHolder.getRepositoryManager().getChannelReferences()).find(channel => channel.code.toUpperCase() === input)?.code;
             if (!code) return void await interaction.editReply("Use an archive channel code from this server.");
-            const text = interaction.options.getString("text", true).trim();
+            const text = options.getString("text", true).trim();
             if (text.length < 10) return void await interaction.editReply("An item needs at least ten characters.");
             const item: GuideItem = {
                 id: `g-${randomUUID().slice(0, 8)}`,
-                kind: interaction.options.getString("kind", true) as GuideItem["kind"],
-                strength: interaction.options.getString("strength", true) as GuideItem["strength"],
+                kind: options.getString("kind", true) as GuideItem["kind"],
+                strength: options.getString("strength", true) as GuideItem["strength"],
                 text,
                 scope: { category: code },
                 rationale: "Added by a maintainer.",
@@ -128,7 +133,7 @@ export class GuideCommand implements Command {
             await changeGuides(guildHolder, `added ${item.id}`, files => { files.items.push(item); return true; });
             outcome = `Added item \`${item.id}\` to the ${code} guide.`;
         } else {
-            const id = interaction.options.getString("item", true).trim();
+            const id = options.getString("item", true).trim();
             await changeGuides(guildHolder, `${sub} ${id}`, files => {
                 const item = files.items.find(candidate => candidate.id === id);
                 if (!item) return false;
@@ -140,7 +145,7 @@ export class GuideCommand implements Command {
                 }
                 if (sub === "retire" && item.status === "accepted") {
                     item.status = "retired";
-                    item.reason = interaction.options.getString("reason", true);
+                    item.reason = options.getString("reason", true);
                     item.history.push({ at: now, by, action: "retired", note: item.reason });
                     outcome = `Item \`${id}\` retired.`;
                     return true;

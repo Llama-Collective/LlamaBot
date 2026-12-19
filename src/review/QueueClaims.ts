@@ -1,6 +1,7 @@
+import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import {
-    ActionRowBuilder, EmbedBuilder, MessageFlags, StringSelectMenuBuilder, type AnySelectMenuInteraction,
-    type ChatInputCommandInteraction, type SlashCommandSubcommandBuilder,
+    ActionRowBuilder, EmbedBuilder, StringSelectMenuBuilder, type AnySelectMenuInteraction,
+    type SlashCommandSubcommandBuilder,
 } from "discord.js";
 import { bare } from "../components/CustomIds.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -56,7 +57,7 @@ export class QueueClaimMenu implements Menu<void> {
     }
 }
 
-export function claimControls(holder: GuildHolder, interaction: ChatInputCommandInteraction,
+export function claimControls(holder: GuildHolder, interaction: ToolInteraction,
     shown: readonly BoardRow[], authors: ReadonlyMap<string, string[]>, now: number) {
     if (!isFeatureOn(holder, "editorAssignments") || !isEditor(interaction, holder)) return [];
     const eligible = shown.filter(row => row.claim && !authors.get(row.id)?.includes(interaction.user.id));
@@ -87,17 +88,17 @@ export const workloadCommand = {
     name: "workload",
     build: (sub: SlashCommandSubcommandBuilder) => sub.setDescription("See the team's review workload, capacity and changed drafts")
         .addIntegerOption(option => option.setName("page").setDescription("Page of editors").setMinValue(1)),
-    async run(holder: GuildHolder, interaction: ChatInputCommandInteraction) {
+    async run(holder: GuildHolder, interaction: ToolInteraction, options: ToolFields) {
         if (!isFeatureOn(holder, "editorAssignments") || !isStaff(interaction, holder)) {
             return answerEphemeral(interaction, "The workload view is for this archive's staff.");
         }
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        await beginTool(interaction);
         const now = Date.now();
         const { rows } = await collectRows(holder, now);
         const limits = holder.getBotState().getConfig(BotStateConfigs.EDITOR_CAPACITY);
         const members = await holder.getEditorRotation().roster();
         const loads = workloads([...members.keys()], rows, limits, now);
-        const page = interaction.options.getInteger("page") ?? 1;
+        const page = options.getInteger("page") ?? 1;
         const pages = Math.max(1, Math.ceil(loads.length / 15));
         const unassigned = boardRows(rows, "unassigned", null, now).length;
         const automatic = holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED);

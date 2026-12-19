@@ -1,6 +1,7 @@
+import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import {
     ActionRowBuilder, MessageFlags, StringSelectMenuBuilder, escapeMarkdown,
-    type AnySelectMenuInteraction, type ButtonInteraction, type ChatInputCommandInteraction, type RepliableInteraction,
+    type AnySelectMenuInteraction, type ButtonInteraction, type RepliableInteraction,
     type SlashCommandSubcommandBuilder,
 } from "discord.js";
 import { one } from "../components/CustomIds.js";
@@ -46,7 +47,7 @@ function change(submission: Submission, interaction: RepliableInteraction, actio
     });
 }
 
-async function showEditors(holder: GuildHolder, interaction: ButtonInteraction | ChatInputCommandInteraction, submission: Submission) {
+async function showEditors(holder: GuildHolder, interaction: ToolInteraction, submission: Submission) {
     const config = submission.getConfigManager();
     const current = config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR);
     const history = config.getConfig(SubmissionConfigs.EDITOR_HISTORY);
@@ -131,15 +132,15 @@ export const editorCommand = {
             .addChoices(...ACTIONS.map(name => ({ name, value: name }))))
         .addUserOption(option => option.setName("editor").setDescription("Who to assign, or leave blank for the next available editor on handoff"))
         .addStringOption(option => option.setName("note").setDescription("Staff handoff note").setMaxLength(300)),
-    async run(holder: GuildHolder, interaction: ChatInputCommandInteraction) {
+    async run(holder: GuildHolder, interaction: ToolInteraction, options: ToolFields) {
         const submission = await review(holder, interaction);
         if (!submission) return;
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const verb = interaction.options.getString("action");
+        await beginTool(interaction);
+        const verb = options.getString("action");
         const action = ACTIONS.find(name => name === verb);
         if (!action) return showEditors(holder, interaction, submission);
-        const target = action === "assign" || action === "handoff" ? interaction.options.getUser("editor")?.id : undefined;
-        const text = await change(submission, interaction, action, target, interaction.options.getString("note") ?? undefined);
+        const target = action === "assign" || action === "handoff" ? options.getUser("editor")?.id : undefined;
+        const text = await change(submission, interaction, action, target, options.getString("note") ?? undefined);
         await interaction.editReply({ content: text, allowedMentions: { parse: [] } });
     },
 };
@@ -148,13 +149,13 @@ export const capacityCommand = {
     name: "capacity",
     build: (sub: SlashCommandSubcommandBuilder) => sub.setDescription("Check or set how many open reviews you can take")
         .addIntegerOption(option => option.setName("limit").setDescription("0 pauses assignments, -1 removes the limit. Omit to check your workload.").setMinValue(-1).setMaxValue(100)),
-    async run(holder: GuildHolder, interaction: ChatInputCommandInteraction) {
+    async run(holder: GuildHolder, interaction: ToolInteraction, options: ToolFields) {
         if (!isFeatureOn(holder, "editorAssignments") || !isEditor(interaction, holder)) {
             return answerEphemeral(interaction, "Capacity is available to editors where editor assignments are enabled.");
         }
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        await beginTool(interaction);
         const id = interaction.user.id;
-        const limit = interaction.options.getInteger("limit");
+        const limit = options.getInteger("limit");
         const state = holder.getBotState();
         const limits = { ...state.getConfig(BotStateConfigs.EDITOR_CAPACITY) };
         if (limit !== null) {

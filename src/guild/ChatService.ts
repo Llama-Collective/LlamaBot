@@ -1,3 +1,4 @@
+import { memberIsStaff } from "../permissions/Permissions.js";
 import { currentJob, jobSignal, JobStopped, withJob } from "../staff/Jobs.js";
 import { ChannelType, GuildMember, Message, MessageFlags, PermissionFlagsBits, Snowflake, TextChannel, TextThreadChannel } from "discord.js";
 import { ModelMessage, Output, stepCountIs, ToolLoopAgent, zodSchema } from "ai";
@@ -35,6 +36,7 @@ export class ChatService {
     }
 
     async isMemberAllowedToUseBotOutsideChannel(member: GuildMember): Promise<boolean> {
+        if (isFeatureOn(this.guildHolder, "staffAssistant") && memberIsStaff(member, this.guildHolder)) return true;
         if (SysAdmin === member.id) {
             return true;
         }

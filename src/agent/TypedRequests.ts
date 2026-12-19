@@ -1,3 +1,4 @@
+import { currentJob } from "../staff/Jobs.js";
 import { ChannelType, PermissionFlagsBits, type GuildMember, type Message, type MessageReaction, type Snowflake } from "discord.js";
 import { z } from "zod";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -49,7 +50,8 @@ function memberIsStaff(member: GuildMember, submission: Submission, sysAdmin: st
     return submission.getGuildHolder().getConfigManager().getConfig(GuildConfigs.EDITOR_ROLE_IDS).some(roleId => member.roles.cache.has(roleId));
 }
 
-async function readRequest(submission: Submission, message: Message, botId: Snowflake, privileged: boolean): Promise<number> {
+export async function readRequest(submission: Submission, message: Message, botId: Snowflake, privileged: boolean,
+    recheck?: (fresh: Submission) => Promise<void>): Promise<number> {
     const holder = submission.getGuildHolder();
     const config = submission.getConfigManager();
     const text = message.content.replaceAll(`<@!${botId}>`, "").replaceAll(`<@${botId}>`, "").trim();
@@ -120,7 +122,10 @@ async function readRequest(submission: Submission, message: Message, botId: Snow
 
     let added = 0;
     await onFreshSubmission(submission, async fresh => {
-        const head: PendingHead = { forUser: message.author.id, requestedBy: message.author.id, summary: "", sourceMessageId: message.id };
+        await recheck?.(fresh);
+        currentJob(holder)?.checkpoint();
+        const head: PendingHead = { forUser: message.author.id, requestedBy: message.author.id, summary: "",
+            ...(message.channelId === fresh.getId() ? { sourceMessageId: message.id } : {}) };
         for (const { payload, summary } of proposals) {
             if (payload.kind === "edit" && payload.baseRevisionId !== fresh.getRevisionsManager().getCurrentRevision()?.id) continue;
             addPending(fresh, { ...head, summary: oneLine(summary, 16) }, payload);

@@ -1,3 +1,4 @@
+import { StaffToolButton } from "../../staff/Assistant.js";
 import { ImportButton } from "../../conversation/ImportSession.js";
 import { StaffJobsButton } from "../../staff/JobControls.js";
 import { AnnouncementOpenButton } from "../../announce/AnnouncementButton.js";
@@ -53,6 +54,7 @@ import { EditAuthorsButton } from "./EditAuthorsButton.js";
 export function getButtons() {
     const Buttons = [
         new StaffJobsButton(),
+        new StaffToolButton(),
         new ImportButton(),
         new SetArchiveChannelButton(),
         new SetAuthorsButton(),

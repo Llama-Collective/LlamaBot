@@ -1,4 +1,5 @@
-import { ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, SlashCommandBuilder, SlashCommandSubcommandBuilder } from "discord.js";
+import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
+import { ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, SlashCommandBuilder, SlashCommandSubcommandBuilder } from "discord.js";
 import { isFeatureOn, type BotFeature } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { AltTextButton } from "../health/AltTextView.js";
@@ -27,11 +28,11 @@ type ReviewSubcommand = {
     readonly feature?: BotFeature;
     /** Describes the subcommand and its options (the name is already set). */
     build(sub: SlashCommandSubcommandBuilder, holder: GuildHolder): SlashCommandSubcommandBuilder;
-    run(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void>;
+    run(guildHolder: GuildHolder, interaction: ToolInteraction, options: ToolFields): Promise<void>;
 };
 
 /** Editors, moderators and admins review; endorsers and authors do not quieten threads. */
-function isStaff(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): boolean {
+function isStaff(guildHolder: GuildHolder, interaction: ToolInteraction): boolean {
     return isEditor(interaction, guildHolder) || isModerator(interaction) || isAdmin(interaction);
 }
 
@@ -45,7 +46,7 @@ const quiet: ReviewSubcommand = {
         .setDescription("Quieten this submission thread: only the panel and direct messages remain")
         .addStringOption(option => option.setName("mode").setDescription("On or off").setRequired(true)
             .addChoices({ name: "on", value: "on" }, { name: "off", value: "off" })),
-    async run(guildHolder, interaction) {
+    async run(guildHolder, interaction, options) {
         if (!isFeatureOn(guildHolder, "quietBot")) {
             await answerEphemeral(interaction, "This archive has not turned on the quiet bot, so a thread cannot be quietened.");
             return;
@@ -56,7 +57,7 @@ const quiet: ReviewSubcommand = {
         }
         const submission = await withSubmission(guildHolder, interaction, null, { notFound: "Use this in a submission thread." });
         if (!submission) return;
-        const on = interaction.options.getString("mode", true) === "on";
+        const on = options.getString("mode", true) === "on";
         const config = submission.getConfigManager();
         if (config.getConfig(SubmissionConfigs.QUIET) === on) {
             await answerEphemeral(interaction, on ? "This thread is already quiet." : "This thread is not quiet.");
@@ -83,7 +84,7 @@ const queue: ReviewSubcommand = {
                 ...(isFeatureOn(holder, "editorAssignments") ? [{ name: "assigned to me", value: "assigned" }, { name: "unassigned", value: "unassigned" }] : [])))
         .addStringOption(option => option.setName("category").setDescription("Only this archive channel code").setMaxLength(32))
         .addIntegerOption(option => option.setName("page").setDescription("Page of reviews").setMinValue(1)),
-    async run(guildHolder, interaction) {
+    async run(guildHolder, interaction, options) {
         if (!isFeatureOn(guildHolder, "reviewBoard")) {
             await answerEphemeral(interaction, "This archive has not turned on the review board.");
             return;
@@ -92,13 +93,13 @@ const queue: ReviewSubcommand = {
             await answerEphemeral(interaction, "The review queue is for endorsers, editors, moderators and admins.");
             return;
         }
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const filter = (interaction.options.getString("filter") ?? "all") as BoardFilter;
+        await beginTool(interaction);
+        const filter = (options.getString("filter") ?? "all") as BoardFilter;
         const now = Date.now();
         const { rows, authors } = await collectRows(guildHolder, now);
-        const category = interaction.options.getString("category")?.trim().toUpperCase();
+        const category = options.getString("category")?.trim().toUpperCase();
         const staff = isStaff(guildHolder, interaction);
-        const page = interaction.options.getInteger("page") ?? 1;
+        const page = options.getInteger("page") ?? 1;
         const pageSize = 7;
         const matching = category ? rows.filter(row => row.category?.toUpperCase() === category) : rows;
         const listed = boardRows(matching, filter, interaction.user.id, now);
@@ -126,7 +127,7 @@ const digest: ReviewSubcommand = {
         .setDescription("Get a weekly DM of the submissions waiting on you")
         .addStringOption(option => option.setName("mode").setDescription("On or off").setRequired(true)
             .addChoices({ name: "on", value: "on" }, { name: "off", value: "off" })),
-    async run(guildHolder, interaction) {
+    async run(guildHolder, interaction, options) {
         if (!isFeatureOn(guildHolder, "reviewBoard")) {
             await answerEphemeral(interaction, "This archive has not turned on the review board.");
             return;
@@ -135,13 +136,14 @@ const digest: ReviewSubcommand = {
             await answerEphemeral(interaction, "The weekly digest is for endorsers, editors, moderators and admins.");
             return;
         }
-        const on = interaction.options.getString("mode", true) === "on";
+        const on = options.getString("mode", true) === "on";
         const config = guildHolder.getConfigManager();
         const subscribers = config.getConfig(GuildConfigs.DIGEST_SUBSCRIBERS).filter(id => id !== interaction.user.id);
         config.setConfig(GuildConfigs.DIGEST_SUBSCRIBERS, on ? [...subscribers, interaction.user.id] : subscribers);
-        await answerEphemeral(interaction, on
-            ? "You will get a weekly DM of the submissions waiting on you. Keep DMs from this server open to receive it."
-            : "You will no longer get the weekly digest.");
+        const result = on ? "You will get a weekly DM of the submissions waiting on you. Keep DMs from this server open to receive it."
+            : "You will no longer get the weekly digest.";
+        if (interaction.deferred) await interaction.editReply({ content: result, components: [] });
+        else await answerEphemeral(interaction, result);
     },
 };
 
@@ -159,7 +161,7 @@ const brief: ReviewSubcommand = {
         if (!isStaff(holder, interaction) && !isEndorser(interaction, holder)) {
             return answerEphemeral(interaction, "The review brief is for reviewers and staff.");
         }
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        await beginTool(interaction);
         const { rows } = await collectRows(holder);
         const now = Date.now();
         const waiting = boardRows(rows, "all", null, now);
@@ -217,12 +219,16 @@ export class ReviewCommand implements Command {
     }
 
     async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
-        const name = interaction.options.getSubcommand();
+        return this.run(guildHolder, interaction, interaction.options);
+    }
+
+    async run(guildHolder: GuildHolder, interaction: ToolInteraction, options: ToolFields): Promise<void> {
+        const name = options.getSubcommand();
         const subcommand = SUBCOMMANDS.find(entry => entry.name === name);
         if (!subcommand || (subcommand.feature && !isFeatureOn(guildHolder, subcommand.feature))) {
             await answerEphemeral(interaction, "Unknown subcommand.");
             return;
         }
-        await subcommand.run(guildHolder, interaction);
+        await subcommand.run(guildHolder, interaction, options);
     }
 }

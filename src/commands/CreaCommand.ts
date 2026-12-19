@@ -1,3 +1,4 @@
+import type { KeyObject } from "node:crypto";
 import { ChatInputCommandInteraction, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
@@ -65,8 +66,8 @@ export class CreaCommand implements Command {
             const submission = await withSubmission(guildHolder, interaction, null, { notFound: "Use this in a submission thread." });
             if (!submission) return;
             const amount = sub === "pool" ? interaction.options.getNumber("credits", true) : 0;
-            message = signMessage({ archive, kind: "pool", submission: submission.getId(), action: sub === "pool" ? "adjust" : sub, amount, by }, key);
-            done = sub === "pool" ? `This submission's testing pool is now adjusted by ${amount} credits.` : sub === "freeze" ? "Testing spending on this submission is frozen." : "Testing spending on this submission is allowed again.";
+            if (sub !== "pool" && sub !== "freeze" && sub !== "unfreeze") return;
+            ({ message, done } = poolChange(archive, submission.getId(), by, sub, amount, key));
         }
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         // Crea answers in the background: the submission's work queue never waits on another service (decision 41).
@@ -75,4 +76,13 @@ export class CreaCommand implements Command {
             (error: any) => interaction.editReply({ content: `Crea did not apply it: ${error?.message ?? error}. Try again in a moment.`, allowedMentions: { parse: [] } }),
         ).catch(error => console.warn("Could not answer /crea:", error));
     }
+}
+
+
+export function poolChange(archive: string, submission: string, by: string, action: "pool" | "freeze" | "unfreeze", amount: number, key: KeyObject) {
+    if (!Number.isFinite(amount) || Math.abs(amount) > 1_000_000) throw new Error("Invalid testing limit.");
+    const message = signMessage({ archive, kind: "pool", submission, action: action === "pool" ? "adjust" : action, amount, by }, key);
+    const done = action === "pool" ? `This submission’s testing pool is now adjusted by ${amount} credits.` :
+        action === "freeze" ? "Testing spending on this submission is frozen." : "Testing spending on this submission is allowed again.";
+    return { message, done };
 }

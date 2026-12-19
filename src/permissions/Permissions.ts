@@ -111,7 +111,7 @@ export function isEditor(interaction: Interaction, guildHolder: GuildHolder): bo
     return hasEditorRole(interaction.member, guildHolder);
 }
 
-function hasEditorRole(member: GuildMember, holder: GuildHolder): boolean {
+export function hasEditorRole(member: GuildMember, holder: GuildHolder): boolean {
     return holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROLE_IDS).some(role => member.roles.cache.has(role));
 }
 

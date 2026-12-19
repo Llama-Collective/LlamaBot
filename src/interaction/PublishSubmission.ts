@@ -1,3 +1,4 @@
+import { Notifier } from "../notify/Notifier.js";
 import { MessageFlags, type ButtonInteraction, type ChatInputCommandInteraction, type ModalSubmitInteraction } from "discord.js";
 import { changeFacts } from "../announce/AnnouncementDraft.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -11,6 +12,8 @@ type PublishOptions = {
     details?: PublishCommitMessage; silent?: boolean; refresh?: boolean; reprocessImages?: boolean;
     /** Manual forms include an edit id. A generated announcement includes the full basis. */
     basis?: string;
+    /** A private staff interaction can originate outside the target submission. */
+    staffRequest?: boolean;
 };
 
 /** Shared by the first publish, a changelog modal, and /editorpowers publish. The caller holds the submission queue. */
@@ -24,7 +27,8 @@ export async function publishFromInteraction(submission: Submission, interaction
     const actor = interaction.user.id;
     const allowedMentions = { parse: [] as never[], users: quiet ? [] : [actor] };
     const start = quiet ? "Publishing…" : `<@${actor}> initiated publishing!`;
-    await interaction.reply({ content: start, allowedMentions, ...(quiet ? { flags: MessageFlags.Ephemeral } : {}) });
+    if (options.staffRequest) await interaction.editReply({ content: "Publishing…", allowedMentions });
+    else await interaction.reply({ content: start, allowedMentions, ...(quiet ? { flags: MessageFlags.Ephemeral } : {}) });
     try {
         const stale = basis && !manual && (!isFeatureOn(holder, "aiAnnouncements") || (await changeFacts(submission)).basis !== basis);
         if (stale || manager.isUpdating || expected !== manager.getCurrentRevision()?.id) {
@@ -40,13 +44,16 @@ export async function publishFromInteraction(submission: Submission, interaction
         await interaction.editReply({ content: "Publication could not finish. Check the submission panel and archive before trying again.", allowedMentions });
         return;
     }
-    await interaction.deleteReply().catch(() => {});
+    if (quiet && !options.staffRequest) await interaction.deleteReply().catch(() => {});
     const config = submission.getConfigManager();
     const url = config.getConfig(SubmissionConfigs.POST)?.threadURL;
     const locked = config.getConfig(SubmissionConfigs.IS_LOCKED);
     // Even a git-only update has one public receipt in the submission thread. Quiet archives suppress the mention.
-    await interaction.followUp({
-        content: truncateStringWithEllipsis(publishedAnnouncement(actor, silent, url, locked, details ?? {}), 2000),
-        allowedMentions,
-    });
+    const content = truncateStringWithEllipsis(publishedAnnouncement(actor, silent, url, locked, details ?? {}), 2000);
+    if (options.staffRequest) {
+        const thread = await submission.getSubmissionChannel();
+        const receipt = thread && await Notifier.send("activity", thread, { content, allowedMentions }).catch(() => null);
+        await interaction.editReply({ content: receipt ? `Published. [View the receipt](<${receipt.url}>)` : "Published. I couldn’t post the receipt in the submission thread.", allowedMentions });
+    } else if (quiet) await interaction.followUp({ content, allowedMentions });
+    else await interaction.editReply({ content, allowedMentions });
 }

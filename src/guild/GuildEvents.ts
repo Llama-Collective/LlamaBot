@@ -1,6 +1,8 @@
+import { offerStaffTool } from "../staff/Assistant.js";
+import { memberIsStaff } from "../permissions/Permissions.js";
 import { handleImport, importFollowup } from "../conversation/ImportSession.js";
 import { wantsImport } from "../conversation/ImportRequests.js";
-import { addressed } from "../staff/Access.js";
+import { addressed, freshStaff } from "../staff/Access.js";
 import { handleJobRequest, jobRequest } from "../staff/JobControls.js";
 import { AnyThreadChannel, ChannelType, GuildAuditLogsEntry, GuildChannel, GuildMember, Message, PartialGuildMember, PartialMessage, Role, Snowflake } from "discord.js";
 import fs from "fs/promises";
@@ -104,6 +106,7 @@ export class GuildEvents {
     public async handleMessage(message: Message) {
         if (message.author.bot || message.system) return; // skip bot messages
 
+        let checkedSpam = false;
         const conversations = isFeatureOn(this.guildHolder, "conversationSubmissions");
         const staff = isFeatureOn(this.guildHolder, "staffAssistant");
         if ((staff || conversations) && !message.webhookId && !message.messageSnapshots?.size && message.inGuild()) {
@@ -128,6 +131,20 @@ export class GuildEvents {
                 const longer = await handleConversationRequest(this.guildHolder, message, request, managed);
                 if (longer) await handleImport(this.guildHolder, message, body ?? "", longer, request.title);
                 return;
+            }
+            if (staff && body !== null && (message.member ? memberIsStaff(message.member, this.guildHolder) : await freshStaff(this.guildHolder, message.author.id))) {
+                if (await this.services.antiSpam.handleMessage(message)) return;
+                checkedSpam = true;
+                if (await offerStaffTool(this.guildHolder, message, body)) return;
+                const parent = message.channel.isThread() ? message.channel.parentId : null;
+                if (parent && (parent === this.guildHolder.getSubmissionsChannelId() || parent === this.getDictionaryChannelId() ||
+                    this.isArchiveChannel(parent))) {
+                    if (parent === this.guildHolder.getSubmissionsChannelId() &&
+                        isFeatureOn(this.guildHolder, "submissionAgent") && /\b(?:edit|add|tag|remove|change|update|rewrite|correct|fix)\b/i.test(body)) {
+                        await this.handleSubmissionMessage(message);
+                    } else await this.services.chat.handleMessage(message);
+                    return;
+                }
             }
         }
 
@@ -170,7 +187,7 @@ export class GuildEvents {
             }
         }
 
-        if (await this.services.antiSpam.handleMessage(message)) return;
+        if (!checkedSpam && await this.services.antiSpam.handleMessage(message)) return;
 
         await this.services.autoLookup.handleMessageReferences(message).catch(e => {
             console.error('Error handling post references:', e);

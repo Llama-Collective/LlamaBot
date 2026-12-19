@@ -1,6 +1,7 @@
+import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import {
-    ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, StringSelectMenuBuilder, escapeMarkdown,
-    type AnySelectMenuInteraction, type ButtonInteraction, type ChatInputCommandInteraction, type RepliableInteraction,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, StringSelectMenuBuilder, escapeMarkdown,
+    type AnySelectMenuInteraction, type ButtonInteraction, type RepliableInteraction,
     type SlashCommandSubcommandBuilder,
 } from "discord.js";
 import { correctItem } from "../agent/FeedbackDisplay.js";
@@ -42,13 +43,13 @@ export const healthCommand = {
         .addStringOption(option => option.setName("show").setDescription("Which issues").addChoices(...CATEGORIES.map(value => ({ name: ISSUE_NAMES[value], value }))))
         .addIntegerOption(option => option.setName("page").setDescription("Page of issues").setMinValue(1))
         .addBooleanOption(option => option.setName("refresh").setDescription("Re-read archived entries. External links are checked daily.")),
-    async run(holder: GuildHolder, interaction: ChatInputCommandInteraction) {
+    async run(holder: GuildHolder, interaction: ToolInteraction, options: ToolFields) {
         if (!await allowed(holder, interaction)) return;
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const snapshot = await load(holder, interaction.options.getBoolean("refresh") ?? false);
+        await beginTool(interaction);
+        const snapshot = await load(holder, options.getBoolean("refresh") ?? false);
         if (!snapshot) return void await interaction.editReply("Archive health is turned off.");
-        const show = interaction.options.getString("show") as IssueKind | null;
-        const page = interaction.options.getInteger("page") ?? 1;
+        const show = options.getString("show") as IssueKind | null;
+        const page = options.getInteger("page") ?? 1;
         const issues = snapshot.issues.filter(item => !show || item.kind === show)
             .sort((a, b) => CATEGORIES.indexOf(a.kind) - CATEGORIES.indexOf(b.kind) || (a.at ?? 0) - (b.at ?? 0));
         const shown = issues.slice((page - 1) * PER_PAGE, page * PER_PAGE);
@@ -112,11 +113,11 @@ export const tidyCommand = {
     name: "tidy",
     build: (sub: SlashCommandSubcommandBuilder) => sub.setDescription("Review proposed cleanup in small batches")
         .addIntegerOption(option => option.setName("page").setDescription("Page of suggestions").setMinValue(1)),
-    async run(holder: GuildHolder, interaction: ChatInputCommandInteraction) {
+    async run(holder: GuildHolder, interaction: ToolInteraction, options: ToolFields) {
         if (!await allowed(holder, interaction, true)) return;
-        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        await beginTool(interaction);
         const state = await load(holder);
-        const page = interaction.options.getInteger("page") ?? 1;
+        const page = options.getInteger("page") ?? 1;
         const offset = (page - 1) * BATCH_SIZE;
         const batch = state?.pending.slice(offset, offset + BATCH_SIZE) ?? [];
         if (!state || !batch.length) {
