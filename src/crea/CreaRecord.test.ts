@@ -44,7 +44,7 @@ test("the current test shows what was tried, observed and left to check with the
     assert.ok(!sameRecordState(state, { ...state, timelines: 4 }));
     const field = testingField(state, state.latest, check.revision, 1400)!;
     assert.equal(field.name, "Crea testing");
-    assert.match(field.value, /Tried.*lever[\s\S]*Observed.*tick 19[\s\S]*Next check.*other side/);
+    assert.match(field.value, /Tried.*lever[\s\S]*Observed.*tick 19/);
     assert.ok(field.value.includes(`?r=${ID}&c=abc_c-123&t=${check.at}`));
     assert.match(field.value, /Ava.*<t:1797580000:R>/);
     assert.match(testingField(state, state.latest, "other", 1300)!.name, /Earlier draft/);

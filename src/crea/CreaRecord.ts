@@ -215,7 +215,7 @@ async function announceFindings(submission: Submission, summary: CreaRecordState
             if (!thread.isSendable()) return;
             const older = check.revision !== submission.getRevisionsManager().getCurrentRevision()?.id;
             await Notifier.send("crea-finding", thread, {
-                content: `**Crea finding · ${escapeMarkdown(check.tester)}${older ? " · Earlier draft" : ""}**\n**Tried** ${escapeMarkdown(check.tried)}\n**Observed** ${escapeMarkdown(check.observed)}\n**Next check** ${escapeMarkdown(check.next)}\n[View evidence](<${recordLink(summary.id, check)}>)`,
+                content: `**Crea finding · ${escapeMarkdown(check.tester)}${older ? " · Earlier draft" : ""}**\n**Tried** ${escapeMarkdown(check.tried)}\n**Observed** ${escapeMarkdown(check.observed)}\n[View evidence](<${recordLink(summary.id, check)}>)`,
                 allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressEmbeds, MessageFlags.SuppressNotifications],
                 nonce: id, enforceNonce: true,
             });
@@ -226,7 +226,7 @@ async function announceFindings(submission: Submission, summary: CreaRecordState
     }
 }
 
-type ChangeWatch = { cursor: string; due: number; running: boolean };
+type ChangeWatch = { cursor: string; due: number; running: boolean; pending: string[]; next: string };
 const watches = new WeakMap<GuildHolder, ChangeWatch>();
 
 /** One signed long poll per archive. Cursor loss recovers panels after server or bot restarts. */
@@ -234,25 +234,37 @@ export function watchCreaRecordsIfDue(holder: GuildHolder): void {
     if (!testingEnabled(holder)) return;
     const key = holder.getBot().getCreaGrantKey();
     if (key?.asymmetricKeyType !== "ed25519") return;
-    const state = watches.get(holder) ?? { cursor: "", due: 0, running: false };
+    const state = watches.get(holder) ?? { cursor: "", due: 0, running: false, pending: [], next: "" };
     watches.set(holder, state);
     if (state.running || Date.now() < state.due) return;
     state.running = true;
     state.due = Date.now() + 5_000;
     void (async () => {
-        const result = await sendToCrea(signMessage({ archive: holder.getGuildId(), kind: "recordChanges", cursor: state.cursor }, key), 35_000) as { cursor?: unknown; reset?: unknown; submissions?: unknown };
-        if (typeof result?.cursor !== "string" || !/^[A-Za-z0-9_-]{16}:\d{1,16}$/.test(result.cursor) || typeof result.reset !== "boolean" ||
-            !Array.isArray(result.submissions) || result.submissions.length > 512 || !result.submissions.every(id => typeof id === "string" && snowflake.test(id))) throw new Error("Invalid Crea change response");
-        if (!testingEnabled(holder)) return;
-        const { openSubmissions } = await import("../review/OpenSubmissions.js");
-        const ids = result.reset ? (await openSubmissions(holder)).map(entry => entry.id) : result.submissions;
-        for (const id of ids) {
-            const submission = await holder.getSubmissionsManager().getSubmission(id);
-            if (!submission || !isOpenStatus(submission.getConfigManager().getConfig(SubmissionConfigs.STATUS))) continue;
-            const config = submission.getConfigManager();
-            if (result.reset && !config.getConfig(SubmissionConfigs.CREA_RECORD) && !Object.keys(config.getConfig(SubmissionConfigs.CREA_AVATARS)).length) continue;
-            await refreshCreaRecord(holder, id, true);
+        if (!state.pending.length) {
+            const result = await sendToCrea(signMessage({ archive: holder.getGuildId(), kind: "recordChanges", cursor: state.cursor }, key), 35_000) as { cursor?: unknown; reset?: unknown; submissions?: unknown };
+            if (typeof result?.cursor !== "string" || !/^[A-Za-z0-9_-]{16}:\d{1,16}$/.test(result.cursor) || typeof result.reset !== "boolean" ||
+                !Array.isArray(result.submissions) || result.submissions.length > 512 || !result.submissions.every(id => typeof id === "string" && snowflake.test(id))) throw new Error("Invalid Crea change response");
+            if (!testingEnabled(holder)) return;
+            const { openSubmissions } = await import("../review/OpenSubmissions.js");
+            const ids = result.reset ? (await openSubmissions(holder)).map(entry => entry.id) : result.submissions;
+            for (const id of ids) {
+                const submission = await holder.getSubmissionsManager().getSubmission(id);
+                if (!submission || !isOpenStatus(submission.getConfigManager().getConfig(SubmissionConfigs.STATUS))) continue;
+                const config = submission.getConfigManager();
+                if (result.reset && !config.getConfig(SubmissionConfigs.CREA_RECORD) && !Object.keys(config.getConfig(SubmissionConfigs.CREA_AVATARS)).length) continue;
+                state.pending.push(id);
+            }
+            state.next = result.cursor;
         }
-        state.cursor = result.cursor;
+        // Advance through a burst without retrying earlier successful updates on rate limits.
+        while (state.pending.length && testingEnabled(holder)) {
+            await refreshCreaRecord(holder, state.pending[0]!, true);
+            state.pending.shift();
+            if (state.pending.length) {
+                state.due = Date.now() + 5_000;
+                return;
+            }
+        }
+        if (!state.pending.length) state.cursor = state.next;
     })().catch(() => { state.due = Date.now() + 30_000; }).finally(() => { state.running = false; });
 }
