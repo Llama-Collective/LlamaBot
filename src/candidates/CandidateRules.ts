@@ -154,24 +154,6 @@ export function openCandidates(candidates: readonly Candidate[]): Candidate[] {
     return candidates.filter(candidate => candidate.state === "open").sort((a, b) => b.at - a.at);
 }
 
-/** Compares two snowflakes by time; a malformed id compares as unknown (null). */
-function snowflakeBefore(a: string, b: string): boolean | null {
-    if (!/^\d+$/.test(a) || !/^\d+$/.test(b)) return null;
-    return BigInt(a) < BigInt(b);
-}
-
-/**
- * The number of the last revision made before a message (revision ids are snowflakes: message ids before §16.7, new
- * snowflakes after), counting from 1 in list order; 0 when the message came before every revision.
- */
-export function revisionBefore(revisionIds: readonly string[], messageId: string): number {
-    let number = 0;
-    revisionIds.forEach((id, index) => {
-        if (snowflakeBefore(id, messageId) === true) number = index + 1;
-    });
-    return number;
-}
-
 /** "Bob: sorter_v4.litematic (suggestion)", for the panel and the list. */
 export function candidateLabel(candidate: Candidate): string {
     const who = escapeDiscordString(candidate.authorName);
@@ -180,12 +162,9 @@ export function candidateLabel(candidate: Candidate): string {
     return `${who}: ${what}${candidate.fromEditor ? "" : " (suggestion)"}${summary}`;
 }
 
-/**
- * The panel's line: "2 files posted since rev 3 · Bob: sorter_v4.litematic (suggestion) · …", naming at most `max`.
- * `sinceRev` is the revision before the oldest open candidate (0: none, then the line says "in the thread").
- */
-export function candidatesLine(open: readonly Candidate[], sinceRev: number, max: number = 3): string {
-    const count = `${open.length} file${open.length === 1 ? "" : "s"} posted ${sinceRev > 0 ? `since rev ${sinceRev}` : "in the thread"}`;
+/** Name at most max of the files waiting for a decision. */
+export function candidatesLine(open: readonly Candidate[], max = 3): string {
+    const count = `${open.length} file${open.length === 1 ? "" : "s"} posted in the thread`;
     const named = open.slice(0, max).map(candidateLabel);
     const more = open.length > max ? [`and ${open.length - max} more`] : [];
     return [count, ...named, ...more].join(" · ");

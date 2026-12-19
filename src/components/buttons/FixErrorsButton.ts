@@ -26,7 +26,7 @@ export class FixErrorsButton implements Button {
 
         const revision = await submission.getRevisionsManager().getRevisionById(revisionID);
         if (!revision) {
-            replyEphemeral(interaction, 'Revision not found')
+            await replyEphemeral(interaction, 'The draft changed. Reopen Edit Submission to make your changes to the latest text.');
             return
         }
 

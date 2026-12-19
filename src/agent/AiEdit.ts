@@ -96,13 +96,17 @@ async function preview(guildHolder: GuildHolder, interaction: ModalSubmitInterac
     }
     const revisions = submission.getRevisionsManager();
     const base = proposal.baseRevisionId ? await revisions.getRevisionById(proposal.baseRevisionId) : null;
+    if (!base) {
+        await interaction.editReply({ content: "The draft changed while the AI was working. Ask again to edit the latest text." });
+        return;
+    }
     const store = guildHolder.getBot().getTempDataStore();
     const key = store.getNewId();
     const stored: StoredEdit = { submissionId: submission.getId(), userId: interaction.user.id, proposal };
     store.addEntry(key, stored, KEEP_MS);
     const embed = new EmbedBuilder()
         .setTitle(proposal.summary.slice(0, 256))
-        .setDescription(sectionsDiff(submission, base?.records ?? {}, proposal.records, proposal.styles, proposal.changed) || "No visible change.")
+        .setDescription(sectionsDiff(submission, base.records, proposal.records, proposal.styles, proposal.changed) || "No visible change.")
         .setFooter({ text: "Drafted by AI. Nothing changes until you accept." });
     const row = new ActionRowBuilder<ButtonBuilder>().addComponents(
         new AiEditDecisionButton().getBuilder({ accept: true, key }),

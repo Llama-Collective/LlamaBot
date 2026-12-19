@@ -16,7 +16,7 @@ import { analyzeZipDownload, formatDebugSize, isLikelyImage, optimizeImageDownlo
 import { sessionDescription } from "../crea/SessionAttachment.js";
 import { importDictionaryEntries } from "../maintenance/DictionaryImport.js";
 import { archiveAuthorsReport, hasArchiveChannels, memberStats, submissionsReport } from "../maintenance/Exports.js";
-import { refreshAllRevisions } from "../maintenance/RevisionRefresh.js";
+import { refreshAllDrafts } from "../maintenance/RevisionRefresh.js";
 import { refreshAllSubmissionStatuses } from "../maintenance/SubmissionStatusRefresh.js";
 import { swapAuthorFromUser, swapReplacementFromUser, swapUser, SwapUserResult } from "../maintenance/SwapUser.js";
 
@@ -89,8 +89,8 @@ export class DebugCommand implements Command {
             )
             .addSubcommand(sub =>
                 sub
-                    .setName('updaterevisions')
-                    .setDescription('Retag references and refresh revision embeds for all submissions')
+                    .setName('updatedrafts')
+                    .setDescription('Retag references and refresh drafts for all submissions')
             )
             .addSubcommand(sub =>
                 sub
@@ -256,8 +256,9 @@ export class DebugCommand implements Command {
             case 'reextract':
                 await this.handleReextract(guildHolder, interaction);
                 break;
-            case 'updaterevisions':
-                await this.handleUpdateRevisions(guildHolder, interaction);
+            case 'updaterevisions': // Already registered in older guilds.
+            case 'updatedrafts':
+                await this.handleUpdateDrafts(guildHolder, interaction);
                 break;
             case 'addthanks':
                 await this.handleAddThanks(guildHolder, interaction);
@@ -472,22 +473,21 @@ export class DebugCommand implements Command {
         }
 
         try {
-            const response = await submission.forceLLMExtraction();
-            await submission.createRevisionFromExtraction(response, true);
-            await interaction.editReply({ content: `Re-extraction complete. New revision created.` });
+            await submission.forceLLMExtraction();
+            await interaction.editReply({ content: `Re-extraction complete. Draft updated.` });
         } catch (error: any) {
             await interaction.editReply({ content: `Re-extraction failed: ${error?.message || 'Unknown error'}` });
         }
     }
 
 
-    private async handleUpdateRevisions(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
+    private async handleUpdateDrafts(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
         await interaction.deferReply({ flags: [MessageFlags.Ephemeral] });
 
-        const { submissionsTouched, revisionsUpdated, errors } = await refreshAllRevisions(guildHolder);
+        const { submissionsTouched, draftsUpdated, errors } = await refreshAllDrafts(guildHolder);
 
         const errorText = errors > 0 ? ` with ${errors} error${errors === 1 ? '' : 's'} (see logs)` : '';
-        await interaction.editReply({ content: `Updated ${revisionsUpdated} revision${revisionsUpdated === 1 ? '' : 's'} across ${submissionsTouched} submission${submissionsTouched === 1 ? '' : 's'}${errorText}.` });
+        await interaction.editReply({ content: `Updated ${draftsUpdated} draft${draftsUpdated === 1 ? '' : 's'} across ${submissionsTouched} submission${submissionsTouched === 1 ? '' : 's'}${errorText}.` });
     }
 
     private async handleUpdateSubmissionsStatus(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {

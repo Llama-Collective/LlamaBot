@@ -24,7 +24,8 @@ import { guideReviewMessage } from '../guides/GuideDigest.js';
 import { readGuides } from '../guides/GuideStore.js';
 import type { GuideItem } from '../guides/GuideTypes.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
-import { postRevision } from '../submissions/RevisionPosting.js';
+import { DraftChanged } from '../submissions/RevisionManager.js';
+import { saveDraft } from '../submissions/RevisionPosting.js';
 import { runMessageHooks } from '../submissions/SubmissionHooks.js';
 import { captureMessage } from '../candidates/CandidateCapture.js';
 import { tellPerson } from '../notify/DirectNotice.js';
@@ -68,7 +69,7 @@ async function main(): Promise<void> {
         if (FEATURES.some(feature => !initial.includes(feature))) bot.redeployCommands(holder);
         check('features on', FEATURES.every(feature => featureOn(config, feature)), FEATURES.join(', '));
 
-        // L1, L2, L5: a new submission in a quiet archive, the agent's checklist, the first draft in place with its line.
+        // L1, L2, L5: a new submission in a quiet archive, the agent's checklist, the first draft in place.
         const { thread, submission } = await startSubmission(holder, imagePath, litematicPath, opened => { made.thread = opened; }, example);
         const sconfig = submission.getConfigManager();
         const checklist = await waitFor('the checklist proposal', async () => (sconfig.getConfig(SubmissionConfigs.PENDING_CHANGES) ?? []).find(change => change.kind === 'checklist'), 120_000);
@@ -82,43 +83,42 @@ async function main(): Promise<void> {
             check("the renamed Crea upload was analyzed and excluded from world optimization",
                 selected?.creaSessions?.[0]?.shape === "Light" && !!selected.path?.endsWith("example.crea.zip") && !selected.wdl && !submission.shouldOptimizeAttachments());
         }
-        const firstRef = submission.getRevisionsManager().getCurrentRevision();
-        const first = firstRef ? await submission.getRevisionsManager().getRevisionById(firstRef.id) : null;
-        check('first revision has an id of its own (not a message id)', !!first && !first.messageIds.includes(first.id), first?.id ?? '');
-        check('first revision records who and how', first?.source === 'extraction' && first?.summary === 'first draft');
-        const line1 = sconfig.getConfig(SubmissionConfigs.REVISION_LINE);
-        check('one line for the first revision', !!line1 && line1.text.startsWith('-# rev 1 · LlamaBot'), line1?.text ?? '');
-
-        // L2: a manual edit edits the draft in place and writes a line; a second soon after by the same person merges.
-        const draftIds = [...(first?.messageIds ?? [])];
-        const edited = { ...(first?.records ?? {}), description: 'A compact 2-wide item sorter. It filters one item type per slice into a chest; throughtput is about 3.3 items per second.' };
-        const second = await submission.run(() => postRevision(submission, { type: RevisionType.Manual, parentRevision: first!.id, timestamp: Date.now(), records: edited, styles: first!.styles, references: first!.references }, { by: botId, source: 'manual' }, true));
-        check('the edit kept the draft messages (edited in place)', JSON.stringify(second.messageIds) === JSON.stringify(draftIds), `${second.messageIds.length} messages`);
-        const third = await submission.run(() => postRevision(submission, { type: RevisionType.Manual, parentRevision: second.id, timestamp: Date.now(), records: { ...edited, notes: 'Works with any item.' }, styles: second.styles, references: second.references }, { by: botId, source: 'manual' }, true));
-        const mechanical = (await submission.getRevisionsManager().getRevisionById(third.id))?.summary;
-        const line2 = sconfig.getConfig(SubmissionConfigs.REVISION_LINE);
-        check('two quick edits by one person share one line', !!line2 && line2.revisionIds.length === 2 && line2.revisionIds[1] === third.id && line2.text.includes('revs 2–3'), line2?.text ?? '');
-        const earlier = await getSubmission(holder, submission.getId(), second.id);
-        check('a prior revision can be cited by its own id', earlier.includes(second.id) && earlier.includes('item sorter') && !earlier.includes('Works with any item.'));
-
-        // L5: the agent's summary replaces the mechanical one, and (model) a trivial fix of the typo follows.
-        const summarised = await waitFor('the agent summary', async () => {
-            const stored = await submission.getRevisionsManager().getRevisionById(third.id);
-            return stored && stored.summary && stored.summary !== mechanical ? stored.summary : null;
-        }, 120_000);
-        check('(model) the agent wrote the revision summary', !!summarised, summarised ?? '');
-        const trivial = await waitFor('a trivial fix', async () => {
-            for (const ref of submission.getRevisionsManager().getRevisionsList()) {
-                const revision = await submission.getRevisionsManager().getRevisionById(ref.id);
-                if (revision?.source === 'trivial') return revision;
-            }
-            return null;
+        const manager = submission.getRevisionsManager();
+        const first = await manager.getDraft();
+        if (!first) throw new Error("No initial draft.");
+        const pathId = sconfig.getConfig(SubmissionConfigs.REVISIONS)[0].id;
+        const draftIds = first.messageIds;
+        check("the draft token is independent of its Discord messages and file", !draftIds.includes(first.id) && first.id !== pathId);
+        const edited = { ...first.records, description: "A compact 2-wide item sorter. It filters one item type per slice into a chest." };
+        const second = await submission.run(() => saveDraft(submission, {
+            type: RevisionType.Manual, parentRevision: first.id, timestamp: Date.now(), records: edited, styles: first.styles, references: first.references,
+        }, { by: botId, source: "manual" }));
+        check("a manual edit updates the existing draft in place", JSON.stringify(second.messageIds) === JSON.stringify(draftIds));
+        const third = await submission.run(() => saveDraft(submission, {
+            type: RevisionType.Manual, parentRevision: second.id, timestamp: Date.now(),
+            records: { ...edited, notes: "Works with any item. The throughtput is about 3.3 items per second." },
+            styles: second.styles, references: second.references,
+        }, { by: botId, source: "manual" }));
+        const lookup = await getSubmission(holder, submission.getId());
+        check("a lookup sees only the current text", lookup.includes("Works with any item.") && !lookup.includes("Revision ids"));
+        check("obsolete edit tokens cannot retrieve the draft", !await manager.getRevisionById(first.id) && !await manager.getRevisionById(second.id));
+        const stale = await submission.run(() => saveDraft(submission, { ...second, parentRevision: first.id },
+            { by: botId, source: "manual" })).then(() => false, error => error instanceof DraftChanged);
+        check("an outdated editor cannot overwrite the latest draft", stale);
+        const trivial = await waitFor("a trivial fix", async () => {
+            const draft = await manager.getDraft();
+            return draft?.source === "trivial" ? draft : null;
         }, 150_000);
-        check('(model) the typo was fixed as a trivial revision', !!trivial && JSON.stringify(trivial.records).includes('throughput'), trivial?.summary ?? 'none');
+        check("(model) the typo was corrected in the same message", !!trivial && trivial.id !== third.id &&
+            JSON.stringify(trivial.messageIds) === JSON.stringify(draftIds) && JSON.stringify(trivial.records).includes("throughput"));
         await submission.run(() => submission.save());
-        const corrected = sconfig.getConfig(SubmissionConfigs.REVISION_LINE);
-        check('the automatic correction stays on the same line with credit for both edits', !!corrected && corrected.messageId === line2?.messageId &&
-            !!corrected.includesFix && corrected.by === botId && !!trivial && corrected.revisionIds.includes(trivial.id));
+        const refs = sconfig.getConfig(SubmissionConfigs.REVISIONS);
+        const files = await fs.readdir(path.join(submission.getFolderPath(), "revisions"));
+        check("all edits share one current draft file", refs.length === 1 && refs[0].isCurrent && refs[0].id === pathId &&
+            refs[0].editId === trivial?.id && files.length === 1 && files[0] === `${pathId}.json`);
+        const replies = await botMessages(thread, botId);
+        check("edits produce no numbered notices or restore controls", !replies.some(message =>
+            /^-# revs? /i.test(message.content) || /make-revision-current|p-history|p-diff|p-restore/.test(JSON.stringify(message.components))));
 
         // L4: a file posted in the thread is captured silently as a candidate and listed in the panel.
         const before = (await botMessages(thread, botId)).length;
@@ -213,7 +213,7 @@ async function main(): Promise<void> {
         // L3: the panel shows whose turn it is and its actions.
         const panel = await thread.messages.fetch({ message: sconfig.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID)!, force: true });
         const ids = panel.components.flatMap(row => 'components' in row ? row.components.map(component => ('customId' in component ? component.customId : null) ?? '') : []);
-        check('the panel has Edit post, View post, History, Since you looked, Feedback, Pre-review and Rename', ['p-edit', 'p-view', 'p-history', 'p-since', 'fb-list', 'pr-show', 'rename-button'].every(id => ids.some(customId => customId === id || customId.startsWith(`${id}|`))), ids.join(' '));
+        check('the panel has Edit post, View post, Since you looked, Feedback, Pre-review and Rename', ['p-edit', 'p-view', 'p-since', 'fb-list', 'pr-show', 'rename-button'].every(id => ids.some(customId => customId === id || customId.startsWith(`${id}|`))), ids.join(' '));
         check('the panel offers editor assignment and alt text review', ids.includes('review-editor') && ids.includes('health-alt'));
         const description = panel.embeds[0]?.description ?? '';
         check('the panel says what happens next and lists the posted file', description.startsWith('**') && /sorter\\?_v2\.litematic/.test(description), description.split('\n')[0]);
@@ -237,12 +237,12 @@ async function main(): Promise<void> {
         const imageUrl = (await thread.fetchStarterMessage())?.attachments.find(file => file.name === 'preview.png')?.url;
         if (!imageUrl) throw new Error('No staging figure URL.');
         const revision = await submission.getRevisionsManager().getRevisionById(submission.getRevisionsManager().getCurrentRevision()!.id);
-        if (!revision) throw new Error('No staging revision.');
-        await submission.run(() => postRevision(submission, {
+        if (!revision) throw new Error('No staging draft.');
+        await submission.run(() => saveDraft(submission, {
             type: RevisionType.Manual, parentRevision: revision.id, timestamp: Date.now(),
             records: { ...revision.records, versions: '1.21+', notes: `See the [figure](${imageUrl}).` },
             styles: revision.styles, references: revision.references,
-        }, { by: botId, source: 'manual', summary: 'linked a figure and specified versions' }, true));
+        }, { by: botId, source: 'manual', summary: 'linked a figure and specified versions' }));
 
         // L8: the announcement is drafted from the data and passes its checks; the publish uses it.
         const draft = await draftAnnouncement(submission);

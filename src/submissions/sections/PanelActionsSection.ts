@@ -15,7 +15,6 @@ registerPanelSection({
         if (hasDraft) {
             buttons.push(
                 new ButtonBuilder().setCustomId(PanelIds.viewButton.write()).setLabel("View post").setStyle(ButtonStyle.Secondary),
-                new ButtonBuilder().setCustomId(PanelIds.historyButton.write()).setLabel("History").setStyle(ButtonStyle.Secondary),
             );
         }
         buttons.push(new ButtonBuilder().setCustomId(PanelIds.sinceButton.write()).setLabel("Since you looked").setStyle(ButtonStyle.Secondary));

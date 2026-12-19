@@ -47,7 +47,7 @@ async function fixture(t: TestContext) {
     const submission = {
         getId: () => id, getConfigManager: () => config, getGuildHolder: () => holder,
         getRevisionsManager: () => ({
-            getCurrentRevision: () => revision, getRevisionsList: () => [revision], getRevisionById: async () => revision,
+            getCurrentRevision: () => revision, getRevisionById: async () => revision,
         }),
     };
     const commits: string[] = [];

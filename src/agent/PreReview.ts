@@ -129,9 +129,8 @@ export async function runPreReview(submission: Submission): Promise<void> {
     if (similar.length) await suggestRelations(submission, revision, similar);
 }
 
-onRevisionPosted("agent-prereview", async (submission, _revision, meta) => {
+onRevisionPosted("agent-prereview", async submission => {
     if (!isFeatureOn(submission.getGuildHolder(), "submissionAgent")) return;
-    // A trivial fix changes no substance; the review of the revision it fixed still holds.
-    if (meta.source === "trivial") return;
+    // Debounce even a correction. The previous review may still be in flight and will fail its freshness check.
     schedulePreReview(submission);
 });

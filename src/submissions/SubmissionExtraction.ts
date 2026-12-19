@@ -1,7 +1,6 @@
 import { suggestTestWithCrea } from "../crea/CreaSuggestion.js";
-import { postRevision } from "./RevisionPosting.js";
+import { saveDraft } from "./RevisionPosting.js";
 import { LLMRequest } from "../llm/LLMRequest.js";
-import type { LLMResponse } from "../llm/LLMResponse.js";
 import type { LLMResponseFuture } from "../llm/LLMResponseFuture.js";
 import { LLMResponseStatus } from "../llm/LLMResponseStatus.js";
 import { ExtractionPrompt } from "../llm/prompts/ExtractionPrompt.js";
@@ -14,7 +13,7 @@ import type { SubmissionRecords } from "../utils/MarkdownUtils.js";
 
 /**
  * A submission's first draft: the AI extracts the post from the thread's starter message while the author fills in
- * the settings, and once both are done (checkReview) the draft is posted as the initial revision.
+ * the settings, and once both are done (checkReview) the draft is posted in the thread.
  */
 export class SubmissionExtraction {
     private extractionResults?: LLMResponseFuture;
@@ -35,9 +34,7 @@ export class SubmissionExtraction {
             return;
         }
 
-        // check if revisions exist. no need to extract if revisions are present
-        const revisions = submission.getRevisionsManager().getRevisionsList();
-        if (revisions.length > 0) {
+        if (submission.getRevisionsManager().getCurrentRevision()) {
             return;
         }
 
@@ -56,12 +53,10 @@ export class SubmissionExtraction {
             return;
         }
 
-        // check if revisions exist. no need to extract if revisions are present
-        if (revisions.length > 0) {
+        if (submission.getRevisionsManager().getCurrentRevision()) {
             return;
         }
 
-        // If no revisions, we can start the extraction process
         try {
             const prompt = new ExtractionPrompt(message.content)
             const request = new LLMRequest(1, prompt, submission.getGuildHolder().getSchema());
@@ -75,9 +70,11 @@ export class SubmissionExtraction {
     }
 
     /**
-     * Forces a fresh LLM extraction of the starter message, regardless of existing results or revisions.
+     * Forces a fresh LLM extraction of the starter message, and replaces only the draft that was open when requested.
      */
-    public async forceLLMExtraction(): Promise<LLMResponse> {
+    public async forceLLMExtraction(): Promise<void> {
+        const submission = this.submission;
+        const base = submission.getRevisionsManager().getCurrentRevision()?.id ?? null;
         if (this.isInProgress()) {
             throw new Error('An extraction is already in progress.');
         }
@@ -95,31 +92,13 @@ export class SubmissionExtraction {
         const prompt = new ExtractionPrompt(message.content);
         const request = new LLMRequest(1, prompt, this.submission.getGuildHolder().getSchema());
         this.extractionResults = this.submission.getGuildHolder().getBot().llmQueue.addRequest(request);
-        return this.extractionResults.getResponse();
-    }
-
-    /**
-     * Creates a new revision from a provided LLM extraction response.
-     * @param response LLM extraction response to use as the revision content.
-     * @param setCurrent Whether to mark the new revision as current.
-     */
-    public async createRevisionFromExtraction(response: LLMResponse, setCurrent: boolean = true): Promise<Revision> {
-        const submission = this.submission;
-        const channel = await submission.getSubmissionChannel();
-        if (!channel || !channel.isSendable()) {
-            throw new Error('Cannot send messages in this submission channel.');
-        }
-
-        const currentRevisionRef = submission.getRevisionsManager().getCurrentRevision();
-        const parentRevision = currentRevisionRef
-            ? await submission.getRevisionsManager().getRevisionById(currentRevisionRef.id)
-            : null;
-
+        const response = await this.extractionResults.getResponse();
+        const parentRevision = base ? await submission.getRevisionsManager().getRevisionById(base) : null;
         const revision: Revision = {
             id: '',
             messageIds: [],
             type: RevisionType.LLM,
-            parentRevision: parentRevision?.id || null,
+            parentRevision: base,
             timestamp: Date.now(),
             records: response.result,
             styles: {},
@@ -136,20 +115,19 @@ export class SubmissionExtraction {
             return [];
         });
 
-        const posted = await postRevision(submission, revision, { by: null, source: "extraction" }, setCurrent);
+        await saveDraft(submission, revision, { by: null, source: "extraction" });
 
         await submission.statusUpdated();
-        return posted;
     }
 
     /** A requested conversation draft starts immediately. The normal checklist still gates endorsement and publication. */
     public async postFirstDraft(records: SubmissionRecords): Promise<void> {
         const submission = this.submission;
-        if (submission.getRevisionsManager().getRevisionsList().length) return;
+        if (submission.getRevisionsManager().getCurrentRevision()) return;
         const references = await tagReferencesInSubmissionRecords(records, [], submission.getGuildHolder(), submission.getId()).catch(() => []);
-        await postRevision(submission, {
+        await saveDraft(submission, {
             type: RevisionType.Initial, parentRevision: null, timestamp: Date.now(), records, references, styles: {},
-        }, { by: null, source: "extraction", summary: "drafted from a conversation", redrawCurrent: true }, true);
+        }, { by: null, source: "extraction", summary: "drafted from a conversation" });
         await submission.statusUpdated();
         await suggestTestWithCrea(submission);
     }
@@ -169,8 +147,7 @@ export class SubmissionExtraction {
             return;
         }
 
-        const revisions = submission.getRevisionsManager().getRevisionsList();
-        if (revisions.length > 0) {
+        if (submission.getRevisionsManager().getCurrentRevision()) {
             return;
         }
 
@@ -197,10 +174,10 @@ export class SubmissionExtraction {
                 throw new Error('Submission channel not found');
             }
             if (!channel.isSendable()) throw new Error('Cannot send messages in this submission channel.');
-            await postRevision(submission, initialRevision, { by: null, source: "extraction", summary: "first draft", redrawCurrent: true }, true);
+            await saveDraft(submission, initialRevision, { by: null, source: "extraction", summary: "first draft" });
             firstDraft = true;
         } catch (error) {
-            console.error('Error creating initial revision:', error);
+            console.error('Error creating first draft:', error);
         }
         this.reviewLocked = false; // Unlock the review process
         await submission.statusUpdated(); // Update the status of the submission
@@ -209,7 +186,7 @@ export class SubmissionExtraction {
     }
 
     /** The first draft: the extraction's result, or the starter message with a note when extraction failed. */
-    public async getInitialRevision(): Promise<Revision> {
+    private async getInitialRevision(): Promise<Revision> {
 
         if (this.extractionResults && this.extractionResults.getStatus() === LLMResponseStatus.Success) {
 

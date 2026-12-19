@@ -11,10 +11,13 @@ export class SubmissionPublishing {
 
     constructor(private readonly submission: Submission) { }
 
+    public get inProgress(): boolean { return this.publishLock; }
+
     public async publish(silent: boolean = false, force: boolean = false, reprocessImages: boolean = false, details?: PublishCommitMessage, statusCallback?: (status: string) => Promise<void>) {
         if (this.publishLock) {
             throw new Error('Publish is already in progress');
         }
+        if (this.submission.getRevisionsManager().isUpdating) throw new Error("Wait for the current draft edit to finish.");
         const submission = this.submission;
         const guildHolder = submission.getGuildHolder();
         this.publishLock = true;

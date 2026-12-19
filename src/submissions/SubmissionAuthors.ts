@@ -1,5 +1,5 @@
 import { AnyThreadChannel, Snowflake } from "discord.js";
-import { RevisionEmbed } from "../embed/RevisionEmbed.js";
+import { refreshDraft } from "./RevisionPosting.js";
 import { getDiscordAuthorsFromIDs } from "../utils/AuthorLookup.js";
 import { tagReferencesInAcknowledgements } from "../utils/ReferenceUtils.js";
 import { extractUserIdsFromText } from "../utils/StringUtils.js";
@@ -9,7 +9,7 @@ import { SubmissionConfigs } from "./SubmissionConfigs.js";
 
 /**
  * A submission's authors and what shows them: the candidates offered from the starter message, the references in
- * the acknowledgements, and the current revision's messages, redrawn when authors or the thread's name change.
+ * the acknowledgements, and the draft, redrawn when authors or the thread's name change.
  */
 export class SubmissionAuthors {
     /** Set while the acknowledgements are being tagged (the submission may not be dropped meanwhile). */
@@ -71,7 +71,7 @@ export class SubmissionAuthors {
 
         this.tagging = false;
 
-        await this.submission.updateRevisions();
+        await this.submission.refreshDraft();
     }
 
     public async handleThreadUpdate(oldThread: AnyThreadChannel, newThread: AnyThreadChannel) {
@@ -87,40 +87,12 @@ export class SubmissionAuthors {
             // update status
             await this.submission.statusUpdated();
             // update revisions
-            await this.submission.updateRevisions();
+            await this.submission.refreshDraft();
         }
 
     }
 
-    /** Redraws the current revision's messages (they show the name and the authors). */
-    public async updateRevisions() {
-        const submission = this.submission;
-        const thread = await submission.getSubmissionChannel();
-        if (!thread) {
-            return; // No channel found, cannot update revisions
-        }
-        const revisions = submission.getRevisionsManager().getRevisionsList();
-        for (const revisionRef of revisions) {
-            if (!revisionRef.isCurrent) {
-                continue; // Only update current revision
-            }
-
-            const revision = await submission.getRevisionsManager().getRevisionById(revisionRef.id);
-            if (!revision) {
-                continue; // Skip if revision not found
-            }
-
-            // Update the revision message with the new thread name
-            const messages = await Promise.all(revision.messageIds.map(async (messageId) => {
-                return await thread.messages.fetch(messageId);
-            })).catch(() => null);
-            if (!messages) {
-                console.warn(`Messages for revision ${revision.id} not found in thread ${thread.id}`);
-                continue;
-            }
-            await RevisionEmbed.editRevisionMessages(messages, submission, revision, revisionRef.isCurrent).catch((error) => {
-                console.error(`Error updating revision messages for revision ${revision.id}:`, error);
-            });
-        }
+    public async refreshDraft() {
+        await refreshDraft(this.submission);
     }
 }

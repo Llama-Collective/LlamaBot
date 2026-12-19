@@ -59,10 +59,10 @@ async function editDraft(holder: GuildHolder, change: Extract<Tidy, { kind: "sec
         const styles = renameField(revision.styles, change.from, change.to);
         const { tagReferencesInSubmissionRecords } = await import("../utils/ReferenceUtils.js");
         const references = await tagReferencesInSubmissionRecords(records, revision.references, holder, submission.getId());
-        const { postRevision } = await import("../submissions/RevisionPosting.js");
-        await postRevision(submission, {
+        const { saveDraft } = await import("../submissions/RevisionPosting.js");
+        await saveDraft(submission, {
             type: RevisionType.Manual, parentRevision: revision.id, timestamp: Date.now(), records, styles, references,
-        }, { by: editor, source: "manual", summary: `renamed ${change.from} to ${change.to}` }, true);
+        }, { by: editor, source: "manual", summary: `renamed ${change.from} to ${change.to}` });
     }
     await submission.save();
     await submission.statusUpdated();

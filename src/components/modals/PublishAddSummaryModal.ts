@@ -21,10 +21,10 @@ export class PublishAddSummaryModal implements Modal<string | void> {
      * person to read and change, and a choice says whether it goes to the updates channel or only to the git history
      * (decision 82: trivial changes go to git only, unless the person publishing says otherwise).
      */
-    getBuilder(draft?: AnnouncementDraft): ModalBuilder {
+    getBuilder(draft?: AnnouncementDraft, editId?: string): ModalBuilder {
 
         const modal = new ModalBuilder()
-            .setCustomId(this.customId.write(draft?.basis))
+            .setCustomId(this.customId.write(draft?.basis ?? (editId ? `edit-${editId}` : undefined)))
             .setTitle('Changelog Summary');
 
         const titleInput = new TextInputBuilder()

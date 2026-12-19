@@ -14,7 +14,6 @@ import {
     openCandidates,
     parseCandidateId,
     replaceTargets,
-    revisionBefore,
 } from "./CandidateRules.js";
 
 function candidate(overrides: Partial<Candidate>): Candidate {
@@ -113,24 +112,16 @@ test("open candidates come newest first", () => {
     assert.deepEqual(openCandidates(list).map(found => found.id), ["x:3", "x:1"]);
 });
 
-test("the revision before a message counts revisions older than it, in list order", () => {
-    const revisions = ["1000", "2000", "3000"];
-    assert.equal(revisionBefore(revisions, "2500"), 2);
-    assert.equal(revisionBefore(revisions, "500"), 0);
-    assert.equal(revisionBefore(revisions, "9999"), 3);
-    assert.equal(revisionBefore(["1000", "not-a-snowflake"], "2000"), 1);
-});
-
 test("the panel line counts, names at most three, marks suggestions and escapes names", () => {
     const one = [candidate({ authorName: "Bob", name: "sorter_v4.litematic" })];
-    assert.equal(candidatesLine(one, 3), "1 file posted since rev 3 · Bob: sorter\\_v4.litematic (suggestion)");
+    assert.equal(candidatesLine(one), "1 file posted in the thread · Bob: sorter\\_v4.litematic (suggestion)");
     const many = [
         candidate({ authorName: "Bob", name: "a.litematic" }),
         candidate({ authorName: "Alice", name: "b.png", fromEditor: true }),
         candidate({ authorName: "Carol", name: "c.png" }),
         candidate({ authorName: "Dan", name: "d.png" }),
     ];
-    assert.equal(candidatesLine(many, 0), "4 files posted in the thread · Bob: a.litematic (suggestion) · Alice: b.png · Carol: c.png (suggestion) · and 1 more");
+    assert.equal(candidatesLine(many), "4 files posted in the thread · Bob: a.litematic (suggestion) · Alice: b.png · Carol: c.png (suggestion) · and 1 more");
 });
 
 test("notes are flattened and cut", () => {

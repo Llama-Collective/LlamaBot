@@ -10,7 +10,7 @@ import { DiscordPostReference } from "../archive/ArchiveEntry.js";
 import { Reference } from "../utils/ReferenceUtils.js";
 import type { CreaRecordState } from "../crea/CreaRecord.js";
 import type { CreaPublishChoice } from "../crea/CreaPublish.js";
-import type { AgentState, AnnouncementDraft, Candidate, ConversationSource, EditorChange, EntryRelation, FeedbackItem, LabelledMessage, LastLooked, PendingChange, RevisionLine, StaffSuggestion } from "./SubmissionState.js";
+import type { AgentState, AnnouncementDraft, Candidate, ConversationSource, EditorChange, EntryRelation, FeedbackItem, LabelledMessage, LastLooked, PendingChange, StaffSuggestion } from "./SubmissionState.js";
 
 export const SubmissionConfigs = {
     /**
@@ -101,7 +101,7 @@ export const SubmissionConfigs = {
     ATTACHMENTS: new Config<Attachment[] | null>("attachments", null, isArrayOrNull),
 
     /**
-     * Submission revisions
+     * Current draft. Older submissions can have several references.
      */
     REVISIONS: new Config<RevisionReference[]>("revisions", []),
 
@@ -131,9 +131,6 @@ export const SubmissionConfigs = {
     PAST_POST_THREAD_IDS: new Config<Snowflake[]>("past_post_thread_ids", []),
 
     // ----- The bot's own features (plan §16.7). All new and optional; Crea reads none of them. -----
-
-    /** The thread's line for recent revisions (quietBot, decision 65). */
-    REVISION_LINE: new Config<RevisionLine | null>("revision_line", null, isObjectOrNull),
 
     /** The short line that names the one person who must act, when their DMs are closed (quietBot); deleted once the state moves on. */
     ACTION_LINE: new Config<{ messageId: Snowflake; userId: Snowflake; state: string; category?: "status" | "assignment" } | null>("action_line", null, isObjectOrNull),

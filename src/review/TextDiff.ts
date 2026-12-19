@@ -1,6 +1,6 @@
 /**
- * A readable line diff of two texts (a post's Markdown before and after), for History's Diff and "Since you looked"
- * (plan §11.3 A, I). Pure. Lines are compared whole: a post's paragraphs are single lines, so a changed paragraph
+ * A readable line diff of two texts (a post's Markdown before and after), for AI proposals (plan §11.3 B).
+ * Pure. Lines are compared whole: a post's paragraphs are single lines, so a changed paragraph
  * shows as removed then added.
  */
 

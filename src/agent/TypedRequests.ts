@@ -118,12 +118,17 @@ async function readRequest(submission: Submission, message: Message, botId: Snow
     }
     if (proposals.length === 0) return 0;
 
+    let added = 0;
     await onFreshSubmission(submission, async fresh => {
         const head: PendingHead = { forUser: message.author.id, requestedBy: message.author.id, summary: "", sourceMessageId: message.id };
-        for (const proposal of proposals) addPending(fresh, { ...head, summary: oneLine(proposal.summary, 16) }, proposal.payload);
+        for (const { payload, summary } of proposals) {
+            if (payload.kind === "edit" && payload.baseRevisionId !== fresh.getRevisionsManager().getCurrentRevision()?.id) continue;
+            addPending(fresh, { ...head, summary: oneLine(summary, 16) }, payload);
+            added++;
+        }
         await fresh.statusUpdated();
     });
-    return proposals.length;
+    return added;
 }
 
 onSubmissionMessage("agent-requests", async (submission, message) => {

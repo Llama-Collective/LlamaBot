@@ -115,7 +115,7 @@ export function deriveTurn(snapshot: TurnSnapshot): TurnState {
     const reviewerPhrases = itemPhrases(reviewerItems, 0);
     if (reviewerPhrases.length > 0) needs.push(`${listWords(reviewerPhrases)} for reviewers`);
     if (otherPending.length > 0) needs.push(`${count(otherPending.length, "change")} waiting for someone to confirm`);
-    if (unseen > 0) needs.push(`${count(unseen, "endorser has", "endorsers have")} not seen the latest revision`);
+    if (unseen > 0) needs.push(`${count(unseen, "endorser has", "endorsers have")} not seen the latest draft`);
     if (snapshot.candidates.length > 0) needs.push(`${count(snapshot.candidates.length, "posted file")} not used in the post`);
 
     const first = (need: string) => [need, ...needs.filter(other => other !== need)];

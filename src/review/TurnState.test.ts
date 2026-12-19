@@ -129,9 +129,9 @@ test("published, rejected and retracted submissions wait on nobody", () => {
 
 test("endorsers who have not seen the current revision are noted", () => {
     const state = deriveTurn(snapshot({ currentRevision: { id: "rev-4", at: NOW - DAY } }));
-    assert.ok(state.needs.includes("1 endorser has not seen the latest revision"));
+    assert.ok(state.needs.includes("1 endorser has not seen the latest draft"));
     const never = deriveTurn(snapshot({ endorsersGiven: [BOB, CAROL], endorsementsRequired: 3 }));
-    assert.ok(never.needs.includes("1 endorser has not seen the latest revision"));
+    assert.ok(never.needs.includes("1 endorser has not seen the latest draft"));
 });
 
 test("posted files and changes waiting for others are noted without moving the turn", () => {

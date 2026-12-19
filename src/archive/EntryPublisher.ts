@@ -145,11 +145,11 @@ export class EntryPublisher {
 
             const revisionReference = submission.getRevisionsManager().getCurrentRevision();
             if (!revisionReference) {
-                throw new Error("Submission does not have a current revision");
+                throw new Error("Submission has no draft");
             }
             const revision = await submission.getRevisionsManager().getRevisionById(revisionReference.id);
             if (!revision) {
-                throw new Error("Submission revision not found");
+                throw new Error("Submission draft not found");
             }
 
             submissionChannel = await submission.getSubmissionChannel();

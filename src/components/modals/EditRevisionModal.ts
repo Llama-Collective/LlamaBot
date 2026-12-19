@@ -1,10 +1,10 @@
-import { ActionRowBuilder, LabelBuilder, ModalBuilder, ModalSubmitInteraction, Snowflake, TextInputBuilder, TextInputStyle } from "discord.js";
-import { changeReply } from "../../notify/ChangeReplies.js";
+import { ActionRowBuilder, AttachmentBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, Snowflake, TextInputBuilder, TextInputStyle } from "discord.js";
+import { DraftChanged } from "../../submissions/RevisionManager.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { Revision, RevisionType } from "../../submissions/Revision.js";
 import { canEditSubmission, replyEphemeral, splitIntoChunks } from "../../utils/Util.js";
-import { postRevision } from "../../submissions/RevisionPosting.js";
+import { saveDraft } from "../../submissions/RevisionPosting.js";
 import { markdownMatchSchema, schemaToMarkdownTemplate } from "../../utils/MarkdownUtils.js";
 import { FixErrorsButton } from "../buttons/FixErrorsButton.js";
 import { tagReferencesInSubmissionRecords } from "../../utils/ReferenceUtils.js";
@@ -71,15 +71,15 @@ export class EditRevisionModal implements Modal {
         const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
         if (!submission) return;
 
-        const revision = await submission.getRevisionsManager().getRevisionById(revisionId)
+        const input1 = interaction.fields.getTextInputValue("input1");
+        const input2 = interaction.fields.getTextInputValue("input2");
+        const input = input1 + (input2 ? "\n" + input2 : "");
+        const unsaved = () => new AttachmentBuilder(Buffer.from(input), { name: "unsaved-draft.md" });
+        const revision = await submission.getRevisionsManager().getRevisionById(revisionId);
         if (!revision) {
-            replyEphemeral(interaction, 'Revision not found')
-            return
+            await interaction.reply({ content: new DraftChanged().message, flags: MessageFlags.Ephemeral, files: [unsaved()] });
+            return;
         }
-
-        const input1 = interaction.fields.getTextInputValue('input1');
-        const input2 = interaction.fields.getTextInputValue('input2');
-        const input = input1 + (input2 ? '\n' + input2 : ''); 
 
         let result;
 
@@ -97,36 +97,23 @@ export class EditRevisionModal implements Modal {
             });
             return;
         }
-     
 
-        const newRevisionData: Revision = {
-            id: "",
-            messageIds: [],
-            type: RevisionType.Manual,
-            parentRevision: revision.id,
-            timestamp: Date.now(),
-            records: result.records,
-            styles: result.styles,
-            references: []
-        }
 
-        const isCurrent = true; // submission.getRevisionsManager().isRevisionCurrent(revision.id);
-      
-        await interaction.reply(changeReply(guildHolder, {
-            content: `<@${interaction.user.id}> Manually edited the submission${isCurrent ? ' and set it as current' : ''}`
-        }))
-
-        if (!interaction.channel?.isSendable()) {
-            replyEphemeral(interaction, 'Cannot send messages in this channel');
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const references = await tagReferencesInSubmissionRecords(result.records, revision.references, guildHolder, submission.getId())
+                .catch(() => revision.references);
+            await saveDraft(submission, {
+                type: RevisionType.Manual, parentRevision: revision.id, timestamp: Date.now(),
+                records: result.records, styles: result.styles, references,
+            }, { by: interaction.user.id, source: "manual" });
+        } catch (error) {
+            if (!(error instanceof DraftChanged)) console.error("Draft edit failed:", error);
+            const content = error instanceof DraftChanged ? error.message : "Could not save the draft. Your unsaved text is attached.";
+            await interaction.editReply({ content, files: [unsaved()] });
             return;
         }
-
-        newRevisionData.references = await tagReferencesInSubmissionRecords(newRevisionData.records, revision.references, guildHolder, submission.getId()).catch(e =>{
-            console.error("Failed to tag references:", e)
-            return [];
-        })
-
-        await postRevision(submission, newRevisionData, { by: interaction.user.id, source: "manual" }, isCurrent);
-        submission.statusUpdated();
+        await interaction.editReply({ content: "Draft updated." });
+        await submission.statusUpdated();
     }
 }

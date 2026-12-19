@@ -139,7 +139,12 @@ type APISubmissionResponse = {
 Notes:
 
 - `createdMs` and `updatedMs` are numeric timestamps only (milliseconds since epoch).
-- `isLocked` indicates the submission is locked against republishing; it does not mean edits are blocked.
+- `isLocked` blocks republishing. The draft remains editable.
+- `revision` is the current draft, or `null` before the first draft. Its `id` is an opaque edit
+  identifier. It changes when the text is saved and may differ from the Discord message id.
+  Clients using the existing response shape can continue reading `records` and `styles`.
+- An attachment with `creaSessions` contains one or more identified Crea sessions. A nested
+  archive can also have `wdls`. Saved test counts describe the uploaded file.
 - In summary results, `authors` and `tags` are string arrays.
 - In full submission results, `authors`, `tags`, `endorsers`, `images`, and `attachments` are full stored objects.
 - `Tag`, `Author`, `DiscordAuthor`, `Image`, and `Attachment` use the same serialized structures as in the archive.

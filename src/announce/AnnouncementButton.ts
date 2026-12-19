@@ -35,7 +35,7 @@ export class AnnouncementOpenButton implements Button<void> {
             freshDraft(submission).catch(() => null),
             new Promise<null>(resolve => setTimeout(() => resolve(null), 1000).unref()),
         ]);
-        await interaction.showModal(new PublishAddSummaryModal().getBuilder(draft ?? undefined));
+        await interaction.showModal(new PublishAddSummaryModal().getBuilder(draft ?? undefined, submission.getRevisionsManager().getCurrentRevision()?.id));
     }
 }
 

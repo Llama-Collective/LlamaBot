@@ -12,9 +12,9 @@ import { routeNotice } from "./NoticePolicy.js";
 import { Notifier } from "./Notifier.js";
 
 /**
- * Replies that say what someone just changed ("<@x> added author …", "<@x> changed current revision to …"). Today
+ * Replies that say what someone just changed ("<@x> added author …"). Today
  * they are public in the thread; once an archive turns quietBot on they go only to the person who acted (plan §11.2
- * rule 3, §16.7: `activity` is never posted; the panel and its History show the change). The words stay the same;
+ * rule 3, §16.7: `activity` is never posted; the panel shows the change). The words stay the same;
  * only who sees them changes. With quietBot off every helper here gives back exactly what the caller passed.
  */
 

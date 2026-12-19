@@ -18,7 +18,7 @@ import {
 
 /**
  * The update announcement drafted for the next publish (plan §11.8; decisions 32, 82–84; flag aiAnnouncements). The
- * agent sees the whole change within the archive: the section diffs, the files, the revisions' lines since the last
+ * agent sees the whole change within the archive: the section diffs, the files, the last edit since the last
  * publish, the feedback resolved and the Crea record. It writes for the archive's readers; the person publishing reads
  * it in the publish modal and may change it, so nothing AI-written is posted unseen. Numbers and the list of what
  * changed come from the data, and a draft that disagrees with the data is refused.
@@ -160,11 +160,6 @@ async function announcementMaterial(submission: Submission, facts: ChangeFacts, 
     const current = currentRef ? await revisions.getRevisionById(currentRef.id) : null;
     const styles = holder.getSchemaStyles();
     const since = old?.updatedAt ?? 0;
-    const lines: string[] = [];
-    for (const ref of revisions.getRevisionsList()) {
-        const revision = await revisions.getRevisionById(ref.id);
-        if (revision && revision.timestamp > since && revision.summary) lines.push(`- ${new Date(revision.timestamp).toISOString().slice(0, 10)}: ${revision.summary}`);
-    }
     const sectionDiffs = facts.sections.map(section => {
         const before = old ? JSON.stringify(old.records[section] ?? null) : "(none)";
         const after = JSON.stringify(current?.records[section] ?? null);
@@ -181,7 +176,7 @@ async function announcementMaterial(submission: Submission, facts: ChangeFacts, 
         post_now: current ? postToMarkdown(current.records, current.styles, styles).slice(0, 8000) : "",
         files_now: attachments.map(file => `- ${file.name}${file.creaSessions?.length ? ` (${sessionFileText(file)} from file metadata)`
             : file.litematic ? ` (${JSON.stringify(file.litematic)})` : ""}`).join("\n") || "(none)",
-        revisions_since_last_publish: lines.join("\n") || "(none recorded)",
+        last_edit: current && current.timestamp > since && current.summary || "(none recorded)",
         feedback_resolved: resolved.map(item => `- ${item.text}${item.resolution?.note ? ` (${item.resolution.note})` : ""}`).join("\n") || "(none recorded)",
         authors: (config.getConfig(SubmissionConfigs.AUTHORS) ?? []).filter(author => !author.dontDisplay).map(author => (author as AllAuthorPropertiesAccessor).displayName ?? author.username).join(", "),
         crea_testing: crea && crea.people > 0 ? `Crea activity (Java ${CREA_VERSION} vanilla): ${crea.people} participants, ${crea.conversations} conversations. This establishes no test outcome.` : "(no Crea evidence available)",

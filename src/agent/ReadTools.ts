@@ -132,22 +132,17 @@ async function withinArchive(holder: GuildHolder, id: Snowflake) {
     return submission;
 }
 
-/** Resolve revisions through the submission's own list. A revision id is never used as an arbitrary file path. */
-export async function getSubmission(holder: GuildHolder, id: Snowflake, revisionId?: string | null, offset = 0): Promise<string> {
+/** Only the current draft is available, even on archives with old revision files. */
+export async function getSubmission(holder: GuildHolder, id: Snowflake, offset = 0): Promise<string> {
     const submission = await withinArchive(holder, id);
     if (!submission) return "No such submission in this archive.";
     const config = submission.getConfigManager();
     const revisions = submission.getRevisionsManager();
-    const refs = revisions.getRevisionsList();
     const current = revisions.getCurrentRevision();
-    const requested = revisionId ?? current?.id;
-    if (requested !== undefined && (!SNOWFLAKE.test(requested) || !refs.some(ref => ref.id === requested))) return "No such revision in this submission.";
-    const revision = requested && await revisions.getRevisionById(requested);
+    const revision = current && await revisions.getRevisionById(current.id);
     const lines = [
         `${config.getConfig(SubmissionConfigs.NAME)} · ${config.getConfig(SubmissionConfigs.STATUS)} · https://discord.com/channels/${holder.getGuildId()}/${id}`,
-        `revision ${requested ?? "none"} (current ${current?.id ?? "none"})`,
         revision ? postToMarkdown(revision.records, revision.styles) : "(no draft yet)",
-        `Revision ids, oldest first: ${refs.map(ref => ref.id).join(", ")}`,
     ];
     return textPage(lines.join("\n"), offset);
 }
@@ -222,9 +217,9 @@ export function readTools(holder: GuildHolder, except?: Snowflake): ToolSet {
             execute: async ({ query }) => lookupDictionary(holder, query),
         }),
         get_submission: tool({
-            description: "Read the status and draft of another submission in this archive, including rejected submissions. Use null for its current revision.",
-            inputSchema: z.object({ id: ID, revisionId: ID.nullable(), offset: OFFSET }),
-            execute: async ({ id, revisionId, offset }) => id === except ? SELF : getSubmission(holder, id, revisionId, offset),
+            description: "Read the status and draft of another submission in this archive, including rejected submissions.",
+            inputSchema: z.object({ id: ID, offset: OFFSET }),
+            execute: async ({ id, offset }) => id === except ? SELF : getSubmission(holder, id, offset),
         }),
         get_thread: tool({
             description: "Read a page of another pending submission's discussion. Start with before=null.",

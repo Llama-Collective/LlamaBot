@@ -152,7 +152,7 @@ export class SetAuthorsMenu implements Menu {
         }
 
         submission.checkReview();
-        await submission.updateRevisions();
+        await submission.refreshDraft();
     }
 
 

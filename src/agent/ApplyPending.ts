@@ -5,7 +5,8 @@ import type { Attachment, BaseAttachment } from "../submissions/Attachment.js";
 import type { Author } from "../submissions/Author.js";
 import type { Image } from "../submissions/Image.js";
 import { RevisionType } from "../submissions/Revision.js";
-import { postRevision, type NewRevision } from "../submissions/RevisionPosting.js";
+import { DraftChanged } from "../submissions/RevisionManager.js";
+import { saveDraft, type NewRevision } from "../submissions/RevisionPosting.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import type { PendingChange, RevisionSource } from "../submissions/SubmissionState.js";
@@ -181,7 +182,7 @@ async function applyChannel(submission: Submission, channelId: Snowflake, refres
 }
 
 /**
- * A new revision from an edit, made by the person who confirmed or accepted it, as the edit modal makes one. Refused
+ * An update to the draft, made by the person who confirmed or accepted it, as the edit modal makes one. Refused
  * when the post changed since the edit was proposed, so an old proposal never undoes someone's later work.
  */
 export async function applyEdit(submission: Submission, by: Snowflake, baseRevisionId: Snowflake | null, records: SubmissionRecords, styles: Record<string, StyleInfo>, source: RevisionSource, summary: string): Promise<{ ok: boolean; message: string }> {
@@ -189,7 +190,7 @@ export async function applyEdit(submission: Submission, by: Snowflake, baseRevis
     const currentRef = revisions.getCurrentRevision();
     if (!currentRef || currentRef.id !== baseRevisionId) return { ok: false, message: "The post changed since this edit was proposed. Discard it and ask again." };
     const base = await revisions.getRevisionById(currentRef.id);
-    if (!base) return { ok: false, message: "The post's current revision was not found." };
+    if (!base) return { ok: false, message: "The draft is unavailable." };
     const holder = submission.getGuildHolder();
     const draft: NewRevision = {
         type: RevisionType.LLM,
@@ -202,7 +203,12 @@ export async function applyEdit(submission: Submission, by: Snowflake, baseRevis
             return base.references;
         }),
     };
-    await postRevision(submission, draft, { by, source, summary }, true);
+    try {
+        await saveDraft(submission, draft, { by, source, summary });
+    } catch (error) {
+        if (error instanceof DraftChanged) return { ok: false, message: error.message };
+        throw error;
+    }
     await submission.statusUpdated();
     return { ok: true, message: "The post was edited." };
 }

@@ -1,7 +1,7 @@
 /**
  * What the staging scenarios share: their checks and waits, the test-guild guard, and the opening of a submission
  * through the bot's real code paths (a forum thread with an image and a litematic, started, its fields set as the
- * menus set them, its first revision made). Every scenario runs with the staging bot stopped and refuses to run
+ * menus set them, its first draft made). Every scenario runs with the staging bot stopped and refuses to run
  * unless the whitelist names exactly the test guild.
  */
 import fs from 'fs/promises';
@@ -85,7 +85,7 @@ export async function cleanupExample(holder: GuildHolder, thread: ThreadChannel)
 
 /**
  * A new submission thread, started and filled in as a submitter fills it through the menus, up to its first
- * revision. `thread` is set as soon as it exists, so a caller's cleanup can delete it whatever fails after.
+ * draft. `thread` is set as soon as it exists, so a caller's cleanup can delete it whatever fails after.
  */
 export async function openSubmission(holder: GuildHolder, imagePath: string, litematicPath: string, opened: (thread: ThreadChannel) => void): Promise<{ readonly thread: ThreadChannel; readonly submission: Submission }> {
     const started = await startSubmission(holder, imagePath, litematicPath, opened);
@@ -120,7 +120,7 @@ export async function startSubmission(holder: GuildHolder, imagePath: string, li
     return { thread, submission };
 }
 
-/** The fields a submitter sets through the menus, up to the first revision. */
+/** The fields a submitter sets through the menus, up to the first draft. */
 export async function fillSubmission(holder: GuildHolder, thread: ThreadChannel, submission: Submission): Promise<void> {
     const config = submission.getConfigManager();
     const starter = await thread.fetchStarterMessage() as Message;
@@ -147,11 +147,11 @@ export async function fillSubmission(holder: GuildHolder, thread: ThreadChannel,
     check('image downloaded and processed', !!storedImage?.path && !!storedImage.width, `${storedImage?.width}x${storedImage?.height}`);
     check('litematic downloaded and analysed', !!storedAttachment?.path && !!storedAttachment.hash && !!storedAttachment.litematic, JSON.stringify(storedAttachment?.litematic ?? null));
 
-    const revision = await waitFor('the first revision', async () => {
+    const revision = await waitFor('the first draft', async () => {
         await submission.run(() => submission.checkReview());
-        return submission.getRevisionsManager().getRevisionsList().length > 0;
+        return submission.getRevisionsManager().getCurrentRevision() !== null;
     }, 180_000);
-    check('first revision created', !!revision);
+    check('first draft created', !!revision);
 }
 
 /** Endorsed by the bot's own account, so the submission can be published. */

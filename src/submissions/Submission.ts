@@ -3,10 +3,8 @@ import { AnyThreadChannel, Message, Snowflake, TextThreadChannel } from "discord
 import { GuildHolder } from "../GuildHolder.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
-import { LLMResponse } from "../llm/LLMResponse.js";
 import { Attachment, BaseAttachment } from "./Attachment.js";
 import { RevisionManager } from "./RevisionManager.js";
-import { Revision } from "./Revision.js";
 import { DiscordAuthor } from "./Author.js";
 import { PublishCommitMessage } from "./Publish.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
@@ -22,7 +20,7 @@ import type { ConversationSource } from "./SubmissionState.js";
 import type { SubmissionRecords } from "../utils/MarkdownUtils.js";
 
 /**
- * One submission thread: its settings (submission.json), revisions and files. This is the facade every handler uses;
+ * One submission thread: its settings (submission.json), draft and files. This is the facade every handler uses;
  * the work is in SubmissionExtraction (the AI's first draft), SubmissionFlow (status, publishability, the panel's
  * refresh), SubmissionPanel, SubmissionNotifications, SubmissionMedia (images and attachments), SubmissionAuthors
  * and SubmissionPublishing. Handlers run one at a time through run().
@@ -146,28 +144,12 @@ export class Submission {
         return this.extraction.checkLLMExtraction();
     }
 
-    /**
-     * Forces a fresh LLM extraction of the starter message, regardless of existing results or revisions.
-     */
-    public forceLLMExtraction(): Promise<LLMResponse> {
+    public forceLLMExtraction(): Promise<void> {
         return this.extraction.forceLLMExtraction();
-    }
-
-    /**
-     * Creates a new revision from a provided LLM extraction response.
-     * @param response LLM extraction response to use as the revision content.
-     * @param setCurrent Whether to mark the new revision as current.
-     */
-    public createRevisionFromExtraction(response: LLMResponse, setCurrent: boolean = true): Promise<Revision> {
-        return this.extraction.createRevisionFromExtraction(response, setCurrent);
     }
 
     public checkReview(): Promise<void> {
         return this.extraction.checkReview();
-    }
-
-    public getInitialRevision(): Promise<Revision> {
-        return this.extraction.getInitialRevision();
     }
 
     // --- Files (SubmissionMedia) ------------------------------------------------------------------------------------
@@ -226,7 +208,7 @@ export class Submission {
         this.media.clearAttachmentsCache();
     }
 
-    // --- Authors and revisions (SubmissionAuthors) ------------------------------------------------------------------
+    // --- Authors and draft (SubmissionAuthors) ------------------------------------------------------------------
 
     public getPotentialAuthorsFromMessageContent(): Promise<DiscordAuthor[]> {
         return this.authors.getPotentialAuthorsFromMessageContent();
@@ -240,8 +222,8 @@ export class Submission {
         return this.authors.handleThreadUpdate(oldThread, newThread);
     }
 
-    public updateRevisions(): Promise<void> {
-        return this.authors.updateRevisions();
+    public refreshDraft(): Promise<void> {
+        return this.authors.refreshDraft();
     }
 
     // --- Publishing (SubmissionPublishing) --------------------------------------------------------------------------
@@ -262,6 +244,13 @@ export class Submission {
 
     public async load() {
         await this.config.loadConfig();
+        await this.revisions.load();
+    }
+
+    public get publishingInProgress(): boolean { return this.publishing.inProgress; }
+
+    public isDiscarded(): boolean {
+        return this.discarded;
     }
 
     public async save() {
@@ -299,7 +288,7 @@ export class Submission {
 
     /** Whether nothing is in progress on it (work, AI responses), so it may be dropped or deleted. */
     public canDiscard(): boolean {
-        if (this.work.inFlight > 0) {
+        if (this.work.inFlight > 0 || this.revisions.isUpdating || this.publishing.inProgress) {
             return false; // Work on it is in progress: dropping it now would lose that work's changes.
         }
         if (this.extraction.isInProgress()) {

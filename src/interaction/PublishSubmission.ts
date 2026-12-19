@@ -9,7 +9,7 @@ import { truncateStringWithEllipsis } from "../utils/StringUtils.js";
 type PublishInteraction = ButtonInteraction | ChatInputCommandInteraction | ModalSubmitInteraction;
 type PublishOptions = {
     details?: PublishCommitMessage; silent?: boolean; refresh?: boolean; reprocessImages?: boolean;
-    /** Filled in only on a modal that showed a generated announcement. */
+    /** Manual forms include an edit id. A generated announcement includes the full basis. */
     basis?: string;
 };
 
@@ -17,13 +17,17 @@ type PublishOptions = {
 export async function publishFromInteraction(submission: Submission, interaction: PublishInteraction, options: PublishOptions = {}): Promise<void> {
     const holder = submission.getGuildHolder();
     const { details, silent = false, refresh = false, reprocessImages = false, basis } = options;
+    const manual = basis?.startsWith("edit-");
+    const manager = submission.getRevisionsManager();
+    const expected = manual ? basis?.slice(5) : manager.getCurrentRevision()?.id;
     const quiet = isFeatureOn(holder, "quietBot");
     const actor = interaction.user.id;
     const allowedMentions = { parse: [] as never[], users: quiet ? [] : [actor] };
     const start = quiet ? "Publishing…" : `<@${actor}> initiated publishing!`;
     await interaction.reply({ content: start, allowedMentions, ...(quiet ? { flags: MessageFlags.Ephemeral } : {}) });
     try {
-        if (basis && (!isFeatureOn(holder, "aiAnnouncements") || (await changeFacts(submission)).basis !== basis)) {
+        const stale = basis && !manual && (!isFeatureOn(holder, "aiAnnouncements") || (await changeFacts(submission)).basis !== basis);
+        if (stale || manager.isUpdating || expected !== manager.getCurrentRevision()?.id) {
             await interaction.editReply({ content: "The submission changed. Open Publish again to review the latest announcement.", allowedMentions });
             return;
         }

@@ -26,7 +26,7 @@ function fixture() {
     const submission = {
         getGuildHolder: () => holder, getConfigManager: () => config, getId: () => "100000000000000001",
         getRevisionsManager: () => ({
-            getCurrentRevision: () => revision, getRevisionById: async () => revision, getRevisionsList: () => [revision],
+            getCurrentRevision: () => revision, getRevisionById: async () => revision,
         }),
         run: queue.run.bind(queue), save: async () => {}, isPublishable: () => true,
         publish: async (silent: boolean, _refresh: boolean, _images: boolean, _details: unknown, status: (text: string) => Promise<void>) => {
@@ -57,7 +57,7 @@ function fixture() {
     const submit = {
         ...button, fields: { getTextInputValue: () => "Check the hopper", getStringSelectValues: () => ["git"] },
     } as unknown as ModalSubmitInteraction;
-    return { holder, config, queue, button, submit, events, modals, posted, submission };
+    return { holder, config, revision, queue, button, submit, events, modals, posted, submission };
 }
 
 test("a first press without a cached draft finishes via the dispatcher and opens the manual fallback", { timeout: 1200 }, async () => {
@@ -88,7 +88,7 @@ test("a rename without a revision invalidates a generated announcement on open a
     f.config.setConfig(SubmissionConfigs.NAME, "Updated sorter");
     assert.equal(await freshDraft(f.submission), null);
     await new AnnouncementOpenButton().execute(f.holder, f.button);
-    assert.equal(f.modals[0].custom_id, "publish-add-summary-mdl");
+    assert.equal(f.modals[0].custom_id, "publish-add-summary-mdl|draft-edit-100000000000000000");
     await new PublishAddSummaryModal().execute(f.holder, f.submit, draft.basis);
     assert.deepEqual(f.posted, []);
     assert.match(f.events.at(-1)!.content!, /changed/);
@@ -106,4 +106,22 @@ test("quiet first publishes and editor overrides keep progress private and post 
     f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, []);
     await publishFromInteraction(f.submission, f.button);
     assert.deepEqual(f.events.at(-1)?.allowedMentions?.users, ["tester"]);
+});
+
+test("a manual publish confirmation also expires on an edit and a legacy id still decodes", async () => {
+    const f = fixture();
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, []);
+    const modal = new PublishAddSummaryModal();
+    const control = modal.getBuilder(undefined, f.revision.id).toJSON().custom_id;
+    const basis = modal.customId.read(splitCustomId(control).args);
+    assert.equal(basis, "edit-" + f.revision.id);
+    assert.equal(modal.customId.read([]), undefined);
+    assert.equal(modal.customId.read(["draft-edit-invalid"]), null);
+    f.revision.id = "100000000000000003";
+    await modal.execute(f.holder, f.submit, basis!);
+    assert.deepEqual(f.posted, []);
+    assert.match(f.events.at(-1)?.content ?? "", /changed/);
+    const fresh = modal.getBuilder(undefined, f.revision.id).toJSON().custom_id;
+    await modal.execute(f.holder, f.submit, modal.customId.read(splitCustomId(fresh).args)!);
+    assert.deepEqual(f.posted, [false]);
 });

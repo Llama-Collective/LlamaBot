@@ -152,19 +152,21 @@ export class ConfigManager {
 
     /** Writes the document if its text differs from the file's. Refused, with a log line, for an unreadable file. */
     public async saveConfig(): Promise<void> {
-        if (this.unreadable !== null) {
-            console.error(`Not saving ${this.configFilePath}: the file ${this.unreadable}.`);
-            return;
-        }
-        const text = this.pendingText();
-        if (text === null) return;
         try {
-            await writeFileAtomic(this.configFilePath, text);
-            this.onDisk = text;
-            this.changeListener?.();
+            await this.saveConfigOrThrow();
         } catch (err) {
             console.error(`Failed to save config to ${this.configFilePath}:`, err);
         }
+    }
+
+    /** A caller publishing a reference to a new file must know whether the reference reached disk. */
+    public async saveConfigOrThrow(): Promise<void> {
+        if (this.unreadable !== null) throw new Error(`The file ${this.unreadable}.`);
+        const text = this.pendingText();
+        if (text === null) return;
+        await writeFileAtomic(this.configFilePath, text);
+        this.onDisk = text;
+        this.changeListener?.();
     }
 
     /**

@@ -85,13 +85,12 @@ export async function guideRecord(holder: GuildHolder, submission: Submission, e
         const value = normalized(text).slice(0, 800);
         if (value.length >= 8) sources.push({ label, text: value, cite });
     };
-    const revisionIds = new Set(revisions.getRevisionsList().map(ref => ref.id));
     const feedback = config.getConfig(SubmissionConfigs.FEEDBACK);
     for (const item of feedback.filter(item => item.state !== "dismissed").slice(-40).reverse()) {
         const cite: Citation = { feedbackId: item.id };
         const fixed = item.resolution?.revisionId;
-        if (fixed && revisionIds.has(fixed)) cite.revisionId = fixed;
-        add(`${item.report ? "reader report" : item.kind}, ${item.state}${cite.revisionId ? ", resolved by revision" : ""}`, item.text, cite);
+        if (fixed && fixed === revision) cite.revisionId = fixed;
+        add(`${item.report ? "reader report" : item.kind}, ${item.state}${cite.revisionId ? ", resolved by the draft edit" : ""}`, item.text, cite);
     }
     const index = await publishedIndex(holder.getGuildId(), entry);
     for (const timeline of index?.timelines.slice(-24) ?? []) {
@@ -116,10 +115,8 @@ export async function guideRecord(holder: GuildHolder, submission: Submission, e
         add(`${fixture ? "archived test fixture" : "published statement"} ${data.code} / ${section}`, text.slice(Math.max(0, start - 250)), { postCode: data.code, section });
         passages++;
     }
-    for (const id of [...revisionIds].slice(-20).reverse()) {
-        const row = await revisions.getRevisionById(id);
-        if (row?.summary && row.summary !== "first draft") add("revision summary", row.summary, { revisionId: id });
-    }
+    const draft = await revisions.getRevisionById(revision);
+    if (draft?.summary && draft.summary !== "first draft") add("latest draft edit", draft.summary, { revisionId: revision });
     return {
         submissionId: data.id, category: channel.code, revision, sources,
         description: `${channel.name} (${channel.code}) — ${data.name}`,

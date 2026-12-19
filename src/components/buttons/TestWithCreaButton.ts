@@ -56,7 +56,7 @@ export class TestWithCreaButton implements Button {
         }
         const revision = submission.getRevisionsManager().getCurrentRevision();
         if (!revision) {
-            await replyEphemeral(interaction, "This submission has no revision to test yet.");
+            await replyEphemeral(interaction, "This submission has no draft to test yet.");
             return;
         }
         const name = (interaction.inCachedGuild() ? interaction.member.displayName : null) || interaction.user.displayName || interaction.user.username;

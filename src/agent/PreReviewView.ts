@@ -4,7 +4,6 @@ import type { GuildHolder } from "../GuildHolder.js";
 import type { Button } from "../interface/Button.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { withSubmission } from "../interaction/SubmissionGuard.js";
-import { revisionNumber } from "../submissions/RevisionPosting.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { PreReviewIds } from "./PreReviewRules.js";
 
@@ -32,9 +31,8 @@ export class PreReviewButton implements Button<void> {
             await answerEphemeral(interaction, "The draft has not been pre-reviewed yet.");
             return;
         }
-        const number = revisionNumber(submission, agent.reviewedRevisionId);
         const current = submission.getRevisionsManager().getCurrentRevision()?.id === agent.reviewedRevisionId;
-        const head = `**AI pre-review of ${number > 0 ? `rev ${number}` : "an earlier draft"}**${current ? "" : " (the draft has changed since; a new review follows)"}`;
+        const head = current ? "**AI pre-review of the draft**" : "**Outdated pre-review** · The draft has changed since this review.";
         const body = agent.review.length > 0 ? agent.review.map((line, i) => `${i + 1}. ${line}`).join("\n") : "Nothing found.";
         await answerEphemeral(interaction, `${head}\n${body}\n-# Suggestions from AI for the authors and reviewers; editors decide.`.slice(0, 2000));
     }

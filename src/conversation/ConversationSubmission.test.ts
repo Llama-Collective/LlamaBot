@@ -35,7 +35,7 @@ function fixture() {
     const member = { id: staffId, user: { bot: false, id: staffId }, roles: { cache: new Set(["editors"]) }, permissions: new PermissionsBitField() };
     const me = { id: botId, roles: { botRole: { id: id(88) } } };
     const fields = new ConfigManager("conversation-unused.json");
-    const revisions: string[] = [];
+    let draft: { id: string; timestamp: number } | null = null;
     const controls = { chat: 0, history: 0, spam: false, failInit: false, lookupError: 0, changed: false, withdrawn: false,
         model: 0, init: 0, memberFetch: 0, loseRole: false, disable: false, noForumAccess: false };
     const queue = new WorkQueue();
@@ -50,12 +50,12 @@ function fixture() {
     const submission = {
         getConfigManager: () => fields, getGuildHolder: () => holder, getId: () => thread.id, getSubmissionChannel: async () => thread,
         areEndorsersRequired: () => false, run: queue.run.bind(queue),
-        getRevisionsManager: () => ({ getRevisionsList: () => revisions, getCurrentRevision: () => null }),
+        getRevisionsManager: () => ({ getCurrentRevision: () => draft, getRevisionById: async (key: string) => key === draft?.id ? draft : null }),
         init: async (data: NonNullable<Parameters<Submission["init"]>[0]>) => {
             controls.init++;
             fields.setConfig(SubmissionConfigs.CONVERSATION, data.source);
             if (controls.failInit) throw new Error("test interruption");
-            revisions.push("draft");
+            draft = { id: id(501), timestamp: Date.now() };
             draftRecords.push(data.records);
         },
     } as unknown as Submission;

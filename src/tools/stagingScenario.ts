@@ -3,7 +3,7 @@
  * with real Discord and the test guild's archive repository:
  *
  *   create a submission thread with an image and a litematic -> start the submission -> set authors, channel, tags,
- *   images and attachments (downloads, analysis) -> first revision (AI extraction or its fallback) -> endorse ->
+ *   images and attachments (downloads, analysis) -> first draft (AI extraction or its fallback) -> endorse ->
  *   publish (repository commit and push, archive post) -> retract -> delete the thread.
  *
  * People's own actions (clicking menus as a user, other users' messages) cannot be scripted: the bot ignores its own
@@ -18,6 +18,8 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { ThreadChannel } from 'discord.js';
+import { RevisionType } from "../submissions/Revision.js";
+import { saveDraft } from "../submissions/RevisionPosting.js";
 import { Bot } from '../Bot.js';
 import { GuildConfigs } from '../config/GuildConfigs.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
@@ -43,12 +45,18 @@ async function main(): Promise<void> {
         const submission = opened.submission, config = submission.getConfigManager();
         if (baseline) {
             const manager = submission.getRevisionsManager();
-            const current = manager.getCurrentRevision();
-            const revision = current && await manager.getRevisionById(current.id);
-            check('flags off retain the Discord message as the revision id', !!revision && revision.id === revision.messageIds.at(-1) && !revision.source);
+            const first = await manager.getDraft();
+            if (!first) throw new Error("Missing draft in baseline");
+            const updated = await submission.run(() => saveDraft(submission, {
+                ...first, type: RevisionType.Manual, parentRevision: first.id, timestamp: Date.now(),
+                records: { ...first.records, notes: "Updated baseline example." },
+            }, { by: bot.client.user!.id, source: "manual" }));
+            check("flags off also keep one live draft", JSON.stringify(updated.messageIds) === JSON.stringify(first.messageIds) &&
+                !await manager.getRevisionById(first.id) && config.getConfig(SubmissionConfigs.REVISIONS).length === 1 &&
+                (await fs.readdir(path.join(submission.getFolderPath(), "revisions"))).length === 1);
             const panel = await opened.thread.messages.fetch({ message: config.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID), force: true });
             const components = JSON.stringify(panel.components);
-            check('flags off hide the optional panel actions', !/review-editor|fb-list|health-alt|p-since|pr-show|test-with-crea-button/.test(components));
+            check('flags off hide the optional panel actions', !/review-editor|fb-list|health-alt|p-since|p-history|pr-show|test-with-crea-button/.test(components));
             check('flags off leave assignment history untouched', !config.getConfig(SubmissionConfigs.EDITOR_HISTORY).length);
         }
         await endorseAsBot(bot, holder, submission);
@@ -61,6 +69,7 @@ async function main(): Promise<void> {
         check('entry in the archive repository', !!found, found?.entry.getData().code ?? '');
         if (baseline) {
             const data = found?.entry.getData();
+            check("the published post uses the latest edit", data?.records.notes === "Updated baseline example.");
             check('flags off add no health metadata to a new entry', !!data && !data.figures && !data.relations && !data.versionRange);
         }
         const pushError = (repository as unknown as { getLastPushError?: () => unknown }).getLastPushError?.();

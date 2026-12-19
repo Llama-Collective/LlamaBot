@@ -1,7 +1,7 @@
 import type { Snowflake } from "discord.js";
 import { bare, codec, one } from "../../components/CustomIds.js";
 
-/** Which text a revision's Diff compares it with. */
+/** Legacy controls remain decodable so their handlers can link to the live draft. */
 export type DiffAgainst = "parent" | "current";
 
 export type PanelDiffArgs = { revisionId: Snowflake; against: DiffAgainst };
@@ -16,7 +16,7 @@ export const PanelIds = {
     diffButton: codec<PanelDiffArgs>("p-diff",
         value => [value.revisionId, value.against === "parent" ? "p" : "c"],
         args => args.length >= 2 && (args[1] === "p" || args[1] === "c") ? { revisionId: args[0], against: args[1] === "p" ? "parent" : "current" } : null),
-    /** The revision to restore. */
+    /** Legacy id only. Never restore a previous copy. */
     restoreButton: one("p-restore"),
     editMenu: bare("p-edit-menu"),
     historyMenu: bare("p-history-menu"),

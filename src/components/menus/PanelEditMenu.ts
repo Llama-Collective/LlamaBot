@@ -94,7 +94,7 @@ export class PanelEditMenu implements Menu {
             const current = submission.getRevisionsManager().getCurrentRevision();
             const revision = current ? await submission.getRevisionsManager().getRevisionById(current.id) : null;
             if (!revision) {
-                await answerEphemeral(interaction, "Revision not found");
+                await answerEphemeral(interaction, "The current draft is unavailable.");
                 return;
             }
             await interaction.showModal(new EditRevisionModal().getBuilder(guildHolder, revision));

@@ -4,19 +4,12 @@ import type { Button } from "../../interface/Button.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { recordLook } from "../../submissions/sections/LastLooked.js";
 import { PanelIds } from "../../submissions/sections/PanelIds.js";
-import { diffEmbed, historyLine, loadHistory, PANEL_COLOR, panelSubmission, revisionNumberOf, revisionText, sendEmbeds } from "../../submissions/sections/PanelViews.js";
-
-/** The most revisions looked through for what is new. */
-const SCANNED = 50;
+import { PANEL_COLOR, panelSubmission, sendEmbeds } from "../../submissions/sections/PanelViews.js";
 
 /** The most lines in one list of the brief. */
 const LISTED = 10;
 
-/**
- * "Since you looked" (plan §11.3 I, flag `panel`): the endorsement brief without AI. What changed since this person's
- * last panel visit or message: the revisions made since, the text diff from the revision they last saw to the current
- * one, files posted, and feedback opened or resolved. Then their visit is recorded.
- */
+/** A private catch-up on the latest draft, posted files and feedback. No old text is required. */
 export class PanelSinceButton implements Button {
     readonly customId = PanelIds.sinceButton;
 
@@ -36,7 +29,7 @@ export class PanelSinceButton implements Button {
         if (!previous) {
             recordLook(submission, interaction.user.id);
             await interaction.reply({
-                content: "There is no earlier visit of yours on record, so there is nothing to compare with yet. **History** lists every revision; from now on this shows what changed since you last looked.",
+                content: "This is your first recorded visit. Use **View post** to read the draft. Next time, this will show changes to the draft, files and feedback.",
                 flags: MessageFlags.Ephemeral,
                 allowedMentions: { parse: [] },
             });
@@ -46,12 +39,13 @@ export class PanelSinceButton implements Button {
         const since = previous.at;
         const sections: string[] = [`Since you last looked <t:${Math.floor(since / 1000)}:R>:`];
 
-        // Revisions made since then, newest first.
-        const revisions = (await loadHistory(submission, SCANNED)).filter(entry => entry.revision !== null && entry.revision.timestamp > since);
-        if (revisions.length > 0) {
-            const lines = revisions.slice(0, LISTED).map(entry => `- ${historyLine(entry)}`);
-            if (revisions.length > LISTED) lines.push(`- and ${revisions.length - LISTED} more`);
-            sections.push(`**Revisions (${revisions.length})**\n${lines.join("\n")}`);
+        const current = await submission.getRevisionsManager().getDraft();
+        if (current && previous.revisionId !== current.id) {
+            const change = previous.revisionId ? "The draft changed" : "The first draft is ready";
+            const when = `<t:${Math.floor(current.timestamp / 1000)}:R>`;
+            const who = current.by ? ` by <@${current.by}>` : "";
+            const summary = current.summary ? `\nLast edit${who} · ${current.summary.replaceAll("\n", " ").slice(0, 200)}` : "";
+            sections.push(`**${change}** · ${when}${summary}\nUse **View post** to read it.`);
         }
 
         // Files posted in the thread since then.
@@ -74,31 +68,12 @@ export class PanelSinceButton implements Button {
             sections.push(`**Feedback**\n${lines.join("\n")}`);
         }
 
-        // The text from the revision they saw to the current one.
-        const revisionsManager = submission.getRevisionsManager();
-        const currentRef = revisionsManager.getCurrentRevision();
-        const embeds: EmbedBuilder[] = [];
-        if (currentRef && previous.revisionId !== currentRef.id) {
-            const current = await revisionsManager.getRevisionById(currentRef.id);
-            const seen = previous.revisionId ? await revisionsManager.getRevisionById(previous.revisionId) : null;
-            if (current && seen) {
-                embeds.push(diffEmbed(
-                    `rev ${revisionNumberOf(submission, seen.id)} → rev ${revisionNumberOf(submission, current.id)} (current)`,
-                    revisionText(submission, seen),
-                    revisionText(submission, current),
-                ));
-            } else if (current && previous.revisionId === null) {
-                sections.push("The first draft was made since then: **View post** shows it.");
-            }
-        }
-
-        if (sections.length === 1 && embeds.length === 0) {
+        if (sections.length === 1) {
             sections.push("Nothing has changed.");
         }
         let text = sections.join("\n\n");
         if (text.length > 4096) text = `${text.slice(0, 4095)}…`;
-        embeds.unshift(new EmbedBuilder().setColor(PANEL_COLOR).setTitle("Since you looked").setDescription(text));
-        await sendEmbeds(interaction, embeds);
+        await sendEmbeds(interaction, [new EmbedBuilder().setColor(PANEL_COLOR).setTitle("Since you looked").setDescription(text)]);
         recordLook(submission, interaction.user.id);
     }
 }

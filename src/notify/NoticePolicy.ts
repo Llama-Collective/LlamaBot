@@ -18,7 +18,7 @@ const ALWAYS: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>([
     "command-output", "import", "move-convo", "chat", "revision", "digest",
 ]);
 
-/** Never posted in a quiet archive: the panel, History and DMs carry them. */
+/** Never posted in a quiet archive: the panel and DMs carry them. */
 const NEVER: ReadonlySet<NoticeCategory> = new Set<NoticeCategory>(["status", "assignment", "activity", "comments", "thanks"]);
 
 /** Kept even in a thread an editor quietened: the panel and the exceptions the owner asked for stay, nothing else. */

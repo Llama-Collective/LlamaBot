@@ -35,7 +35,7 @@ export function onSubmissionMessage(name: string, hook: MessageHook): void {
     messageHooks.set(name, hook);
 }
 
-/** Called after a revision is saved and shown (postRevision). */
+/** Called after the live draft has been saved and shown (saveDraft). */
 export function onRevisionPosted(name: string, hook: RevisionHook): void {
     revisionHooks.set(name, hook);
 }

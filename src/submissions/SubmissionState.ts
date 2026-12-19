@@ -26,23 +26,6 @@ export type ConversationSource = {
     uploads: { name: string; by: Snowflake; messageId: Snowflake }[];
 };
 
-/**
- * The thread's line for recent revisions (decision 65). A later revision by the same person within the merge window
- * edits this line instead of posting another.
- */
-export type RevisionLine = {
-    messageId: Snowflake;
-    /** Who the line is about; null when the bot made the revisions on its own (the first draft, trivial fixes). */
-    by: Snowflake | null;
-    /** The revisions the line covers, oldest first. */
-    revisionIds: Snowflake[];
-    /** A separate, automatic correction to this person’s text is included in the range. */
-    includesFix?: boolean;
-    /** When it was last written. */
-    at: number;
-    text: string;
-};
-
 export type CandidateKind = "schematic" | "world" | "crea" | "zip" | "image" | "video" | "other";
 
 /** How a posted file relates to the post's current one (§11.6.3), as far as anyone knows. */
@@ -129,7 +112,7 @@ export type PendingChange = {
 export type PendingPayload =
     /** The checklist filled by the agent from what the author posted (decision 78). Each part is optional. */
     | { kind: "checklist"; authors?: Author[]; archiveChannelId?: Snowflake; tags?: Tag[]; imageIds?: string[]; attachmentIds?: string[]; reasons: Record<string, string> }
-    /** A new revision of the post's text. */
+    /** An edit to the post's text. */
     | { kind: "edit"; baseRevisionId: Snowflake | null; records: SubmissionRecords; styles: Record<string, StyleInfo>; source: RevisionSource }
     | { kind: "authors"; add: Author[]; remove: string[] }
     | { kind: "tags"; add: string[]; remove: string[] }

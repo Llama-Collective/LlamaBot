@@ -4,6 +4,7 @@ import { Button } from "../../interface/Button.js";
 import { canEditSubmission, replyEphemeral } from "../../utils/Util.js";
 import { EditRevisionModal } from "../modals/EditRevisionModal.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { currentDraftLink } from "../../submissions/sections/PanelViews.js";
 import { CustomIds } from "../CustomIds.js";
 export class EditSubmissionButton implements Button {
     readonly customId = CustomIds.editSubmissionButton;
@@ -23,12 +24,13 @@ export class EditSubmissionButton implements Button {
         const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
         if (!submission) return;
 
-        const revision = await submission.getRevisionsManager().getRevisionForMessage(interaction.message.id)
+        const revision = await submission.getRevisionsManager().getDraft();
         if (!revision) {
-            replyEphemeral(interaction, 'Revision not found')
+            await replyEphemeral(interaction, 'The draft is unavailable.');
             return
         }
 
+        if (!revision.messageIds.includes(interaction.message.id)) return currentDraftLink(guildHolder, interaction);
         await interaction.showModal(new EditRevisionModal().getBuilder(guildHolder, revision))
     }
 }

@@ -9,10 +9,10 @@ import type { Config } from "../config/ConfigManager.js";
  * that is not listed is ignored and kept on disk.
  */
 export const BOT_FEATURES = {
-    /** §11.7: posts routed per category (drafts edited in place, status by DM, thanks silent, chat only on @mention). */
-    quietBot: "Keep the bot quiet: edit drafts in place, tell people by DM, answer chat only when mentioned",
-    /** §11.3: the panel's next-step line, Edit post menu, View post, History and reviewers. */
-    panel: "The submission panel: what happens next, Edit post, View post, History, reviewers",
+    /** §11.7: posts routed per category (status by DM, thanks silent, chat only on @mention). */
+    quietBot: "Keep the bot quiet: tell people by DM, answer chat only when mentioned",
+    /** §11.3: the panel's next-step line, Edit post menu, View post, Since you looked and reviewers. */
+    panel: "The submission panel: what happens next, Edit post, View post, Since you looked, reviewers",
     /** §11.6.3: files and images posted in a thread captured silently as candidates in the panel. */
     fileCandidates: "Capture files posted in submission threads as candidates in the panel",
     /** Decision 69: the one "LlamaBot…" message command. */

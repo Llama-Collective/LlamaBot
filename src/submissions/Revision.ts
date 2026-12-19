@@ -21,10 +21,12 @@ export enum RevisionType {
 }
 
 export type Revision = {
+    /** In memory this is the edit token. The compatibility file keeps the stable storage id. */
     id: Snowflake;
     messageIds: Snowflake[];
     type: RevisionType;
 
+    /** Expected edit token on input. New saves store null. Legacy files can refer to an earlier draft. */
     parentRevision: Snowflake | null;
     timestamp: number;
 
@@ -49,4 +51,6 @@ export type TempRevisionData = {
 export type RevisionReference = {
     id: Snowflake;
     isCurrent: boolean;
+    /** Present on the single replaceable file. Older references have only id and isCurrent. */
+    editId?: Snowflake;
 }

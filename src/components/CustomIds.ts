@@ -143,9 +143,9 @@ export const CustomIds = {
     globalTagModal: codec<GlobalTagModalArgs>("global-tag-modal",
         value => value.originalName !== undefined ? [value.mode, value.originalName] : [value.mode],
         args => ({ mode: args[0] ?? "", originalName: args[1] })),
-    /** Older/manual forms have the bare id. A drafted announcement also carries the version it describes. */
+    /** Legacy forms have the bare id. Manual announcements carry the edit token, generated ones the full basis. */
     publishAddSummaryModal: codec<string | void>("publish-add-summary-mdl",
         value => value ? [`draft-${value}`] : [],
-        args => args[0]?.startsWith("draft-") ? (/^draft-[0-9a-f]{16}$/.test(args[0]) ? args[0].slice(6) : null) : undefined),
+        args => args[0]?.startsWith("draft-") ? (/^draft-(?:[0-9a-f]{16}|edit-\d{17,20})$/.test(args[0]) ? args[0].slice(6) : null) : undefined),
     setTemplateModal: bare("set-template-modal"),
 } as const;

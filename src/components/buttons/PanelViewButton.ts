@@ -31,7 +31,7 @@ export class PanelViewButton implements Button {
         }
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         // The draft's own buttons are left off: they act on the draft's messages in the thread.
-        const { embeds } = await RevisionEmbed.render(submission, revision, true);
+        const { embeds } = await RevisionEmbed.render(submission, revision);
         await sendEmbeds(interaction, embeds);
     }
 }

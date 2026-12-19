@@ -14,7 +14,6 @@ import { SetAuthorsButton } from "../components/buttons/SetAuthorsButton.js";
 import { getAuthorsString } from "../utils/Util.js";
 import { PublishButton } from "../components/buttons/PublishButton.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
-import { draftsInPlace } from "../submissions/RevisionPosting.js";
 import { renderPanelSections } from "../submissions/PanelSections.js";
 import "../features/featureModules.js";
 
@@ -172,9 +171,9 @@ export class StarterEmbed {
         if (currentRevision) {
             try {
                 // The draft's first message: a draft edited in place keeps its messages, so its id is not the revision's.
-                const currentData = draftsInPlace(submission) ? await submission.getRevisionsManager().getRevisionById(currentRevision.id) : null;
+                const currentData = await submission.getRevisionsManager().getRevisionById(currentRevision.id);
                 const message = await submissionChannel.messages.fetch(currentData?.messageIds[0] ?? currentRevision.id);
-                description += `\n\n[View latest submission draft](${message.url})`
+                description += `\n\n[View submission draft](${message.url})`
             } catch (e: any) {
                 //console.error(`Failed to fetch the latest submission draft: ${currentRevision.id} ${e.message}`);
             }

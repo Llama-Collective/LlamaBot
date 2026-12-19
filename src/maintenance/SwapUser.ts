@@ -2,7 +2,8 @@ import { Guild, Snowflake, User } from "discord.js";
 import fs from "fs/promises";
 import type { ArchiveComment } from "../archive/ArchiveComments.js";
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
-import { RevisionEmbed } from "../embed/RevisionEmbed.js";
+import { saveDraft } from "../submissions/RevisionPosting.js";
+import { RevisionType } from "../submissions/Revision.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { type Author, AuthorType, type DiscordAuthor } from "../submissions/Author.js";
 import type { Submission } from "../submissions/Submission.js";
@@ -72,59 +73,29 @@ async function loadArchiveComments(commentsFile: string): Promise<ArchiveComment
     }
 }
 
-async function swapRevisionAuthors(
+async function swapDraftAuthors(
     submission: Submission,
     oldAuthor: Author,
     newAuthor: Author,
     mentionIds: { oldUserId: Snowflake; newUserId: Snowflake } | null,
     guildHolder: GuildHolder
 ): Promise<boolean> {
-    let changed = false;
-    const revisionManager = submission.getRevisionsManager();
-    const revisionRefs = revisionManager.getRevisionsList();
-    let thread: Awaited<ReturnType<Submission['getSubmissionChannel']>> | undefined;
-
-    for (const revisionRef of revisionRefs) {
-        const revision = await revisionManager.getRevisionById(revisionRef.id);
-        if (!revision) {
-            continue;
-        }
-
-        const recordsChanged = mentionIds ? swapSubmissionRecordMentionSource(revision.records, mentionIds.oldUserId, mentionIds.newUserId) : false;
-        const referencesChanged = swapUserMentionsInReferences(revision.references || [], oldAuthor, newAuthor);
-
-        if (!recordsChanged && !referencesChanged) {
-            continue;
-        }
-
-        if (recordsChanged || referencesChanged) {
-            revision.references = await tagReferencesInSubmissionRecords(revision.records, revision.references || [], guildHolder, submission.getId());
-        }
-
-        await revisionManager.updateRevision(revision);
-
-        thread ??= await submission.getSubmissionChannel();
-        if (thread) {
-            const revisionThread = thread;
-            const messages = await Promise.all(revision.messageIds.map(async (messageId) => {
-                return await revisionThread.messages.fetch(messageId);
-            })).catch(() => null);
-            if (messages) {
-                await RevisionEmbed.editRevisionMessages(messages, submission, revision, revisionRef.isCurrent).catch((error) => {
-                    console.error(`Error updating revision messages for revision ${revision.id}:`, error);
-                });
-            }
-        }
-
-        changed = true;
-    }
-
-    return changed;
+    const draft = await submission.getRevisionsManager().getDraft();
+    if (!draft) return false;
+    const changedText = mentionIds && swapSubmissionRecordMentionSource(draft.records, mentionIds.oldUserId, mentionIds.newUserId);
+    const changedRefs = swapUserMentionsInReferences(draft.references, oldAuthor, newAuthor);
+    if (!changedText && !changedRefs) return false;
+    const references = await tagReferencesInSubmissionRecords(draft.records, draft.references, guildHolder, submission.getId());
+    await saveDraft(submission, {
+        records: draft.records, styles: draft.styles, references,
+        type: RevisionType.Manual, parentRevision: draft.id, timestamp: Date.now(),
+    }, { by: null, source: "manual", summary: "updated author mentions" });
+    return true;
 }
 
 /**
  * Replaces oldAuthor with newAuthor in every submission (authors, endorsers, references, images, attachments,
- * revisions) and every archive entry (the same, and its comments), then republishes the changed entries in one
+ * the draft) and every archive entry (the same, and its comments), then republishes the changed entries in one
  * commit. Raw <@id> mentions in text are rewritten only when both are Discord accounts. Throws on a failure partway.
  */
 export async function swapUser(guildHolder: GuildHolder, oldAuthor: Author, newAuthor: Author): Promise<SwapUserResult> {
@@ -202,7 +173,7 @@ export async function swapUser(guildHolder: GuildHolder, oldAuthor: Author, newA
             changed = true;
         }
 
-        if (await swapRevisionAuthors(submission, oldAuthor, newAuthor, mentionIds, guildHolder)) {
+        if (await swapDraftAuthors(submission, oldAuthor, newAuthor, mentionIds, guildHolder)) {
             changed = true;
         }
 

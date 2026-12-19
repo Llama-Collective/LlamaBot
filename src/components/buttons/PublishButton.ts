@@ -62,7 +62,7 @@ export class PublishButton implements Button {
             }
             const existing = await guildHolder.getRepositoryManager().findEntryBySubmissionId(submission.getId());
             if (existing) {
-                await interaction.showModal(new PublishAddSummaryModal().getBuilder());
+                await interaction.showModal(new PublishAddSummaryModal().getBuilder(undefined, submission.getRevisionsManager().getCurrentRevision()?.id));
                 return;
             }
             await publishFromInteraction(submission, interaction);

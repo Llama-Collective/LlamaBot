@@ -33,6 +33,18 @@ draft gets the checklist and is excluded from editor assignment on that submissi
 The usual endorsement and publishing steps still apply. If the model is unavailable
 or the budget is exhausted, the first draft uses excerpts you can edit.
 
+## Edit the draft
+
+Each submission has one draft. Use **Edit Submission** on the draft or **Edit post**
+in the panel. Saving updates the same message. **View post** opens the draft privately.
+**Since you looked** highlights changes to the text, new files and feedback. You can
+still preview an AI edit before accepting it.
+
+If someone else saves first, reopen the draft. Your private reply includes your
+unsaved Markdown so you can copy the parts you still want. Old History, Restore and
+Make Current controls link to the live draft. They cannot switch the text back.
+Editing a published submission updates the draft. Publish again to update the archive.
+
 ## Attach a Crea session
 
 Upload a saved session as a ZIP. LlamaBot checks the contents and names its copy
@@ -68,7 +80,7 @@ in the staff channel. It puts submissions waiting at least seven days first.
 | Pause new work | Use `/review capacity limit:0`. Existing reviews stay yours. Set a positive limit to resume or `limit:-1` to remove the ceiling. |
 | Get a weekly reminder | Use `/review digest mode:on` for a personal DM. Use `mode:off` to stop. |
 
-One editor follows each assigned submission across revisions. Assignment records who is
+One editor follows each assigned submission across edits. Assignment records who is
 following up. Endorsement, editing permissions and publication still use the archive's
 usual rules. Closing a submission removes it from the workload.
 
@@ -131,5 +143,6 @@ item in place until a maintainer acts. `/guide charter` sets the criteria and
    The bot needs channel history, forum posting, thread messages and embed permissions.
    Give it Attach Files to copy uploads. Enable `submissionAgent` for checklist suggestions.
 
-All new features start off. Turning a feature off preserves its history. An archive
+The optional features start off. The single draft and session upload handling work
+in every archive. Turning an optional feature off preserves its settings. An archive
 using the original rotation keeps it until it enables `editorAssignments`.

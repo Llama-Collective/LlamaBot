@@ -1,29 +1,313 @@
-import assert from "node:assert/strict";
-import { test } from "node:test";
 import "../testing/nativeStubs.js";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { test, type TestContext } from "node:test";
+import { MessageFlags, type ButtonInteraction, type ModalSubmitInteraction, type AnySelectMenuInteraction } from "discord.js";
+import type { Menu } from "../interface/Menu.js";
+import { fakeGuild } from "../testing/FakeGuild.js";
+import { RevisionType } from "./Revision.js";
+import type { Submission as SubmissionType } from "./Submission.js";
 
-const { describeChange, mergeRevisionLine, REVISION_LINE_MERGE_MS, revisionLineText } = await import("./RevisionPosting.js");
+const { Submission } = await import("./Submission.js");
+const { SubmissionConfigs } = await import("./SubmissionConfigs.js");
+const { DraftChanged } = await import("./RevisionManager.js");
+const { describeChange, saveDraft, refreshDraft } = await import("./RevisionPosting.js");
+const { applyEdit } = await import("../agent/ApplyPending.js");
+const { getButtons } = await import("../components/buttons/index.js");
+const { getMenus } = await import("../components/menus/index.js");
+const { splitCustomId } = await import("../components/CustomIds.js");
+const { EditRevisionModal } = await import("../components/modals/EditRevisionModal.js");
+const { PanelSinceButton } = await import("../components/buttons/PanelSinceButton.js");
+const { renderPanelSections } = await import("./PanelSections.js");
+const { recordLook } = await import("./sections/LastLooked.js");
+await import("./sections/PanelActionsSection.js");
 
-test("a quick automatic correction edits its parent's line without misattributing either revision", () => {
-    const previous = { messageId: "line", by: "author", revisionIds: ["a", "b"], at: 100, text: "before" };
-    const fix = { id: "c", parentRevision: "b", source: "trivial" as const, summary: "typo and formatting fixes" };
-    const line = mergeRevisionLine(previous, fix, 2, 4, 200, "explained overflow");
-    assert.ok(line);
-    assert.equal(line.messageId, previous.messageId);
-    assert.deepEqual(line.revisionIds, ["a", "b", "c"]);
-    assert.match(line.text, /revs 2–4 · <@author> · explained overflow · .*LlamaBot/);
-    assert.deepEqual(previous.revisionIds, ["a", "b"]);
-    const next = { id: "d", by: "author", parentRevision: "c", summary: "updated build" };
-    assert.match(mergeRevisionLine(line, next, 2, 5, 300)?.text ?? "", /revs 2–5 · <@author> · updated build · .*LlamaBot/);
-    assert.equal(mergeRevisionLine(line, { ...next, by: "someone else" }, 2, 5, 300), null);
-    assert.equal(mergeRevisionLine(previous, { ...fix, parentRevision: "another" }, 2, 4, 200), null);
-    assert.equal(mergeRevisionLine(previous, fix, 2, 4, previous.at + REVISION_LINE_MERGE_MS), null);
+const threadId = "150000000000000001";
+const editor = "150000000000000002";
+const bot = "150000000000000003";
+type Payload = { embeds: unknown[]; components: unknown[] };
+type Posted = Payload & {
+    id: string; author: { id: string };
+    edit(options: Payload): Promise<Posted>; delete(): Promise<void>;
+};
+
+async function fixture(t: TestContext, panel = false) {
+    const folder = await fs.mkdtemp(path.join(process.cwd(), "draft-test-"));
+    t.after(() => fs.rm(folder, { recursive: true, force: true }));
+    const files = path.join(folder, "revisions");
+    const config = path.join(folder, "submission.json");
+    const holder = fakeGuild(panel ? ["panel", "quietBot"] : []);
+    const messages = new Map<string, Posted>();
+    const controls = { failEdit: "", failFetch: "", failSend: false, sent: 0 };
+    const channel = {
+        client: { user: { id: bot } }, name: "Sorter", id: threadId, ownerId: editor,
+        isSendable: () => true, isThread: () => true, archived: false,
+        messages: { fetch: async (id: string) => {
+            if (id === controls.failFetch) throw new Error("Offline");
+            const message = messages.get(id);
+            if (!message) throw Object.assign(new Error("Unknown Message"), { code: 10008 });
+            return message;
+        } },
+        send: async (options: Payload) => {
+            if (controls.failSend) throw new Error("Send failed");
+            const id = String(160000000000000000n + BigInt(++controls.sent));
+            const posted: Posted = {
+                id, author: { id: bot }, ...options,
+                edit: async next => {
+                    if (controls.failEdit === id) throw new Error("Edit failed");
+                    return Object.assign(posted, next);
+                },
+                delete: async () => { messages.delete(id); },
+            };
+            messages.set(id, posted);
+            return posted;
+        },
+    };
+    const submission = new Submission(holder, threadId, folder);
+    Object.assign(holder, {
+        getGuild: () => ({ channels: { fetch: async () => channel } }),
+        getSchemaStyles: () => ({}), getSubmissionsManager: () => ({ getSubmission: async () => submission }),
+    });
+    const reload = async () => {
+        const loaded = new Submission(holder, threadId, folder);
+        await loaded.load();
+        return loaded;
+    };
+    const visible = () => JSON.stringify([...messages.values()].map(({ embeds, components }) => [embeds, components]));
+    const readConfig = async () => JSON.parse(await fs.readFile(config, "utf8"));
+    return { submission, manager: submission.getRevisionsManager(), holder, config, files, channel, messages, controls, visible, readConfig, reload };
+}
+
+function edit(submission: SubmissionType, parentRevision: string | null, text: string) {
+    return saveDraft(submission, {
+        type: RevisionType.Manual, parentRevision, timestamp: Date.now(), records: { description: text }, styles: {}, references: [],
+    }, { by: editor, source: "manual" });
+}
+
+for (const panel of [false, true]) {
+    test(`edits and restarts keep one draft, one compatible path and no numbered notices (panel ${panel})`, async t => {
+        const f = await fixture(t, panel);
+        const first = await edit(f.submission, null, "Original copy");
+        const stable = (await f.readConfig()).revisions[0].id;
+        let draft = first;
+        for (let i = 1; i <= 12; i++) {
+            const previous = draft.id;
+            draft = await edit(f.submission, previous, `Updated ${i}`);
+            assert.notEqual(draft.id, previous);
+            assert.notEqual(draft.id, stable);
+            assert.deepEqual(draft.messageIds, first.messageIds);
+            assert.equal(await f.manager.getRevisionById(previous), null);
+        }
+        const data = await f.readConfig();
+        assert.deepEqual(data.revisions, [{ id: stable, editId: draft.id, isCurrent: true }]);
+        assert.equal(data.revision_line, undefined);
+        assert.deepEqual(await fs.readdir(f.files), [`${stable}.json`]);
+        // The same path selection as Crea's direct reader.
+        const selected = data.revisions.find((r: { isCurrent: boolean }) => r.isCurrent);
+        const body = JSON.parse(await fs.readFile(path.join(f.files, `${selected.id}.json`), "utf8"));
+        assert.equal(body.id, stable);
+        assert.equal(body.editId, draft.id);
+        assert.equal(body.parentRevision, null);
+        assert.deepEqual(body.records, { description: "Updated 12" });
+        assert.doesNotMatch(JSON.stringify(data) + JSON.stringify(body), /Original copy|Updated 11/);
+        assert.equal(f.controls.sent, 1);
+        assert.match(f.visible(), /Updated 12/);
+        assert.match(f.visible(), /edit-submission-button/);
+        assert.doesNotMatch(f.visible(), /make-revision-current|Archived|p-history|p-restore/);
+        const loaded = await f.reload();
+        assert.deepEqual(await loaded.getRevisionsManager().getDraft(), draft);
+        await edit(loaded, draft.id, "After restart");
+        assert.equal(f.controls.sent, 1);
+        assert.deepEqual(await fs.readdir(f.files), [`${stable}.json`]);
+        assert.match(f.visible(), /After restart/);
+    });
+}
+
+test("old submissions honor the selected copy, handle missing selections and preserve original files on first edit", async t => {
+    const f = await fixture(t);
+    await fs.mkdir(f.files);
+    const a = await f.channel.send({ embeds: [], components: [] });
+    const b = await f.channel.send({ embeds: [], components: [] });
+    const saved = [a, b].map(({ id }, i) => JSON.stringify({
+        id, records: { description: i ? "Newer" : "Selected" }, styles: {}, timestamp: i + 1, parentRevision: null, messageIds: [id],
+    }));
+    const file = (id: string) => path.join(f.files, `${id}.json`);
+    await fs.writeFile(file(a.id), saved[0]);
+    await fs.writeFile(file(b.id), saved[1]);
+    const legacy = { revisions: [{ id: a.id, isCurrent: false }, { id: b.id, isCurrent: false }], anotherKey: 12 };
+    await fs.writeFile(f.config, JSON.stringify(legacy, null, 2));
+    const fallback = await f.reload();
+    assert.equal((await fallback.getRevisionsManager().getDraft())?.records.description, "Newer");
+    legacy.revisions[0].isCurrent = true;
+    await fs.writeFile(f.config, JSON.stringify(legacy, null, 2));
+    await f.submission.load();
+    assert.equal(f.submission.getConfigManager().needsSave(), false);
+    assert.equal((await f.manager.getDraft())?.records.description, "Selected");
+    assert.deepEqual((await f.manager.getDraft())?.references, []);
+    assert.equal(await f.manager.getRevisionById(b.id), null);
+    await assert.rejects(edit(f.submission, b.id, "Wrong one"), DraftChanged);
+    const edited = await edit(f.submission, a.id, "Live");
+    assert.deepEqual(edited.messageIds, [a.id]);
+    await edit(f.submission, edited.id, "Second change");
+    assert.equal((await f.readConfig()).revisions.length, 1);
+    assert.equal((await f.readConfig()).anotherKey, 12);
+    assert.equal((await fs.readdir(f.files)).length, 3);
+    assert.equal(await fs.readFile(file(a.id), "utf8"), saved[0]);
+    assert.equal(await fs.readFile(file(b.id), "utf8"), saved[1]);
+    assert.deepEqual(b.embeds, []);
+    assert.equal((await (await f.reload()).getRevisionsManager().getDraft())?.records.description, "Second change");
 });
 
-test("the line names the revisions, who made them and what changed, without pinging", () => {
-    assert.equal(revisionLineText(4, 4, "400000000000000001", "clarified the input side"), "-# rev 4 · <@400000000000000001> · clarified the input side");
-    assert.equal(revisionLineText(3, 5, "400000000000000001", "x"), "-# revs 3–5 · <@400000000000000001> · x");
-    assert.equal(revisionLineText(1, 1, null, "first draft"), "-# rev 1 · LlamaBot · first draft");
+test("simultaneous saves serialize, stale editing and AI proposals cannot replace the winner", async t => {
+    const f = await fixture(t);
+    const first = await edit(f.submission, null, "Base");
+    const [a, b] = await Promise.allSettled([edit(f.submission, first.id, "Winner"), edit(f.submission, first.id, "Lost")]);
+    assert.equal(a.status, "fulfilled");
+    assert.ok(b.status === "rejected" && b.reason instanceof DraftChanged);
+    assert.equal((await f.manager.getDraft())?.records.description, "Winner");
+    const ai = await applyEdit(f.submission, editor, first.id, { description: "Old AI proposal" }, {}, "ai-edit", "stale");
+    assert.equal(ai.ok, false);
+    assert.match(ai.message, /changed/);
+    const replies: { content: string; files: { attachment: Buffer }[]; flags: MessageFlags }[] = [];
+    const interaction = {
+        channelId: threadId, inCachedGuild: () => true, member: {}, inGuild: () => true,
+        user: { id: editor }, memberPermissions: { has: () => true },
+        fields: { getTextInputValue: (name: string) => name === "input1" ? "Unsaved" : "remainder" },
+        reply: async (event: typeof replies[number]) => replies.push(event),
+    } as unknown as ModalSubmitInteraction;
+    await new EditRevisionModal().execute(f.holder, interaction, first.id);
+    assert.equal(replies[0].flags, MessageFlags.Ephemeral);
+    assert.match(replies[0].content, /draft changed/);
+    assert.equal(replies[0].files[0].attachment.toString(), "Unsaved\nremainder");
+    assert.doesNotMatch(f.visible(), /Lost|Unsaved|proposal/);
+    assert.match(f.visible(), /Winner/);
+    assert.equal(f.controls.sent, 1);
+});
+
+test("a failed multipart edit restores earlier parts and does not advance the draft", async t => {
+    const f = await fixture(t);
+    const first = await edit(f.submission, null, "One");
+    f.controls.failSend = true;
+    await assert.rejects(edit(f.submission, first.id, "Expanded ".repeat(900)), /Send failed/);
+    assert.match(f.visible(), /One/);
+    assert.equal(f.messages.size, 1);
+    assert.deepEqual(await f.manager.getDraft(), first);
+    f.controls.failSend = false;
+    const long = await edit(f.submission, first.id, "Expanded ".repeat(920));
+    assert.ok(long.messageIds.length > 1);
+    assert.equal(long.messageIds[0], first.messageIds[0]);
+    const before = f.visible();
+    f.controls.failEdit = long.messageIds[1];
+    await assert.rejects(edit(f.submission, long.id, "Unwanted ".repeat(900)), /Edit failed/);
+    assert.equal(f.visible(), before);
+    assert.deepEqual(await f.manager.getDraft(), long);
+    f.controls.failEdit = "";
+    f.controls.failFetch = long.messageIds[0];
+    await assert.rejects(edit(f.submission, long.id, "No replacement"), /Offline/);
+    assert.equal(f.visible(), before);
+    f.controls.failFetch = "";
+    const small = await edit(f.submission, long.id, "Shorter");
+    assert.deepEqual(small.messageIds, first.messageIds);
+    assert.equal(f.messages.size, 1);
+    f.messages.clear();
+    await refreshDraft(f.submission);
+    const repaired = await f.manager.getDraft();
+    assert.equal(repaired?.id, small.id);
+    assert.notEqual(repaired?.messageIds[0], small.messageIds[0]);
+    assert.equal(f.messages.size, 1);
+    assert.match(f.visible(), /Shorter/);
+    const reloaded = await f.reload();
+    assert.deepEqual(await reloaded.getRevisionsManager().getDraft(), repaired);
+});
+
+test("config save failures never advertise uncommitted text or lose the saved draft", async t => {
+    const f = await fixture(t);
+    const config = f.submission.getConfigManager();
+    const failure = () => t.mock.method(config, "saveConfigOrThrow", async () => { throw new Error("Write failed"); });
+    const firstTry = failure();
+    await assert.rejects(edit(f.submission, null, "Never stored"), /Write failed/);
+    assert.equal(f.manager.getCurrentRevision(), null);
+    assert.equal(f.messages.size, 0);
+    assert.deepEqual(await fs.readdir(f.files), []);
+    firstTry.mock.restore();
+    const first = await edit(f.submission, null, "Committed");
+    failure();
+    await assert.rejects(edit(f.submission, first.id, "Never visible"), /Write failed/);
+    assert.deepEqual(await f.manager.getDraft(), first);
+    assert.deepEqual(await (await f.reload()).getRevisionsManager().getDraft(), first);
+    assert.match(f.visible(), /Committed/);
+    assert.equal(f.messages.size, 1);
+});
+
+test("restart repairs an interrupted edit token while an unreadable draft stays untouched", async t => {
+    const f = await fixture(t);
+    const first = await edit(f.submission, null, "One");
+    const metadata = await fs.readFile(f.config);
+    const second = await edit(f.submission, first.id, "Two");
+    await fs.writeFile(f.config, metadata);
+    const recovered = await f.reload();
+    assert.deepEqual(await recovered.getRevisionsManager().getDraft(), second);
+    await assert.rejects(edit(recovered, first.id, "Old edit"), DraftChanged);
+    await recovered.save();
+    const ref = (await f.readConfig()).revisions[0];
+    assert.equal(ref.editId, second.id);
+    const filename = path.join(f.files, ref.id + ".json");
+    await fs.writeFile(filename, "{broken");
+    t.mock.method(console, "error", () => {});
+    await assert.rejects(edit(recovered, second.id, "Must fail"), /unreadable/);
+    assert.equal(await fs.readFile(filename, "utf8"), "{broken");
+    assert.match(f.visible(), /Two/);
+});
+
+test("already posted buttons and menus decode and link to the active draft without switching it", async t => {
+    const f = await fixture(t);
+    const first = await edit(f.submission, null, "Current");
+    const events: { content: string; flags: MessageFlags }[] = [];
+    const interaction = {
+        channelId: threadId, user: { id: editor }, values: ["123"],
+        reply: async (event: typeof events[number]) => events.push(event),
+    };
+    for (const id of ["make-revision-current", "p-history", "p-diff|123|p", "p-diff|123|c", "p-restore|123"]) {
+        const args = splitCustomId(id);
+        const handler = getButtons().find(button => button.getID() === args.id);
+        assert.ok(handler);
+        const decoded = handler.customId.read(args.args);
+        assert.notEqual(decoded, null);
+        await handler.execute(f.holder, interaction as unknown as ButtonInteraction, decoded as never);
+    }
+    const menu = getMenus().find(menu => menu.getID() === "p-history-menu") as Menu<void> | undefined;
+    assert.ok(menu);
+    await menu.execute(f.holder, interaction as unknown as AnySelectMenuInteraction, undefined);
+    assert.equal(events.length, 6);
+    for (const event of events) {
+        assert.equal(event.flags, MessageFlags.Ephemeral);
+        assert.ok(event.content.includes(`/${threadId}/${first.messageIds[0]}`));
+    }
+    assert.equal(f.controls.sent, 1);
+    assert.deepEqual(await f.manager.getDraft(), first);
+});
+
+test("Since you looked highlights the changed draft once without fetching old text", async t => {
+    const f = await fixture(t, true);
+    const first = await edit(f.submission, null, "Earlier words");
+    recordLook(f.submission, editor);
+    const latest = await edit(f.submission, first.id, "Updated words");
+    const responses: string[] = [];
+    const interaction = {
+        channelId: threadId, user: { id: editor }, deferred: true,
+        deferReply: async () => {}, editReply: async (event: unknown) => responses.push(JSON.stringify(event)),
+    } as unknown as ButtonInteraction;
+    await new PanelSinceButton().execute(f.holder, interaction);
+    await new PanelSinceButton().execute(f.holder, interaction);
+    assert.match(responses[0], /draft changed/);
+    assert.doesNotMatch(responses[0], /Earlier words|History|rev \d/);
+    assert.match(responses[1], /Nothing has changed/);
+    assert.equal(f.submission.getConfigManager().getConfig(SubmissionConfigs.LAST_LOOKED)[editor].revisionId, latest.id);
+    const panel = JSON.stringify(await renderPanelSections(f.submission));
+    assert.match(panel, /p-view/);
+    assert.match(panel, /p-since/);
+    assert.doesNotMatch(panel, /p-history|p-restore|p-diff/);
 });
 
 test("a summary made from the sections that changed", () => {

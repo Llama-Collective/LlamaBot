@@ -1,191 +1,110 @@
-import { MessageFlags, SnowflakeUtil, type Message, type Snowflake } from "discord.js";
+import { MessageFlags, RESTJSONErrorCodes, SnowflakeUtil, type Message, type Snowflake } from "discord.js";
 import { RevisionEmbed } from "../embed/RevisionEmbed.js";
-import { isFeatureOn } from "../features/Features.js";
 import { Notifier } from "../notify/Notifier.js";
-import { routeNotice } from "../notify/NoticePolicy.js";
-import { isThreadQuiet } from "../notify/ThreadQuiet.js";
 import type { SubmissionRecord, SubmissionRecords } from "../utils/MarkdownUtils.js";
 import type { Revision } from "./Revision.js";
+import type { DraftUpdate } from "./RevisionManager.js";
 import type { Submission } from "./Submission.js";
-import { SubmissionConfigs } from "./SubmissionConfigs.js";
-import type { RevisionLine, RevisionSource } from "./SubmissionState.js";
 import { runRevisionHooks } from "./SubmissionHooks.js";
-
-/**
- * The one way a new revision of a submission's post is made (plan §16.7). Without quietBot it does what the bot has
- * always done: the draft is posted as new messages and the revision's id is the last message's id. With quietBot
- * (decision 65) the current draft is one message set edited in place, the revision gets an id of its own, and the
- * thread gets one short line per revision, which later revisions by the same person within ten minutes update.
- */
+import type { RevisionSource } from "./SubmissionState.js";
 
 export type RevisionMeta = {
-    /** Who made it; null when the bot made it on its own (the first draft, trivial fixes). */
     readonly by: Snowflake | null;
     readonly source: RevisionSource;
-    /** One line saying what changed; when absent, one is made from the sections that changed. */
     readonly summary?: string;
-    /**
-     * Where drafts are reposted: redraw the new draft as current after posting it, as the first draft always was.
-     * Ignored where drafts are edited in place.
-     */
-    readonly redrawCurrent?: boolean;
 };
 
-/** Edits by the same person within this window update one line instead of posting another. */
-export const REVISION_LINE_MERGE_MS = 10 * 60 * 1000;
-
-/** The revision without the fields this module fills in. */
 export type NewRevision = Omit<Revision, "id" | "messageIds" | "by" | "summary" | "source">;
 
-/** Whether drafts are edited in place in this submission's archive. */
-export function draftsInPlace(submission: Submission): boolean {
-    return isFeatureOn(submission.getGuildHolder(), "quietBot");
+/** Replace the one draft. parentRevision is only the expected edit token and never a history link. */
+export async function saveDraft(submission: Submission, input: NewRevision, meta: RevisionMeta): Promise<Revision> {
+    const draft = await submission.getRevisionsManager().updateDraft(input.parentRevision, async current => {
+        const changed: Revision = {
+            records: input.records, references: input.references, styles: input.styles,
+            type: input.type, timestamp: input.timestamp, parentRevision: null,
+            id: SnowflakeUtil.generate().toString(), messageIds: [],
+            ...(meta.by ? { by: meta.by } : {}), source: meta.source,
+            summary: meta.summary ?? describeChange(current?.records ?? null, input.records),
+        };
+        return display(submission, changed, current?.messageIds ?? []);
+    });
+    runRevisionHooks(submission, draft, meta);
+    return draft;
+}
+
+/** Changes to the thread name, author list or resolved references do not constitute a new text edit. */
+export async function refreshDraft(submission: Submission, retag?: (draft: Revision) => Promise<Revision["references"]>): Promise<void> {
+    const manager = submission.getRevisionsManager();
+    const ref = manager.getCurrentRevision();
+    if (!ref) return;
+    await manager.updateDraft(ref.id, async current => {
+        if (!current) throw new Error("Cannot refresh a missing draft.");
+        const references = retag ? await retag(current) : current.references;
+        return display(submission, { ...current, references }, current.messageIds);
+    });
+}
+
+function missingMessage(error: unknown): boolean {
+    return (error as { code?: number } | null)?.code === RESTJSONErrorCodes.UnknownMessage;
 }
 
 /**
- * Saves the revision and shows it: makes it current when `setCurrent` (the panel and the draft then show it). Returns
- * the stored revision. Throws when the thread cannot be posted to.
+ * Edit the existing message set even in archives without the new panel. Only a confirmed deletion calls for a
+ * replacement. A temporary Discord failure leaves the last saved draft usable. Keep the old payloads in memory
+ * just for this operation, so an interrupted multipart edit can be put back without storing copies of old text.
  */
-export async function postRevision(submission: Submission, draft: NewRevision, meta: RevisionMeta, setCurrent: boolean): Promise<Revision> {
+async function display(submission: Submission, next: Revision, ids: readonly Snowflake[]): Promise<DraftUpdate> {
     const channel = await submission.getSubmissionChannel();
-    if (!channel || !channel.isSendable()) throw new Error("Cannot send messages in this submission channel.");
-    const revisions = submission.getRevisionsManager();
-    const parent = draft.parentRevision ? await revisions.getRevisionById(draft.parentRevision) : null;
-    const summary = meta.summary ?? describeChange(parent?.records ?? null, draft.records);
-    // Who made it and why are kept only where a feature shows them, so other archives' files keep their keys.
-    const keepMeta = draftsInPlace(submission) || isFeatureOn(submission.getGuildHolder(), "panel");
-    const revision: Revision = keepMeta
-        ? { ...draft, id: "", messageIds: [], ...(meta.by ? { by: meta.by } : {}), summary, source: meta.source }
-        : { ...draft, id: "", messageIds: [] };
-
-    if (!draftsInPlace(submission)) {
-        const messages = await RevisionEmbed.sendRevisionMessages(channel, submission, revision, setCurrent);
-        revision.id = messages[messages.length - 1].id;
-        revision.messageIds = messages.map(message => message.id);
-        await revisions.createRevision(revision);
-        if (setCurrent) await revisions.setCurrentRevision(revision.id, meta.redrawCurrent === true);
-        runRevisionHooks(submission, revision, meta);
-        return revision;
-    }
-
-    revision.id = SnowflakeUtil.generate().toString();
-    if (setCurrent) {
-        const currentRef = revisions.getCurrentRevision();
-        const current = currentRef ? await revisions.getRevisionById(currentRef.id) : null;
-        revision.messageIds = await showDraft(submission, revision, current?.messageIds ?? []);
-    }
-    await revisions.createRevision(revision);
-    if (setCurrent) {
-        await revisions.setCurrentRevision(revision.id, false);
-        await writeRevisionLine(submission, revision, parent?.summary).catch(error => console.error("Failed to write the revision line:", error));
-    }
-    runRevisionHooks(submission, revision, meta);
-    return revision;
-}
-
-/**
- * Shows the revision as the current draft in the given messages (the draft's existing ones), editing them in place.
- * A longer draft gets more messages after them; a shorter one deletes the ones it no longer needs. Returns the
- * messages it now occupies. Messages that cannot be fetched are replaced by new ones.
- */
-export async function showDraft(submission: Submission, revision: Revision, messageIds: readonly Snowflake[]): Promise<Snowflake[]> {
-    const channel = await submission.getSubmissionChannel();
-    if (!channel || !channel.isSendable()) throw new Error("Cannot send messages in this submission channel.");
-    const { embeds, row } = await RevisionEmbed.render(submission, revision, true);
+    if (!channel?.isSendable()) throw new Error("Cannot send messages in this submission channel.");
+    const { embeds, row } = await RevisionEmbed.render(submission, next);
     const existing: Message[] = [];
-    for (const id of messageIds) {
-        const message = await channel.messages.fetch(id).catch(() => null);
-        if (message) existing.push(message);
-    }
-    const ids: Snowflake[] = [];
-    for (let i = 0; i < embeds.length; i++) {
-        const last = i === embeds.length - 1;
-        const content = { embeds: [embeds[i]], components: last ? [row as never] : [] };
-        const message = existing[i];
-        if (message) {
-            await message.edit(content);
-            ids.push(message.id);
-        } else {
-            const sent = await Notifier.send("revision", channel, { ...content, flags: [MessageFlags.SuppressNotifications] });
-            ids.push(sent.id);
+    for (const id of new Set(ids)) {
+        try {
+            const message = await channel.messages.fetch(id);
+            if (message.author.id === channel.client.user.id) existing.push(message);
+        } catch (error) {
+            if (!missingMessage(error)) throw error;
         }
     }
-    for (const extra of existing.slice(embeds.length)) {
-        await extra.delete().catch(error => console.error("Failed to delete a draft message:", error));
-    }
-    return ids;
-}
-
-/** A rapid automatic correction belongs with the edit it corrects. The individual revisions remain in History. */
-export function mergeRevisionLine(previous: RevisionLine, revision: Pick<Revision, "by" | "id" | "source" | "summary" | "parentRevision">,
-    first: number, number: number, now: number, parentSummary?: string): RevisionLine | null {
-    if (now - previous.at >= REVISION_LINE_MERGE_MS || first < 1 || previous.revisionIds.at(-1) !== revision.parentRevision) return null;
-    const by = revision.by ?? null;
-    const correction = by === null && previous.by !== null && revision.source === "trivial";
-    if (previous.by !== by && !correction) return null;
-    const includesFix = correction || previous.includesFix;
-    const summary = correction ? parentSummary : revision.summary;
-    return {
-        ...previous, revisionIds: [...previous.revisionIds, revision.id], at: now, ...(includesFix ? { includesFix } : {}),
-        text: revisionLineText(first, number, previous.by, summary ?? "", includesFix),
+    const undo: (() => Promise<unknown>)[] = [];
+    const rollback = async () => {
+        for (const revert of undo.reverse()) await revert().catch(error => console.error("Could not roll back a draft message:", error));
     };
-}
-
-/** One line per revision (decision 65). Update quick edits and their automatic corrections in place. */
-async function writeRevisionLine(submission: Submission, revision: Revision, parentSummary?: string): Promise<void> {
-    if (isThreadQuiet(submission)) return;
-    const channel = await submission.getSubmissionChannel();
-    if (!channel || !channel.isSendable()) return;
-    const config = submission.getConfigManager();
-    const number = revisionNumber(submission, revision.id);
-    const previous = config.getConfig(SubmissionConfigs.REVISION_LINE);
-    const now = Date.now();
-    const merged = previous && mergeRevisionLine(previous, revision, revisionNumber(submission, previous.revisionIds[0]), number, now, parentSummary);
-    if (merged) {
-        const message = await channel.messages.fetch(merged.messageId).catch(() => null);
-        if (message) {
-            await message.edit({ content: merged.text, allowedMentions: { parse: [] } });
-            config.setConfig(SubmissionConfigs.REVISION_LINE, merged);
-            return;
+    const messageIds: Snowflake[] = [];
+    try {
+        for (const [index, embed] of embeds.entries()) {
+            const content = { embeds: [embed], components: index === embeds.length - 1 ? [row] : [], allowedMentions: { parse: [] } };
+            const message = existing[index];
+            if (message) {
+                const before = { embeds: message.embeds, components: message.components, allowedMentions: { parse: [] } };
+                try {
+                    await message.edit(content);
+                    undo.push(() => message.edit(before));
+                    messageIds.push(message.id);
+                    continue;
+                } catch (error) {
+                    if (!missingMessage(error)) throw error;
+                }
+            }
+            const sent = await Notifier.send("revision", channel, { ...content, flags: [MessageFlags.SuppressNotifications] });
+            undo.push(() => sent.delete());
+            messageIds.push(sent.id);
         }
+    } catch (error) {
+        await rollback();
+        throw error;
     }
-    if (routeNotice(submission.getGuildHolder(), "revision", channel.id, isThreadQuiet(submission)) !== "post") return;
-    const by = revision.by ?? null;
-    const text = revisionLineText(number, number, by, revision.summary ?? "");
-    const sent = await Notifier.send("revision", channel, { content: text, allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications] });
-    config.setConfig(SubmissionConfigs.REVISION_LINE, { messageId: sent.id, by, revisionIds: [revision.id], at: now, text });
-}
-
-/** Replaces a revision's summary (the agent's line, written after the revision was posted) and its line if shown. */
-export async function updateRevisionSummary(submission: Submission, revisionId: Snowflake, summary: string): Promise<void> {
-    const revisions = submission.getRevisionsManager();
-    const revision = await revisions.getRevisionById(revisionId);
-    if (!revision) return;
-    revision.summary = summary;
-    await revisions.updateRevision(revision);
-    if (isThreadQuiet(submission)) return;
-    const config = submission.getConfigManager();
-    const line = config.getConfig(SubmissionConfigs.REVISION_LINE);
-    if (!line || line.revisionIds[line.revisionIds.length - 1] !== revisionId) return;
-    const channel = await submission.getSubmissionChannel();
-    const message = channel ? await channel.messages.fetch(line.messageId).catch(() => null) : null;
-    if (!message) return;
-    const text = revisionLineText(revisionNumber(submission, line.revisionIds[0]), revisionNumber(submission, revisionId), line.by, summary, line.includesFix);
-    await message.edit({ content: text, allowedMentions: { parse: [] } });
-    config.setConfig(SubmissionConfigs.REVISION_LINE, { ...line, text });
-}
-
-/** The revision's number in the submission's history, from 1. */
-export function revisionNumber(submission: Submission, revisionId: Snowflake): number {
-    return submission.getRevisionsManager().getRevisionsList().findIndex(ref => ref.id === revisionId) + 1;
-}
-
-/** "rev 4 · <@alice> · clarified the input side", or "revs 3–5 · …" for merged edits. */
-export function revisionLineText(first: number, last: number, by: Snowflake | null, summary: string, includesFix = false): string {
-    const revs = first > 0 && first !== last ? `revs ${first}–${last}` : `rev ${last}`;
-    const who = by ? `<@${by}>` : "LlamaBot";
-    const what = summary.trim().replaceAll("\n", " ").slice(0, 200);
-    return `-# ${revs} · ${who}${what ? ` · ${what}` : ""}${includesFix ? " · typo or formatting fixes by LlamaBot" : ""}`;
+    return {
+        draft: { ...next, messageIds },
+        rollback,
+        async finish() {
+            for (const extra of existing.slice(embeds.length)) {
+                await extra.delete().catch(error => {
+                    if (!missingMessage(error)) console.error("Failed to remove a surplus draft message:", error);
+                });
+            }
+        },
+    };
 }
 
 /** A one-line summary from the sections that changed, for when nobody wrote one. */

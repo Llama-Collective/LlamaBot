@@ -74,7 +74,7 @@ function fixture() {
     const submission = {
         getGuildHolder: () => holder, getId: () => id, getConfigManager: () => fields,
         getRevisionsManager: () => ({
-            getRevisionsList: () => [{ id: other }, { id: revision }], getCurrentRevision: () => ({ id: revision }),
+            getCurrentRevision: () => ({ id: revision }),
             getRevisionById: async (key: string) => { calls.push(key); return { records: { description: key === other ? "Earlier draft" : "Current draft" }, styles: {} }; },
         }),
         getSubmissionChannel: async (dontOpen: boolean) => { assert.ok(dontOpen); return thread; },
@@ -98,13 +98,12 @@ test("thread paging stays in pending submission channels, and a closed or foreig
     assert.match(await getThread(f.holder, id), /No pending/);
     assert.deepEqual(f.calls, ["first", "150000000000000024"]);
     assert.match(await getSubmission(f.holder, id), /Current draft/);
-    assert.match(await getSubmission(f.holder, id, other), /Earlier draft/);
-    assert.match(await getSubmission(f.holder, id, stale), /No such revision/);
+    assert.doesNotMatch(await getSubmission(f.holder, id), /Earlier draft|Revision ids/);
     assert.equal(await getSubmission(f.holder, other), "No such submission in this archive.");
     Object.assign(f.submission, { getGuildHolder: () => fakeGuild([], "different") });
     assert.equal(await getSubmission(f.holder, id), "No such submission in this archive.");
     assert.equal(await getTestingRecord(f.holder, id), "No such submission in this archive.");
-    assert.deepEqual(f.calls.slice(2), [revision, other]);
+    assert.deepEqual(f.calls.slice(2), [revision, revision]);
 });
 
 test("Crea tools expose published facts and active feedback without pruned timelines, hidden conversations or access links", async t => {

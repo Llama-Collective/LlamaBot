@@ -39,7 +39,7 @@ function starter(guild: string, source: ConversationSource, draft: ConversationD
 
 function needsDraft(submission: Submission): boolean {
     return submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.NEW &&
-        submission.getRevisionsManager().getRevisionsList().length === 0;
+        !submission.getRevisionsManager().getCurrentRevision();
 }
 
 /** Only confirmed deletion allows a replacement. Discord outages or lost access must never duplicate a post. */

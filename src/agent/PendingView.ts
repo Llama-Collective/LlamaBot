@@ -67,7 +67,7 @@ async function details(submission: Submission, change: PendingChange): Promise<s
             return [`Move to <#${change.archiveChannelId}>`];
         case "edit": {
             const sections = Object.keys(change.records).length;
-            return [`A new revision of the text (${sections} section${sections === 1 ? "" : "s"}); Confirm posts it under your name.`];
+            return [`An edit to the draft (${sections} section${sections === 1 ? "" : "s"}); Confirm updates the draft under your name.`];
         }
         case "adopt":
         case "alt":
