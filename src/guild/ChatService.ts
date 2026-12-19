@@ -1,3 +1,4 @@
+import { currentJob, jobSignal, JobStopped, withJob } from "../staff/Jobs.js";
 import { ChannelType, GuildMember, Message, MessageFlags, PermissionFlagsBits, Snowflake, TextChannel, TextThreadChannel } from "discord.js";
 import { ModelMessage, Output, stepCountIs, ToolLoopAgent, zodSchema } from "ai";
 import { OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
@@ -135,7 +136,9 @@ export class ChatService {
                 channel.sendTyping().catch(() => null);
             }, 9000);
 
-            await this.respondToConversation(channel, message).catch(e => {
+            await withJob(this.guildHolder, { kind: "Chat answer", owner: message.author.id, channel: channel.id },
+                () => this.respondToConversation(channel, message)).catch(e => {
+                if (e instanceof JobStopped) return;
                 console.error('Error responding to conversation:', e);
                 return 'Sorry, I had an error trying to respond to that message.';
             });
@@ -265,9 +268,11 @@ export class ChatService {
         });
 
         const response = await agent.generate({
+            abortSignal: jobSignal(this.guildHolder, 180_000),
             messages: messagesIn.map(m => m.obj),
         })
 
+        currentJob(this.guildHolder)?.checkpoint();
         this.lastToolUsages = toolUsage;
 
         if (response.warnings?.length) {

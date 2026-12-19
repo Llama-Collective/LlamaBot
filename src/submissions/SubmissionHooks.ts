@@ -1,3 +1,4 @@
+import { detached } from "../staff/Jobs.js";
 import type { Message } from "discord.js";
 import type { Revision } from "./Revision.js";
 import type { RevisionMeta } from "./RevisionPosting.js";
@@ -26,7 +27,7 @@ export function onSubmissionStarted(name: string, hook: StartHook): void {
 
 export async function runStartHooks(submission: Submission): Promise<void> {
     for (const [name, hook] of startHooks) {
-        await hook(submission).catch(error => console.error(`Submission start hook ${name} failed:`, error));
+        await detached(() => hook(submission)).catch(error => console.error(`Submission start hook ${name} failed:`, error));
     }
 }
 
@@ -48,6 +49,6 @@ export async function runMessageHooks(submission: Submission, message: Message):
 
 export function runRevisionHooks(submission: Submission, revision: Revision, meta: RevisionMeta): void {
     for (const [name, hook] of revisionHooks) {
-        hook(submission, revision, meta).catch(error => console.error(`Revision hook ${name} failed:`, error));
+        detached(() => hook(submission, revision, meta)).catch(error => console.error(`Revision hook ${name} failed:`, error));
     }
 }

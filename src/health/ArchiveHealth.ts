@@ -1,3 +1,4 @@
+import { withJob } from "../staff/Jobs.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { ChannelType } from "discord.js";
@@ -92,7 +93,8 @@ async function dictionaryChanges(holder: GuildHolder, facts: EntryFacts[], previ
 /** One read-only pass over this archive. Network checks run only in the scheduled job, outside the repository lock. */
 export async function scanHealth(holder: GuildHolder, scheduled = false, now = Date.now()): Promise<HealthState | null> {
     if (!isFeatureOn(holder, "archiveHealth")) return null;
-    return healthQueue(holder).run(async () => {
+    return withJob(holder, { kind: "Archive health" }, job => healthQueue(holder).run(async () => {
+        job.progress("Checking entries");
         if (!isFeatureOn(holder, "archiveHealth")) return null;
         const state = holder.getBotState();
         const previous = state.getConfig(HEALTH);
@@ -104,6 +106,7 @@ export async function scanHealth(holder: GuildHolder, scheduled = false, now = D
         const tags = repo.getConfigManager().getConfig(RepositoryConfigs.GLOBAL_TAGS).map(tag => tag.name);
         const changes: Tidy[] = [];
         await repo.iterateAllEntries(async (item, _ref, channel) => {
+            job.progress("Checking entries", facts.length);
             const entry = item.getData();
             const comments = await readCommentsFile(getCommentsFilePath(item.getFolderPath())).catch(() => null);
             const published = await publishedIndex(holder.getGuildId(), item);
@@ -119,6 +122,7 @@ export async function scanHealth(holder: GuildHolder, scheduled = false, now = D
             }
             changes.push(...tidyEntry(entry, sections, tags, offered.get(channel.id) ?? []));
         });
+        job.progress("Checking links", facts.length);
         const due = scheduled && (!previous?.linksCheckedAt || now - previous.linksCheckedAt >= DAY);
         const links = due ? await checkDueLinks(urls, previous?.links ?? {}, now) : previous?.links ?? {};
         const release = previous?.release.version === CREA_VERSION ? previous.release
@@ -132,11 +136,12 @@ export async function scanHealth(holder: GuildHolder, scheduled = false, now = D
             scan: randomUUID(), scannedAt: now, entries: facts.length, release, issues, pending, decided, links,
             linksCheckedAt: due ? now : previous?.linksCheckedAt ?? 0,
         };
+        job.checkpoint();
         state.setConfig(HEALTH, snapshot);
         await state.saveConfig();
         markBoardDirty(holder);
         return snapshot;
-    });
+    }));
 }
 
 /** Coalesce publish, retract and report events so a batch redraws the board only once. */

@@ -1,3 +1,5 @@
+import { addressed } from "../staff/Access.js";
+import { handleJobRequest, jobRequest } from "../staff/JobControls.js";
 import { AnyThreadChannel, ChannelType, GuildAuditLogsEntry, GuildChannel, GuildMember, Message, PartialGuildMember, PartialMessage, Role, Snowflake } from "discord.js";
 import fs from "fs/promises";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -100,8 +102,16 @@ export class GuildEvents {
     public async handleMessage(message: Message) {
         if (message.author.bot || message.system) return; // skip bot messages
 
-        if (isFeatureOn(this.guildHolder, "conversationSubmissions") && !message.webhookId && !message.messageSnapshots?.size && message.inGuild()) {
-            const request = conversationRequest(message.content, message.client.user.id, message.guild.members.me?.roles.botRole?.id);
+        const conversations = isFeatureOn(this.guildHolder, "conversationSubmissions");
+        const staff = isFeatureOn(this.guildHolder, "staffAssistant");
+        if ((staff || conversations) && !message.webhookId && !message.messageSnapshots?.size && message.inGuild()) {
+            const body = addressed(message);
+            const jobs = body && jobRequest(body);
+            if (jobs) {
+                if (!await this.services.antiSpam.handleMessage(message)) await handleJobRequest(this.guildHolder, message, jobs);
+                return;
+            }
+            const request = conversations && conversationRequest(message.content, message.client.user.id, message.guild.members.me?.roles.botRole?.id);
             if (request) {
                 if (await this.services.antiSpam.handleMessage(message)) return;
                 const parent = message.channel.isThread() ? message.channel.parentId : null;

@@ -1,3 +1,4 @@
+import { withJob, type Job } from "../staff/Jobs.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { z } from "zod";
@@ -102,12 +103,12 @@ export async function guideAgentIfDue(holder: GuildHolder, now = Date.now()): Pr
 export function runGuideAgent(holder: GuildHolder, now = Date.now()): Promise<GuideResult> {
     const active = running.get(holder);
     if (active) return active;
-    const job = run(holder, now).finally(() => running.delete(holder));
+    const job = withJob(holder, { kind: "Testing guides" }, task => run(holder, now, task)).finally(() => running.delete(holder));
     running.set(holder, job);
     return job;
 }
 
-async function run(holder: GuildHolder, now: number): Promise<GuideResult> {
+async function run(holder: GuildHolder, now: number, job: Job): Promise<GuideResult> {
     const enabled = () => isFeatureOn(holder, "testingGuides");
     const stopped = { observations: 0, proposals: 0, incomplete: true };
     if (!enabled()) return stopped;
@@ -120,6 +121,7 @@ async function run(holder: GuildHolder, now: number): Promise<GuideResult> {
     const live = new Map<string, string>();
     const mined: Record<string, string> = {};
     await repo.iterateAllEntries(async (entry, _ref, channel) => {
+        job.progress("Indexing published entries", live.size);
         const { id, post } = entry.getData();
         if (!post?.threadId || !/^\d+$/.test(id)) return;
         live.set(id, channel.code);
@@ -137,6 +139,7 @@ async function run(holder: GuildHolder, now: number): Promise<GuideResult> {
     const completed = new Map<string, { record: GuideRecord; stamp: string; observations: GuideObservation[] }>();
     let incomplete = false;
     for (const { entry, channel, stamp } of candidates) {
+        job.progress("Reviewing evidence", completed.size, Math.min(candidates.length, batchLimit));
         if (!enabled()) return stopped;
         if (completed.size >= batchLimit) break;
         const id = entry.getData().id;
@@ -160,6 +163,7 @@ async function run(holder: GuildHolder, now: number): Promise<GuideResult> {
     const observations = [...existing.observations, ...fresh].filter(row => live.get(row.submissionId) === row.category);
     const drafts: ProposalDraft[] = [];
     for (const channel of await repo.getChannelReferences()) {
+        job.progress("Preparing guide proposals", drafts.length);
         if (!enabled()) return stopped;
         if (!observations.some(row => row.category === channel.code)) continue;
         const items = await draftGuideItems(holder, channel, { ...existing, observations }, now);
@@ -171,7 +175,8 @@ async function run(holder: GuildHolder, now: number): Promise<GuideResult> {
     }
 
     let added = 0, proposed = 0;
-    await changeGuides(holder, "weekly evidence and proposals", async files => {
+    job.progress("Saving guide changes", drafts.length);
+    await job.commit(() => changeGuides(holder, "weekly evidence and proposals", async files => {
         const expired = expireProposals(files.items, now);
         // A decision made while a model was working wins. The next run can draft against the new rules.
         const sameContext = files.charter === existing.charter && !expired.length && JSON.stringify(files.items) === JSON.stringify(existing.items);
@@ -200,13 +205,14 @@ async function run(holder: GuildHolder, now: number): Promise<GuideResult> {
             proposed++;
         }
         return !!(added || proposed || expired.length);
-    });
+    }));
     if (!enabled()) return stopped;
     botState.setConfig(GuideBotState.GUIDES, {
         lastRunAt: incomplete ? 0 : now, mined,
         digest: botState.getConfig(GuideBotState.GUIDES)?.digest ?? {},
     });
     await botState.saveConfig();
+    job.checkpoint();
     await postGuideDigest(holder, now);
     return { observations: added, proposals: proposed, incomplete };
 }

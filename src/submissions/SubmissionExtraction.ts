@@ -1,3 +1,4 @@
+import { Job, JobStopped } from "../staff/Jobs.js";
 import { suggestTestWithCrea } from "../crea/CreaSuggestion.js";
 import { saveDraft } from "./RevisionPosting.js";
 import { LLMRequest } from "../llm/LLMRequest.js";
@@ -59,10 +60,12 @@ export class SubmissionExtraction {
 
         try {
             const prompt = new ExtractionPrompt(message.content)
-            const request = new LLMRequest(1, prompt, submission.getGuildHolder().getSchema());
+            const request = new LLMRequest(1, prompt, submission.getGuildHolder().getSchema(),
+                new Job(submission.getGuildHolder(), { kind: "First draft", channel: submission.getId() }));
             this.extractionResults = submission.getGuildHolder().getBot().llmQueue.addRequest(request);
             await this.extractionResults.getResponse();
         } catch (error: any) {
+            if (error instanceof JobStopped) return;
             console.error('Error getting LLM response:', error.message);
         }
 
@@ -90,7 +93,8 @@ export class SubmissionExtraction {
         }
 
         const prompt = new ExtractionPrompt(message.content);
-        const request = new LLMRequest(1, prompt, this.submission.getGuildHolder().getSchema());
+        const request = new LLMRequest(1, prompt, submission.getGuildHolder().getSchema(),
+            new Job(submission.getGuildHolder(), { kind: "Re-extract draft", channel: submission.getId() }));
         this.extractionResults = this.submission.getGuildHolder().getBot().llmQueue.addRequest(request);
         const response = await this.extractionResults.getResponse();
         const parentRevision = base ? await submission.getRevisionsManager().getRevisionById(base) : null;
@@ -151,8 +155,9 @@ export class SubmissionExtraction {
             return;
         }
 
+        if (this.extractionResults?.getStatus() === LLMResponseStatus.Cancelled) return;
         if (this.isInProgress()) {
-            // send typeing indicator
+            // send typing indicator
             const channel = await submission.getSubmissionChannel();
             if (channel && channel.isSendable()) {
                 channel.sendTyping().catch(() => { });

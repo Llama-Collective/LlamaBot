@@ -1,3 +1,4 @@
+import { jobSignal, withJob, type Job } from "../staff/Jobs.js";
 import { generateText, Output, stepCountIs, zodSchema, type ToolSet } from "ai";
 import type { OpenAILanguageModelResponsesOptions } from "@ai-sdk/openai";
 import type { z } from "zod";
@@ -43,6 +44,12 @@ export function fence(material: Readonly<Record<string, string>>, perBlock = 24_
 
 /** Runs the call; null when there is no model, no budget, or no valid answer. */
 export async function runAgent<S extends z.ZodType>(call: AgentCall<S>): Promise<z.infer<S> | null> {
+    const channel = /^\d{17,20}$/.test(call.chargeTo) ? call.chargeTo : undefined;
+    return withJob(call.holder, { kind: channel ? "Submission assistant" : "Archive assistant", channel },
+        job => generate(call, job));
+}
+
+async function generate<S extends z.ZodType>(call: AgentCall<S>, job: Job): Promise<z.infer<S> | null> {
     const client = call.holder.getBot().models.client();
     if (!client) return null;
     const estimate = call.estimate ?? 8_000;
@@ -55,7 +62,7 @@ export async function runAgent<S extends z.ZodType>(call: AgentCall<S>): Promise
     try {
         const result = await generateText({
             model: client.model("agent"),
-            abortSignal: AbortSignal.timeout(120_000),
+            abortSignal: jobSignal(call.holder, 120_000),
             system: `${call.instructions}\n\n${UNTRUSTED_NOTE}`,
             prompt: call.images?.length ? [{
                 role: "user",
@@ -69,8 +76,10 @@ export async function runAgent<S extends z.ZodType>(call: AgentCall<S>): Promise
             providerOptions: { openai: { store: false } satisfies OpenAILanguageModelResponsesOptions },
         });
         used = result.totalUsage?.totalTokens ?? estimate;
+        job.checkpoint();
         return (result.output ?? null) as z.infer<S> | null;
     } catch (error) {
+        job.checkpoint();
         console.error(`Agent call for ${call.chargeTo} failed:`, error instanceof Error ? error.message : error);
         return null;
     } finally {

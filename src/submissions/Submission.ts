@@ -1,3 +1,4 @@
+import { withJob } from "../staff/Jobs.js";
 import { runMessageHooks, runStartHooks } from "./SubmissionHooks.js";
 import { AnyThreadChannel, Message, Snowflake, TextThreadChannel } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
@@ -229,11 +230,13 @@ export class Submission {
     // --- Publishing (SubmissionPublishing) --------------------------------------------------------------------------
 
     public publish(silent: boolean = false, force: boolean = false, reprocessImages: boolean = false, details?: PublishCommitMessage, statusCallback?: (status: string) => Promise<void>): Promise<void> {
-        return this.publishing.publish(silent, force, reprocessImages, details, statusCallback);
+        return withJob(this.guildHolder, { kind: "Publication", channel: this.id, atomic: true },
+            job => job.commit(() => this.publishing.publish(silent, force, reprocessImages, details, statusCallback)));
     }
 
     public retract(): Promise<void> {
-        return this.publishing.retract();
+        return withJob(this.guildHolder, { kind: "Retraction", channel: this.id, atomic: true },
+            job => job.commit(() => this.publishing.retract()));
     }
 
     // --- Storage, cache and work queue ------------------------------------------------------------------------------

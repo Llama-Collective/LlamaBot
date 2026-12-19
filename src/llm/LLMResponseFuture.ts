@@ -1,3 +1,4 @@
+import { JobStopped } from "../staff/Jobs.js";
 import { LLMResponse } from "./LLMResponse.js";
 import { LLMResponseStatus } from "./LLMResponseStatus.js";
 
@@ -16,7 +17,7 @@ export class LLMResponseFuture {
                 this.result = response;
                 resolve();
             }).catch((error) => {
-                this.status = LLMResponseStatus.Error;
+                this.status = error instanceof JobStopped ? LLMResponseStatus.Cancelled : LLMResponseStatus.Error;
                 this.error = error;
                 this.promise = undefined; // Clear the promise after rejection
                 reject(error);
