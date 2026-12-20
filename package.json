@@ -22,12 +22,10 @@
   "dependencies": {
     "@ai-sdk/openai": "^4.0.110",
     "@ai-sdk/xai": "^5.0.39",
-    "@types/express": "^5.0.6",
     "@types/json-schema": "^7.0.15",
     "@types/yauzl": "^3.4.0",
     "ai": "^7.0.164",
     "discord.js": "^14.25.1",
-    "express": "^5.2.1",
     "got": "^16.2.0",
     "hnswlib-node": "^3.0.0",
     "ipaddr.js": "^1.9.1",

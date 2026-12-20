@@ -177,16 +177,29 @@ test("a cached schematic uses the digest of the actual download even if metadata
     }
 });
 
+test("draft schematics stay on Discord and only published files get a direct viewer link", () => {
+    const file = attachment("lamp.litematic");
+    file.litematic = { version: "1.21", size: "2x2x1" };
+    file.name = "indicator.litematic";
+    const draft = getAttachmentsSetMessage([file]);
+    assert.ok(draft.includes(file.url + " (indicator.litematic)"));
+    assert.match(draft, /Download and open in \[Crea\]/);
+    assert.doesNotMatch(draft, /botapi|\?url=/);
+    assert.doesNotMatch(getAttachmentsSetMessage([attachment("notes.zip")]), /\[Crea\]/);
+    const published = getAttachmentPostMessage(file, { githubLink: "https://raw.githubusercontent.com/o/r/main/lamp.litematic" });
+    assert.match(published, /\[View\].*\?url=https%3A%2F%2Fraw\.githubusercontent\.com/);
+});
+
 test("the panel picker, Discord posts and README expose the session summary and a usable Crea link", async () => {
     const file = attachment("test.zip");
     file.path = "attachments/test.crea.zip";
     await analyzeZip(file, zipFixture(sessionFiles()));
     const world = attachment("world.zip", "789");
     await analyzeZip(world, zipFixture({ "level.dat": worldLevel("1.21") }));
-    const set = getAttachmentsSetMessage([world, file], { serverId: "s", submissionId: "p" });
+    const set = getAttachmentsSetMessage([world, file]);
     assert.match(set, /\*\*Crea sessions:\*\*/);
     assert.match(set, /Download and open in \[Crea\]/);
-    assert.doesNotMatch(getAttachmentsSetMessage([file], { serverId: "s", submissionId: "p" }), /botapi|\?url=/);
+    assert.doesNotMatch(set, /botapi|\?url=/);
     assert.match(set, /\*\*WDLs:\*\*/);
     assert.match(set, /saved results 10 passed/);
     assert.match(getAttachmentDescriptionForMenus(file), /2 timelines/);

@@ -39,14 +39,6 @@ export function safeJoinPathOrNull(basePath: string, ...parts: string[]): string
     }
 }
 
-export function safeResolvePathOrNull(basePath: string, targetPath: string): string | null {
-    try {
-        return safeResolvePath(basePath, targetPath);
-    } catch {
-        return null;
-    }
-}
-
 export function safeWorkspacePath(pathValue: string): string {
     return safeResolvePath(process.cwd(), pathValue);
 }

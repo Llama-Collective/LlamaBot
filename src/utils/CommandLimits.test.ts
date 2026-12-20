@@ -18,6 +18,7 @@ test("every command serializes with all features on and all registration names r
         if (features.length) holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea", "publishToCrea"]);
         const commands = getCommands().map((command) => command.getBuilder(holder).toJSON());
         checkCommands(commands);
+        assert.ok(!commands.some((c) => c.name === "token"));
         assert.ok(commands.some((c) => c.name === "mwa"));
         assert.ok(commands.some((c) => c.name === "review"));
         const deletion = commands.find((c) => c.name === "deleteconvo");

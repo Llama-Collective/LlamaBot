@@ -22,7 +22,6 @@ import { App } from "octokit";
 import { ContextMenuCommand } from "./interface/ContextMenuCommand.js";
 import { DiscordServersDictionary } from "./archive/DiscordServersDictionary.js";
 import { GuildWhitelistManager } from "./config/GuildWhitelistManager.js";
-import { APITokenManager } from "./api/APITokenManager.js";
 import { SysAdminCommandHandler } from "./sysadmin/SysAdminCommandHandler.js";
 import { safeJoinPath } from "./utils/SafePath.js";
 import { Models, type ModelRole } from "./llm/Models.js";
@@ -111,7 +110,6 @@ export class Bot {
      */
     globalDiscordServersDictionary: DiscordServersDictionary;
     private guildWhitelistManager: GuildWhitelistManager;
-    private apiTokenManager: APITokenManager;
     private sysAdminCommandHandler: SysAdminCommandHandler;
 
     
@@ -130,7 +128,6 @@ export class Bot {
         this.tempData = new TempDataStore();
         this.globalDiscordServersDictionary = new DiscordServersDictionary(safeJoinPath(process.cwd(), 'config', 'global'));
         this.guildWhitelistManager = new GuildWhitelistManager(safeJoinPath(process.cwd(), 'config', 'global', 'guild_whitelist.json'));
-        this.apiTokenManager = new APITokenManager(safeJoinPath(process.cwd(), 'config', 'global', 'api_tokens.json'));
 
         this.client = new Client({
             intents: [
@@ -169,7 +166,6 @@ export class Bot {
             throw new Error('Missing token or clientId in secrets.json')
         }
 
-        await this.apiTokenManager.load();
         await this.guildWhitelistManager.load();
         this.creaGrantKey = await loadGrantKey();
         if (this.creaGrantKey) console.log(`Crea grants are signed with key ${publicGrantKey(this.creaGrantKey)}`);
@@ -619,10 +615,6 @@ export class Bot {
 
     public getTempDataStore(): TempDataStore {
         return this.tempData;
-    }
-
-    public getApiTokenManager(): APITokenManager {
-        return this.apiTokenManager;
     }
 
     public getGuildWhitelistManager(): GuildWhitelistManager {

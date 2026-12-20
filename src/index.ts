@@ -1,5 +1,4 @@
 import { Bot } from "./Bot.js";
-import { APIServer } from "./api/APIServer.js";
 import { ChildProcess, spawn, spawnSync } from "child_process";
 import fs from "fs/promises";
 import { safeJoinPath, safeWorkspacePathOrNull } from "./utils/SafePath.js";
@@ -284,8 +283,6 @@ async function bootstrap() {
 	const pythonServer = startPythonServer();
 	await pythonServer?.waitUntilReady();
 	const bot = new Bot();
-	const apiServer = new APIServer(bot);
-	await apiServer.start();
 
 	let shuttingDown = false;
 	const shutdown = async (reason: string, code: number) => {
@@ -298,7 +295,6 @@ async function bootstrap() {
 			new Promise(resolve => setTimeout(resolve, 20_000)),
 		]);
 		await bot.client.destroy();
-		await apiServer.stop();
 		await pythonServer?.stop();
 		process.exit(code);
 	};
@@ -321,7 +317,6 @@ async function bootstrap() {
 		await bot.start();
 	} catch (error) {
 		console.error('Failed to start bot:', error);
-		await apiServer.stop();
 		await pythonServer?.stop();
 		process.exit(1);
 	}

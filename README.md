@@ -14,6 +14,9 @@ and per-server setup.
 
 See [the published archive format](ARCHIVE_FORMAT.md) for the website and Minecraft
 mod compatibility rules, including uploaded saves and separate testing exports.
+Public clients read the GitHub archive directly. Review unpublished submissions in
+Discord. Download draft files there or use **Test with Crea** when enabled.
+LlamaBot no longer runs a public HTTP server or issues client keys.
 
 ## Choosing colors
 http://storagetech2.org/debug/colorpicker/

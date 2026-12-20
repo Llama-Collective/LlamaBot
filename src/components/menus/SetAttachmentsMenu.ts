@@ -183,10 +183,7 @@ export class SetAttachmentsMenu implements Menu {
             rows.push(new ActionRowBuilder().addComponents(new EditInfoMultipleButton().getBuilder(false)));
         }
 
-        let description = `Attachments set by <@${interaction.user.id}>:\n\n` + getAttachmentsSetMessage(newAttachmentsProcessed, {
-            serverId: submission.getGuildHolder().getGuild().id,
-            submissionId: submission.getId(),
-        });
+        const description = `Attachments set by <@${interaction.user.id}>:\n\n` + getAttachmentsSetMessage(newAttachmentsProcessed);
 
         const split = splitIntoChunks(description, 2000);
 
