@@ -147,8 +147,8 @@ export function sameRecordState(a: Snapshot | null, b: Snapshot | null): boolean
         JSON.stringify(a.files) === JSON.stringify(b.files) && JSON.stringify(a.latest) === JSON.stringify(b.latest));
 }
 
-export async function fetchCreaRecord(archive: string, submission: string, key: KeyObject): Promise<Snapshot> {
-    const state = recordStateOf(await sendToCrea(signMessage({ archive, kind: "record", submission }, key), 2500));
+export async function fetchCreaRecord(archive: string, submission: string, key: KeyObject, finding?: string): Promise<Snapshot> {
+    const state = recordStateOf(await sendToCrea(signMessage({ archive, kind: "record", submission, ...(finding && {finding}) }, key), 2500));
     if (!state) throw new Error("Crea's record answer was not understood");
     return state;
 }
@@ -159,6 +159,15 @@ const caches = new WeakMap<GuildHolder, Map<string, Entry>>();
 export function cachedFinding(submission: Submission, record: CreaRecordState): CreaFinding | undefined {
     const snapshot = caches.get(submission.getGuildHolder())?.get(submission.getId())?.value;
     return snapshot?.id === record.id ? (snapshot.featured ?? snapshot.latest) : undefined;
+}
+
+/** Query one announcement even after 32 newer results. Never cache the
+ * focused response as a notification window or change the panel's read position. */
+export async function readFindingRecord(holder: GuildHolder, submission: string, finding: string): Promise<Snapshot | null> {
+    const key = holder.getBot().getCreaGrantKey();
+    if (!snowflake.test(submission) || !/^[a-f0-9]{24}$/.test(finding) || !testingEnabled(holder) ||
+        key?.asymmetricKeyType !== "ed25519") return null;
+    return fetchCreaRecord(holder.getGuildId(), submission, key, finding).catch(() => null);
 }
 
 /** Coalesce clicks and timed reads. Keep the network request outside the submission work queue. */

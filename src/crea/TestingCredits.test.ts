@@ -426,9 +426,14 @@ test("feedback requires the exact announced failure and a current editor, and du
     cfg.setConfig(C.CREA_FINDING_NOTICES, {[id]: {stamp: "before", message}});
     let active = true, staff = false, fetches = 0, redraws = 0;
     Object.assign(submission, {save: async () => {}, statusUpdated: async () => {redraws++;}});
-    t.mock.method(globalThis, "fetch", async () => {
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
         fetches++;
-        return Response.json({recordId: state.id, summary: {...state, recent: active ? [check] : [{...check, supersededBy: {conversation: "next", at: 200}}]}});
+        const data = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
+        const latest = {...check, at: 200};
+        const selected = active ? check : {...check, supersededBy: {conversation: "next", at: 200}};
+        // In a busy submission this notice is outside the latest 32.
+        const recent = data.kind === "record" && data.finding === id ? [selected] : [latest];
+        return Response.json({recordId: state.id, summary: {...state, recent, latest, featured: latest}});
     });
     const answers: string[] = [];
     const press = (mid = message, channel = room) => new FindingFeedbackButton().execute(holder, {

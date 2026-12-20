@@ -8,7 +8,7 @@ import { isStaff, markBoardDirty } from "../review/BoardMessage.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { isOpenStatus } from "../submissions/SubmissionRules.js";
 import { button } from "../ui/Design.js";
-import { activeFailure, feedbackEnabled, findingId, readCreaRecord, recordLink, type CreaFinding } from "./CreaRecord.js";
+import { activeFailure, feedbackEnabled, findingId, readFindingRecord, recordLink, type CreaFinding } from "./CreaRecord.js";
 import { feedbackControl } from "./FindingOverview.js";
 import { compareTestFiles } from "./TestedFiles.js";
 import { testingEnabled } from "./TestingCredits.js";
@@ -44,7 +44,7 @@ export class FindingFeedbackButton implements Button<string> {
         }
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         const done = async (content: string) => {await interaction.editReply({content, allowedMentions: {parse: []}});};
-        const fresh = await readCreaRecord(holder, submission.getId(), true);
+        const fresh = await readFindingRecord(holder, submission.getId(), id);
         if (!fresh) return done("I couldn’t check this finding with Crea. Try again when it reconnects.");
         const check = [...fresh.recent ?? [], fresh.featured, fresh.latest].find((row): row is CreaFinding => !!row && findingId(fresh, row) === id);
         if (fresh.id !== record.id || !enabled() || !ownsMessage() || !check || !activeFailure(check) ||
