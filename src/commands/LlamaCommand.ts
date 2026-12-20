@@ -76,7 +76,7 @@ export class LlamaCommand implements Command {
                 const request = interaction.options.getString("request")?.trim();
                 if (request) return privateQuestion(holder, interaction, request, true);
                 const data = await profile(holder, owner);
-                await interaction.editReply(await page(settingsPage(data), canIllustrate(interaction.appPermissions)));
+                await interaction.editReply(await page(settingsPage(data), canIllustrate(interaction.appPermissions), interaction));
             } catch {
                 await interaction.editReply({ content: "I couldn’t read your settings here. Please try again." });
             }
@@ -100,7 +100,7 @@ export class LlamaCommand implements Command {
                 await jobsMessage(holder, member, id ?? interaction.options.getString("show") ?? "list", 1, undefined, show)
             );
         } else if (view === "help" && isFeatureOn(holder, "staffAssistant")) {
-            await interaction.editReply(await page(staffHome(holder), show));
+            await interaction.editReply(await page(staffHome(holder), show, interaction));
         } else await interaction.editReply({ content: "This tool is off in this archive." });
     }
 }

@@ -18,10 +18,11 @@ import { SubmissionStatus as Status } from "../submissions/SubmissionStatus.js";
 import { card, clip, count, illustrate, type Tone } from "../ui/Design.js";
 import { MAX_EMBED_CHARS_PER_MESSAGE } from "../review/MessagePacking.js";
 import { llamaFilename, type Pose } from "../ui/Llama.js";
+import { pinnedPose, type LlamaTheme } from "../ui/LlamaChoice.js";
 import { getAuthorName, getAuthorsString } from "../utils/AuthorUtils.js";
 import "../features/featureModules.js";
 
-type Appearance = { label: string; tone: Tone; pose: Pose };
+type Appearance = { label: string; tone: Tone; pose: LlamaTheme };
 export function submissionAppearance(status: Status, hold: boolean, locked: boolean): Appearance {
     if (status === Status.REJECTED) return { label: "Submission rejected", tone: "warning", pose: "rejected" };
     if (status === Status.RETRACTED) return { label: "Post retracted", tone: "muted", pose: "retracted" };
@@ -96,12 +97,12 @@ export class StarterEmbed {
         const setup = next !== -1 && !closed && !published;
         const paused = held || locked;
         const prompts = [
-            "Who designed this?",
-            "Where should it go?",
-            "Which tags fit?",
-            "Which images should appear?",
-            "Which files go with it?",
-        ];
+            { title: "Who designed this?", pose: "curious" },
+            { title: "Where should it go?", pose: "channel" },
+            { title: "Which tags fit?", pose: "tags" },
+            { title: "Which images should appear?", pose: "images" },
+            { title: "Which files go with it?", pose: "attachments" },
+        ] as const;
         const required = submission.areEndorsersRequired() ? submission.getRequiredEndorsementsCount() : 0;
         const endorsers = countedEndorsers(
             cfg.getConfig(C.ENDORSERS),
@@ -118,7 +119,7 @@ export class StarterEmbed {
             closed || paused || published
                 ? appearance.label
                 : setup
-                  ? prompts[next]
+                  ? prompts[next].title
                   : !draft
                     ? "Preparing the draft"
                     : waitingOnAuthor
@@ -234,10 +235,14 @@ export class StarterEmbed {
         if (primary && showSuggestion && pending) actions.push(pending);
         if (files?.length || images?.length) actions.push(submissionFilesButton());
         if (status !== Status.REJECTED) actions.push(new ReviewDetailsButton().getBuilder());
+        // Pick once for this step. Reading the panel and reusing its uploaded
+        // thumbnail must agree even across restarts and background updates.
+        const theme = setup && !paused ? prompts[next].pose
+            : reviewing && (focus || waitingOnAuthor) ? "feedback" : appearance.pose;
         return new StarterEmbed(
             embed,
             actions.length ? [row(actions)] : [],
-            setup && next === 0 && !paused ? "curious" : focus && reviewing ? "feedback" : appearance.pose
+            pinnedPose(theme, submission.getId(), theme === "review" ? endorsers.length : 0)
         );
     }
 }

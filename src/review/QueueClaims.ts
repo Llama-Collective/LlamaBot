@@ -102,7 +102,7 @@ export function workloadPage(loads: Workload[], unassigned: number, automatic: b
     const pages = Math.max(1,Math.ceil(loads.length / 15));
     const available = loads.filter(item => item.limit === null || item.limit > item.open);
     return {
-        title: "Editor workload", tone: unassigned && !available.length ? "waiting" : "teal",
+        title: "Editor workload", pose: "workload", tone: unassigned && !available.length ? "waiting" : "teal",
         description: loads.length ? `**${unassigned}** unassigned  ·  **${available.length}** with room\nAutomatic assignment is ${automatic ? "on" : "off"}.` : "No editors in the configured roles.",
         sections: loads.slice((number-1)*15,number*15).map(load => {
             const usage = load.limit ? `${load.open}/${load.limit}` : String(load.open);
@@ -132,6 +132,6 @@ export const workloadCommand = {
         const page = options.getInteger("page") ?? 1;
         const unassigned = boardRows(rows, "unassigned", null, now).length;
         const automatic = holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED);
-        await interaction.editReply(await renderPage(workloadPage(loads,unassigned,automatic,page),canIllustrate(interaction.appPermissions)));
+        await interaction.editReply(await renderPage(workloadPage(loads,unassigned,automatic,page),canIllustrate(interaction.appPermissions),interaction));
     },
 };

@@ -3,8 +3,10 @@
  * sideways looks from the owner's references. No user content enters the SVG.
  */
 import sharp from "sharp";
+import { box, deep, eye, fill, gold, group, hoof, ink, line, ochre, path, sea, shade, white, wool } from "./LlamaDrawing.js";
+import { variations } from "./LlamaVariations.js";
 
-export const illustrations = {
+const originals = {
     hello: "The llama tilting its head with a toothy grin",
     curious: "The llama giving a sideways glance, one eyebrow raised",
     draft: "The llama with a page and a pencil",
@@ -27,20 +29,16 @@ export const illustrations = {
     rejected: "A sad llama in a black suit and tie, tears running down both cheeks",
     retracted: "A solemn llama in a black suit and tie",
 } as const;
-export type Pose = keyof typeof illustrations;
+export type Original = keyof typeof originals;
+export type Pose = Original | keyof typeof variations;
+export const illustrations = {
+    ...originals,
+    ...Object.fromEntries(Object.entries(variations).map(([name, look]) => [name, look.description])),
+} as Readonly<Record<Pose, string>>;
 
 export function llamaFilename(pose: Pose) {
     return `llamabot-${pose}.png`;
 }
-
-const ink = "#302935", wool = "#fff2d6", shade = "#e5bd91", white = "#fffdf4";
-const sea = "#28c4b8", deep = "#137783", gold = "#ffc656", ochre = "#d58038";
-const path = (d: string, color: string, width = 5) => `<path d="${d}" fill="${color}" stroke-width="${width}"/>`;
-const fill = (d: string, color: string) => path(d,color,0);
-const line = (d: string, w = 4) => path(d,"none",w);
-const box = (x: number, y: number, w: number, h: number, color: string, width = 0, r = 0) =>
-    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}" fill="${color}" stroke-width="${width}"/>`;
-const group = (transform: string, contents: string) => `<g transform="${transform}">${contents}</g>`;
 
 const neck =
     path("M65 123H168L176 209L167 218H64L56 210Z",wool) +
@@ -67,14 +65,7 @@ const head =
     fill("M66 84H84V78H133V84H156V129H143L138 159H77V130H66Z","#f4d6b2") +
     line("M174 78V96 M174 130V146",3) + line("M85 56V65H103V59",3.5);
 
-function eye(x: number, y: number, dx: number, narrow: boolean) {
-    const h = narrow ? 15 : 25;
-    return box(x,y,32,h,white,3.4,4) +
-        box(x+dx,y+1,16,h-2,"#28506a",0,2) + box(x+dx+1,y+2,12,h-5,ink,0,1.5) +
-        box(x+dx+10,y+2,5,5,white,0,1) + line(`M${x-1} ${y}h34`,4.5);
-}
-
-function eyes(pose: Pose) {
+function eyes(pose: Original) {
     if (pose === "feedback") return eye(56,96,14,false) + eye(124,94,14,false) + line("M55 82H82 M128 76L155 81",6);
     if (pose === "brief") return eye(56,99,4,true) + eye(124,99,4,true) + line("M57 85H83 M125 88L151 81",5);
     if (pose === "ready") return line("M57 108L63 99H82L88 108 M123 108L129 99H148L154 108",6);
@@ -92,7 +83,7 @@ function eyes(pose: Pose) {
         line(grinning ? "M55 82L79 78 M128 74L152 79" : "M59 83H82 M130 83H153",6);
 }
 
-function muzzle(pose: Pose) {
+function muzzle(pose: Original) {
     const grin = pose === "hello" || pose === "done";
     const mouth = grin
         ? fill("M78 136Q106 143 132 135 Q132 156 111 160H101Q83 158 78 136Z", ink) +
@@ -134,11 +125,7 @@ function solemn() {
         eye(55,98,12,true) + eye(125,98,5,true);
 }
 
-const hoof = (x: number, y: number, angle = 0) =>
-    group(`translate(${x} ${y}) rotate(${angle})`, box(-14,-15,28,28,wool,4.5,4) +
-        box(-14,-2,28,15,"#795c52",4,3) + line("M0 6V11",3));
-
-function props(pose: Pose) {
+function props(pose: Original) {
     switch (pose) {
         case "board":
             return box(46,87,50,37,"none",5,5) + box(116,87,50,37,"none",5,5) + line("M96 99H116",5) +
@@ -219,12 +206,24 @@ function props(pose: Pose) {
     }
 }
 
-export function llamaSvg(pose: Pose): string {
-    const mourning = pose === "retracted" || pose === "rejected";
-    const face = head + (mourning ? "" : eyes(pose)) + muzzle(pose) +
-        (pose === "rejected" ? sorrow() : pose === "retracted" ? solemn() : "");
+function isOriginal(pose: Pose): pose is Original {
+    return Object.hasOwn(originals, pose);
+}
+
+function layout(pose: Pose) {
+    if (!isOriginal(pose)) return variations[pose];
     const tilt = pose === "hello" ? 11 : pose === "curious" ? -4 : pose === "rest" ? -6 :
         pose === "feedback" ? -8 : pose === "brief" ? 5 : 0;
+    const x = pose === "ready" || pose === "settings" ? -23 : pose === "feedback" ? -14 : 0;
+    const y = pose === "hello" ? 7 : pose === "rest" ? 14 : pose === "feedback" ? 8 : 0;
+    return { expression: pose, prop: props(pose), wear: "", tilt, x, y };
+}
+
+export function llamaSvg(pose: Pose): string {
+    const { expression, prop, wear = "", tilt, x, y } = layout(pose);
+    const mourning = pose === "retracted" || pose === "rejected";
+    const face = head + (mourning ? "" : eyes(expression)) + muzzle(expression) +
+        (pose === "rejected" ? sorrow() : pose === "retracted" ? solemn() : wear);
     return `<svg width="240" height="240" viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
         <defs><filter id="edge" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
             <feMorphology in="SourceAlpha" operator="dilate" radius="3" result="shape"/>
@@ -233,7 +232,7 @@ export function llamaSvg(pose: Pose): string {
             <feMerge><feMergeNode in="border"/><feMergeNode in="SourceGraphic"/></feMerge>
         </filter></defs>
         <g filter="url(#edge)" stroke="${ink}" stroke-linecap="round" stroke-linejoin="round">
-            ${mourning ? suit : neck}${group(`translate(${pose === "ready" || pose === "settings" ? -23 : pose === "feedback" ? -14 : 0} ${pose === "hello" ? 7 : pose === "rest" ? 14 : pose === "feedback" ? 8 : 0}) rotate(${tilt} 115 140)`,face)}${props(pose)}
+            ${mourning ? suit : neck}${group(`translate(${x} ${y}) rotate(${tilt} 115 140)`,face)}${prop}
         </g>
     </svg>`;
 }

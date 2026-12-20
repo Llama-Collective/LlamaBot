@@ -154,6 +154,7 @@ export async function designExamples(art = true) {
     const suggested = await panel();
     config.setConfig(C.PENDING_CHANGES, []);
     config.setConfig(C.AUTHORS, [{ type: AuthorType.Unknown, username: "Sol" }]);
+    const choosingChannel = await panel();
     config.setConfig(C.ARCHIVE_CHANNEL_ID, channel);
     const halfway = await panel();
     config.setConfig(C.STARTER_ZIPS, {
@@ -162,6 +163,7 @@ export async function designExamples(art = true) {
     config.setConfig(C.TAGS, [{ id: "1", name: "Indicator" }]);
     const uploaded = await panel();
     config.setConfig(C.IMAGES, [{ name: "preview.png", url: "https://example.invalid/preview.png", size: 15023 }] as never);
+    const choosingAttachments = await panel();
     config.setConfig(C.ATTACHMENTS, [
         {
             name: "indicator.litematic",
@@ -178,6 +180,7 @@ export async function designExamples(art = true) {
             creaSessions: [{ shape: "Light", timelines: 1, maxTick: 3 }],
         },
     ] as never);
+    const preparingDraft = await panel();
     drafted = true;
     const reviewers = ["Rae", "Fin"].map((username, i) => ({
         type: AuthorType.DiscordExternal as const,
@@ -525,7 +528,17 @@ export async function designExamples(art = true) {
     config.setConfig(C.CREA_RECORD, { id: "AAAAAAAAAAAAAAAAAAAAAA", people: 2, conversations: 1, timelines: 2, lastActivity: now });
     data["Crea · Assistant findings"] = await (await StarterEmbed.create(submission, undefined, {
         at: now, tried: "Switched the lever on and off.", observed: "The lamp lit at tick 4 and went dark at tick 19.",
-        next: "Move the lever to the other side.", tester: "Alex", revision: "1", conversation: "example",
+        outcome: "pass", tester: "Alex", revision: "1", conversation: "example",
+        files: [{ id: "100000000000000111", hash: "a".repeat(64), name: "indicator.litematic", changed: false }],
     })).payload(art);
+    data["Choosing a channel"] = choosingChannel;
+    data["Choosing attachments"] = choosingAttachments;
+    data["Preparing the draft"] = preparingDraft;
+    data["Empty review queue"] = await page(queuePage([], { filter: "all", number: 1 }, now, () => false), art);
+    config.setConfig(C.FEEDBACK, [{
+        id: "lever", kind: "question", text: "Can the lever go on the other side?",
+        authorId: me, messageId: "100000000000000116", addressedTo: "author", source: "person", state: "resolved", at: now,
+    }]);
+    data["Feedback resolved"] = await page(feedbackPage(submission), art);
     return data;
 }

@@ -19,11 +19,11 @@ const notices: Record<ActionState | "assignment", Pick<Page, "title" | "tone" | 
     retracted: { title: "Post retracted", tone: "muted", pose: "retracted" },
 };
 
-export function directNotice(state: ActionState | "assignment", text: string, url: string) {
+export function directNotice(state: ActionState | "assignment", text: string, url: string, viewer?: string) {
     return page({
         ...notices[state], description: text,
         controls: [buttons(new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel("Open submission"))],
-    }, true);
+    }, true, viewer);
 }
 
 /**
@@ -53,7 +53,7 @@ export async function tellPerson(
     const holder = submission.getGuildHolder();
     const user = await holder.getBot().client.users.fetch(userId).catch(() => null);
     if (user) {
-        const sent = await Notifier.send(category, user, await directNotice(category === "assignment" ? category : state, text, threadUrl(submission)))
+        const sent = await Notifier.send(category, user, await directNotice(category === "assignment" ? category : state, text, threadUrl(submission), userId))
             .then(() => true, () => false);
         if (sent) return "dm";
     }

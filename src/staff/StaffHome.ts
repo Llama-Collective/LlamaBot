@@ -51,7 +51,7 @@ export class StaffHomeButton implements Button<string> {
             return;
         }
         if (route === "home" || route === "import" && isFeatureOn(holder, "conversationSubmissions")) {
-            await interaction.editReply(await page(route === "home" ? staffHome(holder) : importGuide(), art));
+            await interaction.editReply(await page(route === "home" ? staffHome(holder) : importGuide(), art, interaction));
             return;
         }
         const task: Task | undefined = route === "queue" ? { action: "queue", filter: "all" } :

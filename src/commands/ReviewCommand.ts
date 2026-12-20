@@ -146,7 +146,7 @@ const brief: ReviewSubcommand = {
             rows, now, viewer: interaction.user.id, assignments: staff && isFeatureOn(holder, "editorAssignments"),
             staffTools: staff && isFeatureOn(holder, "staffAssistant"), guides: categories, charter: guides?.charter,
         });
-        await interaction.editReply(await renderPage(view, canIllustrate(interaction.appPermissions)));
+        await interaction.editReply(await renderPage(view, canIllustrate(interaction.appPermissions), interaction));
     },
 };
 

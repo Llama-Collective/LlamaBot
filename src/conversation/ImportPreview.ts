@@ -65,7 +65,7 @@ export function preview(session: Session, notice = "", ended = false): Page {
     const stop = action("cancel", "Cancel");
     if (!posts.length && !ended) {
         return {
-            title: "Which posts should I read?", pose: "curious", tone: "sand",
+            title: "Which posts should I read?", pose: "source", tone: "sand",
             description: "Mention me with a channel, a forum, message links or “this channel from the beginning”.",
             sections: notice ? [{ text: notice }] : [],
             controls: [buttons(help, stop)], footer: job.id,

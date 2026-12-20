@@ -97,7 +97,7 @@ export function jobPage(jobs: readonly Job[], member: GuildMember, filter: strin
 }
 
 export async function jobsMessage(holder: GuildHolder, member: GuildMember, filter: string, index: number, receipt?: string, art = false, room?:string) {
-    return page(jobPage(await visibleJobs(holder, member, filter, room), member, filter, index, receipt, !!room), art);
+    return page(jobPage(await visibleJobs(holder, member, filter, room), member, filter, index, receipt, !!room), art, member.id);
 }
 
 /** Show action buttons immediately. The public list is limited to jobs safe to discuss in this room. */

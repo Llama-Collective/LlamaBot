@@ -129,7 +129,7 @@ export async function archiveOperation(holder: GuildHolder, interaction: ToolInt
     const config = holder.getConfigManager();
     let text: string;
     switch (action) {
-        case "help": await interaction.editReply(await page(staffHome(holder), canIllustrate(interaction.appPermissions))); return;
+        case "help": await interaction.editReply(await page(staffHome(holder), canIllustrate(interaction.appPermissions), interaction)); return;
         case "settings": text = describeSettings(config); break;
         case "features": text = "**Enabled in this archive**\n" + allFeatures().filter(f => isFeatureOn(holder, f)).join(", "); break;
         case "charter": text = (await readGuides(holder)).charter || "No charter is set."; break;

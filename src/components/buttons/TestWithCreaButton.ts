@@ -88,7 +88,7 @@ export class TestWithCreaButton implements Button {
         const initial = creditLine(cachedTestingCredits(submission));
         const render = (line: string) => page(
             testingPage(grantLink(token), Math.floor(cutoff / 1000) + GRANT_LIFETIME_S, line),
-            canIllustrate(interaction.appPermissions)
+            canIllustrate(interaction.appPermissions), interaction
         );
         await interaction.reply(privateScreen(await render(initial)));
         // The personal link works immediately, even while the balance is still on its way.

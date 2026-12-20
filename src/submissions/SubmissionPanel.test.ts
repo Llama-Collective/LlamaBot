@@ -138,11 +138,12 @@ test("More upgrades only the stored open checklist, once, without re-posting or 
     cfg.setConfig(C.ON_HOLD, true);
     await refresh({ channel: withArt, embeds: updated.embeds, components: rows() });
     const held = JSON.parse(JSON.stringify(sent[3]));
-    assert.equal(held.embeds[0].thumbnail.url, "attachment://llamabot-hold.png");
+    const icon = held.embeds[0].thumbnail.url.slice("attachment://".length);
+    assert.match(icon, /^llamabot-(hold|pauseflag)\.png$/);
     const missing = { ...held.embeds[0], thumbnail: undefined };
     await refresh({ channel: withArt, embeds: [missing], components: rows() });
     assert.equal(sent.length, 5, "an existing held panel without art gains its icon when opened");
-    const echoedIcon = { ...missing, thumbnail: { url: "https://cdn.discordapp.com/attachments/1/2/llamabot-hold.png?ex=123" } };
+    const echoedIcon = { ...missing, thumbnail: { url: `https://cdn.discordapp.com/attachments/1/2/${icon}?ex=123` } };
     await refresh({ channel: withArt, embeds: [echoedIcon], components: rows() });
     assert.equal(sent.length, 5, "the Discord CDN URL refers to the same icon");
 });

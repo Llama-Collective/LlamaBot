@@ -1,4 +1,5 @@
 import { canIllustrate, card, clip, illustrate } from "../ui/Design.js";
+import { nextPose } from "../ui/LlamaChoice.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import {
     ActionRowBuilder, MessageFlags, StringSelectMenuBuilder, escapeMarkdown,
@@ -91,7 +92,7 @@ export async function showEditors(holder: GuildHolder, interaction: ToolInteract
         }
     }
     const embed = card(current ? "Manage editor" : "Assign editor", "blue", lines.join("\n"));
-    await interaction.editReply({ ...await illustrate(embed, "assignment", canIllustrate(interaction.appPermissions)), components });
+    await interaction.editReply({ ...await illustrate(embed, nextPose("assignment", interaction), canIllustrate(interaction.appPermissions)), components });
 }
 
 export class EditorButton implements Button<void> {

@@ -40,7 +40,7 @@ async function channelPage(message: Message<true>, view: Page) {
     const self = message.guild.members.me;
     const art = !!self && canIllustrate(message.channel.permissionsFor(self));
     const result = await Notifier.reply("command-output", message, {
-        ...(await page(view, art)),
+        ...(await page(view, art, message)),
         flags: [MessageFlags.IsComponentsV2, MessageFlags.SuppressNotifications],
     });
     return result.id;

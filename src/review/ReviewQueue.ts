@@ -6,7 +6,7 @@ import { answerEphemeral } from "../interaction/Reply.js";
 import { beginTool, type ToolInteraction } from "../interaction/ToolInput.js";
 import type { Button } from "../interface/Button.js";
 import { isEditor, isEndorser } from "../permissions/Permissions.js";
-import { button, buttons, clip, count, page, type Page } from "../ui/Design.js";
+import { button, buttons, canIllustrate, clip, count, page, type Page } from "../ui/Design.js";
 import { isStaff } from "./BoardMessage.js";
 import { collectRows } from "./BoardRows.js";
 import { renderBoardSections } from "./BoardSections.js";
@@ -51,6 +51,7 @@ export function queuePage(
     const title = titles[filter] + (category ? `  ·  ${category}` : "");
     return {
         title,
+        pose: shown.length ? "queue" : "clear",
         tone: shown.some((row) => isStuck(row, now)) ? "waiting" : "teal",
         description: [
             receipt,
@@ -119,7 +120,7 @@ export async function showQueue(holder: GuildHolder, interaction: ToolInteractio
         (row) => enabled && !authors.get(row.id)?.includes(interaction.user.id),
         section
     );
-    await interaction.editReply(await page(screen));
+    await interaction.editReply(await page(screen, canIllustrate(interaction.appPermissions), interaction));
 }
 
 export class ReviewQueueButton implements Button<string> {

@@ -43,7 +43,7 @@ export function feedbackPage(submission: Submission, requested = 0, now = Date.n
     if (index > 0) nav.push(button(FeedbackIds.list.write(index - 1), "Previous"));
     if (index + 1 < pages) nav.push(button(FeedbackIds.list.write(index + 1), "Next"));
     return {
-        title: open ? `Feedback · ${open} open` : "All feedback addressed", tone: open ? "teal" : "ready", pose: "feedback",
+        title: open ? `Feedback · ${open} open` : "All feedback addressed", tone: open ? "teal" : "ready", pose: open ? "feedback" : "resolved",
         sections: chunks[index],
         controls: nav.length ? [buttons(...nav)] : [],
         footer: pages > 1 ? `Page ${index + 1} of ${pages}` : undefined,
@@ -51,7 +51,7 @@ export function feedbackPage(submission: Submission, requested = 0, now = Date.n
 }
 
 async function redraw(interaction: ButtonInteraction, submission: Submission, index: number) {
-    await interaction.update(replacePage(await page(feedbackPage(submission, index), canIllustrate(interaction.appPermissions)), interaction.message));
+    await interaction.update(replacePage(await page(feedbackPage(submission, index), canIllustrate(interaction.appPermissions), interaction), interaction.message));
 }
 
 async function involved(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<Submission | null> {

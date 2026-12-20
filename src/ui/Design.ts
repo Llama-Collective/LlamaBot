@@ -18,6 +18,7 @@ import { MAX_DISPLAY_TEXT, MAX_COMPONENTS, splitText } from "../review/MessagePa
 import { BUTTON_LABEL, BUTTONS_PER_ROW, checkText, CUSTOM_ID, requireLimit } from "./DiscordLimits.js";
 import { truncateStringWithEllipsis } from "../utils/StringUtils.js";
 import { illustrations, llamaFilename, llamaIcon, type Pose } from "./Llama.js";
+import { nextPose, type LlamaTheme, type Visit } from "./LlamaChoice.js";
 
 import { color, type Tone } from "./Colors.js";
 export { color, type Tone };
@@ -37,7 +38,7 @@ export type Page = {
     context?: string;
     description?: string;
     tone?: Tone;
-    pose?: Pose;
+    pose?: LlamaTheme;
     sections?: Section[];
     footer?: string;
     controls?: Controls[];
@@ -60,8 +61,7 @@ export function canIllustrate(permissions: Permissions): boolean {
 }
 
 /** A missing thumbnail is always preferable to losing a control or a response. */
-async function icon(pose: Pose | undefined, show: boolean) {
-    if (!pose || !show) return;
+async function icon(pose: Pose) {
     const bytes = await llamaIcon(pose).catch(() => null);
     if (!bytes) return;
     const name = llamaFilename(pose);
@@ -75,7 +75,7 @@ async function icon(pose: Pose | undefined, show: boolean) {
 
 /** A standard embed is used on messages that must remain editable by older Discord handlers. */
 export async function illustrate(embed: EmbedBuilder, pose: Pose | undefined, show: boolean) {
-    const art = await icon(pose, show);
+    const art = show && pose ? await icon(pose) : undefined;
     if (art) embed.setThumbnail(art.url);
     return { embeds: [embed], files: art ? [art.file] : [], attachments: [] as [], allowedMentions: silent };
 }
@@ -133,7 +133,7 @@ const divider = () => new SeparatorBuilder().setDivider(true);
  * Native sections give the action a visual owner even when the text wraps on mobile. Reserve
  * space for footers and controls independently of any long, member-written content.
  */
-export async function page(model: Page, showArt = false) {
+export async function page(model: Page, showArt = false, visit?: Visit) {
     const container = new ContainerBuilder().setAccentColor(color[model.tone ?? "teal"]);
     const sections = (model.sections ?? []).filter((section) => section.text || section.label);
     const footer = model.footer && clip(model.footer, 260);
@@ -146,7 +146,8 @@ export async function page(model: Page, showArt = false) {
         sections.reduce((total, s) => total + (s.action ? 3 : 1) + rowCost(s.controls), 0) +
         (model.controls ?? []).reduce((total, row) => total + rowCost(row), 0);
     requireLimit(required <= MAX_COMPONENTS, "This page has too many controls. Choose a smaller group.");
-    const art = await icon(model.pose, showArt && required + 2 <= MAX_COMPONENTS);
+    const art = model.pose && showArt && required + 2 <= MAX_COMPONENTS
+        ? await icon(nextPose(model.pose, visit)) : undefined;
     let room = MAX_COMPONENTS - required - (art ? 2 : 0);
     const header = [
         model.context && `-# ${clip(model.context, 90)}`,
@@ -204,7 +205,7 @@ export const privateScreen = (screen: Screen) => ({
 
 /** Use a follow-up when a menu reset or another private response already acknowledged the interaction. */
 export async function sendPrivatePage(interaction: RepliableInteraction, model: Page) {
-    const payload = privateScreen(await page(model, canIllustrate(interaction.appPermissions)));
+    const payload = privateScreen(await page(model, canIllustrate(interaction.appPermissions), interaction));
     if (interaction.replied || interaction.deferred) await interaction.followUp(payload);
     else await interaction.reply(payload);
 }

@@ -265,7 +265,7 @@ export async function handleImport(holder: GuildHolder, message: Message<true>, 
     let session = lookup(holder, message.channelId, message.author.id);
     let progress = session?.output;
     const update: Update = async payload => {
-        const view = await page(payload, artAllowed(message));
+        const view = await page(payload, artAllowed(message), message);
         if (progress) await editMessage(progress, view);
         else progress = await Notifier.reply("command-output", message, {
             ...view, flags: [MessageFlags.IsComponentsV2, MessageFlags.SuppressNotifications],
@@ -323,7 +323,7 @@ export class ImportButton implements Button<string> {
         }
         if (action === "help") {
             if (!await freshStaff(holder, interaction.user.id)) return answerEphemeral(interaction, "Staff access required.");
-            await interaction.reply(privateScreen(await page(importGuide(), canIllustrate(interaction.appPermissions))));
+            await interaction.reply(privateScreen(await page(importGuide(), canIllustrate(interaction.appPermissions), interaction)));
             return;
         }
         session.busy = true;
@@ -338,7 +338,7 @@ export class ImportButton implements Button<string> {
             }
             const step: Step = action === "cancel" ? { kind: "cancel" } : action === "create" ? { kind: "create", spec: "page" } :
                 { kind: "page", move: action === "next" ? "next" : "previous" };
-            await exchange(session, command, "", step, async payload => { await interaction.editReply(await page(payload, canIllustrate(interaction.appPermissions))); });
+            await exchange(session, command, "", step, async payload => { await interaction.editReply(await page(payload, canIllustrate(interaction.appPermissions), interaction)); });
         } finally {
             session.busy = false;
         }

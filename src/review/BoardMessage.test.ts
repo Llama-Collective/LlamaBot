@@ -118,7 +118,8 @@ test("the shared board fits two waiting reviews with no repeated instructions or
     assert.equal(cards[0].url, review(3).url);
     assert.match(cards[0].description!, /1 endorsement left.*4h/);
     assert.doesNotMatch(cards[0].description!, /then the author|No editor assigned|\/review/);
-    assert.ok(embed.thumbnail?.url.includes("board.png"));
+    assert.match(embed.thumbnail!.url, /^attachment:\/\/llamabot-(board|pins|ledger)\.png$/);
+    assert.equal(embed.thumbnail!.url, "attachment://" + result.files[0].name);
     assert.equal(result.files.length, 1);
     assert.deepEqual(result.allowedMentions.parse, []);
     assert.equal(result.components.length, 2);
@@ -141,6 +142,18 @@ test("the shared board fits two waiting reviews with no repeated instructions or
     assert.equal(quiet.embeds[0].toJSON().thumbnail, undefined);
     assert.equal(quiet.components[0].components.length, 1);
     assert.deepEqual(quiet.attachments, []);
+});
+
+test("the board changes art for overdue and empty queues, and rotates once a day", async () => {
+    const day = 86_400_000;
+    const start = Math.floor(now / day) * day;
+    const icon = async (rows: BoardRow[], at = start) => (await boardCard(rows, at, [], options)).files[0].name;
+    const active = [{ ...review(0), waitingSince: start - day }];
+    const first = await icon(active);
+    assert.equal(await icon(active, start + day - 1), first);
+    assert.notEqual(await icon(active, start + day), first);
+    assert.match((await icon([{ ...review(0), waitingSince: start - 9 * day }]))!, /^llamabot-(alarm|bell)\.png$/);
+    assert.match((await icon([]))!, /^llamabot-(chalk|shades)\.png$/);
 });
 
 test("a busy board keeps priority order, complete links, a remaining count, decisions and actionable maintenance", async () => {

@@ -115,6 +115,7 @@ export function reviewDetails(submission: Submission, extras: PanelExtras, acces
     }
     return {
         title: "Post tools",
+        pose: "tools",
         sections,
         description: !sections.length ? "There are no other actions available to you yet." : undefined,
     };
@@ -144,7 +145,7 @@ export class ReviewDetailsButton implements Button<void> {
             staff: isAdmin(interaction) || isModerator(interaction) || isEditor(interaction, holder),
         };
         const render = (credits?: TestingCredits | null) =>
-            page(reviewDetails(submission, extras, access, credits), canIllustrate(interaction.appPermissions));
+            page(reviewDetails(submission, extras, access, credits), canIllustrate(interaction.appPermissions), interaction);
         const initial = cachedTestingCredits(submission);
         const sent = await interaction.editReply(await render(initial));
         if (refresh) {

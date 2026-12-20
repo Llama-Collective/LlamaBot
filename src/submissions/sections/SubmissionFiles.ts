@@ -130,6 +130,6 @@ export class SubmissionFilesButton implements Button<string> {
         if (value === "open") await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         else await interaction.deferUpdate();
         const position = /^\d{1,4}$/.test(value) ? Number(value) : 0;
-        await interaction.editReply(await page(await submissionFilesPage(submission, position), canIllustrate(interaction.appPermissions)));
+        await interaction.editReply(await page(await submissionFilesPage(submission, position), canIllustrate(interaction.appPermissions), interaction));
     }
 }

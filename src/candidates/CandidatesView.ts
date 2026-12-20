@@ -1,7 +1,7 @@
 import { prepareReviewEdit } from "../review/ReviewChange.js";
 import fs from "fs/promises";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, type ButtonInteraction, type MessageActionRowComponentBuilder, type RepliableInteraction, type StringSelectMenuInteraction } from "discord.js";
-import { button, buttons, count, page, replacePage, sendPrivatePage, type Page } from "../ui/Design.js";
+import { button, buttons, canIllustrate, count, page, replacePage, sendPrivatePage, type Page } from "../ui/Design.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { canEditSubmission } from "../permissions/Permissions.js";
 import type { Attachment } from "../submissions/Attachment.js";
@@ -94,6 +94,7 @@ export function candidatesView(submission: Submission, where: CandidatesWhere, m
     const title = list.length ? `${count(list.length, "file")} to review` : fromThread ? "No files waiting" : "Upload reviewed";
     return {
         title, description: notice, tone: shown.length ? "teal" : "muted",
+        pose: shown.length ? "uploads" : undefined,
         sections: shown.map(candidate => {
             const edit = mayEdit && candidate.state === "open";
             const targets = edit ? replaceTargets(candidate.kind, candidate.name, postFilesFor(submission, goesToImages(candidate.kind))) : [];
@@ -130,7 +131,7 @@ export async function showMessageCandidates(interaction: RepliableInteraction, s
 /** Redraws the list in the message the person pressed in. */
 export async function redraw(interaction: CandidateInteraction, submission: Submission, where: CandidatesWhere, notice?: string): Promise<void> {
     const view = candidatesView(submission, where, canEditSubmission(interaction, submission), notice);
-    const message = replacePage(await page(view), interaction.message);
+    const message = replacePage(await page(view, canIllustrate(interaction.appPermissions), interaction), interaction.message);
     if (interaction.deferred || interaction.replied) await interaction.editReply(message);
     else await interaction.update(message);
 }
