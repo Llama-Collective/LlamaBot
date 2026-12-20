@@ -27,6 +27,7 @@ export type CreaRecordState = {
 export type CreaFinding = {
     readonly at: number;
     readonly tried: string;
+    readonly supersededBy?: { readonly conversation: string; readonly at: number };
     readonly observed: string;
     readonly next?: string;
     readonly outcome?: "pass" | "fail" | "mixed" | "invalid";
@@ -58,13 +59,20 @@ function safeLine(s: unknown, limit = 180): s is string {
 
 function finding(input: unknown): CreaFinding | undefined {
     if (!input || typeof input !== "object") return;
-    const { at, tried, observed, next, outcome, conversation, revision, tester, files } = input as Record<string, unknown>;
+    const { at, tried, observed, next, outcome, conversation, revision, tester, files, supersededBy } = input as Record<string, unknown>;
     if (!count(at) || !safeLine(tried) || !safeLine(observed) || (next !== undefined && !safeLine(next)) ||
         (outcome !== undefined && outcome !== "pass" && outcome !== "fail" && outcome !== "mixed" && outcome !== "invalid") ||
         typeof conversation !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(conversation) ||
         !(revision === null || (typeof revision === "string" && snowflake.test(revision)))) return;
+    let replacement: CreaFinding["supersededBy"];
+    if (supersededBy !== undefined) {
+        if (!supersededBy || typeof supersededBy !== "object") return;
+        const target = supersededBy as Record<string, unknown>;
+        if (!count(target.at) || target.at <= at || typeof target.conversation !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(target.conversation)) return;
+        replacement = { conversation: target.conversation, at: target.at };
+    }
     const used = testedFiles(files);
-    return { at, tried: tried.trim(), observed: observed.trim(), ...(typeof next === "string" ? { next: next.trim() } : {}), ...(used && { files: used }),
+    return { at, ...(replacement && { supersededBy: replacement }), tried: tried.trim(), observed: observed.trim(), ...(typeof next === "string" ? { next: next.trim() } : {}), ...(used && { files: used }),
         ...(outcome ? { outcome } : {}), conversation,
         revision, tester: safeLine(tester, 64) ? tester.trim() : "Tester" };
 }
@@ -83,12 +91,13 @@ export function findingEmbed(summary: CreaRecordState, check: CreaFinding, draft
     const { label, tone } = findingAppearance(check.outcome);
     const detail = testFileDetail(check.files);
     const older = !draft || check.revision !== draft;
-    return card(`Crea finding · ${label}${detail?.outdated ? " · Potentially outdated" : ""}`, detail?.outdated ? "waiting" : tone,
+    return card(`Crea finding · ${label}${check.supersededBy ? " · Superseded" : detail?.outdated ? " · Potentially outdated" : ""}`, check.supersededBy ? "muted" : detail?.outdated ? "waiting" : tone,
         `${escapeMarkdown(check.tester)}${older && !detail?.outdated ? " · Earlier draft" : ""}`)
         .addFields(
             { name: "Tried", value: escapeMarkdown(check.tried) },
             { name: "Observed", value: escapeMarkdown(check.observed) },
             ...(detail ? [{ name: detail.label, value: detail.text }] : []),
+            ...(check.supersededBy ? [{ name: "Superseded", value: `[View newer result](<${recordLink(summary.id, check.supersededBy)}>)` }] : []),
             { name: "Evidence", value: `[View test](<${recordLink(summary.id, check)}>)` },
         );
 }
@@ -103,7 +112,7 @@ export function recordStateOf(answer: unknown): Snapshot | null {
     const check = people && conversations && finding(latest);
     const files = testedFiles((summary as Record<string, unknown>).files);
     return { id: recordId, people, conversations, lastActivity, ...(files && { files }), ...(count(timelines) ? { timelines } : {}),
-        ...(check ? { latest: check } : {}), ...(people && conversations && Array.isArray(recent)
+        ...(check && !check.supersededBy ? { latest: check } : {}), ...(people && conversations && Array.isArray(recent)
             ? { recent: recent.slice(0, 32).map(finding).filter((value): value is CreaFinding => !!value) } : {}) };
 }
 
@@ -245,9 +254,10 @@ async function announceFindings(submission: Submission, summary: CreaRecordState
     const pending = findings.flatMap(original => {
         const id = findingId(summary, original);
         const files = compareTestFiles(original.files, selected);
-        const stamp = createHash("sha256").update(JSON.stringify(testFileDetail(files) ?? null)).digest("hex").slice(0, 24);
+        const detail = testFileDetail(files) ?? null;
+        const stamp = createHash("sha256").update(JSON.stringify(original.supersededBy ? [detail, original.supersededBy] : detail)).digest("hex").slice(0, 24);
         const old = notices[id];
-        if (seen.has(id) && (!old || !files?.length || old.stamp === stamp || original.outcome === "invalid")) return [];
+        if (seen.has(id) && (!old || old.stamp === stamp || original.outcome === "invalid")) return [];
         return [{ id, check: { ...original, files }, stamp }];
     });
     if (!pending.length) return;
@@ -276,7 +286,7 @@ async function announceFindings(submission: Submission, summary: CreaRecordState
             }
             continue;
         }
-        if (check.outcome !== "invalid" && routeNotice(submission.getGuildHolder(), "crea-finding", submission.getId(), isThreadQuiet(submission)) === "post") {
+        if (!check.supersededBy && check.outcome !== "invalid" && routeNotice(submission.getGuildHolder(), "crea-finding", submission.getId(), isThreadQuiet(submission)) === "post") {
             if (thread.archived) await thread.setArchived(false);
             if (!thread.isSendable()) return;
             const sent = await Notifier.send("crea-finding", thread, {

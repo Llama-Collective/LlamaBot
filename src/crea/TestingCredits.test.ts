@@ -329,6 +329,51 @@ test("a replacement and restoration amend the original evidence embed without a 
     assert.deepEqual(edits[1], sent[0]);
 });
 
+test("a corrected mixed outcome amends its own notice once and only posts the new result", async t => {
+    const { holder, cfg, submission } = fixture();
+    cfg.setConfig(C.STATUS_MESSAGE_ID, "150000000000000009");
+    cfg.setConfig(C.CREA_FINDINGS_SEEN, []);
+    const bot = "150000000000000005";
+    const posted: APIEmbed[] = [], edited: APIEmbed[] = [];
+    const original = { id: "150000000000000006", channelId: room, author: { id: bot }, webhookId: null, embeds: [] as APIEmbed[],
+        edit: async ({embeds, allowedMentions}: {embeds: APIEmbed[]; allowedMentions: unknown}) => {
+            assert.deepEqual(allowedMentions, { parse: [] });
+            original.embeds = embeds;
+            edited.push(embeds[0]);
+        } };
+    const thread = { id: room, client: { user: { id: bot } }, archived: false, locked: false, isSendable: () => true,
+        send: async ({embeds}: {embeds: APIEmbed[]}) => {
+            posted.push(embeds[0]);
+            if (posted.length > 1) return { id: "150000000000000007" };
+            original.embeds = embeds;
+            return original;
+        },
+        messages: { fetch: async ({message}: {message: string}) => message === original.id ? original : null } };
+    Object.assign(submission, { run: withoutPanelRedraw(), save: async () => {}, getSubmissionChannel: async () => thread });
+    const mixed = { conversation: "lamp", at: Date.now(), tried: "Both sides", observed: "One side lit", tester: "Ava",
+        revision: "150000000000000003", outcome: "mixed" };
+    const pass = { ...mixed, at: mixed.at + 2, outcome: "pass", observed: "Both sides lit" };
+    const supersededBy = { conversation: pass.conversation, at: pass.at };
+    const invalid = { ...mixed, at: mixed.at + 1, outcome: "invalid", supersededBy };
+    let corrected = false;
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const data = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
+        const recent = corrected ? [pass, invalid, { ...mixed, supersededBy }] : [mixed];
+        return Response.json(data.kind === "balance" ? shared : { recordId: "A".repeat(22), summary: {
+            people: 1, conversations: 1, lastActivity: recent[0].at, latest: recent[0], recent,
+        } });
+    });
+    await refreshCreaRecord(holder, room, true);
+    corrected = true;
+    await refreshCreaRecord(holder, room, true);
+    await refreshCreaRecord(holder, room, true);
+    assert.deepEqual(posted.map(embed => embed.title), ["Crea finding · Mixed", "Crea finding · Pass"]);
+    assert.deepEqual(edited.map(embed => embed.title), ["Crea finding · Mixed · Superseded"]);
+    const field = (name: string) => edited[0].fields?.find(item => item.name === name)?.value;
+    assert.ok(field("Evidence")?.includes("t=" + mixed.at));
+    assert.ok(field("Superseded")?.includes("t=" + pass.at));
+});
+
 test("a durable file edit refreshes Crea outside the submission queue without waiting for another test", async t => {
     const { holder } = fixture();
     const { Submission } = await import("../submissions/Submission.js");

@@ -140,3 +140,19 @@ test("file warnings survive tight budgets and malformed filenames cannot inject 
         assert.ok(field.value.length <= 1024 && field.value.length + field.name.length <= room);
     }
 });
+
+test("a superseded finding keeps the original evidence link and points to the correction", () => {
+    const target = { conversation: "updated", at: check.at + 1 };
+    const old = { ...check, outcome: "mixed", supersededBy: target };
+    const updated = { ...check, ...target, outcome: "pass" };
+    const snapshot = recordStateOf({ recordId: ID, summary: { ...summary, recent: [updated, old], latest: updated } })!;
+    assert.equal(snapshot.latest?.outcome, "pass");
+    const embed = findingEmbed(snapshot, snapshot.recent![1], check.revision).toJSON();
+    assert.equal(embed.title, "Crea finding · Mixed · Superseded");
+    assert.ok(embed.fields?.find(f => f.name === "Evidence")?.value.includes(recordLink(ID, check)));
+    assert.ok(embed.fields?.find(f => f.name === "Superseded")?.value.includes(recordLink(ID, target)));
+    const malformed = [ { ...target, at: check.at }, { ...target, conversation: "https://example.org/<@123>" } ];
+    const refused = recordStateOf({ recordId: ID, summary: { ...summary, latest: old, recent: malformed.map(supersededBy => ({ ...old, supersededBy })) } })!;
+    assert.equal(refused.latest, undefined);
+    assert.deepEqual(refused.recent, []);
+});
