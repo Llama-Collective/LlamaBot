@@ -47,8 +47,15 @@ export function schedulePanelRedraw(submission: Submission, needsEdit?: (message
     }).catch(error => console.error("Failed to redraw the panel:", error));
 }
 
+/** A message or an edit control is not a read receipt for an assignee. */
+export function incidentalLook(submission: Submission, userId: Snowflake) {
+    if (isFeatureOn(submission.getGuildHolder(), "editorAssignments") &&
+        submission.getConfigManager().getConfig(SubmissionConfigs.ASSIGNED_EDITOR) === userId) return;
+    recordLook(submission, userId);
+}
+
 onSubmissionMessage("panel-last-looked", async (submission, message) => {
     if (!isFeatureOn(submission.getGuildHolder(), "panel")) return;
     if (message.author.bot) return;
-    recordLook(submission, message.author.id);
+    incidentalLook(submission, message.author.id);
 });

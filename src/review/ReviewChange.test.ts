@@ -274,3 +274,33 @@ test("long and mixed upload notices prefer new downloads and never split a URL o
     await huge();
     assert.equal(sent[2].content, "<@" + by + "> added `20.zip`.");
 });
+test("the assigned editor's private return card survives unrelated clicks and failed delivery, then expands once", async () => {
+    const {editorCatchUp, detailStart, acknowledgeDetails} = await import("./EditorCatchUp.js");
+    const {incidentalLook} = await import("../submissions/sections/LastLooked.js");
+    const {GuildConfigs} = await import("../config/GuildConfigs.js");
+    const {holder, cfg, sub, order} = fixture();
+    Object.assign(sub, {run: async () => {}});
+    holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, ["panel", "editorAssignments", "messageMenu"]);
+    cfg.setConfig(C.ASSIGNED_EDITOR, by);
+    const previous = {at: 100, revisionId: "current"};
+    cfg.setConfig(C.LAST_LOOKED, {[by]: previous});
+    cfg.setConfig(C.REVIEW_CHANGE, {at: 250, by: null, messageId, subject: "Files", summary: "replaced the sorter"});
+    cfg.setConfig(C.FEEDBACK, [{id: "item", kind: "question", authorId: by, messageId, source: "person", text: "Version?",
+        state: "open", at: 210, addressedTo: "author"}]);
+    incidentalLook(sub, by);
+    assert.equal(editorCatchUp(sub, "other"), undefined);
+    const response = editorCatchUp(sub, by, 300);
+    assert.match(response!.text, /Since you looked[\s\S]*replaced the sorter[\s\S]*1 new feedback/);
+    assert.ok(response!.text.includes("/" + room + "/" + messageId));
+    assert.deepEqual(cfg.getConfig(C.LAST_LOOKED)[by], previous);
+    assert.deepEqual(order, []);
+    const retry = editorCatchUp(sub, by, 305);
+    await retry!.delivered();
+    await response!.delivered();
+    assert.deepEqual(order, ["saved"]);
+    assert.equal(cfg.getConfig(C.LAST_LOOKED)[by].at, 305);
+    assert.equal(editorCatchUp(sub, by, 309), undefined);
+    assert.equal(detailStart(sub, by, 310)?.at, 100);
+    acknowledgeDetails(sub, by);
+    assert.ok(detailStart(sub, by)!.at > 305);
+});

@@ -28,6 +28,7 @@ export type BoardRow = {
         files?: string;
         draft?: string;
         checklist?: string;
+        testing?: {record: string; outcomes: string};
         change?: { subject: string; at: number; url?: string };
     };
     /** The draft and assignment state offered in the private queue's claim menu. */

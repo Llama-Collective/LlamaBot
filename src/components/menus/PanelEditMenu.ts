@@ -12,7 +12,7 @@ import { canEditSubmission } from "../../permissions/Permissions.js";
 import type { Submission } from "../../submissions/Submission.js";
 import { SubmissionStatus } from "../../submissions/SubmissionStatus.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
-import { recordLook } from "../../submissions/sections/LastLooked.js";
+import { incidentalLook } from "../../submissions/sections/LastLooked.js";
 import { PanelIds } from "../../submissions/sections/PanelIds.js";
 import { panelSubmission } from "../../submissions/sections/PanelViews.js";
 import { EditRevisionModal } from "../modals/EditRevisionModal.js";
@@ -93,7 +93,7 @@ export class PanelEditMenu implements Menu {
             await answerEphemeral(interaction, "That editing option is no longer available. Open More again.");
             return;
         }
-        recordLook(submission, interaction.user.id);
+        incidentalLook(submission, interaction.user.id);
         const draft = await submission.getRevisionsManager().getDraft();
         if (!draft) return answerEphemeral(interaction, "The current draft is unavailable.");
         await interaction.showModal(new EditRevisionModal().getBuilder(holder, draft));
@@ -104,7 +104,7 @@ export class PanelEditMenu implements Menu {
         if (choice === "text") return PanelEditMenu.editText(guildHolder, interaction);
         const submission = await panelSubmission(guildHolder, interaction);
         if (!submission) return;
-        recordLook(submission, interaction.user.id);
+        incidentalLook(submission, interaction.user.id);
         // Checked again: the menu may be older than a change of roles or settings.
         if (!PanelEditMenu.options(guildHolder, interaction, submission).some(option => option.value === choice)) {
             await answerEphemeral(interaction, "You cannot use that here now.");

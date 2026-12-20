@@ -168,3 +168,46 @@ test("a superseded finding keeps the original evidence link and points to the co
     assert.equal(refused.latest, undefined);
     assert.deepEqual(refused.recent, []);
 });
+const totals = {pass: 41, fail: 1, mixed: 2, unrated: 0, invalid: 1, changed: 3, superseded: 9, untested: 1, unknown: 0};
+
+test("current outcomes and the highest-priority finding are independent of the notification window", () => {
+    const latest = {...check, outcome: "pass"};
+    const featured = {...check, outcome: "fail", branch: 123, observed: "Power stopped after one tick."};
+    const state = recordStateOf({recordId: ID, summary: {...summary, counts: totals, latest, featured, recent: [latest]}})!;
+    assert.deepEqual(state.counts, totals);
+    assert.equal(state.featured?.observed, featured.observed);
+    const field = testingField(state, state.featured, check.revision, 1024)!;
+    assert.equal(field.name, "Crea testing · 1 failed · 2 mixed · 41 passed · 3 outdated");
+    assert.match(field.value, /Power stopped.*\n1 file without findings/);
+    assert.ok(!sameRecordState(state, {...state, counts: {...totals, pass: 42}}));
+    for (const value of [null, -1, "2", 1.5, NaN, 1e16]) {
+        const malformed = recordStateOf({recordId: ID, summary: {...summary, counts: {...totals, mixed: value}, latest, featured: {...featured, branch: value}}})!;
+        assert.equal(malformed.counts, undefined);
+        assert.equal(malformed.featured?.branch, undefined);
+        assert.equal(malformed.latest?.outcome, "pass");
+    }
+});
+
+test("only current failed findings get feedback and only a known branch gets a detached Crea link", async () => {
+    const state = {id: ID, ...summary};
+    const fail = {...check, outcome: "fail" as const, branch: 0};
+    const links = async (row: Parameters<typeof findingMessage>[1], enabled = true) => {
+        const answer = await findingMessage(state, row, check.revision, false, enabled);
+        return answer.components.flatMap(buttons => buttons.toJSON().components);
+    };
+    const actions = await links(fail);
+    assert.deepEqual(actions.map(b => "label" in b && b.label), ["Open in Crea", "Add to feedback"]);
+    const link = new URL("url" in actions[0] ? actions[0].url : "");
+    assert.equal(link.search, "?testCopy=1");
+    assert.equal(link.hash, "#r=" + ID + "&branch=0&c=" + check.conversation + "&t=" + check.at);
+    assert.doesNotMatch(link.href, /grant|token|session=/);
+    const feedback = "custom_id" in actions[1] && actions[1].custom_id;
+    assert.ok(feedback && /^crea-feedback\|[a-f0-9]{24}$/.test(feedback));
+    assert.equal((await links({...fail, branch: undefined})).length, 1);
+    assert.equal((await links(fail, false)).length, 1);
+    for (const disabled of [{...fail, outcome: "pass" as const}, {...fail, outcome: "mixed" as const},
+        {...fail, supersededBy: {at: fail.at + 1, conversation: "new"}},
+        {...fail, files: [{id: "old", name: "a.litematic", hash: "0".repeat(64), changed: true}]}]) {
+        assert.deepEqual((await links(disabled)).map(b => "label" in b && b.label), ["Open in Crea"]);
+    }
+});

@@ -1,5 +1,6 @@
 import { ButtonBuilder, MessageFlags, type ButtonInteraction } from "discord.js";
 import { dismissOldBotRequests } from "../../agent/FeedbackAccess.js";
+import { editorCatchUp } from "../../review/EditorCatchUp.js";
 import { markBoardDirty } from "../../review/BoardMessage.js";
 import { bare } from "../../components/CustomIds.js";
 import { PanelTextButton } from "../../components/buttons/PanelEditButton.js";
@@ -144,10 +145,15 @@ export class ReviewDetailsButton implements Button<void> {
             publish: canPublishSubmission(interaction, submission),
             staff: isAdmin(interaction) || isModerator(interaction) || isEditor(interaction, holder),
         };
-        const render = (credits?: TestingCredits | null) =>
-            page(reviewDetails(submission, extras, access, credits), canIllustrate(interaction.appPermissions), interaction);
+        const brief = access.staff && editorCatchUp(submission, interaction.user.id);
+        const render = (credits?: TestingCredits | null) => {
+            const model = reviewDetails(submission, extras, access, credits);
+            if (brief) model.description = brief.text;
+            return page(model, canIllustrate(interaction.appPermissions), interaction);
+        };
         const initial = cachedTestingCredits(submission);
         const sent = await interaction.editReply(await render(initial));
+        if (brief) await brief.delivered();
         if (refresh) {
             // A slow credit lookup must never replace a menu the user already opened.
             const version = sent.editedTimestamp;

@@ -3,7 +3,10 @@ import type { GuildHolder } from "../../GuildHolder.js";
 import type { Button } from "../../interface/Button.js";
 import { RevisionEmbed } from "../../embed/RevisionEmbed.js";
 import { answerEphemeral } from "../../interaction/Reply.js";
-import { recordLook } from "../../submissions/sections/LastLooked.js";
+import { incidentalLook } from "../../submissions/sections/LastLooked.js";
+import {editorCatchUp} from "../../review/EditorCatchUp.js";
+import {isStaff} from "../../review/BoardMessage.js";
+import {card} from "../../ui/Design.js";
 import { PanelIds } from "../../submissions/sections/PanelIds.js";
 import { panelSubmission, sendEmbeds } from "../../submissions/sections/PanelViews.js";
 
@@ -22,7 +25,7 @@ export class PanelViewButton implements Button {
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
         const submission = await panelSubmission(guildHolder, interaction);
         if (!submission) return;
-        recordLook(submission, interaction.user.id);
+
         const current = submission.getRevisionsManager().getCurrentRevision();
         const revision = current ? await submission.getRevisionsManager().getRevisionById(current.id) : null;
         if (!revision) {
@@ -32,6 +35,9 @@ export class PanelViewButton implements Button {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         // The draft's own buttons are left off: they act on the draft's messages in the thread.
         const { embeds } = await RevisionEmbed.render(submission, revision);
-        await sendEmbeds(interaction, embeds);
+        const brief = isStaff(interaction, guildHolder) && editorCatchUp(submission, interaction.user.id);
+        await sendEmbeds(interaction, brief ? [card("Review", "teal", brief.text), ...embeds] : embeds);
+        if (brief) await brief.delivered();
+        else incidentalLook(submission, interaction.user.id);
     }
 }

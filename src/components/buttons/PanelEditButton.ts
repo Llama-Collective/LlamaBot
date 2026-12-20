@@ -2,7 +2,7 @@ import { ButtonBuilder, ButtonInteraction, ButtonStyle, MessageFlags } from "dis
 import type { GuildHolder } from "../../GuildHolder.js";
 import type { Button } from "../../interface/Button.js";
 import { answerEphemeral } from "../../interaction/Reply.js";
-import { recordLook } from "../../submissions/sections/LastLooked.js";
+import { incidentalLook } from "../../submissions/sections/LastLooked.js";
 import { PanelIds } from "../../submissions/sections/PanelIds.js";
 import { panelSubmission } from "../../submissions/sections/PanelViews.js";
 import { PanelEditMenu } from "../menus/PanelEditMenu.js";
@@ -39,7 +39,7 @@ export class PanelEditButton implements Button {
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
         const submission = await panelSubmission(guildHolder, interaction);
         if (!submission) return;
-        recordLook(submission, interaction.user.id);
+        incidentalLook(submission, interaction.user.id);
         const row = PanelEditMenu.row(guildHolder, interaction, submission);
         if (!row) {
             await answerEphemeral(interaction, "Only the post's authors and the archive's staff can edit it.");

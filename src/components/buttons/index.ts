@@ -1,3 +1,4 @@
+import { FindingFeedbackButton } from "../../crea/FindingFeedback.js";
 import { PickerPageButton } from "./PickerPageButton.js";
 import { ReviewQueueButton } from "../../review/ReviewQueue.js";
 import { SubmissionFilesButton } from "../../submissions/sections/SubmissionFiles.js";
@@ -82,6 +83,7 @@ export function getButtons() {
         new AddAuthorButton(),
         new PublishButton(),
         new TestWithCreaButton(),
+        new FindingFeedbackButton(),
         new PanelEditButton(),
         new PanelTextButton(),
         new PanelViewButton(),

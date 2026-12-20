@@ -5,6 +5,8 @@ import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { clip, color, count } from "../ui/Design.js";
 import { getAuthorName } from "../utils/AuthorUtils.js";
 import { submissionPreview, previewImage, isPreview } from "../crea/PreviewImage.js";
+import { currentCounts, outcomeLine, recordLink } from "../crea/FindingOverview.js";
+import { isFeatureOn } from "../features/Features.js";
 import type { TurnSnapshot } from "./TurnState.js";
 import { isStuck, reviewNeed, waited, type BoardRow } from "./ReviewBoard.js";
 
@@ -33,6 +35,9 @@ export function reviewPreview(submission: Submission, snapshot: TurnSnapshot): B
     const message = (id?: string) => (id && /^\d{15,20}$/.test(id) ? `${thread}/${id}` : undefined);
     const draft = snapshot.currentRevision;
     const change = snapshot.reviewChange;
+    const saved = cfg.getConfig(C.CREA_RECORD);
+    const counts = saved?.counts && currentCounts(saved, cfg.getConfig(C.ATTACHMENTS));
+    const outcomes = counts && outcomeLine(counts);
     // An unfinished link, mention or internal reference makes a poor excerpt.
     const summary = draft?.description?.split(/\r?\n/).find((line) => line.trim() && !/https?:|<[@#]|{{|^#|```/.test(line));
     return {
@@ -43,6 +48,7 @@ export function reviewPreview(submission: Submission, snapshot: TurnSnapshot): B
         description: summary && clip(summary, 150),
         draft: message(draft?.messageId),
         checklist: message(cfg.getConfig(C.STATUS_MESSAGE_ID)),
+        ...(outcomes && saved && isFeatureOn(submission.getGuildHolder(), "testWithCrea") && submission.getGuildHolder().getBot().getCreaGrantKey() && {testing: {record: saved.id, outcomes}}),
         change: change && change.at >= (draft?.at ?? 0) ? { subject: change.subject, at: change.at, url: message(change.messageId) } : undefined,
     };
 }
@@ -81,7 +87,9 @@ export function reviewEmbed(row: BoardRow, now: number): EmbedBuilder {
     ]
         .filter(Boolean)
         .join("  ·  ");
-    const details = [who, summary, preview.files && clip(preview.files, 110)].filter(Boolean).join("\n");
+    const testing = preview.testing && /^[\w-]{22}$/.test(preview.testing.record)
+        ? "[Crea tests](<" + recordLink(preview.testing.record) + ">)  ·  " + text(preview.testing.outcomes, 145) : "";
+    const details = [who, summary, preview.files && clip(preview.files, 110), testing].filter(Boolean).join("\n");
     const change = preview.change;
     const label = change && text(change.subject, 24) + " updated";
     const recent = change && `${change.url && postUrl.test(change.url) ? `[${label}](<${change.url}>)` : label} <t:${Math.floor(change.at / 1000)}:R>`;

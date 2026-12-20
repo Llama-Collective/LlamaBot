@@ -272,6 +272,7 @@ test("a rich review shows a safe preview, credit, context, work remaining and wo
         designers: ["Sol"],
         tags: ["Tileable"],
         files: "2 × 2 × 1  ·  1 Crea session",
+        testing: {record: "A".repeat(22), outcomes: "1 failed · 41 passed"},
         description: "The lamp shows whether the lever is on.",
         draft: row.url + "/1500000000000000010",
         checklist: row.url + "/1500000000000000011",
@@ -279,6 +280,7 @@ test("a rich review shows a safe preview, credit, context, work remaining and wo
     const result = await boardCard([row], now, [], options);
     const detail = result.embeds[1].toJSON();
     assert.equal(detail.thumbnail?.url, image);
+    assert.match(detail.description!, /\[Crea tests\].*record\/\?r=A{22}.*1 failed · 41 passed/);
     assert.equal(detail.url, row.url);
     assert.match(detail.description!, /By Sol.*Tileable[\s\S]*The lamp[\s\S]*2 × 2 × 1[\s\S]*1 endorsement left/);
     assert.match(detail.description!, /\[Draft\]\(<https:\/\/discord.com\/channels.*\[Checklist\]/);

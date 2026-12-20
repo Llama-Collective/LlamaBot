@@ -1,0 +1,64 @@
+import { codec } from "../components/CustomIds.js";
+import { CREA_APP_URL } from "./CreaUrls.js";
+import { compareTestFiles, type TestedFile } from "./TestedFiles.js";
+
+export function recordLink(id: string, focus?: {readonly conversation: string; readonly at: number}): string {
+    const url = new URL("record/", CREA_APP_URL.replace(/\/*$/, "/"));
+    url.searchParams.set("r", id);
+    if (focus) {
+        url.searchParams.set("c", focus.conversation);
+        url.searchParams.set("t", String(focus.at));
+    }
+    return url.href;
+}
+
+const keys = ["fail", "mixed", "pass", "unrated", "changed", "invalid", "superseded", "untested", "unknown"] as const;
+export type FindingCounts = Readonly<Record<typeof keys[number], number>>;
+
+export function findingCounts(value: unknown): FindingCounts | undefined {
+    if (!value || typeof value !== "object") return;
+    const counts = {} as Record<typeof keys[number], number>;
+    for (const key of keys) {
+        const n = (value as Record<string, unknown>)[key];
+        if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 || n > 1_000_000_000) return;
+        counts[key] = n;
+    }
+    return counts;
+}
+
+/** Don't show a passing total against newly replaced files in the interval
+ * between a local draft change and Crea's next record response. */
+export function currentCounts(record: { counts?: FindingCounts; files?: readonly TestedFile[] },
+    selected?: readonly Pick<import("../submissions/Attachment.js").BaseAttachment, "id" | "name" | "hash">[] | null) {
+    const counts = findingCounts(record.counts);
+    if (!counts) return;
+    if (compareTestFiles(record.files, selected)?.some((file, i) => file.changed !== record.files?.[i]?.changed)) return;
+    return counts;
+}
+
+export function outcomeLine(c: FindingCounts): string {
+    const current = [c.fail && c.fail + " failed", c.mixed && c.mixed + " mixed", c.pass && c.pass + " passed",
+        c.unrated && c.unrated + " unrated"].filter(Boolean);
+    if (c.changed) current.push(c.changed + " outdated");
+    if (!current.length && (c.superseded || c.invalid)) return "No current findings";
+    return current.join(" · ");
+}
+
+export function coverageLine(c: FindingCounts): string {
+    return [c.untested && c.untested + (c.untested === 1 ? " file" : " files") + " without findings",
+        c.unknown && c.unknown + (c.unknown === 1 ? " unknown input" : " unknown inputs")].filter(Boolean).join(" · ");
+}
+
+export const feedbackControl = codec<string>("crea-feedback", id => [id],
+    args => args.length === 1 && /^[a-f0-9]{24}$/.test(args[0]) ? args[0] : null);
+
+/** A detached read link, built solely from validated public coordinates. */
+export function sessionLink(record: string, check: { conversation: string; at: number; branch?: number }): string | undefined {
+    if (!/^[\w-]{22}$/.test(record) || !/^[\w-]{1,64}$/.test(check.conversation) || !Number.isSafeInteger(check.at) || check.at < 0 ||
+        check.branch === undefined || !Number.isSafeInteger(check.branch) || check.branch < 0) return;
+    const url = new URL(CREA_APP_URL);
+    if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return;
+    url.search = "testCopy=1";
+    url.hash = new URLSearchParams({r: record, branch: String(check.branch), c: check.conversation, t: String(check.at)}).toString();
+    return url.href.length <= 512 ? url.href : undefined;
+}

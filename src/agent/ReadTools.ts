@@ -189,7 +189,10 @@ export async function getTestingRecord(holder: GuildHolder, id: Snowflake, offse
         const activity = [count(stats.people, "participant"), count(stats.conversations, "discussion")];
         if (stats.timelines !== undefined) activity.push(count(stats.timelines, "saved timeline"));
         lines.push(`Shared Crea test${fresh ? "" : " (last sync)"}: ${activity.join(", ")}. Activity and uploaded files prove no outcome.`);
-        const check = fresh?.latest;
+        const {currentCounts, outcomeLine, coverageLine} = await import("../crea/FindingOverview.js");
+        const counts = currentCounts(stats, config.getConfig(SubmissionConfigs.ATTACHMENTS));
+        if (counts) lines.push([outcomeLine(counts), coverageLine(counts)].filter(Boolean).join(" · "));
+        const check = fresh?.featured ?? fresh?.latest;
         const { compareTestFiles, testFileDetail } = await import("../crea/TestedFiles.js");
         const files = testFileDetail(compareTestFiles(check ? check.files : stats.files, config.getConfig(SubmissionConfigs.ATTACHMENTS)));
         if (files) {

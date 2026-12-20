@@ -2,7 +2,7 @@ import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { generateKeyPairSync, verify } from "node:crypto";
+import { createHash, generateKeyPairSync, verify } from "node:crypto";
 import { test } from "node:test";
 import type { APIEmbed, ButtonInteraction } from "discord.js";
 import { ConfigManager } from "../config/ConfigManager.js";
@@ -411,4 +411,85 @@ test("a durable file edit refreshes Crea outside the submission queue without wa
     await new Promise(resolve => setImmediate(resolve));
     await sub.save();
     assert.deepEqual(received, ["b".repeat(64)]);
+});
+test("feedback requires the exact announced failure and a current editor, and duplicate clicks never reopen it", async t => {
+    const { FindingFeedbackButton } = await import("./FindingFeedback.js");
+    const {recordLink, findingId} = await import("./CreaRecord.js");
+    const {holder, submission, cfg} = fixture();
+    holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, ["messageMenu"]);
+    const bot = "150000000000000088", reviewer = "150000000000000066", message = "150000000000000033";
+    const state = {id: "A".repeat(22), people: 1, conversations: 1, lastActivity: 100};
+    const file = {id: "input", name: "lever.schem", hash: "1".repeat(64), changed: false};
+    const check = {conversation: "conv", tester: "Ava", at: 100, outcome: "fail" as const, tried: "Switch the lever.", observed: "Lamp stayed off.", revision: null, files: [file]};
+    const id = findingId(state, check);
+    cfg.setConfig(C.CREA_RECORD, state);
+    cfg.setConfig(C.CREA_FINDING_NOTICES, {[id]: {stamp: "before", message}});
+    let active = true, staff = false, fetches = 0, redraws = 0;
+    Object.assign(submission, {save: async () => {}, statusUpdated: async () => {redraws++;}});
+    t.mock.method(globalThis, "fetch", async () => {
+        fetches++;
+        return Response.json({recordId: state.id, summary: {...state, recent: active ? [check] : [{...check, supersededBy: {conversation: "next", at: 200}}]}});
+    });
+    const answers: string[] = [];
+    const press = (mid = message, channel = room) => new FindingFeedbackButton().execute(holder, {
+        channelId: room, guildId: holder.getGuildId(), user: {id: reviewer}, client: {user: {id: bot}},
+        member: {}, memberPermissions: {has: () => staff}, inGuild: () => true, inCachedGuild: () => false,
+        message: {id: mid, channelId: channel, author: {id: bot}, createdTimestamp: 12, embeds: [{url: recordLink(state.id, check)}]},
+        deferReply: async () => {}, reply: async (v: {content: string}) => {answers.push(v.content);},
+        editReply: async (v: {content: string}) => {answers.push(v.content);},
+    } as unknown as ButtonInteraction, id);
+    await press();
+    assert.equal(fetches, 0);
+    staff = true;
+    await press("150000000000000090");
+    await press(message, "150000000000000091");
+    assert.equal(fetches, 0);
+    cfg.setConfig(C.ATTACHMENTS, [{...file,hash: "2".repeat(64)} as unknown as Attachment]);
+    await press();
+    cfg.setConfig(C.ATTACHMENTS, [file as unknown as Attachment]);
+    active = false;
+    await press();
+    assert.deepEqual(cfg.getConfig(C.FEEDBACK), []);
+    active = true;
+    await press();
+    await press();
+    const feedback = cfg.getConfig(C.FEEDBACK);
+    assert.equal(feedback.length, 1);
+    assert.equal(feedback[0].messageId, message);
+    assert.equal(feedback[0].authorId, reviewer);
+    assert.match(feedback[0].text, /Lamp stayed off/);
+    cfg.setConfig(C.FEEDBACK, [{...feedback[0], state: "dismissed"}]);
+    await press();
+    assert.equal(cfg.getConfig(C.FEEDBACK)[0].state, "dismissed");
+    assert.equal(redraws, 1);
+    assert.match(answers.at(-1)!, /Already/);
+});
+test("expanding record history does not repost or rewrite legacy evidence cards", async t => {
+    const {holder, cfg, submission} = fixture();
+    const id = "A".repeat(22), at = Date.now();
+    const check = {conversation: "lamp", tried: "Reset", observed: "The lamp lit", outcome: "pass", branch: 0,
+        revision: "150000000000000003", tester: "Alex"};
+    const key = (time: number) => createHash("sha256").update(id + ":lamp:" + time).digest("hex").slice(0, 24);
+    const oldCard = {message: "150000000000000006", stamp: createHash("sha256").update("null").digest("hex").slice(0, 24)};
+    cfg.setConfig(C.STATUS_MESSAGE_ID, "150000000000000009");
+    cfg.setConfig(C.CREA_RECORD, {id, people: 1, conversations: 1, lastActivity: at});
+    cfg.setConfig(C.CREA_FINDINGS_SEEN, [key(at), key(at - 90)]);
+    cfg.setConfig(C.CREA_FINDING_NOTICES, {[key(at)]: oldCard});
+    const sent: string[] = [], fetched: string[] = [];
+    const thread = {archived: false, locked: false, id: room, isSendable: () => true,
+        send: async (options: {nonce: string}) => {sent.push(options.nonce); return {id: "150000000000000015"};},
+        messages: {fetch: async ({message}: {message: string}) => {fetched.push(message);}}};
+    Object.assign(submission, {run: withoutPanelRedraw(), save: async () => {}, getSubmissionChannel: async () => thread});
+    const recent = Array.from({length: 20}, (_, i) => ({...check, at: at + 1 - i}));
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const data = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
+        return Response.json(data.kind === "balance" ? shared : {recordId: id, summary: {people: 1, conversations: 1, lastActivity: at + 1,
+            latest: recent[0], recent, counts: {pass: 20, fail: 0, mixed: 0, invalid: 0, superseded: 0, unrated: 0, changed: 0, untested: 0, unknown: 0}}});
+    });
+    await refreshCreaRecord(holder, room, true);
+    await refreshCreaRecord(holder, room, true);
+    assert.deepEqual(sent, [key(at + 1)]);
+    assert.deepEqual(fetched, []);
+    assert.equal(cfg.getConfig(C.CREA_FINDINGS_SEEN)?.length, 21);
+    assert.deepEqual(cfg.getConfig(C.CREA_FINDING_NOTICES)[key(at)], oldCard);
 });

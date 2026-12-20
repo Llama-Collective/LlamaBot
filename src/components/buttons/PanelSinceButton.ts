@@ -5,7 +5,7 @@ import { ButtonBuilder, ButtonInteraction, ButtonStyle, EmbedBuilder, MessageFla
 import type { GuildHolder } from "../../GuildHolder.js";
 import type { Button } from "../../interface/Button.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
-import { recordLook } from "../../submissions/sections/LastLooked.js";
+import { acknowledgeDetails, detailStart } from "../../review/EditorCatchUp.js";
 import { PanelIds } from "../../submissions/sections/PanelIds.js";
 import { PANEL_COLOR, panelSubmission, sendEmbeds } from "../../submissions/sections/PanelViews.js";
 
@@ -28,14 +28,14 @@ export class PanelSinceButton implements Button {
         const submission = await panelSubmission(guildHolder, interaction);
         if (!submission) return;
         const config = submission.getConfigManager();
-        const previous = config.getConfig(SubmissionConfigs.LAST_LOOKED)[interaction.user.id];
+        const previous = detailStart(submission, interaction.user.id);
         if (!previous) {
-            recordLook(submission, interaction.user.id);
             await interaction.reply({
                 content: "This is your first recorded visit. Use **View post** to read the draft. Next time, this will show changes to the draft, files and feedback.",
                 flags: MessageFlags.Ephemeral,
                 allowedMentions: { parse: [] },
             });
+            acknowledgeDetails(submission, interaction.user.id);
             return;
         }
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -85,6 +85,6 @@ export class PanelSinceButton implements Button {
         const embeds = splitText(sections.join("\n\n"), MAX_DESCRIPTION).map((text, index) =>
             new EmbedBuilder().setColor(PANEL_COLOR).setTitle(index ? "Since you looked · continued" : "Since you looked").setDescription(text));
         await sendEmbeds(interaction, embeds);
-        recordLook(submission, interaction.user.id);
+        acknowledgeDetails(submission, interaction.user.id);
     }
 }
