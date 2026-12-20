@@ -30,6 +30,7 @@ export const llamaPoses = {
     source: ["map", "binoculars"],
     collect: ["collect", "hopper", "parcel"],
     testing: ["testing", "flask", "lever", "torch", "scope"],
+    findings: ["testPass", "testFail", "testMixed"],
     done: ["done", "trophy", "medal"],
     rest: ["rest", "pillow", "tea"],
     working: ["working", "helmet", "piston"],

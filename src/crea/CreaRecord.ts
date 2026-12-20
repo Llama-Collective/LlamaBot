@@ -4,7 +4,8 @@ import { Notifier } from "../notify/Notifier.js";
 import { routeNotice } from "../notify/NoticePolicy.js";
 import { isThreadQuiet } from "../notify/ThreadQuiet.js";
 import { isOpenStatus } from "../submissions/SubmissionRules.js";
-import { card, type Tone } from "../ui/Design.js";
+import { canIllustrate, card, illustrate, type Tone } from "../ui/Design.js";
+import type { Pose } from "../ui/Llama.js";
 import { editExactMessage } from "../ui/Outbound.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Submission } from "../submissions/Submission.js";
@@ -91,15 +92,27 @@ export function findingEmbed(summary: CreaRecordState, check: CreaFinding, draft
     const { label, tone } = findingAppearance(check.outcome);
     const detail = testFileDetail(check.files);
     const older = !draft || check.revision !== draft;
-    return card(`Crea finding · ${label}${check.supersededBy ? " · Superseded" : detail?.outdated ? " · Potentially outdated" : ""}`, check.supersededBy ? "muted" : detail?.outdated ? "waiting" : tone,
-        `${escapeMarkdown(check.tester)}${older && !detail?.outdated ? " · Earlier draft" : ""}`)
+    const evidence = recordLink(summary.id, check);
+    const embed = card(`Crea finding · ${label}${check.supersededBy ? " · Superseded" : detail?.outdated ? " · Potentially outdated" : ""}`, check.supersededBy ? "muted" : detail?.outdated ? "waiting" : tone,
+        escapeMarkdown(check.observed))
+        .setURL(evidence)
+        .setFooter({ text: `Tested by ${check.tester}${older && !detail?.outdated ? " · Earlier draft" : ""}` })
         .addFields(
             { name: "Tried", value: escapeMarkdown(check.tried) },
-            { name: "Observed", value: escapeMarkdown(check.observed) },
             ...(detail ? [{ name: detail.label, value: detail.text }] : []),
-            ...(check.supersededBy ? [{ name: "Superseded", value: `[View newer result](<${recordLink(summary.id, check.supersededBy)}>)` }] : []),
-            { name: "Evidence", value: `[View test](<${recordLink(summary.id, check)}>)` },
+            ...(check.supersededBy ? [{ name: "Superseded", value: `[View newer result](<${recordLink(summary.id, check.supersededBy)}>)`, inline: true }] : []),
+            { name: "Evidence", value: `[View test](<${evidence}>)`, inline: !!check.supersededBy },
         );
+    if (check.at > 0 && check.at <= 8.64e15) embed.setTimestamp(check.at);
+    return embed;
+}
+
+/** Keep a stale or replaced result visually distinct from a current pass. */
+export async function findingMessage(summary: CreaRecordState, check: CreaFinding, draft: string | undefined, art: boolean) {
+    const pose: Pose = check.supersededBy ? "notebook" : testFileDetail(check.files)?.outdated ? "alarm"
+        : check.outcome === "pass" ? "testPass" : check.outcome === "fail" ? "testFail" : check.outcome === "mixed" ? "testMixed" : "testing";
+    const { embeds, files } = await illustrate(findingEmbed(summary, check, draft), pose, art);
+    return { embeds: embeds.map(embed => embed.toJSON()), files, allowedMentions: { parse: [] as never[] } };
 }
 
 /** An older server or a malformed optional finding can still supply a valid record link. */
@@ -263,6 +276,8 @@ async function announceFindings(submission: Submission, summary: CreaRecordState
     if (!pending.length) return;
     const thread = await submission.getSubmissionChannel(true);
     if (!thread || thread.locked) return;
+    const art = canIllustrate(thread.permissionsFor?.(thread.client.user));
+    const render = (check: CreaFinding) => findingMessage(summary, check, submission.getRevisionsManager().getCurrentRevision()?.id, art);
     for (const { id, check, stamp } of pending.sort((a, b) => a.check.at - b.check.at)) {
         const old = notices[id];
         if (seen.has(id)) {
@@ -274,10 +289,7 @@ async function announceFindings(submission: Submission, summary: CreaRecordState
                 if (message.id !== old.message || message.webhookId || message.author.id !== thread.client.user.id ||
                     message.channelId !== thread.id || message.embeds.length !== 1 ||
                     !message.embeds[0].fields.some(field => field.name === "Evidence" && field.value === `[View test](<${recordLink(summary.id, check)}>)`)) continue;
-                await editExactMessage(message, {
-                    embeds: [findingEmbed(summary, check, submission.getRevisionsManager().getCurrentRevision()?.id).toJSON()],
-                    allowedMentions: { parse: [] },
-                });
+                await editExactMessage(message, { ...await render(check), attachments: [] });
                 notices[id] = { ...old, stamp };
                 config.setConfig(SubmissionConfigs.CREA_FINDING_NOTICES, { ...notices });
                 await submission.save();
@@ -290,8 +302,7 @@ async function announceFindings(submission: Submission, summary: CreaRecordState
             if (thread.archived) await thread.setArchived(false);
             if (!thread.isSendable()) return;
             const sent = await Notifier.send("crea-finding", thread, {
-                embeds: [findingEmbed(summary, check, submission.getRevisionsManager().getCurrentRevision()?.id).toJSON()],
-                allowedMentions: { parse: [] }, flags: [MessageFlags.SuppressNotifications],
+                ...await render(check), flags: [MessageFlags.SuppressNotifications],
                 nonce: id, enforceNonce: true,
             });
             if (sent?.id) {

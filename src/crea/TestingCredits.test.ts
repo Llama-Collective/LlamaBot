@@ -298,7 +298,8 @@ test("a replacement and restoration amend the original evidence embed without a 
             message.embeds = options.embeds;
             edits.push(message.embeds[0]);
         } };
-    const thread = { id: room, client: { user: { id: bot } }, archived: false, locked: false, isSendable: () => true,
+    const thread = { id: room, client: { user: { id: bot } }, permissionsFor: () => ({ has: () => true }),
+        archived: false, locked: false, isSendable: () => true,
         send: async (options: {embeds: APIEmbed[]}) => { message.embeds = options.embeds; sent.push(options.embeds[0]); return message; },
         messages: { fetch: async (query: { message: string }) => query.message === message.id ? message : null } };
     Object.assign(submission, { run: withoutPanelRedraw(), save: async () => {}, getSubmissionChannel: async () => thread });
@@ -313,6 +314,7 @@ test("a replacement and restoration amend the original evidence embed without a 
     const refresh = () => refreshCreaRecord(holder, room, true);
     await refresh();
     assert.equal(sent[0].title, "Crea finding · Pass");
+    assert.equal(sent[0].thumbnail?.url, "attachment://llamabot-testPass.png");
     cfg.setConfig(C.ATTACHMENTS, [replacement as Attachment]);
     message.author.id = "someone-else";
     await refresh();
@@ -322,6 +324,7 @@ test("a replacement and restoration amend the original evidence embed without a 
     await refresh();
     assert.equal(edits.length, 1);
     assert.match(edits[0].title!, /Potentially outdated/);
+    assert.equal(edits[0].thumbnail?.url, "attachment://llamabot-alarm.png");
     cfg.setConfig(C.ATTACHMENTS, [file as Attachment]);
     await refresh();
     assert.equal(edits[1].title, "Crea finding · Pass");

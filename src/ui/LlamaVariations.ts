@@ -27,6 +27,8 @@ const hardHat = path("M31 72V56H42V42L62 26H90V17H129V26H159L181 43V56H192V72Z",
     box(34,61,155,8,ochre) + line("M90 24V48 M129 24V48 M41 57H183",4);
 const board = box(-64,-33,128,66,wood,5,4) + box(-56,-25,112,50,"#225960",3,1);
 const boardAt = (x: number, y: number, artwork: string) => at(x,y,0,board + artwork);
+const resultSign = (color: string, symbol: string) => at(173,171,-5,
+    box(-42,-38,84,76,deep,5,6) + box(-35,-31,70,62,color,4,4) + symbol) + hoof(134,193,12);
 const flag = (color: string) => line("M176 198V57",9) + box(168,49,16,16,gold,4,3) +
     path("M178 65H224V115H178Z",color,5) + hoof(175,178,-7);
 
@@ -241,6 +243,12 @@ export const variations = {
         box(107,139,113,73,slate,5,6) + box(115,148,79,54,ink,0,3) +
         `<g stroke="${mint}">${line("M122 186H138V161H164V186H186",6)}</g>` +
         box(201,155,11,11,gold,3) + box(201,179,11,11,coral,3) + hoof(114,191,15),-10),
+    testPass: portrait("in lab goggles holding a green check mark", "ready", -5,
+        resultSign(mint, tick), -13, goggles),
+    testFail: portrait("in lab goggles holding a red cross", "feedback", 4,
+        resultSign(coral, line("M-15 -15L15 15 M-15 15L15 -15",10)), -13, goggles),
+    testMixed: portrait("in lab goggles holding an amber plus and minus sign", "curious", 8,
+        resultSign(gold, line("M-15 -9H15 M0 -22V4 M-15 17H15",8)), -13, goggles),
     helmet: portrait("working in a hard hat with a hammer", "settings", -4,
         at(178,157,22,box(-9,-27,18,88,wood,5) + path("M-40 -43H16L37 -26V-15L12 -22V-9H-40Z",steel) +
             fill("M-35 -21H6V-14H-35Z",slate) + box(-33,-38,17,6,white)) + hoof(163,191,20), -8, hardHat),

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { APIEmbedField } from "discord.js";
 import "../testing/nativeStubs.js";
 
-const { findingEmbed, recordLink, recordStateOf, sameRecordState } = await import("./CreaRecord.js");
+const { findingEmbed, findingMessage, recordLink, recordStateOf, sameRecordState } = await import("./CreaRecord.js");
 const { testingField } = await import("./TestingField.js");
 
 const ID = "AAAAAAAAAAAAAAAAAAAAAA";
@@ -52,7 +52,7 @@ test("the current test shows what was tried, observed and left to check with the
     assert.match(testingField(state, state.latest, undefined, 1300)!.name, /Earlier draft/);
 });
 
-test("findings carry their measured outcome into both the checklist and styled announcement", () => {
+test("findings carry their measured outcome into both the checklist and styled announcement", async () => {
     const colors = new Set<number>();
     for (const outcome of ["pass", "fail", "mixed"] as const) {
         const state = recordStateOf({ recordId: ID, summary: { ...summary, latest: { ...check, next: undefined, outcome } } })!;
@@ -61,9 +61,19 @@ test("findings carry their measured outcome into both the checklist and styled a
         assert.equal(testingField(state, state.latest, check.revision, 1400)!.name, `Crea testing · ${title}`);
         const embed = findingEmbed(state, state.latest!, "different").toJSON();
         assert.equal(embed.title, `Crea finding · ${title}`);
-        assert.match(embed.description!, /Ava · Earlier draft/);
-        assert.deepEqual(embed.fields!.map(field => field.name), ["Tried", "Observed", "Evidence"]);
-        assert.ok(embed.fields![2].value.includes(recordLink(ID, check)));
+        assert.equal(embed.description, check.observed);
+        assert.match(embed.footer!.text, /Ava · Earlier draft/);
+        assert.equal(embed.url, recordLink(ID, check));
+        assert.deepEqual(embed.fields!.map(field => field.name), ["Tried", "Evidence"]);
+        assert.ok(embed.fields![1].value.includes(recordLink(ID, check)));
+        const message = await findingMessage(state, state.latest!, check.revision, true);
+        assert.equal(message.files.length, 1);
+        assert.equal(message.files[0].name, `llamabot-test${title}.png`);
+        assert.equal(message.embeds[0].thumbnail?.url, `attachment://${message.files[0].name}`);
+        const plain = await findingMessage(state, state.latest!, check.revision, false);
+        assert.equal(plain.files.length, 0);
+        assert.equal(plain.embeds[0].thumbnail, undefined);
+        assert.equal(plain.embeds[0].url, embed.url);
         colors.add(embed.color!);
     }
     assert.equal(colors.size, 3);
@@ -132,7 +142,9 @@ test("file warnings survive tight budgets and malformed filenames cannot inject 
     assert.deepEqual(state.latest?.files, files);
     const embed = findingEmbed(state, state.latest!, check.revision).toJSON();
     assert.ok(embed.fields?.every(row => row.value.length <= 1024));
-    assert.doesNotMatch(JSON.stringify(embed), /@everyone|<@|attack|foo/);
+    const displayed = [embed.title, embed.description, embed.url, embed.footer?.text,
+        ...embed.fields!.flatMap(field => [field.name, field.value])].join("\n");
+    assert.doesNotMatch(displayed, /@everyone|<@|attack|foo/);
     for (const room of [210, 240, 410, 1000, 3000]) {
         const field: APIEmbedField = testingField(state, state.latest, check.revision, room)!;
         assert.match(field.name, /Potentially outdated/);
