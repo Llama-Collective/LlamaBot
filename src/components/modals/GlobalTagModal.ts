@@ -1,3 +1,4 @@
+import { editableText, MAX_FORUM_TAGS, MAX_TAG_NAME } from "../../ui/DiscordLimits.js";
 import { LabelBuilder, ModalBuilder, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
@@ -5,21 +6,26 @@ import { isAdmin, replyEphemeral } from "../../utils/Util.js";
 import { GlobalTag } from "../../archive/RepositoryConfigs.js";
 import { findTagNameConflict, getArchiveForumChannels } from "../../utils/GlobalTagUtils.js";
 import { parseColorModOption, parseColorWebOption, parseEmojiOption } from "../../utils/TagValidation.js";
+import { CustomIds, type GlobalTagModalArgs } from "../CustomIds.js";
 
 type Mode = 'add' | 'edit';
 
 export class GlobalTagModal implements Modal {
+    readonly customId = CustomIds.globalTagModal;
+
     getID(): string {
-        return "global-tag-modal";
+        return this.customId.id;
     }
 
     getBuilder(mode: Mode, tag?: GlobalTag): ModalBuilder {
+        if (tag) editableText(tag.name,"The tag name",MAX_TAG_NAME);
         const modal = new ModalBuilder()
-            .setCustomId(`${this.getID()}|${mode}${mode === 'edit' && tag ? `|${tag.name}` : ''}`)
+            .setCustomId(this.customId.write({ mode, originalName: mode === 'edit' && tag ? tag.name : undefined }))
             .setTitle(mode === 'add' ? 'Add Global Tag' : `Edit Tag: ${tag?.name ?? ''}`);
 
         const nameInput = new TextInputBuilder()
             .setCustomId('name')
+            .setMaxLength(MAX_TAG_NAME)
             .setPlaceholder(mode === 'add' ? 'Max 20 characters' : 'Blank to keep current name')
             .setStyle(TextInputStyle.Short)
             .setRequired(mode === 'add');
@@ -33,7 +39,7 @@ export class GlobalTagModal implements Modal {
             .setStyle(TextInputStyle.Short)
             .setRequired(false);
         if (tag?.emoji) {
-            emojiInput.setValue(tag.emoji);
+            emojiInput.setValue(editableText(tag.emoji,"The emoji"));
         }
 
         const moderatedSelect = new StringSelectMenuBuilder()
@@ -60,7 +66,7 @@ export class GlobalTagModal implements Modal {
             .setStyle(TextInputStyle.Short)
             .setRequired(false);
         if (tag?.colorWeb) {
-            colorWebInput.setValue(tag.colorWeb);
+            colorWebInput.setValue(editableText(tag.colorWeb,"The website color"));
         }
 
         const colorModInput = new TextInputBuilder()
@@ -84,7 +90,7 @@ export class GlobalTagModal implements Modal {
         return modal;
     }
 
-    async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, mode?: string, originalName?: string): Promise<void> {
+    async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, { mode, originalName }: GlobalTagModalArgs): Promise<void> {
         if (!isAdmin(interaction)) {
             replyEphemeral(interaction, 'You do not have permission to manage global tags.');
             return;
@@ -127,7 +133,7 @@ export class GlobalTagModal implements Modal {
             await replyEphemeral(interaction, 'Tag name cannot be empty.');
             return;
         }
-        if (newName.length > 20) {
+        if (newName.length > MAX_TAG_NAME) {
             await replyEphemeral(interaction, 'Tag names must be 20 characters or fewer.');
             return;
         }
@@ -153,6 +159,10 @@ export class GlobalTagModal implements Modal {
         const moderated = moderatedSelect === 'true';
 
         if (mode === 'add') {
+            if (tags.length >= MAX_FORUM_TAGS) {
+                await replyEphemeral(interaction, 'There are already 20 global tags. Remove a tag before adding another.');
+                return;
+            }
             if (tags.some(tag => tag.name.toLowerCase() === newName.toLowerCase())) {
                 await replyEphemeral(interaction, `A global tag named "${newName}" already exists.`);
                 return;

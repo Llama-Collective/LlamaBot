@@ -1,3 +1,5 @@
+import { discordUrl } from "../ui/DiscordLimits.js";
+import { color } from "../ui/Colors.js";
 import { ActionRowBuilder, ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from "discord.js";
 import { Command } from "../interface/Command.js";
 import { GuildHolder } from "../GuildHolder.js";
@@ -5,6 +7,7 @@ import { getAuthorsString, isAdmin, replyEphemeral, splitIntoChunks, truncateStr
 import { transformOutputWithReferencesForDiscord } from "../utils/ReferenceUtils.js";
 import { base64ToInt8Array, computeSimilarities, generateQueryEmbeddings } from "../llm/EmbeddingUtils.js";
 import { EditFactButton } from "../components/buttons/EditFactButton.js";
+import { Notifier } from "../notify/Notifier.js";
 
 type DatabaseChoice = "all" | "dictionary" | "repository" | "channel" | "factbase";
 
@@ -52,6 +55,11 @@ export class AskCommand implements Command {
     async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
         if (!interaction.inGuild()) {
             await replyEphemeral(interaction, "This command can only be used in a guild.");
+            return;
+        }
+
+        if (!isAdmin(interaction)) {
+            await replyEphemeral(interaction, "You do not have permission to use this command.");
             return;
         }
 
@@ -202,13 +210,13 @@ export class AskCommand implements Command {
                     const embed = new EmbedBuilder()
                         .setTitle(truncateStringWithEllipsis(`Term: ` + closestMatchTerm, 256))
                         .setDescription(definitionSplit[i])
-                        .setColor(0x2d7d46);
+                        .setColor(color.teal);
 
                     if (definitionSplit.length > 1) {
                         embed.setFooter({ text: `Part ${i + 1} of ${definitionSplit.length}` });
                     }
 
-                    if (url) {
+                    if (url && discordUrl(url)) {
                         embed.setURL(url);
                     }
 
@@ -225,7 +233,7 @@ export class AskCommand implements Command {
                 const authors = getAuthorsString(entryData.authors);
                 const tags = entryData.tags.map(tag => tag.name).join(', ');
                 const description = entryData.records.description as string || '';
-                const image = guildHolder.getPostThumbnailURL(entryData);
+                const image = await guildHolder.getPostThumbnailURL(entryData);
 
                 const textArr = [
                     `**Authors:** ${authors}`,
@@ -238,8 +246,8 @@ export class AskCommand implements Command {
                 const embed = new EmbedBuilder()
                     .setTitle(truncateStringWithEllipsis(name, 256))
                     .setDescription(truncateStringWithEllipsis(textArr.join('\n'), 4000))
-                    .setColor(0x00AE86)
-                    .setURL(entryData.post?.threadURL || '');
+                    .setColor(color.teal);
+                if (entryData.post?.threadURL && discordUrl(entryData.post.threadURL)) embed.setURL(entryData.post.threadURL);
                 if (image) {
                     embed.setThumbnail(image);
                 }
@@ -251,11 +259,11 @@ export class AskCommand implements Command {
 
                 const embed = new EmbedBuilder()
                     .setTitle(truncateStringWithEllipsis(`Channel: ` + channel.name, 256))
-                    .setDescription(truncateStringWithEllipsis(channel.description, 4000))
-                    .setColor(0x0099ff);
+                    .setDescription(truncateStringWithEllipsis(channel.description || "No description", 4000))
+                    .setColor(color.blue);
 
                 const url = `https://discord.com/channels/${guildHolder.getGuildId()}/${channel.id}`;
-                embed.setURL(url);
+                if (discordUrl(url)) embed.setURL(url);
 
                 embedsAndComponents.push({ embed, components: [] });
             } else if (entry.source === "factbase") {
@@ -291,7 +299,7 @@ export class AskCommand implements Command {
                     const embed = new EmbedBuilder()
                         .setTitle(truncateStringWithEllipsis(`Q: ` + factEntry.question, 256))
                         .setDescription(textSplit[i])
-                        .setColor(0x8B4513);
+                        .setColor(color.sand);
 
                     if (textSplit.length > 1) {
                         embed.setFooter({ text: `Part ${i + 1} of ${textSplit.length}` });
@@ -323,7 +331,7 @@ export class AskCommand implements Command {
         // each embed gets its own message if more than 1
         for (let i = 0; i < embedsAndComponents.length; i++) {
             const { embed, components } = embedsAndComponents[i];
-            await interaction.channel.send({
+            await Notifier.send('command-output', interaction.channel, {
                 embeds: [embed],
                 components: components,
                 flags: [MessageFlags.SuppressNotifications],

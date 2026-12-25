@@ -1,3 +1,4 @@
+import { JobStopped } from "../staff/Jobs.js";
 // import got from "got";
 import { LLMRequest } from "./LLMRequest.js";
 import { LLMResponseFuture as LLMResponseFuture } from "./LLMResponseFuture.js";
@@ -32,9 +33,11 @@ export class LLMQueue {
      * @param request The LLMRequest to add to the queue.
      */
     public addRequest(request: LLMRequest): LLMResponseFuture {
+        request.job?.checkpoint();
         // Validate the request's prompt input
         const validation = request.prompt.validateInput();
         if (validation instanceof Error) {
+            if (request.ownsJob) request.job?.finish("failed");
             throw validation;
         }
 
@@ -47,6 +50,18 @@ export class LLMQueue {
 
             // Insert the request into the queue based on its priority
             this.insertQueue(requestAndPromise);
+
+            // An editor can remove a waiting extraction without waiting for the running one to finish.
+            const job = request.job;
+            const cancel = () => {
+                const index = this._llmQueue.indexOf(requestAndPromise);
+                if (index < 0) return;
+                this._llmQueue.splice(index, 1);
+                if (request.ownsJob) job?.finish("cancelled");
+                reject(new JobStopped());
+            };
+            job?.signal.addEventListener("abort", cancel, { once: true });
+            requestAndPromise.dequeue = () => job?.signal.removeEventListener("abort", cancel);
 
             // If the queue is empty, process the request immediately
             if (this._llmQueue.length === 1) {
@@ -83,12 +98,18 @@ export class LLMQueue {
 
         // Process the request and return the response
         try {
+            request.dequeue?.();
+            request.request.job?.progress("Reading submission");
             const response = await this.processRequest(request.request);
+            request.request.job?.checkpoint();
+            if (request.request.ownsJob) request.request.job?.finish();
             // Resolve the promise with the response
             request.resolve(response);
         } catch (error: any) {
-            request.reject(error);
-            console.error('Error processing LLM request:', error.message);
+            const failure = request.request.job?.signal.aborted ? new JobStopped() : error;
+            if (request.request.ownsJob) request.request.job?.finish("failed");
+            request.reject(failure);
+            if (!(failure instanceof JobStopped)) console.error("Error processing LLM request:", failure.message);
         } finally {
             this._processing = false;
             // If there are more requests in the queue, process the next one
@@ -146,13 +167,14 @@ export class LLMQueue {
     }
 
     private async paidModelProcess(request: LLMRequest): Promise<LLMResponse> {
-        const paidLLMClient = this.bot.openAIClient;
+        const paidLLMClient = this.bot.models.client();
         if (!paidLLMClient) {
             throw new Error('Paid LLM client is not configured');
         }
 
         const result = await generateText({
-            model: paidLLMClient("gpt-6-luna"),
+            model: paidLLMClient.model('extraction'),
+            abortSignal: request.job?.signal,
             output: Output.object({
                 schema: jsonSchema(this.toOpenAIStrictSchema(request.schema))
             }),
@@ -267,7 +289,7 @@ export class LLMQueue {
 
     private async processRequest(request: LLMRequest): Promise<LLMResponse> {
         try {
-            const paidLLMClient = this.bot.openAIClient;
+            const paidLLMClient = this.bot.models.client();
             if (!paidLLMClient) {
                 return await this.localModelProcess(request);
             }
@@ -275,10 +297,12 @@ export class LLMQueue {
             try {
                 return await this.paidModelProcess(request);
             } catch (error) {
+                request.job?.checkpoint();
                 console.error('Error with paid LLM model, falling back to local model:', error);
                 return await this.localModelProcess(request);
             }
         } catch (error) {
+            request.job?.checkpoint();
             console.error('Error fetching LLM response:', error)
             throw error
         }

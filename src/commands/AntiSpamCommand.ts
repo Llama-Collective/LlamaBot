@@ -1,9 +1,11 @@
+import { color } from "../ui/Colors.js";
 import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, EmbedBuilder, MessageFlags } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
-import { escapeDiscordString, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
+import { escapeDiscordString, isAdmin, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
 import { NotABotButton } from "../components/buttons/NotABotButton.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export class AntiSpamCommand implements Command {
     getID(): string {
@@ -107,6 +109,11 @@ export class AntiSpamCommand implements Command {
     }
 
     async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
+        if (!isAdmin(interaction)) {
+            await replyEphemeral(interaction, 'You do not have permission to use this command.');
+            return;
+        }
+
         if (interaction.options.getSubcommand() === 'setmodlog') {
             await this.setModLog(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'sethoneypot') {
@@ -180,12 +187,12 @@ export class AntiSpamCommand implements Command {
         }
 
         const embed = new EmbedBuilder()
-            .setColor(0xFFFF00)
+            .setColor(color.waiting)
             .setTitle('Spam Check!')
             .setDescription(`To prevent spam, attachments are not allowed until you verify that you're not a bot. To enable attachments, please click the "I am not a bot" button below.`);
         const row = new ActionRowBuilder()
             .addComponents(await new NotABotButton().getBuilder(chosenUser ? chosenUser.id : interaction.user.id));
-        await interaction.channel.send({ embeds: [embed], components: [row as any], flags: [MessageFlags.SuppressNotifications] });
+        await Notifier.send('moderation', interaction.channel, { embeds: [embed], components: [row as any], flags: [MessageFlags.SuppressNotifications] });
     }
 
     private async toggleAltDetection(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
@@ -249,7 +256,7 @@ export class AntiSpamCommand implements Command {
         }
 
         for (let i = 0; i < chunks.length; i++) {
-            await interaction.channel.send({ content: chunks[i], flags: [MessageFlags.SuppressNotifications], allowedMentions: { users: [] } });
+            await Notifier.send('command-output', interaction.channel, { content: chunks[i], flags: [MessageFlags.SuppressNotifications], allowedMentions: { users: [] } });
         }
 
         await interaction.editReply(`Scan complete: **${flagged.length}** potential alt account${flagged.length !== 1 ? 's' : ''} found out of ${total} members with account age at join less than ${thresholdDays} day${thresholdDays !== 1 ? 's' : ''}.`);

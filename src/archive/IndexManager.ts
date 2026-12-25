@@ -2,13 +2,17 @@ import fs from "fs/promises";
 import { ChannelType, Snowflake } from "discord.js";
 import { buildDictionaryIndex, DictionaryAhoIndexEntry, DictionaryIndexEntry, DictionaryTermIndex, MarkdownCharacterRegex } from "../utils/ReferenceUtils.js";
 import { ArchiveChannel, ArchiveEntryReference } from "./ArchiveChannel.js";
-import { ArchiveEntry } from "./ArchiveEntry.js";
+import { ArchiveEntry, entryHistory } from "./ArchiveEntry.js";
 import { DictionaryManager, DictionaryEntryStatus } from "./DictionaryManager.js";
 import type { RepositoryManager } from "./RepositoryManager.js";
 import { ArchiveChannelReference } from "./RepositoryConfigs.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { TemporaryCache } from "./TemporaryCache.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
+import { Lock } from "../utils/Lock.js";
+import { getAuthorName } from "../utils/AuthorUtils.js";
+import { recordText } from "../health/VersionRange.js";
 
 const INDEX_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -23,6 +27,10 @@ export type ArchiveIndexEntry = {
     thread: string;
     url: string;
     path: string;
+    /** Compact public metadata cached with the in-memory post index, never a second copy of whole posts. */
+    authors?: string[];
+    tags?: string[];
+    summary?: string;
 }
 
 export type ArchiveIndex = {
@@ -31,16 +39,16 @@ export type ArchiveIndex = {
     idToData: Map<string, ArchiveIndexEntry>,
 }
 
-export type Indexes = {
-    dictionary: DictionaryTermIndex,
-    archive: ArchiveIndex,
-}
-
 export class IndexManager {
     private cachedDictionaryIndex: TemporaryCache<DictionaryTermIndex>;
     private basicDictionaryIndexCache: TemporaryCache<BasicDictionaryIndexEntry[]>;
     private cachedArchiveIndex: TemporaryCache<ArchiveIndex>;
     private cachedArchiveChannelIds: Snowflake[] = [];
+    /**
+     * Serialises read-modify-writes of post_to_submission_index.json, which run from Discord event handlers outside
+     * the repository lock as well as inside it. Innermost: nothing else is locked while it is held.
+     */
+    private postIndexLock: Lock = new Lock('post index lock');
 
     constructor(
         private dictionaryManager: DictionaryManager,
@@ -66,25 +74,44 @@ export class IndexManager {
         return safeJoinPath(this.archiveFolderPath, 'post_to_submission_index.json');
     }
 
+    /** Reads the post to submission index, creating the file (empty) if it does not exist. */
     public async getPostToSubmissionIndex(): Promise<Record<string, Snowflake>> {
         const filePath = this.getPostToSubmissionIndexPath();
-        if (!await fs.access(filePath).then(() => true).catch(() => false)) {
-            await fs.writeFile(filePath, JSON.stringify({}, null, 2), 'utf-8');
-            return {};
-        } else {
-            const content = await fs.readFile(filePath, 'utf-8');
-            try {
-                return JSON.parse(content);
-            } catch (e) {
-                console.error("Error parsing post_to_submission_index.json:", e);
-                return {};
+        if (!await this.postToSubmissionIndexExists()) {
+            await this.postIndexLock.runExclusive(async () => {
+                if (!await this.postToSubmissionIndexExists()) {
+                    await writeFileAtomic(filePath, JSON.stringify({}, null, 2));
+                }
+            });
+        }
+        return this.readPostToSubmissionIndex();
+    }
+
+    private postToSubmissionIndexExists(): Promise<boolean> {
+        return fs.access(this.getPostToSubmissionIndexPath()).then(() => true).catch(() => false);
+    }
+
+    private async readPostToSubmissionIndex(): Promise<Record<string, Snowflake>> {
+        const content = await fs.readFile(this.getPostToSubmissionIndexPath(), 'utf-8').catch((e) => {
+            if (e?.code === 'ENOENT') {
+                return null;
             }
+            throw e;
+        });
+        if (content === null) {
+            return {};
+        }
+        try {
+            return JSON.parse(content);
+        } catch (e) {
+            console.error("Error parsing post_to_submission_index.json:", e);
+            return {};
         }
     }
 
     public async savePostToSubmissionIndex(index: Record<string, Snowflake>) {
         const filePath = this.getPostToSubmissionIndexPath();
-        await fs.writeFile(filePath, JSON.stringify(index, null, 2), 'utf-8');
+        await writeFileAtomic(filePath, JSON.stringify(index, null, 2));
     }
 
     public async getSubmissionIDByPostID(postID: Snowflake): Promise<Snowflake | null> {
@@ -95,7 +122,7 @@ export class IndexManager {
             const channelReferences = await this.repositoryManager.getChannelReferences();
             for (const channelRef of channelReferences) {
                 const channelPath = safeJoinPath(this.archiveFolderPath, channelRef.path);
-                const archiveChannel = await ArchiveChannel.fromFolder(channelPath);
+                const archiveChannel = await ArchiveChannel.requireFromFolder(channelPath);
                 const entries = archiveChannel.getData().entries;
                 for (const entryRef of entries) {
                     const entryPath = safeJoinPath(channelPath, entryRef.path);
@@ -114,21 +141,25 @@ export class IndexManager {
     }
 
     public async setSubmissionIDForPostID(postID: Snowflake, submissionID: Snowflake) {
-        const index = await this.getPostToSubmissionIndex();
-        const prevValue = Object.prototype.hasOwnProperty.call(index, postID) ? index[postID] : null;
-        if (prevValue === submissionID) {
-            return;
-        }
-        index[postID] = submissionID;
-        await this.savePostToSubmissionIndex(index);
+        await this.postIndexLock.runExclusive(async () => {
+            const index = await this.readPostToSubmissionIndex();
+            const prevValue = Object.prototype.hasOwnProperty.call(index, postID) ? index[postID] : null;
+            if (prevValue === submissionID) {
+                return;
+            }
+            index[postID] = submissionID;
+            await this.savePostToSubmissionIndex(index);
+        });
     }
 
     public async deleteSubmissionIDForPostID(postID: Snowflake) {
-        const index = await this.getPostToSubmissionIndex();
-        if (Object.prototype.hasOwnProperty.call(index, postID)) {
-            delete index[postID];
-            await this.savePostToSubmissionIndex(index);
-        }
+        await this.postIndexLock.runExclusive(async () => {
+            const index = await this.readPostToSubmissionIndex();
+            if (Object.prototype.hasOwnProperty.call(index, postID)) {
+                delete index[postID];
+                await this.savePostToSubmissionIndex(index);
+            }
+        });
     }
 
     public getArchiveChannelIds(): Snowflake[] {
@@ -217,19 +248,16 @@ export class IndexManager {
             const data = entry.getData();
             if (!data.post) return;
            
-            data.pastPostThreadIds.forEach(threadId => {
-                threadToId.set(threadId, data.id);
-            });
-        
-            data.reservedCodes.forEach(code => {
-                codeToId.set(code.toUpperCase(), data.id);
-            });
-
-            codeToId.set(data.code.toUpperCase(), data.id);
+            const history = entryHistory(data);
+            for (const thread of history.threads) threadToId.set(thread, data.id);
+            for (const code of history.codes) codeToId.set(code.toUpperCase(), data.id);
 
             idToData.set(data.id, {
                 name: data.name,
                 code: data.code,
+                authors: data.authors.filter(author => !author.dontDisplay).map(getAuthorName),
+                tags: data.tags.map(tag => tag.name),
+                summary: recordText(data.records.description).replace(/\s+/g, " ").trim().slice(0, 200),
                 thread: data.post.threadId,
                 url: data.post.threadURL,
                 path: channelRef.path + '/' + entryRef.path,

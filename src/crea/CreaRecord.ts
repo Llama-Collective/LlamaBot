@@ -1,0 +1,401 @@
+import { createHash, type KeyObject } from "node:crypto";
+import { ButtonBuilder, ButtonStyle, escapeMarkdown, MessageFlags } from "discord.js";
+import { isFeatureOn } from "../features/Features.js";
+import { feedbackControl, findingCounts, recordLink, sessionLink, type FindingCounts } from "./FindingOverview.js";
+import { Notifier } from "../notify/Notifier.js";
+import { routeNotice } from "../notify/NoticePolicy.js";
+import { isThreadQuiet } from "../notify/ThreadQuiet.js";
+import { isOpenStatus } from "../submissions/SubmissionRules.js";
+import { button, buttons, canIllustrate, card, illustrate, type Tone } from "../ui/Design.js";
+import type { Pose } from "../ui/Llama.js";
+import { editExactMessage } from "../ui/Outbound.js";
+import type { GuildHolder } from "../GuildHolder.js";
+import type { Submission } from "../submissions/Submission.js";
+import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import { sendToCrea } from "./CreaClient.js";
+import { signMessage } from "./CreaGrant.js";
+import { refreshTestingCredits, testingEnabled } from "./TestingCredits.js";
+import { compareTestFiles, testFileDetail, testedFiles, type TestedFile } from "./TestedFiles.js";
+
+/** Only the link, counts and test file identities are durable. Findings stay in memory. */
+export type CreaRecordState = {
+    readonly id: string;
+    readonly counts?: FindingCounts;
+    readonly people: number;
+    readonly conversations: number;
+    readonly timelines?: number;
+    readonly lastActivity: number | null;
+    readonly files?: readonly TestedFile[];
+};
+
+export type CreaFinding = {
+    readonly at: number;
+    readonly branch?: number;
+    readonly tried: string;
+    readonly supersededBy?: { readonly conversation: string; readonly at: number };
+    readonly observed: string;
+    readonly next?: string;
+    readonly outcome?: "pass" | "fail" | "mixed" | "invalid";
+    readonly conversation: string;
+    readonly revision: string | null;
+    readonly tester: string;
+    readonly files?: readonly TestedFile[];
+};
+export type FindingNotice = { readonly message: string; readonly stamp: string };
+type Snapshot = CreaRecordState & { readonly featured?: CreaFinding; readonly latest?: CreaFinding; readonly recent?: readonly CreaFinding[] };
+const RECORD_ID = /^[A-Za-z0-9_-]{22}$/;
+const snowflake = /^\d{17,20}$/;
+const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
+
+export {recordLink} from "./FindingOverview.js";
+
+function safeLine(s: unknown, limit = 180): s is string {
+    return typeof s === "string" && !!s.trim() && s.length <= limit &&
+        !/[\x00-\x1f\u202a-\u202e\u2066-\u2069<>]|\|\||https?:|www\.|#grant=|@(?:everyone|here)|\b(?:bearer\s+|(?:token|api[_ -]?key|password)\s*[:=])/i.test(s);
+}
+
+function finding(input: unknown): CreaFinding | undefined {
+    if (!input || typeof input !== "object") return;
+    const { at, tried, observed, next, outcome, conversation, revision, tester, files, supersededBy, branch } = input as Record<string, unknown>;
+    if (!count(at) || !safeLine(tried) || !safeLine(observed) || (next !== undefined && !safeLine(next)) ||
+        (outcome !== undefined && outcome !== "pass" && outcome !== "fail" && outcome !== "mixed" && outcome !== "invalid") ||
+        typeof conversation !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(conversation) ||
+        !(revision === null || (typeof revision === "string" && snowflake.test(revision)))) return;
+    let replacement: CreaFinding["supersededBy"];
+    if (supersededBy !== undefined) {
+        if (!supersededBy || typeof supersededBy !== "object") return;
+        const target = supersededBy as Record<string, unknown>;
+        if (!count(target.at) || target.at <= at || typeof target.conversation !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(target.conversation)) return;
+        replacement = { conversation: target.conversation, at: target.at };
+    }
+    const used = testedFiles(files);
+    return { at, ...(count(branch) && {branch}), ...(replacement && { supersededBy: replacement }), tried: tried.trim(), observed: observed.trim(), ...(typeof next === "string" ? { next: next.trim() } : {}), ...(used && { files: used }),
+        ...(outcome ? { outcome } : {}), conversation,
+        revision, tester: safeLine(tester, 64) ? tester.trim() : "Tester" };
+}
+
+export function findingAppearance(outcome: CreaFinding["outcome"]): { label: string; tone: Tone } {
+    switch (outcome) {
+        case "pass": return { label: "Pass", tone: "ready" };
+        case "fail": return { label: "Fail", tone: "warning" };
+        case "mixed": return { label: "Mixed", tone: "waiting" };
+        case "invalid": return { label: "Invalid", tone: "muted" };
+        default: return { label: "Unrated", tone: "muted" };
+    }
+}
+
+export function findingEmbed(summary: CreaRecordState, check: CreaFinding, draft?: string) {
+    const { label, tone } = findingAppearance(check.outcome);
+    const detail = testFileDetail(check.files);
+    const older = !draft || check.revision !== draft;
+    const evidence = recordLink(summary.id, check);
+    const embed = card(`Crea finding · ${label}${check.supersededBy ? " · Superseded" : detail?.outdated ? " · Potentially outdated" : ""}`, check.supersededBy ? "muted" : detail?.outdated ? "waiting" : tone,
+        escapeMarkdown(check.observed))
+        .setURL(evidence)
+        .setFooter({ text: `Tested by ${check.tester}${older && !detail?.outdated ? " · Earlier draft" : ""}` })
+        .addFields(
+            { name: "Tried", value: escapeMarkdown(check.tried) },
+            ...(detail ? [{ name: detail.label, value: detail.text }] : []),
+            ...(check.supersededBy ? [{ name: "Superseded", value: `[View newer result](<${recordLink(summary.id, check.supersededBy)}>)`, inline: true }] : []),
+            { name: "Evidence", value: `[View evidence](<${evidence}>)`, inline: !!check.supersededBy },
+        );
+    if (check.at > 0 && check.at <= 8.64e15) embed.setTimestamp(check.at);
+    return embed;
+}
+
+/** Keep a stale or replaced result visually distinct from a current pass. */
+export async function findingMessage(summary: CreaRecordState, check: CreaFinding, draft: string | undefined, art: boolean, feedback = true) {
+    const pose: Pose = check.supersededBy ? "notebook" : testFileDetail(check.files)?.outdated ? "alarm"
+        : check.outcome === "pass" ? "testPass" : check.outcome === "fail" ? "testFail" : check.outcome === "mixed" ? "testMixed" : "testing";
+    const { embeds, files } = await illustrate(findingEmbed(summary, check, draft), pose, art);
+    const actions: ButtonBuilder[] = [];
+    const url = sessionLink(summary.id, check);
+    if (url) actions.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Open in Crea").setURL(url));
+    if (feedback && activeFailure(check)) actions.push(button(feedbackControl.write(findingId(summary, check)), "Add to feedback"));
+    return { embeds: embeds.map(embed => embed.toJSON()), files, components: actions.length ? [buttons(...actions)] : [], allowedMentions: { parse: [] as never[] } };
+}
+
+export function activeFailure(check: CreaFinding) {
+    return check.outcome === "fail" && !check.supersededBy && !check.files?.some(file => file.changed);
+}
+
+export function feedbackEnabled(holder: GuildHolder) {
+    return isFeatureOn(holder, "messageMenu") || isFeatureOn(holder, "submissionAgent");
+}
+
+/** An older server or a malformed optional finding can still supply a valid record link. */
+export function recordStateOf(answer: unknown): Snapshot | null {
+    if (typeof answer !== "object" || answer === null) return null;
+    const { recordId, summary } = answer as { recordId?: unknown; summary?: unknown };
+    if (typeof recordId !== "string" || !RECORD_ID.test(recordId) || typeof summary !== "object" || summary === null) return null;
+    const { people, conversations, timelines, lastActivity, latest, recent } = summary as Record<string, unknown>;
+    if (!count(people) || !count(conversations) || !(lastActivity === null || count(lastActivity))) return null;
+    const check = people && conversations && finding(latest);
+    const feature = people && conversations && finding((summary as Record<string, unknown>).featured);
+    const counts = findingCounts((summary as Record<string, unknown>).counts);
+    const files = testedFiles((summary as Record<string, unknown>).files);
+    return { id: recordId, people, conversations, lastActivity, ...(counts && {counts}),
+        ...(feature && !feature.supersededBy && feature.outcome !== "invalid" && !feature.files?.some(f => f.changed) && {featured: feature}), ...(files && { files }), ...(count(timelines) ? { timelines } : {}),
+        ...(check && !check.supersededBy ? { latest: check } : {}), ...(people && conversations && Array.isArray(recent)
+            ? { recent: recent.slice(0, 32).map(finding).filter((value): value is CreaFinding => !!value) } : {}) };
+}
+
+export function sameRecordState(a: Snapshot | null, b: Snapshot | null): boolean {
+    return a === b || (a !== null && b !== null && a.id === b.id && a.people === b.people &&
+        a.conversations === b.conversations && a.lastActivity === b.lastActivity && a.timelines === b.timelines &&
+        JSON.stringify(a.counts) === JSON.stringify(b.counts) && JSON.stringify(a.featured) === JSON.stringify(b.featured) &&
+        JSON.stringify(a.files) === JSON.stringify(b.files) && JSON.stringify(a.latest) === JSON.stringify(b.latest));
+}
+
+export async function fetchCreaRecord(archive: string, submission: string, key: KeyObject, finding?: string): Promise<Snapshot> {
+    const state = recordStateOf(await sendToCrea(signMessage({ archive, kind: "record", submission, ...(finding && {finding}) }, key), 2500));
+    if (!state) throw new Error("Crea's record answer was not understood");
+    return state;
+}
+
+type Entry = { until: number; pending?: Promise<Snapshot | null>; value?: Snapshot | null };
+const caches = new WeakMap<GuildHolder, Map<string, Entry>>();
+
+export function cachedFinding(submission: Submission, record: CreaRecordState): CreaFinding | undefined {
+    const snapshot = caches.get(submission.getGuildHolder())?.get(submission.getId())?.value;
+    return snapshot?.id === record.id ? (snapshot.featured ?? snapshot.latest) : undefined;
+}
+
+/** Query one announcement even after 32 newer results. Never cache the
+ * focused response as a notification window or change the panel's read position. */
+export async function readFindingRecord(holder: GuildHolder, submission: string, finding: string): Promise<Snapshot | null> {
+    const key = holder.getBot().getCreaGrantKey();
+    if (!snowflake.test(submission) || !/^[a-f0-9]{24}$/.test(finding) || !testingEnabled(holder) ||
+        key?.asymmetricKeyType !== "ed25519") return null;
+    return fetchCreaRecord(holder.getGuildId(), submission, key, finding).catch(() => null);
+}
+
+/** Coalesce clicks and timed reads. Keep the network request outside the submission work queue. */
+export function readCreaRecord(holder: GuildHolder, id: string, force = false): Promise<Snapshot | null> {
+    if (!snowflake.test(id) || !testingEnabled(holder)) return Promise.resolve(null);
+    const key = holder.getBot().getCreaGrantKey();
+    if (key?.asymmetricKeyType !== "ed25519") return Promise.resolve(null);
+    const cache = caches.get(holder) ?? new Map<string, Entry>();
+    caches.set(holder, cache);
+    const existing = cache.get(id);
+    if (existing?.pending) return force ? existing.pending.then(() => readCreaRecord(holder, id, true)) : existing.pending;
+    if (!force && existing && existing.until > Date.now()) return Promise.resolve(existing.value ?? null);
+    const entry: Entry = { until: 0, value: existing?.value };
+    cache.delete(id);
+    if (cache.size >= 256) cache.delete(cache.keys().next().value!);
+    cache.set(id, entry);
+    entry.pending = fetchCreaRecord(holder.getGuildId(), id, key).catch(() => null).then(result => {
+        entry.value = result;
+        entry.until = Date.now() + 15_000;
+        entry.pending = undefined;
+        return result;
+    });
+    return entry.pending;
+}
+
+const refreshes = new WeakMap<GuildHolder, Map<string, Promise<void>>>();
+const displayed = new WeakMap<Submission, CreaFinding>();
+export function refreshCreaRecord(holder: GuildHolder, id: string, force = false): Promise<void> {
+    const running = refreshes.get(holder) ?? new Map<string, Promise<void>>();
+    refreshes.set(holder, running);
+    const current = running.get(id);
+    if (current) return force ? current.then(() => refreshCreaRecord(holder, id, true)) : current;
+    const task = (async () => {
+        const snapshot = await readCreaRecord(holder, id, force);
+        if (!snapshot) {
+            if (force) throw new Error("Crea record temporarily unavailable");
+            return;
+        }
+        const submission = await holder.getSubmissionsManager().getSubmission(id);
+        if (!submission) return;
+        void refreshTestingCredits(submission);
+        const { featured, latest, recent, ...summary } = snapshot;
+        const focus = featured ?? latest;
+        await submission.run(async () => {
+            const configs = submission.getConfigManager();
+            const previous = configs.getConfig(SubmissionConfigs.CREA_RECORD);
+            const changed = !sameRecordState(previous, summary);
+            const openPanel = !!configs.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID) && isOpenStatus(configs.getConfig(SubmissionConfigs.STATUS));
+            const checks = recent ?? (latest ? [latest] : []);
+            const seen = configs.getConfig(SubmissionConfigs.CREA_FINDINGS_SEEN);
+            // Older services exposed only six results per conversation.
+            // Backfill the cursor once when a larger window first appears.
+            // Preserve suppressed receipts and announce only genuinely new arrivals.
+            const expanded = !!seen?.length && previous?.id === summary.id && !previous.counts && !!summary.counts;
+            const initialize = openPanel && (seen === null || expanded);
+            if (initialize) {
+                const historical = checks.filter(check => previous?.id === summary.id && check.at <= (previous.lastActivity ?? 0));
+                const ids = new Set([...(seen ?? []), ...historical.map(check => findingId(summary, check))]);
+                configs.setConfig(SubmissionConfigs.CREA_FINDINGS_SEEN, [...ids].slice(-256));
+            }
+            if (changed || initialize) {
+                configs.setConfig(SubmissionConfigs.CREA_RECORD, summary);
+                await submission.save();
+            }
+            if (changed || JSON.stringify(focus) !== JSON.stringify(displayed.get(submission))) {
+                const {markBoardDirty} = await import("../review/BoardMessage.js");
+                markBoardDirty(holder, Date.now(), "review");
+                const { schedulePanelRedraw } = await import("../submissions/sections/LastLooked.js");
+                if (focus) displayed.set(submission, focus);
+                else displayed.delete(submission);
+                schedulePanelRedraw(submission);
+            }
+            if (openPanel) {
+                await announceFindings(submission, summary, checks);
+            }
+        });
+    })().catch(error => {
+        if (force) throw error;
+        console.warn(`Could not update the Crea testing record for submission ${id}.`);
+    })
+        .finally(() => running.delete(id));
+    running.set(id, task);
+    return task;
+}
+
+export const RECORD_REFRESH_DELAYS_MS: readonly number[] = [45_000, 120_000, 300_000, 600_000, 1_800_000];
+
+/** Findings and credit amounts stay in memory. Recover them after a restart without
+ * opening a test, walking closed threads or making a new panel. Keep reads serial. */
+export async function restoreTestingPanels(holder: GuildHolder): Promise<void> {
+    if (!testingEnabled(holder)) return;
+    const { openSubmissions } = await import("../review/OpenSubmissions.js");
+    for (const { id } of await openSubmissions(holder, { withTestPanel: true })) {
+        if (!testingEnabled(holder)) break;
+        await refreshCreaRecord(holder, id);
+    }
+}
+const schedules = new WeakMap<GuildHolder, Map<string, Set<NodeJS.Timeout>>>();
+
+/** One schedule per submission. Extra testers cannot multiply the background requests. */
+export function refreshCreaRecordLater(holder: GuildHolder, id: string): void {
+    const archive = schedules.get(holder) ?? new Map<string, Set<NodeJS.Timeout>>();
+    schedules.set(holder, archive);
+    const timers = archive.get(id) ?? new Set<NodeJS.Timeout>();
+    for (const timer of timers) clearTimeout(timer);
+    timers.clear();
+    archive.set(id, timers);
+    for (const delay of RECORD_REFRESH_DELAYS_MS) {
+        const timer = setTimeout(() => {
+            timers.delete(timer);
+            if (!timers.size) archive.delete(id);
+            void refreshCreaRecord(holder, id);
+        }, delay).unref();
+        timers.add(timer);
+    }
+}
+
+/** Only findings present in the shared saved record are public. Persist receipts to avoid repeat notices. */
+export function findingId(summary: CreaRecordState, check: CreaFinding): string {
+    return createHash("sha256").update(`${summary.id}:${check.conversation}:${check.at}`).digest("hex").slice(0, 24);
+}
+
+async function announceFindings(submission: Submission, summary: CreaRecordState, findings: readonly CreaFinding[]): Promise<void> {
+    const config = submission.getConfigManager();
+    const seen = new Set(config.getConfig(SubmissionConfigs.CREA_FINDINGS_SEEN) ?? []);
+    const notices = { ...config.getConfig(SubmissionConfigs.CREA_FINDING_NOTICES) };
+    const selected = config.getConfig(SubmissionConfigs.ATTACHMENTS);
+    const feedback = feedbackEnabled(submission.getGuildHolder());
+    const pending = findings.flatMap(original => {
+        const id = findingId(summary, original);
+        const files = compareTestFiles(original.files, selected);
+        const detail = testFileDetail(files) ?? null;
+        const stamp = createHash("sha256").update(JSON.stringify([detail, original.supersededBy, original.branch, original.outcome, feedback && original.outcome === "fail"])).digest("hex").slice(0, 24);
+        const old = notices[id];
+        if (seen.has(id)) {
+            if (!old || old.stamp === stamp || original.outcome === "invalid") return [];
+            // An unchanged pre-upgrade card does not need a mass edit just for
+            // new controls. A real correction/file change still amends it.
+            const prior = original.supersededBy ? [detail, original.supersededBy] : detail;
+            if (old.stamp === createHash("sha256").update(JSON.stringify(prior)).digest("hex").slice(0, 24)) return [];
+        }
+        return [{ id, check: { ...original, files }, stamp }];
+    });
+    if (!pending.length) return;
+    const thread = await submission.getSubmissionChannel(true);
+    if (!thread || thread.locked) return;
+    const art = canIllustrate(thread.permissionsFor?.(thread.client.user));
+    const render = (check: CreaFinding) => findingMessage(summary, check, submission.getRevisionsManager().getCurrentRevision()?.id, art, feedback);
+    for (const { id, check, stamp } of pending.sort((a, b) => a.check.at - b.check.at)) {
+        const old = notices[id];
+        if (seen.has(id)) {
+            // Amend our own evidence card in place. Never repost a deleted or
+            // hidden finding, ping the tester, or reopen a thread for an edit.
+            if (!old || old.stamp === stamp || !snowflake.test(old.message) || thread.archived || thread.id !== submission.getId()) continue;
+            try {
+                const message = await thread.messages.fetch({ message: old.message, force: true, cache: false });
+                if (message.id !== old.message || message.webhookId || message.author.id !== thread.client.user.id ||
+                    message.channelId !== thread.id || message.embeds.length !== 1 ||
+                    !message.embeds[0].fields.some(field => field.name === "Evidence" &&
+                        ["View evidence", "View test"].some(label => field.value === "[" + label + "](<" + recordLink(summary.id, check) + ">)"))) continue;
+                await editExactMessage(message, { ...await render(check), attachments: [] });
+                notices[id] = { ...old, stamp };
+                config.setConfig(SubmissionConfigs.CREA_FINDING_NOTICES, { ...notices });
+                await submission.save();
+            } catch {
+                console.warn(`Could not refresh a Crea finding in submission ${submission.getId()}.`);
+            }
+            continue;
+        }
+        if (!check.supersededBy && check.outcome !== "invalid" && routeNotice(submission.getGuildHolder(), "crea-finding", submission.getId(), isThreadQuiet(submission)) === "post") {
+            if (thread.archived) await thread.setArchived(false);
+            if (!thread.isSendable()) return;
+            const sent = await Notifier.send("crea-finding", thread, {
+                ...await render(check), flags: [MessageFlags.SuppressNotifications],
+                nonce: id, enforceNonce: true,
+            });
+            if (sent?.id) {
+                notices[id] = { message: sent.id, stamp };
+                // Crea returns the 32 most recent visible findings.
+                while (Object.keys(notices).length > 32) delete notices[Object.keys(notices)[0]];
+                config.setConfig(SubmissionConfigs.CREA_FINDING_NOTICES, { ...notices });
+            }
+        }
+        seen.add(id);
+        config.setConfig(SubmissionConfigs.CREA_FINDINGS_SEEN, [...seen].slice(-256));
+        await submission.save();
+    }
+}
+
+type ChangeWatch = { cursor: string; due: number; running: boolean; pending: string[]; next: string };
+const watches = new WeakMap<GuildHolder, ChangeWatch>();
+
+/** One signed long poll per archive. Cursor loss recovers panels after server or bot restarts. */
+export function watchCreaRecordsIfDue(holder: GuildHolder): void {
+    if (!testingEnabled(holder)) return;
+    const key = holder.getBot().getCreaGrantKey();
+    if (key?.asymmetricKeyType !== "ed25519") return;
+    const state = watches.get(holder) ?? { cursor: "", due: 0, running: false, pending: [], next: "" };
+    watches.set(holder, state);
+    if (state.running || Date.now() < state.due) return;
+    state.running = true;
+    state.due = Date.now() + 5_000;
+    void (async () => {
+        if (!state.pending.length) {
+            const result = await sendToCrea(signMessage({ archive: holder.getGuildId(), kind: "recordChanges", cursor: state.cursor }, key), 35_000) as { cursor?: unknown; reset?: unknown; submissions?: unknown };
+            if (typeof result?.cursor !== "string" || !/^[A-Za-z0-9_-]{16}:\d{1,16}$/.test(result.cursor) || typeof result.reset !== "boolean" ||
+                !Array.isArray(result.submissions) || result.submissions.length > 512 || !result.submissions.every(id => typeof id === "string" && snowflake.test(id))) throw new Error("Invalid Crea change response");
+            if (!testingEnabled(holder)) return;
+            const { openSubmissions } = await import("../review/OpenSubmissions.js");
+            const ids = result.reset ? (await openSubmissions(holder)).map(entry => entry.id) : result.submissions;
+            for (const id of ids) {
+                const submission = await holder.getSubmissionsManager().getSubmission(id);
+                if (!submission || !isOpenStatus(submission.getConfigManager().getConfig(SubmissionConfigs.STATUS))) continue;
+                const config = submission.getConfigManager();
+                if (result.reset && !config.getConfig(SubmissionConfigs.CREA_RECORD) && !Object.keys(config.getConfig(SubmissionConfigs.CREA_AVATARS)).length) continue;
+                state.pending.push(id);
+            }
+            state.next = result.cursor;
+        }
+        // Advance through a burst without retrying earlier successful updates on rate limits.
+        while (state.pending.length && testingEnabled(holder)) {
+            await refreshCreaRecord(holder, state.pending[0]!, true);
+            state.pending.shift();
+            if (state.pending.length) {
+                state.due = Date.now() + 5_000;
+                return;
+            }
+        }
+        if (!state.pending.length) state.cursor = state.next;
+    })().catch(() => { state.due = Date.now() + 30_000; }).finally(() => { state.running = false; });
+}

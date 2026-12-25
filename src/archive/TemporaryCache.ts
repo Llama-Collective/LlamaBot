@@ -63,6 +63,6 @@ export class TemporaryCache<T> {
         }
         this.timeoutHandle = setTimeout(() => {
             this.clear();
-        }, this.durationMs);
+        }, this.durationMs).unref(); // Expiring an in-memory value should never hold up a shutdown.
     }
 }

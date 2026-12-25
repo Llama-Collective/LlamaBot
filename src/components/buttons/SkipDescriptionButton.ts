@@ -1,3 +1,5 @@
+import { embedImageUrl } from "../../crea/PreviewImage.js";
+import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, ButtonBuilder, ButtonInteraction, ButtonStyle, EmbedBuilder, Snowflake } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
@@ -7,36 +9,27 @@ import { SetDescriptionButton } from "./SetDescriptionButton.js";
 import { SetImagesMenu } from "../menus/SetImagesMenu.js";
 import { SetAttachmentsMenu } from "../menus/SetAttachmentsMenu.js";
 import { getAttachmentDescriptionForMenus, isAttachmentImage } from "../../utils/AttachmentUtils.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds, type SkipDescriptionArgs } from "../CustomIds.js";
 
 export class SkipDescriptionButton implements Button {
+    readonly customId = CustomIds.skipDescriptionButton;
+
     getID(): string {
-        return "skip-desc-btn";
+        return this.customId.id;
     }
 
     getBuilder(isImage: boolean, attachmentID: Snowflake, taskID: string, all: boolean): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.getID() + '|' + (isImage ? 'i' : 'a') + '|' + attachmentID + '|' + taskID + '|' + (all ? '1' : '0'))
-            .setLabel(all ? 'Skip All' : 'Skip Adding Info')
+            .setCustomId(this.customId.write({ isImage, attachmentId: attachmentID, taskId: taskID, all }))
+            .setLabel(all ? 'Skip all' : 'Skip')
             .setStyle(all ? ButtonStyle.Danger : ButtonStyle.Secondary);
     }
 
-    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, type: string, attachmentID: Snowflake, taskID: string, all: string): Promise<void> {
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found');
-            return;
-        }
+    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, { isImage, attachmentId: attachmentID, taskId: taskID, all: isAll }: SkipDescriptionArgs): Promise<void> {
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return
-        }
-
-        const isImage = type === 'i';
-        const isAll = all === '1';
         const processing = isImage ? submission.imagesProcessing : submission.attachmentsProcessing;
 
         if (processing) {
@@ -80,13 +73,13 @@ export class SkipDescriptionButton implements Button {
                 throw new Error('Skipped attachment is null when it should not be.');
             }
 
-            const embed = new EmbedBuilder();
+            const embed = new EmbedBuilder().setColor(color.sand);
 
             embed.setTitle(truncateFileName(escapeDiscordString(nextAttachment.name), 256))
-                .setDescription(getAttachmentDescriptionForMenus(nextAttachment) || 'No description');
+                .setDescription(clip(getAttachmentDescriptionForMenus(nextAttachment) || 'No description',4096));
 
             if (isAttachmentImage(nextAttachment)) {
-                embed.setThumbnail(nextAttachment.url);
+                embed.setThumbnail(embedImageUrl(nextAttachment.url) ?? null);
             }
 
             await interaction.update({

@@ -5,6 +5,7 @@ import { GuildConfigs } from "../config/GuildConfigs.js";
 import { DictionaryEntryStatus } from "../archive/DictionaryManager.js";
 import { isEditor, isModerator, replyEphemeral, splitIntoChunks, truncateStringWithEllipsis } from "../utils/Util.js";
 import { DictionaryEditModal } from "../components/modals/DictionaryEditModal.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export class DictionaryEditCommand implements Command {
     getID(): string {
@@ -245,7 +246,7 @@ export class DictionaryEditCommand implements Command {
                     continue;
                 }
 
-                await interaction.channel.send({
+                await Notifier.send('command-output', interaction.channel, {
                     content: chunk,
                     allowedMentions: { parse: [] }
                 });

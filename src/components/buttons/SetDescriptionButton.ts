@@ -5,34 +5,27 @@ import { canEditSubmission, replyEphemeral, truncateStringWithEllipsis } from ".
 import { AttachmentInfoModal } from "../modals/AttachmentInfoModal.js";
 import { AttachmentAskDescriptionData, BaseAttachment } from "../../submissions/Attachment.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds, type AttachmentInfoArgs } from "../CustomIds.js";
 
 export class SetDescriptionButton implements Button {
+    readonly customId = CustomIds.setDescriptionButton;
+
     getID(): string {
-        return "set-desc-btn";
+        return this.customId.id;
     }
 
     getBuilder(attachmentName: string, isImage: boolean, id: Snowflake, taskID: string): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.getID() + '|' + (isImage ? 'i' : 'a') + '|' + id + '|' + taskID)
-            .setLabel(truncateStringWithEllipsis(taskID.length > 0 ? `Set info: ${attachmentName}` : `Edit info: ${attachmentName}` , 80))
+            .setCustomId(this.customId.write({ isImage, attachmentId: id, taskId: taskID }))
+            .setLabel(truncateStringWithEllipsis(taskID.length > 0 ? "Add details" : `Edit ${attachmentName}` , 80))
             .setStyle(taskID.length > 0 ? ButtonStyle.Primary : ButtonStyle.Secondary);
     }
 
-    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, type: string, id: Snowflake, taskID: string): Promise<void> {
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found');
-            return;
-        }
+    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, { isImage, attachmentId: id, taskId: taskID }: AttachmentInfoArgs): Promise<void> {
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
-
-        const isImage = type === 'i';
         const processing = isImage ? submission.imagesProcessing : submission.attachmentsProcessing;
 
         if (processing) {
@@ -42,6 +35,10 @@ export class SetDescriptionButton implements Button {
 
         const data = taskID.length > 0 ? await guildHolder.getBot().getTempDataStore().getEntry(taskID) : null;
         const attachmentSetTaskData = data ? data.data as AttachmentAskDescriptionData : null;
+        if (taskID && (!attachmentSetTaskData || attachmentSetTaskData.areImages !== isImage)) {
+            await replyEphemeral(interaction, "This selection expired. Open the file picker again.");
+            return;
+        }
         const currentAttachments: BaseAttachment[] = submission.getConfigManager().getConfig(isImage ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS) || [];
 
         let attachmentIndex: number = -1;

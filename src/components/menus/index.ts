@@ -1,4 +1,9 @@
 import { SetArchiveCategoriesMenu } from "./SetArchiveCategoriesMenu.js";
+import { BoardSuggestionMenu } from "../../review/BoardMessage.js";
+import { EditorMenu } from "../../review/AssignmentControls.js";
+import { BoardSelectReview, BoardSelectEditor } from "../../review/BoardAssignment.js";
+import { QueueClaimMenu } from "../../review/QueueClaims.js";
+import { ResolveReportMenu, TidyMenu } from "../../health/HealthReview.js";
 import { SetArchiveCategoryMenu } from "./SetArchiveCategoryMenu.js";
 import { SetArchiveChannelMenu } from "./SetArchiveChannelMenu.js";
 import { SetAttachmentsMenu } from "./SetAttachmentsMenu.js";
@@ -10,10 +15,21 @@ import { SetHelperRoleMenu } from "./SetHelperRoleMenu.js";
 import { SetImagesMenu } from "./SetImagesMenu.js";
 import { SetTagsMenu } from "./SetTagsMenu.js";
 import { GlobalTagSelectMenu } from "./GlobalTagSelectMenu.js";
+import { PanelEditMenu } from "./PanelEditMenu.js";
+import { PanelHistoryMenu } from "./PanelHistoryMenu.js";
+import { candidateMenus } from "../../candidates/CandidateComponents.js";
+import { LlamaBotMenuSelect } from "../../commands/LlamaBotMenuCommand.js";
 
 export function getMenus() {
     const Menus = [
         new SetArchiveCategoriesMenu(),
+        new BoardSuggestionMenu(),
+        new EditorMenu(),
+        new BoardSelectReview(),
+        new BoardSelectEditor(),
+        new QueueClaimMenu(),
+        new ResolveReportMenu(),
+        new TidyMenu(),
         new SetEndorseRolesMenu(),
         new SetEditorRolesMenu(),
         new SetHelperRoleMenu(),
@@ -25,6 +41,10 @@ export function getMenus() {
         new SetTagsMenu(),
         new SetImagesMenu(),
         new SetAttachmentsMenu(),
+        new PanelEditMenu(),
+        new PanelHistoryMenu(),
+        ...candidateMenus(),
+        new LlamaBotMenuSelect(),
         new GlobalTagSelectMenu()
     ];
     return Menus;

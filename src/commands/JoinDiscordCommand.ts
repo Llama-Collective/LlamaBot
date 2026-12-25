@@ -67,7 +67,7 @@ export class JoinDiscordCommand implements Command {
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }))
             .slice(0, 25)
             .map(server => ({
-                name: `${server.name} (${server.id})`.slice(0, 100),
+                name: `${server.name} (${server.id})`,
                 value: server.id,
             }));
 

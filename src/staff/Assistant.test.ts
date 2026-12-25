@@ -1,0 +1,839 @@
+import { scriptedAgent } from "../testing/AgentScript.js";
+import { screenText } from "../testing/ScreenText.js";
+import "../testing/nativeStubs.js";
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ChannelType, Collection, MessageType, MessageFlags, PermissionsBitField, PermissionFlagsBits as P, type Message,
+    type ButtonInteraction, type MessageReplyOptions, type InteractionReplyOptions } from "discord.js";
+import { fakeGuild } from "../testing/FakeGuild.js";
+import { GuildConfigs } from "../config/GuildConfigs.js";
+import { BotStateConfigs as B } from "../features/BotState.js";
+import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
+import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import { ConfigManager } from "../config/ConfigManager.js";
+import { WorkQueue } from "../utils/WorkQueue.js";
+import type { GuildEventServices } from "../guild/GuildEvents.js";
+import { Job, listJobs } from "./Jobs.js";
+
+const { LlamaCommand } = await import("../commands/LlamaCommand.js");
+const { GuildEvents } = await import("../guild/GuildEvents.js");
+const { getButtons } = await import("../components/buttons/index.js");
+const { splitCustomId } = await import("../components/CustomIds.js");
+const { StaffToolButton } = await import("./Assistant.js");
+
+const id = (i: number) => String(1500000000000000000n + BigInt(i));
+const guildId = id(1), actor = id(2), bot = id(3), room = id(4), thread = id(5), forum = id(6), second = id(7);
+const archive = id(8), archivedPost = id(9);
+const ping = `<@${bot}> `;
+const tag = `<#${thread}>`;
+
+type Reply = { content?: string; components?: { toJSON(): { components: { custom_id?: string }[] } }[]; allowedMentions?: unknown };
+const control = (reply: Reply, index = 0) => reply.components![0].toJSON().components[index].custom_id!;
+
+function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
+    const holder = fakeGuild(["staffAssistant", "panel", "reviewBoard", "editorAssignments"], guildId);
+    holder.getConfigManager().setConfig(GuildConfigs.EDITOR_ROLE_IDS, ["editors"]);
+    holder.getConfigManager().setConfig(GuildConfigs.SUBMISSION_CHANNEL_ID, forum);
+    const config = new ConfigManager("never-written-staff.json");
+    config.setConfig(C.NAME, "Private sorter notes");
+    config.setConfig(C.STATUS, SubmissionStatus.NEED_ENDORSEMENT);
+    config.setConfig(C.POST, { forumId: archive, threadId: archivedPost, threadURL: "https://example.org/archive", continuingMessageIds: [], uploadMessageId: "" });
+    const member = {
+        id: actor, user: { id: actor, bot: false, username: "editor", displayAvatarURL: () => "https://example.invalid" },
+        roles: { cache: new Set(["editors"]) }, displayName: "Editor", permissions: new PermissionsBitField(),
+    };
+    const other = { ...member, id: second, user: { ...member.user, id: second } };
+    const me = { id: bot, roles: {} };
+    const client = { user: me };
+    const state = {
+        input: null as Message<true> | null, edit: id(11), allowed: true, active: true, swapped: false,
+        narrow:false, calls: 0, chat: 0, spam: 0, changed: 0, saved: 0, published: 0, retracted: 0, retired: 0, failMember: false,
+    };
+    const notifications: unknown[] = [], assignments: unknown[] = [];
+    const entries = new Map<string, { data: unknown; expiresAt: number }>();
+    const store = {
+        getEntry: (key: string) => entries.get(key), removeEntry: (key: string) => entries.delete(key),
+        addEntry: (key: string, data: unknown, duration: number) => entries.set(key, { data, expiresAt: Date.now() + duration }),
+    };
+    const permissions = new PermissionsBitField(P.ViewChannel | P.ReadMessageHistory | P.SendMessages | P.SendMessagesInThreads);
+    const history:Message<true>[] = [];
+    const channel = (key: string) => ({
+        guild: {roles:{everyone:{id:"everyone"}}}, permissionOverwrites:{cache:new Collection(state.narrow && key === forum ? [["deny",{id:"everyone",type:0,allow:{bitfield:0n},deny:{bitfield:P.ViewChannel}}]] : [])},
+        isTextBased:() => key !== forum, isSendable:()=>key!==forum, guildId, id: key, name: "Secret", url: `https://discord.com/channels/${guildId}/${key}`,
+        isThread: () => [thread, archivedPost].includes(key),
+        type: [thread, archivedPost].includes(key) ? ChannelType.PublicThread : ChannelType.GuildText,
+        parentId: key === thread ? forum : key === archivedPost ? archive : null,
+        permissionsFor: () => (key === thread && !state.allowed ? new PermissionsBitField() : permissions),
+        messages:{ fetch:async (opts:{message?:string;before?:string;after?:string;limit:number}) => {
+            if (opts.message) return opts.message === state.input?.id ? state.input : history.find(item => item.id === opts.message && item.channelId === key) ?? null;
+            const rows = history.filter(item => item.channelId === key && (!opts.before || BigInt(item.id)<BigInt(opts.before)) &&
+                (!opts.after || BigInt(item.id)>BigInt(opts.after)));
+            const included = opts.after ? rows.slice(0,opts.limit) : rows.slice(-opts.limit);
+            return new Collection(included.map(item => [item.id,item]));
+        }},
+        send: async (payload: unknown) => { notifications.push({ key, payload }); return { url: "https://example.org/receipt" }; },
+    });
+    const guild = {
+        id: guildId, name: "Test server", roles:{everyone:{id:"everyone"}},
+        channels: { fetch: async (key: string) => [thread, room, forum, archivedPost, archive].includes(key) ? channel(key) : null },
+        members: { me, fetch: async ({ user }: { user: string }) => !state.failMember && user === actor ? member : user === second ? other : null },
+    };
+    const queue = new WorkQueue();
+    const submission = {
+        getId: () => thread, getGuildHolder: () => holder, getConfigManager: () => config, getSubmissionChannel: async () => channel(thread),
+        getRevisionsManager: () => ({
+            getCurrentRevision: () => ({ id: state.edit }),
+            getRevisionById: async () => ({ timestamp: 1000, records: { description: "Original design" }, styles: {} }),
+        }),
+        areEndorsersRequired: () => false, isPublishable: () => true,
+        statusUpdated: async () => { state.changed++; }, save: async () => { state.saved++; },
+        publish: async () => { state.published++; }, retract: async () => { state.retracted++; config.setConfig(C.STATUS, SubmissionStatus.RETRACTED); },
+        run: queue.run.bind(queue),
+    };
+    Object.assign(holder, {
+        getGuild: () => guild, getBot: () => ({ client, models: agent?.models ?? { client: () => null }, getTempDataStore: () => store }),
+        getSubmissionsChannelId: () => forum,
+        getSchema: () => ({ type: "object", properties: { description: { type: "string" } } }),
+        getSubmissionsManager: () => ({ getSubmission: async (key: string) => {
+            state.calls++;
+            return key === thread && state.active ? submission : null;
+        } }),
+        getRepositoryManager: () => ({ getIndexManager: () => ({
+            getArchiveChannelIds: () => [archive], getSubmissionIDByPostID: async () => thread,
+        }) }),
+        getEditorRotation: () => ({
+            candidates: async () => [{ id: second }],
+            change: async (_submission: unknown, request: unknown) => { assignments.push(request); return "Assigned."; },
+        }),
+    });
+    const events = new GuildEvents(holder, {
+        antiSpam: { handleMessage: async () => { state.spam++; return false; } }, chat: { handleMessage: async () => { state.chat++; } },
+        autoLookup: { handleMessageReferences: async () => {} }, thanks: { handleThanks: async () => {} },
+    } as unknown as GuildEventServices);
+    const publicMessages: Reply[] = [], publicEdits: Reply[] = [], answers: Reply[] = [];
+    const button = new StaffToolButton();
+    const request = async (input: string, reference?:string, raw = false) => {
+        const message = {
+            client, guild, guildId, author: member.user, member, channel: channel(here), channelId: here, inGuild: () => true,
+            content: (raw ? "" : ping) + input, id: id(30 + publicMessages.length), reference:reference ? {messageId:reference} : undefined,
+            reply: async (message: MessageReplyOptions) => { publicMessages.push(message as Reply); return { id: id(90) }; },
+        } as unknown as Message<true>;
+        state.input = message;
+        await events.handleMessage(message);
+        return publicMessages.at(-1)?.components?.length ? control(publicMessages.at(-1)!) : "";
+    };
+    const direct = async (input:string) => {
+        await request(input);
+        return publicMessages.at(-1)!;
+    };
+    const click = async (customId: string, by = actor, override?: string) => {
+        const { id: route, args } = splitCustomId(customId);
+        assert.equal(route, button.getID());
+        const shared = publicMessages.some(event => JSON.stringify(event).includes(customId));
+        const interaction = {
+            guildId, member, channel: channel(here), channelId: here, user: { ...member.user, id: by },
+            inGuild: () => true, inCachedGuild: () => true, isButton: () => true, memberPermissions: member.permissions,
+            message: { id: override ?? id(shared ? 90 : 91), flags: { has: (flag: number) => !shared && flag === MessageFlags.Ephemeral },
+                author:me, guildId, channelId:here, delete:async()=>{state.retired++;}, edit:async (reply: Reply) => { publicEdits.push(reply); } },
+            deferred: false, replied: false,
+            deferReply: async ({ flags }: { flags: MessageFlags }) => {
+                assert.equal(flags, MessageFlags.Ephemeral);
+                assert.equal(interaction.deferred, false);
+                interaction.deferred = true;
+            },
+            deferUpdate: async () => { interaction.deferred = true; },
+            reply: async (reply: InteractionReplyOptions) => { assert.equal(reply.flags, MessageFlags.Ephemeral); answers.push(reply as Reply); },
+            followUp: async (reply: InteractionReplyOptions) => { assert.equal(reply.flags, MessageFlags.Ephemeral); answers.push(reply as Reply); },
+            editReply: async (reply: Reply | string) => {
+                assert.ok(interaction.deferred);
+                answers.push(typeof reply === "string" ? { content: reply } : reply);
+                return { id: id(91) };
+            },
+        };
+        await button.execute(holder, interaction as unknown as ButtonInteraction, args[0]);
+        return answers.at(-1)!;
+    };
+    async function ask(body:string,view="ask") {
+        const interaction = {
+            guildId, member, channel:channel(here),channelId:here,user:member.user, memberPermissions:member.permissions,
+            options:{getSubcommand:() => view,getString:() => body}, isButton:() => false,
+            inCachedGuild:()=>true,inGuild:()=>true,deferred:false,replied:false,
+            deferReply:async ({flags}:{flags:number}) => {assert.equal(flags,MessageFlags.Ephemeral);interaction.deferred=true;},
+            editReply:async (value:Reply|string) => {
+                assert.ok(interaction.deferred); interaction.replied = true;
+                answers.push(typeof value === "string" ? {content:value} : value);
+                return {id:id(91)};
+            },
+        };
+        await new LlamaCommand().execute(holder,interaction as never);
+        return answers.at(-1)!;
+    }
+    return { holder, config, guild, member, state, permissions, publicMessages, publicEdits, answers, entries, request, ask, direct, history, click, notifications, assignments };
+}
+
+test("staff mention dispatch works from an ordinary channel, the submission itself and its archive post. Shared views answer directly", async () => {
+    assert.ok(getButtons().some(item => item.getID() === "staff-tool"));
+    for (const origin of [room, thread, archivedPost]) {
+        const f = fixture(origin);
+        const result = await f.direct(origin === room ? `status ${tag}` : "status");
+        assert.equal(f.state.spam, 1);
+        assert.equal(f.state.chat, 0);
+        assert.match(result.content!,/Private sorter/);
+        assert.ok(!result.components?.length);
+        assert.equal(f.notifications.length,0);
+    }
+});
+
+test("public confirmation is bound to the requester, preview and exact request. A double click runs once", async () => {
+    const f = fixture();
+    const key = await f.request(`hold ${tag} because the notes need work`);
+    assert.match((await f.click(key, actor, id(55))).content!, /expired/);
+    const panel = f.publicMessages.at(-1)!;
+    assert.match(screenText(panel), /Place on hold/);
+    assert.match(screenText(panel), /notes need work/);
+    assert.equal(f.config.getConfig(C.ON_HOLD), false);
+    const confirm = control(panel);
+    await f.click(confirm, second);
+    await f.click(confirm, actor, id(33));
+    assert.equal(f.state.changed, 0);
+    await Promise.all([f.click(confirm), f.click(confirm)]);
+    assert.equal(f.state.changed, 1);
+    assert.equal(f.state.saved, 1);
+    assert.equal(f.state.retired, 1);
+    assert.equal(f.notifications.length, 1);
+    assert.match(JSON.stringify(f.notifications),new RegExp(thread + ".*on hold.*the notes need work"));
+    assert.ok(f.config.getConfig(C.ON_HOLD));
+    assert.equal(f.config.getConfig(C.HOLD_REASON), "the notes need work");
+    assert.equal(listJobs(f.holder).length, 0);
+    assert.equal(f.entries.size, 0);
+});
+
+test("slash holds share one bounded notice, repeated commands do nothing and explicitly quiet threads get no post",async()=>{
+    const { EditorPowersCommand }=await import("../commands/EditorPowersCommand.js");
+    for(const quietBot of [true,false]){
+        const f=fixture(thread);
+        if(quietBot)f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES,["quietBot","panel","staffAssistant"]);
+        const replies:string[]=[];
+        const act=async(action:string)=>{
+            let deferred=false;
+            await new EditorPowersCommand().execute(f.holder,{
+                inGuild:()=>true,inCachedGuild:()=>true,member:f.member,user:f.member.user,memberPermissions:f.member.permissions,
+                channelId:thread, guildId, options:{getSubcommand:()=>action,getString:()=>"Check lamp. @everyone "+"*_".repeat(2000)},
+                deferReply:async({flags}:{flags:MessageFlags})=>{assert.equal(flags,MessageFlags.Ephemeral);deferred=true;},
+                editReply:async({content}:{content:string})=>{assert.ok(deferred);replies.push(content);},
+            } as never);
+        };
+        await act("hold");
+        await act("hold");
+        assert.equal(f.notifications.length,1);
+        const notice=f.notifications[0] as {key:string;payload:{content:string;allowedMentions:{parse:unknown[]}}};
+        assert.ok(notice.payload.content.length<=2000);
+        assert.match(notice.payload.content,/on hold.*\nCheck lamp/);
+        assert.deepEqual(notice.payload.allowedMentions.parse,[]);
+        assert.match(replies.at(-1)!,/already on hold/);
+        f.config.setConfig(C.QUIET,true);
+        await act("unhold");
+        assert.equal(f.notifications.length,quietBot?1:2);
+        assert.equal(f.config.getConfig(C.ON_HOLD),false);
+        assert.equal(f.state.saved,2);
+        assert.equal(f.state.changed,2);
+    }
+});
+
+test("a private staff request announces a hold and its release in the submission alone, without owner DMs or pings",async()=>{
+    const agent=scriptedAgent(proposal("hold",thread,"check lamp"),{reply:"Confirm the hold."},
+        proposal("unhold",thread),{reply:"Confirm the release."});
+    const f=fixture(room,agent);
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES,["staffAssistant","panel","quietBot"]);
+    const hold=await f.ask(`Hold ${tag} while we check lamp`);
+    assert.equal(f.notifications.length,0);
+    await f.click(control(hold));
+    assert.equal(f.notifications.length,1);
+    f.config.setConfig(C.STATUS,SubmissionStatus.WAITING);
+    const release=await f.ask(`Release the hold on ${tag}`);
+    await f.click(control(release));
+    assert.equal(f.notifications.length,2);
+    const [first,last]=f.notifications as {key:string;payload:{content:string;allowedMentions:{parse:unknown[]};flags:unknown}}[];
+    assert.equal(first.key,thread);
+    assert.equal(last.key,thread);
+    assert.match(first.payload.content,/on hold.*\ncheck lamp/);
+    assert.match(last.payload.content,/released the hold.*ready to publish/);
+    assert.deepEqual(first.payload.allowedMentions.parse,[]);
+    assert.deepEqual(last.payload.allowedMentions.parse,[]);
+    assert.equal(f.config.getConfig(C.HOLD_REASON),"");
+    assert.equal(f.state.saved,2);
+    assert.equal(f.publicMessages.length,0);
+});
+
+test("a changed assignment, draft, setting, command, role, forum access or feature switch invalidates a confirmation", async () => {
+    for (const cause of ["assignment", "draft", "title", "request", "role", "target", "removed", "disabled", "cancel", "expired"]) {
+        const f = fixture();
+        const panel = await f.direct(`lock ${tag}`);
+        const confirm = control(panel);
+        if (cause === "assignment") f.config.setConfig(C.ASSIGNED_EDITOR, second);
+        if (cause === "draft") f.state.edit = id(45);
+        if (cause === "title") f.config.setConfig(C.NAME, "New name");
+        if (cause === "request") f.state.input = null;
+        if (cause === "role") f.member.roles.cache.clear();
+        if (cause === "target") f.state.allowed = false;
+        if (cause === "removed") f.state.active = false;
+        if (cause === "disabled") f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, []);
+        if (cause === "cancel") await f.click(control(panel, 1));
+        if (cause === "expired") for (const entry of f.entries.values()) Object.assign(entry.data as object, { expires: 1 });
+        await f.click(confirm);
+        assert.equal(f.state.changed, 0, cause);
+        assert.equal(f.config.getConfig(C.IS_LOCKED), false, cause);
+    }
+});
+
+test("assignments name the chosen editor before confirmation and use the existing rotation with the assignment and draft stamp", async () => {
+    const f = fixture();
+    const panel = await f.direct(`assign ${tag} to the next available editor`);
+    assert.match(screenText(panel), new RegExp(second));
+    assert.equal(f.assignments.length, 0);
+    await f.click(control(panel));
+    assert.deepEqual(f.assignments, [{ action: "assign", target: second, by: actor, expected: "none:0", expectedDraft: id(11), note: undefined, manage: false }]);
+    f.config.setConfig(C.ASSIGNED_EDITOR, second);
+    const denied = await f.direct(`release ${tag}`);
+    assert.match(denied.content!, /moderator/);
+    assert.equal(f.assignments.length, 1);
+});
+
+test("server-wide management permission cannot override a denied target permission. Unprivileged members continue to normal chat", async () => {
+    const f = fixture();
+    f.member.roles.cache.clear();
+    await f.request(`status ${tag}`);
+    assert.equal(f.publicMessages.length, 0);
+    assert.equal(f.state.chat, 1);
+    f.member.permissions.add(P.ManageMessages);
+    const denied = await f.direct(`hold ${tag}`);
+    assert.match(denied.content!, /staff access/);
+    f.permissions.add(P.ManageMessages);
+    const allowed = await f.direct(`hold ${tag}`);
+    assert.match(screenText(allowed), /Place on hold/);
+    const settings = await f.direct("settings");
+    assert.match(settings.content!, /administrator/);
+    assert.equal(f.state.changed, 0);
+});
+
+test("a cross-channel publish posts exactly one receipt in the target. A multi-entry retraction cannot start", async () => {
+    const f = fixture();
+    const panel = await f.direct(`publish ${tag} silently`);
+    assert.equal(f.notifications.length, 0);
+    await f.click(control(panel));
+    assert.equal(f.state.published, 1);
+    assert.equal(f.notifications.length, 1);
+    assert.equal((f.notifications[0] as {key: string}).key, thread);
+    f.config.setConfig(C.STATUS, SubmissionStatus.ACCEPTED);
+    const denied = await f.direct(`retract ${tag} and <#${second}>`);
+    assert.match(denied.content!, /single submission/);
+    assert.equal(f.state.retracted, 0);
+    const retraction = await f.direct(`retract ${tag} reason: Missing part`);
+    assert.match(screenText(retraction), /ten minutes/);
+    await f.click(control(retraction));
+    assert.equal(f.state.retracted, 1);
+    assert.equal(f.config.getConfig(C.RETRACTION_REASON), "Missing part");
+});
+
+test("the private source view checks every channel in a combined draft and identifies cited messages", async () => {
+    const f = fixture();
+    f.config.setConfig(C.CONVERSATION, {
+        requestedBy: actor, requestId: id(900), channelId: room, messageChannels: { [id(101)]: archivedPost, [id(102)]: id(111) },
+        messages: [id(100), id(101), id(102)], evidence: [id(101)], candidates: [], contributors: [], uploads: [],
+    });
+    const result = await f.ask(`sources ${tag}`);
+    assert.ok(result.content!.includes(`/${room}/${id(100)}`));
+    assert.ok(result.content!.includes(`/${archivedPost}/${id(101)}`));
+    assert.match(result.content!, /cited by draft/);
+    assert.match(result.content!, /Source unavailable/);
+    assert.ok(!result.content!.includes(id(111)));
+});
+
+const inspect = (view:string, target:string|null = thread) => ({tool:"inspect_submission",input:{target,view,page:1,before:null}});
+
+test("inspect_submission gives the agent the original open question once, without guessing its source from history", async () => {
+    const agent = scriptedAgent(inspect("feedback"), { reply: "One question." });
+    const f = fixture(thread, agent);
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, ["staffAssistant", "submissionAgent", "archiveHealth"]);
+    const question = { id: "q", authorId: second, kind: "question" as const, text: "¿Se puede mover la palanca?",
+        messageId: id(98), at: 1, addressedTo: "author", state: "open" as const, source: "person" as const };
+    f.config.setConfig(C.FEEDBACK, [question, { ...question, id: "d", text: "dismissed", state: "dismissed" },
+        { ...question, id: "r", text: "private report", messageId: id(99), report: true }]);
+    await f.direct("What feedback is still open? Link the originals.");
+    const result = agent.prompts.at(-1)!;
+    assert.equal(result.split("palanca").length, 2);
+    assert.ok(result.includes(`https://discord.com/channels/${guildId}/${thread}/${id(98)}`));
+    assert.doesNotMatch(result, /private report|dismissed/);
+    assert.equal(f.state.changed, 0);
+});
+const proposal = (action:string, target:string|null = thread,note:string|null = null) =>
+    ({tool:"propose_change",input:{action,target,note,editor:null,enabled:null,value:null}});
+
+test("the staff agent uses successive tools, sees the results and answers in the channel",async () => {
+    const agent = scriptedAgent(inspect("status"),inspect("files"),{reply:"The sorter has no selected files."});
+    const f = fixture(room,agent);
+    await f.request(`With ${tag} in mind, ${ping} is there anything I should do before handing it over?`,undefined,true);
+    assert.equal(f.state.spam,1);
+    assert.equal(agent.prompts.length,3);
+    assert.match(agent.prompts[1],/Private sorter notes/);
+    assert.match(agent.prompts[2],/0 attachments/);
+    assert.ok(agent.available[0].includes("propose_change"));
+    assert.ok(!agent.available[0].some(tool => ["delete","confirm","execute","shell"].includes(tool)));
+    assert.match(f.publicMessages.at(-1)!.content!,/no selected files/);
+    assert.ok(!f.publicMessages.at(-1)!.components?.length);
+    assert.equal(f.state.changed,0);
+    assert.equal(listJobs(f.holder).length,0);
+});
+
+test("a short rewrite uses the inspected draft and a single requester-only preview, without a second editing agent",async () => {
+    const wording = { before: "Original design", after: "Simple sorter" };
+    const agent = scriptedAgent(inspect("draft",null),{structured:{reply:"Shorter wording.",clarification:false,wording}});
+    const f = fixture(thread,agent);
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES,["staffAssistant","submissionAgent","panel"]);
+    const preview = await f.direct("Suggest a shorter title for the description.");
+    assert.equal(agent.prompts.length,2);
+    assert.match(agent.prompts[1],/Original design/);
+    const text = JSON.stringify(preview);
+    assert.match(text,/Current.*Original design.*Suggested.*Simple sorter/);
+    assert.match(text,/Apply edit/);
+    assert.match(text,/Discard/);
+    assert.equal(f.state.changed,0);
+    assert.match((await f.click(control(preview),second)).content!,/expired|someone else/);
+    assert.equal(f.state.retired,0);
+    assert.match((await f.click(control(preview,1))).content!,/discarded/);
+    assert.match((await f.click(control(preview))).content!,/expired/);
+    assert.equal(f.state.changed,0);
+    assert.equal(f.state.retired,1);
+});
+
+test("a changed draft, an uncertain answer, a bad quote or a lost role cannot authorize a wording change",async () => {
+    for (const scenario of ["stale","clarify","missing","role","unchanged","private"]){
+        const wording={before:scenario==="missing"?"not in the post":"Original design",
+            after:scenario==="unchanged"?"Original design":scenario==="private"?"https://example.org/x?grant=secret":"Simple sorter"};
+        const agent=scriptedAgent({structured:{reply:"Which line?",clarification:scenario==="clarify",wording}});
+        const f=fixture(thread,agent);
+        f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES,["staffAssistant","submissionAgent","panel"]);
+        const result=await f.direct("Suggest a better description.");
+        if (scenario==="stale" || scenario==="role"){
+            if(scenario==="stale")f.state.edit=id(888);
+            else f.member.roles.cache.clear();
+            const answer=await f.click(control(result));
+            assert.match(answer.content!,/changed|access|staff|role|expired/i);
+            const notice = f.publicEdits.at(-1)!;
+            assert.deepEqual(notice.components, []);
+            assert.doesNotMatch(notice.content!, /Original design|Simple sorter|access|staff|role/i);
+            if (scenario === "stale") {
+                assert.equal(notice.content, "The draft changed after this suggestion. Nothing was applied.");
+                assert.match(answer.content!, /new suggestion on the latest text/);
+            } else assert.doesNotMatch(notice.content!, /draft changed/);
+        } else {
+            assert.doesNotMatch(JSON.stringify(result),/Apply edit|secret/);
+            assert.ok(result.content);
+        }
+        assert.equal(f.state.changed,0);
+    }
+});
+
+test("follow-ups are scoped to the actor and source, can propose a hold and never apply it themselves",async () => {
+    const agent = scriptedAgent(
+        {reply:"Which submission do you mean?",clarification:true},
+        inspect("status"),proposal("hold",thread,"missing timing data"),{reply:"Review this hold."},
+    );
+    const f = fixture(room,agent);
+    await f.request("Could we give the designer time to run their tests?");
+    assert.match(f.publicMessages[0].content!,/Which submission/);
+    await f.request("Just linking this discussion.",id(90),true);
+    assert.equal(agent.prompts.length,1);
+    assert.equal(f.publicMessages.length,1);
+    await f.request(`Here is the one ${tag}. Please pause it because of missing timing data`,id(90));
+    assert.match(agent.prompts[1],/give the designer time/);
+    assert.equal(f.state.changed,0);
+    const review = f.publicMessages.at(-1)!;
+    assert.match(screenText(review), /Place on hold/);
+    assert.match(screenText(review),/missing timing data/);
+    assert.equal(f.config.getConfig(C.ON_HOLD),false);
+    await f.click(control(review));
+    assert.equal(f.config.getConfig(C.ON_HOLD),true);
+    assert.equal(f.config.getConfig(C.HOLD_REASON),"missing timing data");
+});
+
+test("when access changes stale evidence is dropped and a new mention can start immediately",async () => {
+    for (const reply of [true,false]) {
+        const agent = scriptedAgent(inspect("status"),{reply:"First answer from a restricted source."},{reply:"Fresh answer."});
+        const f = fixture(room,agent);
+        await f.request(`Please check ${tag}`);
+        assert.match(agent.prompts[1],/Private sorter notes/);
+        if (reply) {
+            f.state.narrow=true;
+            await f.request("Read it to me",id(90));
+            assert.equal(agent.prompts.length,2);
+            assert.match(f.publicMessages.at(-1)!.content!,/start a new request/);
+        } else f.state.allowed=false;
+        await f.request("What help is available here?");
+        assert.equal(agent.prompts.length,3);
+        assert.doesNotMatch(agent.prompts.at(-1)!,/First answer|Please check|Private sorter notes/);
+        assert.equal(f.publicMessages.at(-1)!.content,"Fresh answer.");
+    }
+});
+
+test("a private ask provides direct tool answers, context and a single-use private confirmation",async () => {
+    const agent = scriptedAgent(inspect("status"),{reply:"This draft is open."},proposal("hold",thread),{reply:"Hold ready."});
+    const f = fixture(room,agent);
+    const first = await f.ask(`What is happening over in ${tag} today?`);
+    assert.match(first.content!,/draft is open/);
+    const second = await f.ask("Please put that one on hold");
+    assert.match(agent.prompts[2],/This draft is open/);
+    assert.match(screenText(second),/Place on hold/);
+    assert.equal(f.publicMessages.length,0);
+    assert.equal(f.state.changed,0);
+    const confirm = control(second);
+    await f.click(confirm);
+    assert.equal(f.config.getConfig(C.ON_HOLD),true);
+    assert.match((await f.click(confirm)).content!,/expired/);
+});
+
+test("job cancellation is an offer for one visible active job and does not expose the staff job in the channel",async () => {
+    let job:Job;
+    const agent = scriptedAgent({tool:"jobs",input:{show:"mine",id:null}},
+        () => ({tool:"offer_cancellation",input:{id:job.id}}),{reply:"Use Cancel on this import."});
+    const f = fixture(room,agent);
+    job = new Job(f.holder,{owner:actor,channel:thread,kind:"Import"});
+    job.wait("Awaiting review",() => {});
+    const answer = await f.ask("I'd like to stop the historic import I left running");
+    assert.match(agent.prompts[1],/Awaiting review/);
+    assert.match(screenText(answer),new RegExp(job.id));
+    assert.match(JSON.stringify(answer),new RegExp("cancel:"+job.id));
+    assert.equal(job.status,"waiting");
+    job.stop();
+});
+
+test("fabricated channels, multiple retractions and stale agent data cannot become actions",async () => {
+    const agent = scriptedAgent(inspect("status",id(77)),proposal("retract"),{reply:"Which post do you mean?",clarification:true});
+    const f = fixture(room,agent);
+    await f.ask(`Retract every post in ${tag}`);
+    assert.match(agent.prompts[1],/link that submission/);
+    assert.match(agent.prompts[2],/one change/);
+    assert.equal(f.state.retracted,0);
+    const restrictedModel = scriptedAgent(inspect("status"),{reply:"Ask in the source channel."});
+    const read = fixture(room,restrictedModel);
+    read.state.narrow = true;
+    await read.request(`Anything new in ${tag} today?`);
+    assert.doesNotMatch(JSON.stringify(read.publicMessages),/Private sorter notes/);
+    assert.doesNotMatch(restrictedModel.prompts[1],/Private sorter notes/);
+    assert.match(restrictedModel.prompts[1],/different audience/);
+    const stale = fixture(room,scriptedAgent(proposal("hold"),{reply:"Review this."}));
+    const change = await stale.request(`Pause ${tag}`);
+    stale.state.edit = id(99);
+    assert.match((await stale.click(change)).content!,/changed/);
+    assert.equal(stale.state.changed,0);
+});
+
+test("the history tool continues before the included context and can jump to the start without exposing skipped text",async () => {
+    const history = (earliest:boolean) => ({tool:"read_history",input:{channel:null,before:null,after:null,message:null,earliest,search:null}});
+    const agent = scriptedAgent(history(false),history(true),{reply:"It was in the very first post."});
+    const f = fixture(room,agent);
+    for (let i = 0; i < 26; i++) {
+        f.history.push({channelId:room,guildId,id:id(i+1),author:{id:second,bot:i===2},type:MessageType.Default,
+            content:i === 10 ? "!ignore excluded" : i===11 ? "||excluded||" : i===2 ? "excluded" : `row-${100+i}`,
+            attachments:new Collection()} as unknown as Message<true>);
+    }
+    await f.request("Where did we first discuss that lamp?");
+    assert.match(agent.prompts[0],/row-125/);
+    assert.doesNotMatch(agent.prompts[0],/row-114|row-100/);
+    assert.match(agent.prompts[1],/row-114/);
+    assert.doesNotMatch(agent.prompts[1],/row-100/);
+    assert.match(agent.prompts[2],/row-100/);
+    assert.doesNotMatch(agent.prompts[2],/excluded/);
+    assert.match(f.publicMessages[0].content!,/very first/);
+});
+
+test("a history search passes an entire unmatched page and rechecks access for a linked room",async () => {
+    const query = (source:string) => ({tool:"read_history",input:{channel:source,before:null,after:null,message:null,earliest:false,search:"Emerald"}});
+    const agent = scriptedAgent(query(thread),{reply:"The reset takes 14 ticks."});
+    const f = fixture(room,agent);
+    for(let i=0;i<211;i++) {
+        f.history.push({channelId:thread,guildId,id:id(i-400),author:{id:second,bot:false},type:MessageType.Default,
+            content:i===2 ? "x".repeat(900)+" Emerald takes 14 ticks." : "Unrelated post",attachments:new Collection()} as unknown as Message<true>);
+    }
+    await f.request(`Find Emerald in ${tag} and tell me its timing.`);
+    assert.match(agent.prompts[1],/Emerald takes 14 ticks/);
+    assert.doesNotMatch(agent.prompts[1],/Unrelated post/);
+    const denied = scriptedAgent(query(thread),{reply:"Which channel?"});
+    const blocked = fixture(room,denied);
+    blocked.history.push(...f.history);
+    blocked.state.allowed = false;
+    await blocked.request(`Find Emerald in ${tag}.`);
+    assert.doesNotMatch(denied.prompts[1],/14 ticks/);
+});
+
+function post(index: number, content: string, inChannel = room) {
+    return { channelId:inChannel, guildId, id:id(index), author:{id:second,bot:false}, type:MessageType.Default,
+        content, attachments:new Collection() } as unknown as Message<true>;
+}
+
+const earlier = (selection:Record<string,unknown>) => ({
+    tool:"read_history",input:{channel:null,before:null,after:null,message:null,earliest:false,search:null,...selection},
+});
+
+test("a reply can recover one exact old post, with its link, while skipping private and later material",async () => {
+    const source = id(-56);
+    const agent = scriptedAgent(earlier({message:source}),earlier({message:id(-55)}),earlier({message:id(99)}),
+        {reply:"It took 11 ticks."});
+    const f = fixture(room,agent);
+    const original = post(-56, "Runs for 11 ticks. ||secret|| https://example.org/details?token=private");
+    original.attachments.set("a",{name:"SPOILER_unseen.zip",spoiler:true,url:"never-share"} as never);
+    original.attachments.set("b",{name:"lamp.crea.zip",spoiler:false,url:"never-share"} as never);
+    f.history.push(original,post(-55,"!ignore skipped"),...Array.from({length:10},(_,i)=>post(i,"Unrelated")),post(99,"later text"));
+    await f.request("What was the timing on this one?",source);
+    assert.match(agent.prompts[0],new RegExp("reply_to_message.*"+source));
+    assert.doesNotMatch(agent.prompts[0],/11 ticks/);
+    assert.match(agent.prompts[1],/11 ticks/);
+    assert.match(agent.prompts[1],new RegExp("channels/"+guildId+"/"+room+"/"+source));
+    assert.match(agent.prompts[1],/lamp\.crea\.zip/);
+    assert.match(agent.prompts[2],/message is unavailable/);
+    assert.match(agent.prompts[3],/before this request/);
+    assert.doesNotMatch(agent.prompts.join(" "), /secret|token=private|unseen|never-share|skipped|later text/);
+});
+
+test("first-match search passes a full page and a new phrase includes the clipped tail of recent context",async () => {
+    const agent = scriptedAgent(earlier({earliest:true, search:"emerald"}),earlier({search:"lamp"}),{reply:"It changed twice."});
+    const f = fixture(room,agent);
+    for (let i=0;i<720;i++) f.history.push(post(i-800, i===114 ? "First emerald timing" : "Other"));
+    f.history.push(post(-20,"A".repeat(680)+" Lamp reset at 18 ticks"));
+    await f.request("Find the first matching post, then check the recent reset.");
+    assert.doesNotMatch(agent.prompts[0], /First emerald|18 ticks/);
+    assert.match(agent.prompts[1], /First emerald timing/);
+    assert.match(agent.prompts[2], /Lamp reset at 18 ticks/);
+});
+
+test("history pages have gap-free cursors in both directions and check permission at each page",async () => {
+    const {historyPage}=await import("./History.js");
+    const f=fixture();
+    for(let i=0;i<230;i++) f.history.push(post(i-250,"Example "+i));
+    const page = async (args:Record<string,unknown>, grant=async () => f.member as unknown as import("discord.js").GuildMember | null) =>
+        historyPage(f.holder,room,id(30),{channel:null,before:null,search:null,earliest:false,...args},grant);
+    const first=await page({earliest:true});
+    assert.equal(first.items[0].text,"Example 0");
+    const next=await page({after:first.newerAfter});
+    assert.equal(next.items[0].text,"Example "+first.items.length);
+    const recent=await page({});
+    const previous=await page({before:recent.olderBefore});
+    assert.equal(previous.items.at(-1)!.text,"Example "+(229-recent.items.length));
+    await assert.rejects(page({earliest:true,before:recent.olderBefore}),/Choose one/);
+    let calls=0;
+    await assert.rejects(page({search:"not present"},async () => ++calls===1 ? f.member as never : null),/read older/);
+    assert.equal(calls,2);
+});
+
+test("ordinary chat continues only in its own room and cannot use a historical speaker as a warning target",async () => {
+    const {buildChatTools}=await import("../guild/ChatTools.js");
+    const f=fixture();
+    Object.assign(f.holder,{getUserManager:()=>({}),getFactManager:()=>({isFactBaseEnabled:()=>false})});
+    f.history.push(post(-10,"Older lamp timing"),post(-9,"Restricted",thread),post(-8,"Current context"));
+    const request=Object.assign(post(30,"What happened earlier?"),{author:{id:actor}});
+    const usage:{toolName:string;query:string}[]=[];
+    const tools=buildChatTools(f.holder,request,usage,new Set(),id(-8));
+    const read = (args:Record<string,unknown> = {})=>tools.read_history.execute!(earlier(args).input,{} as never);
+    const result=JSON.stringify(await read({channel:thread}));
+    assert.match(result,/Older lamp timing/);
+    assert.doesNotMatch(result,/Current context|Restricted/);
+    assert.doesNotMatch(JSON.stringify(await read({message:id(-9)})),/Restricted/);
+    assert.doesNotMatch(JSON.stringify(usage),/lamp timing/);
+    const warning=await tools.warn_user.execute!({user_id:second,reason:"Quoted chat"},{} as never);
+    assert.match(JSON.stringify(warning),/Only the current speaker/);
+    f.state.failMember=true;
+    assert.doesNotMatch(JSON.stringify(await read({message:id(-10)})),/lamp timing/);
+});
+
+function settingsFixture(script:ReturnType<typeof scriptedAgent>,staff=true) {
+    const f=fixture(room,script);
+    if(!staff) f.member.roles.cache.clear();
+    const stored=new Map<string,Record<string,unknown>>();
+    const checked:string[]=[];
+    const state=f.holder.getBotState(),config=f.holder.getConfigManager();
+    config.saveConfigOrThrow=async()=>{};
+    state.saveConfigOrThrow=async()=>{};
+    config.setConfig(GuildConfigs.EDITOR_ROTATION_ENABLED,true);
+    state.setConfig(B.EDITOR_CAPACITY,{[actor]:3,[second]:9});
+    Object.assign(f.holder,{
+        getUserManager:()=>({
+            getUserData:async(id:string)=>stored.get(id) ?? null,
+            getOrCreateUserData:async(id:string)=>({...stored.get(id),id}),
+            saveUserData:async(user:{id:string})=>stored.set(user.id,user),
+        }),
+        checkHelper:async(user:{id:string})=>{checked.push(user.id);},
+        getUserSubscriptionManager:()=>({channelsFor:async()=>[]}),
+        getGuildFolder:()=>".",
+        getSubmissionsManager:()=>({getSubmissionsList:async()=>[],cachedSubmission:()=>undefined}),
+    });
+    return {...f,stored,checked,limits:()=>state.getConfig(B.EDITOR_CAPACITY),rotation:()=>config.getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED)};
+}
+
+const mySetting=(setting:string,fields:Record<string,unknown>={})=>({
+    tool:"propose_my_setting",input:{setting,channel:null,enabled:null,limit:null,...fields},
+});
+const readMe={tool:"my_settings",input:{page:1}};
+
+test("personal assignment requests preview, preserve a finite limit, and cannot disable server rotation",async()=>{
+    const agent=scriptedAgent(readMe,mySetting("pause"),{reply:"Check the pause."},mySetting("resume"),{reply:"Resume?"});
+    const f=settingsFixture(agent);
+    f.member.permissions.add(P.Administrator);
+    const confirm=await f.request("I'm busy this month, please take me out of rotation.");
+    assert.match(screenText(f.publicMessages[0]),/Pause new assignments/);
+    assert.match(agent.prompts[1],/limit.*3/);
+    assert.equal(f.limits()[actor],3);
+    await f.click(confirm,second);
+    assert.equal(f.limits()[actor],3);
+    assert.match((await f.click(confirm)).content!,/paused/);
+    assert.deepEqual(f.limits(),{[actor]:0,[second]:9});
+    assert.match((await f.click(confirm)).content!,/expired/);
+    const resume=await f.request("I'm back. Put me on the list again.");
+    assert.match(screenText(f.publicMessages.at(-1)),/3 open reviews/);
+    await f.click(resume);
+    assert.deepEqual(f.limits(),{[actor]:3,[second]:9});
+    assert.ok(f.rotation());
+    assert.equal(f.stored.size,0);
+});
+
+test("a stale setting, removed editor role, and an administrator's personal mention all fail closed",async()=>{
+    for(const cause of ["stale","role","message"]) {
+        const f=settingsFixture(scriptedAgent(mySetting("capacity",{limit:2}),{reply:"Check your limit."}));
+        const change=await f.request("I can take two reviews at once.");
+        if(cause==="stale") f.holder.getBotState().setConfig(B.EDITOR_CAPACITY,{[actor]:4});
+        if(cause==="role") f.member.roles.cache.clear();
+        if(cause==="message") Object.assign(f.state.input!,{editedTimestamp:999});
+        await f.click(change);
+        assert.equal(f.limits()[actor],cause==="stale"?4:3);
+    }
+    const agent=scriptedAgent({tool:"propose_change",input:{...proposal("rotation",null).input,enabled:false}},
+        mySetting("pause"),{reply:"Check your assignments."});
+    const f=settingsFixture(agent);
+    f.member.permissions.add(P.Administrator);
+    const confirm=await f.request("Disable automatic assignment for me");
+    assert.match(agent.prompts[1],/personal assignments/);
+    await f.click(confirm);
+    assert.ok(f.rotation());
+    assert.equal(f.limits()[actor],0);
+});
+
+test("a member has only personal tools and can clarify and change their own contact setting in chat",async()=>{
+    const agent=scriptedAgent(readMe,{reply:"Are you asking about automatic contact?",clarification:true},
+        mySetting("contact",{enabled:false}),{reply:"Check your preference."});
+    const f=settingsFixture(agent,false);
+    f.history.push(post(-1,"other people's messages"));
+    await f.request("I want to change my notifications");
+    assert.deepEqual(agent.available[0].sort(),["my_settings","propose_my_setting"]);
+    assert.doesNotMatch(agent.prompts[1],/other people's messages|thankedCountTotal|llmWarnings/);
+    await f.request("Yes, turn that off.",id(90),true);
+    assert.equal(agent.prompts.length,2);
+    assert.equal(f.publicMessages.length,1);
+    const confirm=await f.request("Yes, turn that off.",id(90));
+    assert.match(agent.prompts[2],/asking about automatic contact/);
+    assert.match(screenText(f.publicMessages.at(-1)),/Turn off automatic contact/);
+    assert.equal(f.stored.size,0);
+    await f.click(confirm,second);
+    assert.equal(f.stored.size,0);
+    await f.click(confirm);
+    assert.equal(f.stored.get(actor)?.doNotContact,true);
+    assert.equal(f.stored.has(second),false);
+    assert.equal(f.state.chat,0);
+});
+
+test("the private overview explains missing editor access to administrators without making them assignable",async()=>{
+    const f=settingsFixture(scriptedAgent(),false);
+    f.member.permissions.add(P.Administrator);
+    const page=screenText(await f.ask("","settings"));
+    assert.match(page,/Outside rotation[\s\S]*editor role is required/);
+    assert.doesNotMatch(page,/Limit 3|Available/);
+    assert.equal(f.limits()[actor],3);
+    f.member.roles.cache.add("editors");
+    const updated=screenText(await f.ask("","settings"));
+    assert.match(updated,/Reviews  ·  Available[\s\S]*Limit 3/);
+    assert.doesNotMatch(updated,/Outside rotation/);
+});
+
+test("the direct private settings view works without a model call and only offers eligible preferences",async()=>{
+    const agent=scriptedAgent(mySetting("helper",{enabled:false}),{reply:"Review the change."});
+    const f=settingsFixture(agent,false);
+    const view=await f.ask("","settings");
+    assert.match(screenText(view),/Your settings/);
+    assert.doesNotMatch(screenText(view),/Weekly review|open reviews/);
+    assert.equal(agent.prompts.length,0);
+    const proposal=await f.ask("Hide my helper role","settings");
+    assert.match(screenText(proposal),/keep your points/);
+    assert.deepEqual(f.checked,[]);
+    await f.click(control(proposal));
+    assert.equal(f.stored.get(actor)?.disableRole,true);
+    assert.deepEqual(f.checked,[actor]);
+    assert.equal(f.publicMessages.length,0);
+});
+
+test("personal tools reject changes to other members, unrelated forums and ineligible roles",async()=>{
+    for (const [body,choice,reason] of [
+        [`Disable <@${second}>'s helper role`,mySetting("helper",{enabled:false}),/own preferences/],
+        ["Pause my assignments",mySetting("pause"),/Only an editor/],
+        ["Enable my digest",mySetting("digest",{enabled:true}),/endorsers/],
+        ["Subscribe me to this forum",mySetting("subscription",{enabled:true,channel:archive}),/mention the archive forum/],
+        ["Subscribe me to this forum",mySetting("subscription",{enabled:true,channel:"all"}),/explicit choice/],
+    ] as const) {
+        const agent=scriptedAgent(choice,{reply:"I need more information.",clarification:true});
+        const f=settingsFixture(agent,false);
+        await f.request(body);
+        assert.match(agent.prompts[1],reason);
+        assert.equal(f.stored.size,0);
+        assert.equal(f.limits()[actor],3);
+        assert.ok(!f.publicMessages.at(-1)?.components?.length);
+    }
+});
+
+test("the same private ask command gives ordinary members no staff tools or staff memory",async()=>{
+    const agent=scriptedAgent({reply:"Staff discussion details."},readMe,{reply:"Your contact preference is on."});
+    const f=settingsFixture(agent);
+    await f.ask("Tell me about the staff queue");
+    f.member.roles.cache.clear();
+    const mine=await f.ask("Can LlamaBot contact me?");
+    assert.deepEqual(agent.available[1].sort(),["my_settings","propose_my_setting"]);
+    assert.doesNotMatch(agent.prompts[1],/Staff discussion details|staff queue/);
+    assert.match(mine.content!,/preference is on/);
+    assert.equal(f.publicMessages.length,0);
+});
+
+test("public job controls act only for the requester and never include restricted or administrator-only jobs",async () => {
+    const agent = scriptedAgent({tool:"jobs",input:{show:"list",id:null}},{reply:"One job is waiting here."});
+    const f = fixture(room,agent);
+    f.state.narrow = true;
+    const publicJob = new Job(f.holder,{kind:"Import",owner:actor,channel:room});
+    publicJob.wait("Awaiting preview",()=>{});
+    const hidden = new Job(f.holder,{kind:"Restricted scan",channel:thread,owner:actor});
+    const admin = new Job(f.holder,{kind:"Admin scan",admin:true});
+    await f.request("What is running at the moment?");
+    const payload = f.publicMessages[0];
+    assert.match(screenText(payload),/Awaiting preview/);
+    assert.doesNotMatch(JSON.stringify(payload),/Restricted scan|Admin scan|Open privately|View response/);
+    assert.doesNotMatch(agent.prompts[1],/Restricted scan|Admin scan/);
+    const {StaffJobsButton} = await import("./JobControls.js");
+    const action = JSON.stringify(payload).match(/staff-jobs\|(cancel:J[A-F0-9]{7}:1:\d+)/)?.[1];
+    assert.ok(action);
+    const press = (user:string) => new StaffJobsButton().execute(f.holder,{
+        guildId,channelId:room,user:{id:user},member:f.member,message:{flags:{has:()=>false}},
+        reply:async () => {},deferUpdate:async () => {},editReply:async () => {},followUp:async () => {},
+    } as never,action);
+    await press(second);
+    assert.ok(publicJob.active);
+    await press(actor);
+    assert.equal(publicJob.status,"cancelled");
+    assert.ok(hidden.active && admin.active);
+    hidden.stop(); admin.stop();
+});
+
+test("quoted mentions and someone else’s reply never start a staff turn",async () => {
+    const {agentQuestion} = await import("./AgentContext.js");
+    const question = (content:string,reference?:string) => agentQuestion({
+        content,author:{bot:false},client:{user:{id:bot}},guild:{members:{me:{roles:{}}}},reference:{messageId:reference},
+    } as never);
+    assert.equal(question("> "+ping+"help"),null);
+    assert.equal(question("a quote \`"+ping+"status\`"),null);
+    assert.equal(question("a reply",id(90)),null);
+    assert.equal(question(ping+"!ignore a task"),null);
+    assert.match(question("Can you, "+ping+"look at that?")!,/look at that/);
+});

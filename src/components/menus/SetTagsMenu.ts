@@ -1,13 +1,20 @@
+import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { ActionRowBuilder, ForumChannel, Interaction, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
+import { editReceipt } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { canEditSubmission, canSetPrivilegedTags, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
 import { Submission } from "../../submissions/Submission.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { SetImagesMenu } from "./SetImagesMenu.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
+import { acknowledgeSilently } from "../../interaction/Reply.js";
 export class SetTagsMenu implements Menu {
+    readonly customId = CustomIds.setTagsMenu;
+
     getID(): string {
-        return "set-tags-menu";
+        return this.customId.id;
     }
 
     async getBuilder(guildHolder: GuildHolder, isMod: boolean, submission: Submission): Promise<StringSelectMenuBuilder> { 
@@ -26,7 +33,7 @@ export class SetTagsMenu implements Menu {
             })
         }
         return new StringSelectMenuBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setMinValues(0)
             .setMaxValues(Math.min(tags.length, 5))
             .setPlaceholder('Select tags')
@@ -43,20 +50,9 @@ export class SetTagsMenu implements Menu {
             )
     }
 
-    async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction, ..._args: string[]): Promise<void> {
-        const submissionId = interaction.channelId
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found');
-            return;
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return
-        }
+    async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction): Promise<void> {
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         const archiveChannelId = submission.getConfigManager().getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
         const channel = await guildHolder.getGuild().channels.fetch(archiveChannelId) as ForumChannel | null;
@@ -105,7 +101,8 @@ export class SetTagsMenu implements Menu {
             }
         });
 
-        if (added.length || removed.length) {
+        const save = prepareReviewEdit(submission, interaction.user.id, "Tags");
+        if (tagsUnset || added.length || removed.length) {
             submission.getConfigManager().setConfig(SubmissionConfigs.TAGS, Array.from(newTagIds).map(tagId => {
                 const tag = availableTags.find(t => t.id === tagId);
                 return {
@@ -126,13 +123,18 @@ export class SetTagsMenu implements Menu {
         }
 
         if (str.length) {
-            await interaction.reply(`<@${interaction.user.id}> ${str.join(' and ')} to tags`)
-            await submission.statusUpdated()
+            await interaction.reply(editReceipt(guildHolder, `<@${interaction.user.id}> ${str.join(' and ')} to tags`))
+        }
+        if (tagsUnset || str.length) {
+            if (!str.length) await acknowledgeSilently(interaction);
+            await save();
+            await submission.statusUpdated();
         }
 
         if (tagsUnset) {
             await SetImagesMenu.sendImagesMenuAndButton(submission, interaction);
         }
+        await acknowledgeSilently(interaction); // when nothing changed and nothing was said
 
         submission.checkReview()
     }
@@ -145,7 +147,7 @@ export class SetTagsMenu implements Menu {
         const menuBuilder = await tagsMenu.getBuilder(guildHolder, isMod, submission);
         const row = new ActionRowBuilder().addComponents(menuBuilder);
 
-        await replyEphemeral(interaction, `Please select tag(s) for the submission`, {
+        await replyEphemeral(interaction, `**Which tags fit?**`, {
             components: [row as any],
         });
     }

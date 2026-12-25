@@ -1,3 +1,6 @@
+import { MAX_APPLIED_TAGS, BUTTON_URL, discordUrl } from "../ui/DiscordLimits.js";
+import { editMessage } from "../ui/Outbound.js";
+import { color } from "../ui/Colors.js";
 import { ActionRowBuilder, AnyThreadChannel, ButtonBuilder, ButtonStyle, ChannelType, EmbedBuilder, Message, MessageFlags, Snowflake } from "discord.js";
 import fs from "fs/promises";
 import Path from "path";
@@ -7,14 +10,15 @@ import { DictionaryTermIndex, Reference, tagReferences, transformOutputWithRefer
 import { ArchiveIndex, BasicDictionaryIndexEntry, IndexManager } from "./IndexManager.js";
 import { RepositoryManager } from "./RepositoryManager.js";
 import { Lock } from "../utils/Lock.js";
-import { chunkArray, truncateStringWithEllipsis } from "../utils/Util.js";
+import { truncateStringWithEllipsis } from "../utils/Util.js";
 import { EditDictionaryEntryButton } from "../components/buttons/EditDictionaryEntryButton.js";
 import { buildDictionarySlug } from "../utils/SlugUtils.js";
-import { base64ToInt8Array, EmbeddingsEntry, EmbeddingsSearchResult, generateDocumentEmbeddings, getClosestWithIndex, loadHNSWIndex, makeHNSWIndex } from "../llm/EmbeddingUtils.js";
-import { type HierarchicalNSW } from 'hnswlib-node';
-import { TemporaryCache } from "./TemporaryCache.js";
-import { runDictionaryStorageMigration } from "./DictionaryStorageMigration.js";
-import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { EmbeddingsSearchResult } from "../llm/EmbeddingUtils.js";
+import { EmbeddingIndex } from "./EmbeddingIndex.js";
+import { fileLeaf, managedDirectory, safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
+import { errorMessage } from "./GitUtils.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export enum DictionaryEntryStatus {
     PENDING = "PENDING",
@@ -38,11 +42,12 @@ export type DictionaryEntry = {
 export class DictionaryManager {
     private indexManager?: IndexManager;
 
-    private entryLock: Lock = new Lock();
+    /** Serialises creating entries for threads. Taken inside the repository lock when both are held, never around it. */
+    private entryLock: Lock = new Lock('dictionary entry lock');
 
     private indexRebuildRequested: boolean = false;
     private indexRebuildTimeoutHandle: NodeJS.Timeout | null = null;
-    private hnswIndexCache: TemporaryCache<HierarchicalNSW | null>;
+    private embeddingIndex: EmbeddingIndex;
 
     constructor(
         private guildHolder: GuildHolder,
@@ -52,39 +57,17 @@ export class DictionaryManager {
     ) {
         this.folderPath = safeWorkspacePath(folderPath);
         this.submissionsFolderPath = safeWorkspacePath(submissionsFolderPath);
-        this.hnswIndexCache = new TemporaryCache<HierarchicalNSW | null>(5 * 60 * 1000, async () => {
-            return await loadHNSWIndex(this.getHNSWIndexPath()).catch(() => null);
+        this.embeddingIndex = new EmbeddingIndex({
+            embeddingsPath: safeJoinPath(this.folderPath, 'embeddings.json'),
+            indexPath: safeJoinPath(this.folderPath, 'hnsw.idx'),
         });
     }
 
     async init() {
         await Promise.all([
-            fs.mkdir(this.getEntriesPath(), { recursive: true }),
-            fs.mkdir(this.getSubmissionEntriesPath(), { recursive: true }),
+            managedDirectory(this.getEntriesPath()),
+            managedDirectory(this.getSubmissionEntriesPath()),
         ]);
-    }
-
-    async migrateLegacyStorageAndUpdateGit(): Promise<void> {
-        const migration = await runDictionaryStorageMigration(
-            this.getEntriesPath(),
-            this.getSubmissionEntriesPath(),
-            this.repositoryManager
-        );
-
-        if (migration.movedToRepository > 0 || migration.movedToSubmissions > 0 || migration.duplicatesResolved > 0) {
-            console.log(
-                `[DictionaryMigration] moved to repository: ${migration.movedToRepository}, moved to submissions: ${migration.movedToSubmissions}, duplicates resolved: ${migration.duplicatesResolved}`
-            );
-        }
-
-        if (!migration.repositoryChanged) {
-            return;
-        }
-
-        await this.repositoryManager.commit(
-            `Migrated dictionary storage (to repo: ${migration.movedToRepository}, to submissions: ${migration.movedToSubmissions})`
-        ).catch(() => { });
-        await this.repositoryManager.push().catch(() => { });
     }
 
     getEntriesPath(): string {
@@ -108,11 +91,11 @@ export class DictionaryManager {
     }
 
     private getRepositoryEntryPath(id: Snowflake): string {
-        return safeJoinPath(this.getEntriesPath(), `${id}.json`);
+        return safeJoinPath(this.getEntriesPath(), fileLeaf(`${id}.json`));
     }
 
     private getSubmissionEntryPath(id: Snowflake): string {
-        return safeJoinPath(this.getSubmissionEntriesPath(), `${id}.json`);
+        return safeJoinPath(this.getSubmissionEntriesPath(), fileLeaf(`${id}.json`));
     }
 
     private async readEntryFromPath(entryPath: string): Promise<DictionaryEntry | null> {
@@ -126,13 +109,13 @@ export class DictionaryManager {
     }
 
     private async writeEntryIfChanged(entryPath: string, entry: DictionaryEntry): Promise<boolean> {
-        await fs.mkdir(Path.dirname(entryPath), { recursive: true });
+        await managedDirectory(Path.dirname(entryPath));
         const content = JSON.stringify(entry, null, 2);
         const existing = await fs.readFile(entryPath, 'utf-8').catch(() => null);
         if (existing === content) {
             return false;
         }
-        await fs.writeFile(entryPath, content, 'utf-8');
+        await writeFileAtomic(entryPath, content);
         return true;
     }
 
@@ -197,15 +180,9 @@ export class DictionaryManager {
         return false;
     }
 
-    public getDictionaryEmbeddingPath(): string {
-        return safeJoinPath(this.folderPath, 'embeddings.json');
-    }
-
-    public getHNSWIndexPath(): string {
-        return safeJoinPath(this.folderPath, 'hnsw.idx');
-    }
-
+    /** Rebuilds the dictionary config, embeddings and HNSW index and stages them. Requires the repository lock. */
     async rebuildIndexAndEmbeddings(): Promise<void> {
+        this.repositoryManager.assertLockHeld('DictionaryManager.rebuildIndexAndEmbeddings');
         const configPath = this.getConfigPath();
         const entries = await this.listEntries();
         const approvedEntries = entries.filter(entry => entry.status === DictionaryEntryStatus.APPROVED);
@@ -220,103 +197,28 @@ export class DictionaryManager {
                 };
             })
         };
-        await fs.writeFile(configPath, JSON.stringify(configData, null, 2), 'utf-8');
+        await writeFileAtomic(configPath, JSON.stringify(configData, null, 2));
         await this.repositoryManager.add(configPath);
 
-        const embeddings = await this.getEmbeddings();
-        const embeddingsMap = new Map<string, EmbeddingsEntry>(embeddings.map(e => [e.identifier, e]));
-        const seenCodes = new Set<string>();
-        const toRefreshEmbeddings = new Set<string>();
-
-
-        for (const entry of configData.entries) {
-            const data = approvedEntriesMap.get(entry.id);
-            if (!data) {
-                continue;
-            }
-            seenCodes.add(entry.id);
-            const existingEmbedding = embeddingsMap.get(entry.id);
-            if (!existingEmbedding || existingEmbedding.updated_at !== data.updatedAt) {
-                toRefreshEmbeddings.add(entry.id);
-            }
-        }
-
-        // now handle embeddings refresh
-        const embeddingsToDelete: string[] = [];
-        for (const embeddingEntry of embeddings) {
-            if (!seenCodes.has(embeddingEntry.identifier)) {
-                embeddingsToDelete.push(embeddingEntry.identifier);
-            }
-        }
-
-        for (const code of embeddingsToDelete) {
-            embeddingsMap.delete(code);
-        }
-
-        const toRefreshEmbeddingsChunked = chunkArray(Array.from(toRefreshEmbeddings), 100);
-        for (const chunk of toRefreshEmbeddingsChunked) {
-            const entries = chunk
+        await this.embeddingIndex.refresh(approvedEntries.map(entry => ({ identifier: entry.id, updatedAt: entry.updatedAt, source: entry.id })), {
+            chunkSize: 100,
+            prepare: (ids) => ids
                 .map(id => approvedEntriesMap.get(id))
-                .filter((entry): entry is DictionaryEntry => entry !== undefined);
-
-
-            // get text
-            const texts = entries.map(entryData => {
-                return "Terms: " + entryData.terms.join(", ") + `\nDefinition: ` + transformOutputWithReferencesForEmbeddings(entryData.definition, entryData.references);
-            });
-
-            const result = await generateDocumentEmbeddings(texts).catch((e) => {
-                console.error("Error generating document embeddings for dictionary entries:", e);
-                return null;
-            });
-            
-            if (result === null) {
-                continue;
-            }
-
-            for (let i = 0; i < entries.length; i++) {
-                const entryData = entries[i];
-                const embedding = result.embeddings[i];
-                embeddingsMap.set(entryData.id, {
+                .filter((entry): entry is DictionaryEntry => entry !== undefined)
+                .map(entryData => ({
                     identifier: entryData.id,
-                    updated_at: entryData.updatedAt,
-                    embedding: embedding
-                });
-            }
-        }
-
-        if (toRefreshEmbeddings.size > 0 || embeddingsToDelete.length > 0) {
-            const newEmbeddings = Array.from(embeddingsMap.values());
-            await fs.writeFile(this.getDictionaryEmbeddingPath(), JSON.stringify(newEmbeddings, null, 2), 'utf-8');
-            await this.repositoryManager.add(this.getDictionaryEmbeddingPath());
-            await makeHNSWIndex(newEmbeddings.map(e => base64ToInt8Array(e.embedding)), this.getHNSWIndexPath());
-            this.hnswIndexCache.clear();
-            await this.repositoryManager.add(this.getHNSWIndexPath());
-        }
-    }
-
-    public async getEmbeddings(): Promise<EmbeddingsEntry[]> {
-        const embeddingPath = this.getDictionaryEmbeddingPath();
-        return fs.readFile(embeddingPath, 'utf-8')
-            .then(data => JSON.parse(data) as EmbeddingsEntry[])
-            .catch(() => []);
-    }
-
-    public async getEmbeddingsIndex(): Promise<HierarchicalNSW | null> {
-        return this.hnswIndexCache.get();
+                    updatedAt: entryData.updatedAt,
+                    text: "Terms: " + entryData.terms.join(", ") + `\nDefinition: ` + transformOutputWithReferencesForEmbeddings(entryData.definition, entryData.references),
+                })),
+            onEmbedError: (e) => {
+                console.error("Error generating document embeddings for dictionary entries:", e);
+            },
+            stage: (path) => this.repositoryManager.add(path),
+        });
     }
 
     public async getClosest(embedding: Int8Array, numNeighbors: number): Promise<EmbeddingsSearchResult[]> {
-        const [embeddings, index] = await Promise.all([
-            this.getEmbeddings(),
-            this.getEmbeddingsIndex()
-        ]);
-
-        if (!index || embeddings.length === 0) {
-            return [];
-        }
-        
-        return getClosestWithIndex(index, embeddings, embedding, numNeighbors);
+        return this.embeddingIndex.search(embedding, numNeighbors);
     }
 
     public requestIndexRebuild(): void {
@@ -324,31 +226,38 @@ export class DictionaryManager {
         if (this.indexRebuildTimeoutHandle) {
             clearTimeout(this.indexRebuildTimeoutHandle);
         }
-        this.indexRebuildTimeoutHandle = setTimeout(async () => {
-            await this.getLock().acquire();
-            if (this.indexRebuildRequested) {
-                this.indexRebuildRequested = false;
-                await this.rebuildIndexAndEmbeddings().catch((e) => {
-                    console.error("Error rebuilding dictionary index and embeddings:", e);
-                });
+        this.indexRebuildTimeoutHandle = setTimeout(() => {
+            this.repositoryManager.withRepoLock(async () => {
+                if (this.indexRebuildRequested) {
+                    this.indexRebuildRequested = false;
+                    await this.rebuildIndexAndEmbeddings().catch((e) => {
+                        console.error("Error rebuilding dictionary index and embeddings:", e);
+                    });
 
-                await this.repositoryManager.commit('Rebuilt dictionary index').catch(() => { });
-                await this.repositoryManager.push().catch(() => { });
-            }
-            this.getLock().release();
+                    await this.repositoryManager.commitAndPush('Rebuilt dictionary index').catch((e) => {
+                        console.error("Error committing rebuilt dictionary index:", errorMessage(e));
+                    });
+                }
+            }).catch((e) => {
+                console.error("Error rebuilding dictionary index:", e);
+            });
         }, 30000);
 
     }
 
-    getLock(): Lock {
-        return this.repositoryManager.getLock();
-    }
-
+    /**
+     * Writes an entry: an approved entry into the repository (staged), any other into the submissions folder (which
+     * removes a repository copy). When the save touches the repository the caller must hold the repository lock; the
+     * enclosing transaction commits what is staged. Returns whether the repository changed.
+     */
     async saveEntry(entry: DictionaryEntry): Promise<boolean> {
         const oldEntry = await this.getEntry(entry.id);
         const repositoryEntryPath = this.getRepositoryEntryPath(entry.id);
         const submissionEntryPath = this.getSubmissionEntryPath(entry.id);
         const shouldStoreInRepository = entry.status === DictionaryEntryStatus.APPROVED;
+        if (shouldStoreInRepository || await this.fileExists(repositoryEntryPath)) {
+            this.repositoryManager.assertLockHeld('DictionaryManager.saveEntry');
+        }
 
         let repositoryChanged = false;
 
@@ -387,24 +296,42 @@ export class DictionaryManager {
         return repositoryChanged;
     }
 
+    /** Saves an entry and commits and pushes a repository change. Takes the repository lock. */
     async saveEntryAndPush(entry: DictionaryEntry): Promise<void> {
-        await this.repositoryManager.getLock().acquire();
-        try {
+        await this.repositoryManager.withRepoLock(async () => {
             const repositoryChanged = await this.saveEntry(entry);
             if (!repositoryChanged) {
                 return;
             }
 
-            await this.repositoryManager.commit(`Updated dictionary entry ${entry.terms[0]}`).catch(() => { });
-            await this.repositoryManager.push().catch(() => { });
-        } finally {
-            this.repositoryManager.getLock().release();
-        }
+            await this.repositoryManager.commitAndPush(`Updated dictionary entry ${entry.terms[0]}`).catch((e) => {
+                console.error("Error committing dictionary entry:", errorMessage(e));
+            });
+        });
     }
 
+    /**
+     * Records a status message sent for an entry. The entry is re-read and only its status message ID changes, in a
+     * transaction of its own that waits for the repository lock; callers inside or outside the lock do not wait.
+     */
+    private persistStatusMessageID(entryID: Snowflake, statusMessageID: Snowflake): void {
+        this.repositoryManager.withRepoLock(async () => {
+            const current = await this.getEntry(entryID);
+            if (!current || current.statusMessageID === statusMessageID) {
+                return;
+            }
+            current.statusMessageID = statusMessageID;
+            if (await this.saveEntry(current)) {
+                await this.repositoryManager.commitAndPush(`Updated dictionary entry ${current.terms[0]}`);
+            }
+        }).catch((e) => {
+            console.error("Error saving dictionary status message:", e);
+        });
+    }
+
+    /** Deletes an entry and commits and pushes. Takes the repository lock. */
     async deleteEntry(entry: DictionaryEntry): Promise<void> {
-        await this.repositoryManager.getLock().acquire();
-        try {
+        await this.repositoryManager.withRepoLock(async () => {
             const repositoryEntryPath = this.getRepositoryEntryPath(entry.id);
             const submissionEntryPath = this.getSubmissionEntryPath(entry.id);
             const repositoryEntryExists = await this.fileExists(repositoryEntryPath);
@@ -423,18 +350,17 @@ export class DictionaryManager {
                 return;
             }
 
-            await fs.mkdir(this.getEntriesPath(), { recursive: true });
+            await managedDirectory(this.getEntriesPath());
             await this.rebuildIndexAndEmbeddings();
             this.invalidateDictionaryTermIndex();
 
             await this.repositoryManager.add(this.getConfigPath()).catch(() => { });
-            await this.repositoryManager.commit(`Deleted dictionary entry ${entry.terms[0]}`).catch(() => { });
-            await this.repositoryManager.push().catch(() => { });
+            await this.repositoryManager.commitAndPush(`Deleted dictionary entry ${entry.terms[0]}`).catch((e) => {
+                console.error("Error committing dictionary entry deletion:", errorMessage(e));
+            });
 
             this.repositoryManager.getGuildHolder().requestRetagging();
-        } finally {
-            this.repositoryManager.getLock().release();
-        }
+        });
     }
 
     async listEntries(): Promise<DictionaryEntry[]> {
@@ -462,7 +388,7 @@ export class DictionaryManager {
     }
 
     private async listEntriesInPath(entriesPath: string): Promise<DictionaryEntry[]> {
-        await fs.mkdir(entriesPath, { recursive: true });
+        await managedDirectory(entriesPath);
         const files = await fs.readdir(entriesPath).catch(() => []);
         const entries: DictionaryEntry[] = [];
         for (const file of files) {
@@ -496,20 +422,18 @@ export class DictionaryManager {
             return null;
         }
 
-        await this.entryLock.acquire();
-        let entry: DictionaryEntry | null = null;
-        try {
-            entry = await this.getEntry(thread.id);
-            if (entry) {
-                await this.ensureStatusMessage(entry, thread);
-                return entry;
+        const { entry, existed } = await this.entryLock.runExclusive(async (): Promise<{ entry: DictionaryEntry, existed: boolean }> => {
+            const existing = await this.getEntry(thread.id);
+            if (existing) {
+                await this.ensureStatusMessage(existing, thread);
+                return { entry: existing, existed: true };
             }
 
             const starterMessage = await thread.fetchStarterMessage().catch(() => null);
             const definition = starterMessage?.content.trim() ?? '';
 
             const terms = thread.name.replace(MarkdownCharacterRegex, '').split(',').map(t => t.trim()).filter(t => t.length > 0);
-            entry = {
+            const entry: DictionaryEntry = {
                 id: thread.id,
                 terms: terms,
                 definition,
@@ -531,15 +455,15 @@ export class DictionaryManager {
                 entry.statusURL = statusMessage.url;
             }
 
+            // A new entry is pending, so this writes the submissions folder only: no repository lock is needed.
             await this.saveEntry(entry).catch((e) => {
                 console.error("Error saving new dictionary entry:", e);
             });
-        } finally {
-            this.entryLock.release();
-        }
+            return { entry, existed: false };
+        });
 
-        if (!entry) {
-            return null;
+        if (existed) {
+            return entry;
         }
 
         await this.warnIfDuplicate(entry, thread);
@@ -574,7 +498,7 @@ export class DictionaryManager {
             const statusMessage = await this.sendStatusMessage(targetThread, entry);
             if (statusMessage) {
                 entry.statusMessageID = statusMessage.id;
-                await this.saveEntry(entry);
+                this.persistStatusMessageID(entry.id, statusMessage.id);
             }
         } finally {
             if (wasArchived) {
@@ -600,7 +524,7 @@ export class DictionaryManager {
             if (entry.statusMessageID) {
                 const statusMessage = await targetThread.messages.fetch(entry.statusMessageID).catch(() => null);
                 if (statusMessage) {
-                    await statusMessage.edit({ embeds: [embed], components: this.buildStatusComponents(entry) }).catch((e) => {
+                    await editMessage(statusMessage, { embeds: [embed], components: this.buildStatusComponents(entry) }).catch((e) => {
                         console.error("Error editing status message for dictionary entry:", e);
                     });
                     await this.applyStatusTag(entry, targetThread);
@@ -611,7 +535,7 @@ export class DictionaryManager {
             const statusMessage = await this.sendStatusMessage(targetThread, entry);
             if (statusMessage) {
                 entry.statusMessageID = statusMessage.id;
-                await this.saveEntry(entry);
+                this.persistStatusMessageID(entry.id, statusMessage.id);
             }
             await this.applyStatusTag(entry, targetThread);
         } catch (e) {
@@ -636,7 +560,7 @@ export class DictionaryManager {
             return null;
         }
         const embed = this.buildStatusEmbed(entry);
-        const message = await thread.send({ embeds: [embed], components: this.buildStatusComponents(entry), flags: [MessageFlags.SuppressNotifications] }).catch(() => null);
+        const message = await Notifier.send('panel', thread, { embeds: [embed], components: this.buildStatusComponents(entry), flags: [MessageFlags.SuppressNotifications] }).catch(() => null);
         if (message) {
             await message.pin().catch(() => { });
         }
@@ -645,7 +569,7 @@ export class DictionaryManager {
 
     private buildStatusEmbed(entry: DictionaryEntry): EmbedBuilder {
         const embed = new EmbedBuilder();
-        embed.setTitle(`Dictionary Entry: ${entry.terms[0] || 'Entry'}`);
+        embed.setTitle(truncateStringWithEllipsis(entry.terms[0] || "Dictionary entry", 256));
         embed.setColor(this.statusToColor(entry.status));
 
         const def = transformOutputWithReferencesForDiscord(entry.definition, entry.references);
@@ -668,10 +592,11 @@ export class DictionaryManager {
 
         // check if website URL is configured
         const websiteURL = this.guildHolder.getConfigManager().getConfig(GuildConfigs.WEBSITE_URL);
-        if (websiteURL && entry.status === DictionaryEntryStatus.APPROVED) {
+        if (websiteURL && discordUrl(websiteURL) && entry.status === DictionaryEntryStatus.APPROVED) {
             const postURLObj = new URL(websiteURL);
             const pathToAdd = `/dictionary/${buildDictionarySlug(entry.id, entry.terms)}`;
             postURLObj.pathname = postURLObj.pathname.endsWith('/') ? postURLObj.pathname.slice(0, -1) + pathToAdd : postURLObj.pathname + pathToAdd;
+            if (!discordUrl(postURLObj.href,BUTTON_URL)) return [row];
             const viewButton = new ButtonBuilder()
                 .setLabel('View on Website')
                 .setStyle(ButtonStyle.Link) // Link button
@@ -685,11 +610,11 @@ export class DictionaryManager {
     private statusToColor(status: DictionaryEntryStatus): number {
         switch (status) {
             case DictionaryEntryStatus.APPROVED:
-                return 0x00ff00;
+                return color.ready;
             case DictionaryEntryStatus.REJECTED:
-                return 0xff0000;
+                return color.warning;
             default:
-                return 0x0099ff;
+                return color.blue;
         }
     }
 
@@ -801,7 +726,7 @@ export class DictionaryManager {
             lines.push(`**${dup.matches.join(', ')}** in ${dup.entry.threadURL}`);
         }
 
-        await targetThread.send({
+        await Notifier.send('dictionary', targetThread, {
             content: `Potentially duplicate dictionary terms detected:\n${lines.join('\n')}`,
             flags: [MessageFlags.SuppressNotifications],
         }).catch(() => { });
@@ -859,7 +784,7 @@ export class DictionaryManager {
                 changed = true;
             }
 
-            if (changed) {
+            if (changed && currentTags.size <= MAX_APPLIED_TAGS) {
                 await targetThread.setAppliedTags(Array.from(currentTags)).catch(() => { });
             }
         } finally {

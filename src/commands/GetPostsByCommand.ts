@@ -1,7 +1,9 @@
+import { editMessage } from "../ui/Outbound.js";
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { getAuthorFromIdentifier, getAuthorName, replyEphemeral } from "../utils/Util.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export class GetPostsByCommand implements Command {
     getID(): string {
@@ -89,12 +91,12 @@ export class GetPostsByCommand implements Command {
             for (const chunk of chunks) {
                 let message = null;
                 if (interaction.replied) {
-                    message = await interaction.channel.send({ content: '...' });
+                    message = await Notifier.send('command-output', interaction.channel, { content: '...' });
                 } else {
                     message = await interaction.reply({ content: '...' });
                 }
                 if (message) {
-                    await message.edit({ content: chunk });
+                    await editMessage(message, { content: chunk });
                 }
             }
         } else {

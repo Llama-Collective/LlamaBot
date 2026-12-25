@@ -1,7 +1,11 @@
+import fs from "fs/promises";
+import path from "path";
 import got from "got";
 import HNSW from "hnswlib-node";
+import { managedFile, privateDirectory } from "../utils/SafePath.js";
 
-const URL = 'http://localhost:8000/embed'
+/** The bot's own embedding server, at the address index.ts starts it on (staging runs its own on another port). */
+const URL = `http://${process.env.PYTHON_SERVER_HOST || '127.0.0.1'}:${process.env.PYTHON_SERVER_PORT || '8000'}/embed`;
 const NUM_DIMENSIONS = 256;
 
 export type EmbeddingsEntry = {
@@ -28,35 +32,14 @@ export function generateDocumentEmbeddings(texts: string[]): Promise<{ embedding
 }
 
 
-export async function getClosestWithIndex(index: HNSW.HierarchicalNSW, embeddings: EmbeddingsEntry[], embedding: Int8Array, numNeighbors: number): Promise<EmbeddingsSearchResult[]> {
-    const result = index.searchKnn(Array.from(embedding), numNeighbors);
-    const results: { identifier: string; distance: number }[] = [];
-    for (let i = 0; i < result.neighbors.length; i++) {
-        const neighborIdx = result.neighbors[i];
-        const distance = result.distances[i];
-        if (neighborIdx < 0 || neighborIdx >= embeddings.length) {
-            continue;
-        }
-        results.push({
-            identifier: embeddings[neighborIdx].identifier,
-            distance: distance
-        });
-    }
-
-    // sort in ascending order of distance
-    results.sort((a, b) => a.distance - b.distance);
-    return results;
-}
-
-
-export function generateQueryEmbeddings(texts: string[]): Promise<{ embeddings: string[] }> {
+export function generateQueryEmbeddings(texts: string[], requestTimeout = 60_000): Promise<{ embeddings: string[] }> {
     return got.post(URL, {
         json: {
             texts: texts,
             model_type: 'query'
         },
         timeout: {
-            request: 60000 // 60 seconds
+            request: requestTimeout
         }
     }).json() as Promise<{ embeddings: string[] }>;
 }
@@ -73,7 +56,16 @@ export async function makeHNSWIndex(embeddings: Int8Array[], savePath: string): 
         index.addPoint(Array.from(embedding), idx);
     });
 
-    await index.writeIndex(savePath);
+    // Written beside the target and renamed over it, so a reader never loads a half-written index.
+    await managedFile(savePath, true);
+    const scratch = await privateDirectory(path.dirname(savePath), 'index-');
+    try {
+        const temporary = path.join(scratch, 'new.idx');
+        await index.writeIndex(temporary);
+        await fs.rename(temporary, savePath);
+    } finally {
+        await fs.rm(scratch, { recursive: true, force: true });
+    }
     return index;
 }
 

@@ -2,11 +2,17 @@ import { Snowflake } from "discord.js";
 import { Submission } from "./Submission.js";
 import fs from "fs/promises";
 import { GuildHolder } from "../GuildHolder.js";
-import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { fileLeaf, managedDirectory, safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { removeDraftFiles } from "../crea/TestingFolder.js";
+import { SubmissionConfigs } from "./SubmissionConfigs.js";
+import { SubmissionStatus } from "./SubmissionStatus.js";
 
 export class SubmissionsManager {
     private submissions: Map<Snowflake, Submission>;
     private submissionPromises: Map<Snowflake, Promise<void>>;
+    private makingPromises = new Map<Snowflake, Promise<Submission>>();
+    private readonly deletedThreads = new Set<Snowflake>();
+    private readonly deletingThreads = new Set<Snowflake>();
     private storagePath: string;
     private guildHolder: GuildHolder;
 
@@ -23,13 +29,62 @@ export class SubmissionsManager {
      * @returns 
      */
     async makeSubmission(id: Snowflake) {
-        const folderPath = safeJoinPath(this.storagePath, id)
-        await fs.mkdir(folderPath, { recursive: true })
+        return (await this.getOrMakeSubmission(id)).submission
+    }
 
-        const submission = new Submission(this.guildHolder, id, folderPath)
-        this.submissions.set(id, submission)
+    /**
+     * The submission with this ID, creating it if it does not exist yet. Two calls at once (two first messages in a
+     * new thread) get the same submission, and only one reports created, so it is initialized once.
+     */
+    async getOrMakeSubmission(id: Snowflake): Promise<{ submission: Submission, created: boolean }> {
+        const existing = await this.getSubmission(id)
+        if (existing) return { submission: existing, created: false }
+        const making = this.makingPromises.get(id)
+        if (making) return { submission: await making, created: false }
 
-        return submission
+        const promise = (async () => {
+            const folderPath = safeJoinPath(this.storagePath, fileLeaf(id))
+            await managedDirectory(folderPath)
+            const submission = new Submission(this.guildHolder, id, folderPath)
+            this.submissions.set(id, submission)
+            return submission
+        })()
+        this.makingPromises.set(id, promise)
+        try {
+            return { submission: await promise, created: true }
+        } finally {
+            this.makingPromises.delete(id)
+        }
+    }
+
+    /** Drops a submission whose thread was deleted, so nothing writes its folder back. */
+    forgetSubmission(id: Snowflake) {
+        this.submissions.get(id)?.discard()
+        this.submissions.delete(id)
+    }
+
+    /** Remove deleted threads from every open-submission list immediately. Let
+     * an active save or publication finish before removing its draft files. */
+    async threadDeleted(id: Snowflake): Promise<void> {
+        this.deletedThreads.add(id);
+        if (this.deletingThreads.has(id)) return;
+        this.deletingThreads.add(id);
+        try {
+            const submission = await (this.makingPromises.get(id) ?? this.getSubmission(id));
+            if (submission && !submission.canDiscard()) return;
+            if (submission && submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) !== SubmissionStatus.ACCEPTED) {
+                this.forgetSubmission(id);
+                await removeDraftFiles(submission.getFolderPath());
+            }
+            this.deletedThreads.delete(id);
+        } finally {
+            this.deletingThreads.delete(id);
+        }
+    }
+
+    /** Read a live assignment/status without loading, touching or evicting any cached submission. */
+    cachedSubmission(id: Snowflake): Submission | undefined {
+        return this.submissions.get(id);
     }
 
 
@@ -55,10 +110,11 @@ export class SubmissionsManager {
         }
 
         // Check file system
-        const folderPath = safeJoinPath(this.storagePath, id)
+        const folderPath = safeJoinPath(this.storagePath, fileLeaf(id))
         // check if folder exists
         try {
-            await fs.access(folderPath)
+            await managedDirectory(folderPath, false)
+            await fs.access(safeJoinPath(folderPath, 'submission.json'))
         } catch (e) {
             return null
         }
@@ -101,9 +157,15 @@ export class SubmissionsManager {
     public async getSubmissionsList(): Promise<Snowflake[]> {
         const folder = this.storagePath;
         try {
-            const files = await fs.readdir(folder);
-            const submissions = files.filter(file => file.match(/^\d+$/)); // Match only numeric folder names
-            return submissions as Snowflake[];
+            const files = (await fs.readdir(folder, { withFileTypes: true })).filter(file => file.isDirectory() && /^\d+$/.test(file.name) && !this.deletedThreads.has(file.name));
+            // Deleted drafts can retain a Crea test history. Never resurrect them as submissions.
+            const submissions: Snowflake[] = [];
+            for (let i = 0; i < files.length; i += 32) {
+                const active = await Promise.all(files.slice(i, i + 32).map(file =>
+                    fs.lstat(safeJoinPath(folder, file.name, "submission.json")).then(stat => stat.isFile() ? file.name : null, () => null)));
+                for (const id of active) if (id && !this.deletedThreads.has(id)) submissions.push(id);
+            }
+            return submissions;
         }
         catch (error) {
             console.error('Error reading submissions directory:', error);
@@ -122,6 +184,9 @@ export class SubmissionsManager {
      * Purges old submissions that have not been accessed in the last 24 hours.
      */
     async purgeOldSubmissions() {
+        for (const id of this.deletedThreads) {
+            await this.threadDeleted(id).catch(error => console.error("Could not finish removing a deleted submission:", error));
+        }
         const now = Date.now()
         const threshold = 1000 * 60 * 60 * 24 // 1 day
 

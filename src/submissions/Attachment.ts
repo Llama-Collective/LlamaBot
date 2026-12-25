@@ -1,6 +1,7 @@
 import { Snowflake } from "discord.js";
 import { Author } from "./Author.js";
 import { WorldMetadata } from "../utils/WDLUtils.js";
+import type { CreaSessionMetadata } from "../crea/SessionAttachment.js";
 
 
 export enum AttachmentSource {
@@ -54,6 +55,9 @@ export type Attachment = BaseAttachment & {
     },
 
     wdls?: WorldMetadata[],
+
+    /** One per saved session in this upload. Independent of the shared Test with Crea record. */
+    creaSessions?: CreaSessionMetadata[],
 
     // For youtube links
     youtube?: {

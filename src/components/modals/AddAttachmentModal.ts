@@ -1,4 +1,6 @@
+import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { ActionRowBuilder, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
+import { editReceipt } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { canEditSubmission, escapeDiscordString, formatSize, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
@@ -9,15 +11,21 @@ import { AuthorType } from "../../submissions/Author.js";
 import { SetAttachmentsMenu } from "../menus/SetAttachmentsMenu.js";
 import { EditInfoMultipleButton } from "../buttons/EditInfoMultipleButton.js";
 import { GuildConfigs } from "../../config/GuildConfigs.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
+import { Notifier } from "../../notify/Notifier.js";
+import { relayUpload } from "../../utils/attachments/AttachmentFiles.js";
 
 export class AddAttachmentModal implements Modal {
+    readonly customId = CustomIds.addAttachmentModal;
+
     getID(): string {
-        return "add-attachment-modal";
+        return this.customId.id;
     }
 
     getBuilder(ordinal: number): ModalBuilder {
         const modal = new ModalBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setTitle('Add Attachment')
 
         const uploadInput = new FileUploadBuilder()
@@ -72,24 +80,8 @@ export class AddAttachmentModal implements Modal {
     }
 
     async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction): Promise<void> {
-        const submissionId = interaction.channelId
-        if (!submissionId) {
-            replyEphemeral(interaction, 'Submission ID not found')
-            return
-        }
-
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         if (submission.attachmentsProcessing) {
             replyEphemeral(interaction, 'Attachments are currently being processed. Please wait until they are done.');
@@ -148,6 +140,7 @@ export class AddAttachmentModal implements Modal {
         const attachmentObj: Attachment = !uploadedAttachment ? textAttachments[0] : {
             id: uploadedAttachment.id,
             name: uploadedAttachment.name,
+            size: uploadedAttachment.size,
             url: uploadedAttachment.url,
             timestamp: Date.now(),
             author: {
@@ -179,40 +172,34 @@ export class AddAttachmentModal implements Modal {
         });
 
         if (uploadedAttachment) {
-            const webhook = await submissionChannel.parent.createWebhook({
-                name: 'LlamaBot Attachment Uploader',
-            });
-
+            const parent = submissionChannel.parent;
             const member = interaction.guild?.members.cache.get(interaction.user.id);
-
-            const message = await webhook.send({
-                username: member?.displayName || interaction.user.username,
-                avatarURL: member?.displayAvatarURL(),
-                content: description.length > 0 ? `Description: ${description}` : '',
-                allowedMentions: { parse: [] },
-                threadId: submissionChannel.id,
-                flags: [MessageFlags.SuppressEmbeds],
-                files: [
-                    {
-                        name: attachmentObj.name,
-                        attachment: attachmentObj.url
+            try {
+                await relayUpload(attachmentObj, submission.getAttachmentFolder(), async (name, source) => {
+                    const webhook = await parent.createWebhook({ name: 'LlamaBot Attachment Uploader' });
+                    try {
+                        const message = await Notifier.webhook('upload', webhook, {
+                            username: member?.displayName || interaction.user.username,
+                            avatarURL: member?.displayAvatarURL(),
+                            content: description.length > 0 ? `Description: ${description}` : '',
+                            allowedMentions: { parse: [] },
+                            threadId: submissionChannel.id,
+                            flags: [MessageFlags.SuppressEmbeds],
+                            files: [{ name, attachment: source }],
+                        });
+                        return message.attachments.first();
+                    } finally {
+                        await webhook.delete().catch(() => { /* ignore */ });
                     }
-                ]
-            }).catch((e) => {
-                console.log("Failed to post with webhook", e)
-            });
-
-            await webhook.delete().catch(() => { /* ignore */ });
-
-            // set new URL from message attachment
-            const msgAttachment = message?.attachments.first();
-            if (msgAttachment) {
-                attachmentObj.url = msgAttachment.url;
-                attachmentObj.id = msgAttachment.id;
+                });
+            } catch {
+                await interaction.editReply({ content: "I couldn’t copy the uploaded file. Try uploading it directly in the submission thread." });
+                return;
             }
         }
 
-        const currentAttachments = submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? [];
+        const save = prepareReviewEdit(submission, interaction.user.id, "Files");
+        const currentAttachments = [...(submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? [])];
         const ordinalClamped = Math.min(Math.max(1, ordinal), currentAttachments.length + 1);
         currentAttachments.splice(ordinalClamped - 1, 0, attachmentObj);
 
@@ -249,36 +236,32 @@ export class AddAttachmentModal implements Modal {
             }
         }
 
-        await submission.save();
+        await save();
 
         await SetAttachmentsMenu.sendAttachmentsMenuAndButton(submission, interaction, true);
 
-
-        let message = `<@${interaction.user.id}> added attachment:\n${getAttachmentSetMessage(attachmentObj, {
-            serverId: guildHolder.getGuild().id,
-            submissionId: submission.getId(),
-        })}`;
+        const message = `<@${interaction.user.id}> added attachment:\n${getAttachmentSetMessage(attachmentObj)}`;
 
         const editDescriptionButton = new EditInfoMultipleButton().getBuilder(false);
         const row = new ActionRowBuilder().addComponents(editDescriptionButton);
 
-        await interaction.followUp({
+        await interaction.followUp(editReceipt(guildHolder, {
             content: truncateStringWithEllipsis(message, 2000),
             flags: [MessageFlags.SuppressEmbeds],
             allowedMentions: { parse: [] },
             components: [row as any],
-        })
+        }))
 
         const sizeWarningThreshold = guildHolder.getConfigManager().getConfig(GuildConfigs.ATTACHMENT_SIZE_WARNING_THRESHOLD);
         if (attachmentObj.size && attachmentObj.size >= sizeWarningThreshold) {
             let warningMessage = `⚠️ **Warning:** The attachment you just added is quite large (over ${formatSize(sizeWarningThreshold)}):\n`;
             warningMessage += `- ${escapeDiscordString(attachmentObj.name)} (${formatSize(attachmentObj.size)})\n`;
             warningMessage += `\nLarge attachments may contribute to Github's rate limits. Consider optimizing them or using external hosting services for very large files (EG mediafire or YouTube).`;
-            await interaction.followUp({
+            await interaction.followUp(editReceipt(guildHolder, {
                 content: warningMessage,
                 flags: [MessageFlags.SuppressEmbeds],
                 allowedMentions: { parse: [] },
-            });
+            }));
         }
         
         await submission.statusUpdated();

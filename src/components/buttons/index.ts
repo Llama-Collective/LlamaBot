@@ -1,3 +1,32 @@
+import { FindingFeedbackButton } from "../../crea/FindingFeedback.js";
+import { PickerPageButton } from "./PickerPageButton.js";
+import { ReviewQueueButton } from "../../review/ReviewQueue.js";
+import { SubmissionFilesButton } from "../../submissions/sections/SubmissionFiles.js";
+import { StaffToolButton } from "../../staff/Assistant.js";
+import { StaffHomeButton } from "../../staff/StaffHome.js";
+import { ReviewDetailsButton } from "../../submissions/sections/ReviewDetails.js";
+import { ImportButton } from "../../conversation/ImportSession.js";
+import { StaffJobsButton } from "../../staff/JobControls.js";
+import { AnnouncementOpenButton } from "../../announce/AnnouncementButton.js";
+import { GuideAcceptButton, GuideEditButton, GuideRejectButton } from "../../guides/GuideDigest.js";
+import { candidateButtons } from "../../candidates/CandidateComponents.js";
+import { PendingActionButton, PendingListButton } from "../../agent/PendingView.js";
+import { FeedbackActionButton, FeedbackListButton } from "../../agent/FeedbackView.js";
+import { PreReviewButton } from "../../agent/PreReviewView.js";
+import { BoardDecisionButton } from "../../review/BoardMessage.js";
+import { AltTextButton } from "../../health/AltTextView.js";
+import { ReportButton } from "../../health/ProblemReport.js";
+import { TidyButton } from "../../health/HealthReview.js";
+import { EditorButton } from "../../review/AssignmentControls.js";
+import { BoardAssignButton } from "../../review/BoardAssignment.js";
+import { AiEditDecisionButton } from "../../agent/AiEdit.js";
+import { TestWithCreaButton } from "./TestWithCreaButton.js";
+import { PanelDiffButton } from "./PanelDiffButton.js";
+import { PanelTextButton, PanelEditButton } from "./PanelEditButton.js";
+import { PanelHistoryButton } from "./PanelHistoryButton.js";
+import { PanelRestoreButton } from "./PanelRestoreButton.js";
+import { PanelSinceButton } from "./PanelSinceButton.js";
+import { PanelViewButton } from "./PanelViewButton.js";
 import { AddAttachmentButton } from "./AddAttachmentButton.js";
 import { AddAuthorButton } from "./AddAuthorButton.js";
 import { AddImageButton } from "./AddImageButton.js";
@@ -13,6 +42,8 @@ import { RefreshListButton } from "./RefreshListButton.js";
 import { SetArchiveChannelButton } from "./SetArchiveChannelButton.js";
 import { EditDictionaryEntryButton } from "./EditDictionaryEntryButton.js";
 import { SetAttachmentsButton } from "./SetAttachmentsButton.js";
+import { SetImagesButton } from "./SetImagesButton.js";
+import { RenameButton } from "./RenameButton.js";
 import { SetAuthorsButton } from "./SetAuthorsButton.js";
 import { SetTagsButton } from "./SetTagsButton.js";
 import { SkipAttachmentsButton } from "./SkipAttachmentsButton.js";
@@ -29,14 +60,37 @@ import { EditAuthorsButton } from "./EditAuthorsButton.js";
 
 export function getButtons() {
     const Buttons = [
+        new StaffJobsButton(),
+        new ReviewQueueButton(),
+        new StaffToolButton(),
+        new StaffHomeButton(),
+        new ReviewDetailsButton(),
+        new SubmissionFilesButton(),
+        new ImportButton(),
         new SetArchiveChannelButton(),
         new SetAuthorsButton(),
         new SetTagsButton(),
         new SetAttachmentsButton(),
+        new SetImagesButton(),
+        new RenameButton(),
+        new AltTextButton(),
+        new ReportButton(),
+        new TidyButton(),
+        new EditorButton(),
+        new BoardAssignButton(),
         new EditSubmissionButton(),
         new MakeRevisionCurrentButton(),
         new AddAuthorButton(),
         new PublishButton(),
+        new TestWithCreaButton(),
+        new FindingFeedbackButton(),
+        new PanelEditButton(),
+        new PanelTextButton(),
+        new PanelViewButton(),
+        new PanelHistoryButton(),
+        new PanelSinceButton(),
+        new PanelDiffButton(),
+        new PanelRestoreButton(),
         new SkipImagesButton(),
         new SkipAttachmentsButton(),
         new ConfirmAuthorsButton(),
@@ -47,6 +101,7 @@ export function getButtons() {
         new AddImageButton(),
         new AddAttachmentButton(),
         new RefreshListButton(),
+        new PickerPageButton(),
         new EditDictionaryEntryButton(),
         new EditFactButton(),
         new BackToCategoryButton(),
@@ -56,7 +111,19 @@ export function getButtons() {
         new LiftTimeoutButton(),
         new BanUserButton(),
         new EditAuthorButton(),
-        new EditAuthorsButton()
+        ...candidateButtons(),
+        new EditAuthorsButton(),
+        new GuideAcceptButton(),
+        new GuideEditButton(),
+        new GuideRejectButton(),
+        new AnnouncementOpenButton(),
+        new PendingListButton(),
+        new PendingActionButton(),
+        new FeedbackListButton(),
+        new FeedbackActionButton(),
+        new PreReviewButton(),
+        new BoardDecisionButton(),
+        new AiEditDecisionButton(),
     ];
     return Buttons;
 }

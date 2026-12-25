@@ -3,30 +3,27 @@ import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { canEditSubmission, replyEphemeral } from "../../utils/Util.js";
 import { SetAuthorsMenu } from "../menus/SetAuthorsMenu.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class SetAuthorsButton implements Button {
+    readonly customId = CustomIds.setAuthorsButton;
+
     getID(): string {
-        return "set-authors-button";
+        return this.customId.id;
     }
 
     getBuilder(isSet: boolean): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.getID() + "|" + (isSet ? "set" : "unset"))
-            .setLabel(isSet ? 'Change Authors' : 'Let\'s Start!')
+            .setCustomId(this.customId.write(isSet))
+            .setLabel(isSet ? 'Change authors' : 'Choose authors')
             .setStyle(isSet ? ButtonStyle.Secondary : ButtonStyle.Primary)
     }
 
 
-    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, isSet: string): Promise<void> {
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found');
-            return;
-        }
-
-        if (isSet !== 'set') {
-            submission.checkLLMExtraction();
-        }
+    async execute(guildHolder: GuildHolder, interaction: ButtonInteraction, isSet: boolean): Promise<void> {
+        const submission = await withSubmission(guildHolder, interaction, null);
+        if (!submission) return;
 
         if (
             !canEditSubmission(interaction, submission)
@@ -35,7 +32,8 @@ export class SetAuthorsButton implements Button {
             return;
         }
 
-        SetAuthorsMenu.sendAuthorsMenuAndButton(submission, interaction, false);
+        if (!isSet) submission.checkLLMExtraction();
+        await SetAuthorsMenu.sendAuthorsMenuAndButton(submission, interaction, false);
     }
 
 }

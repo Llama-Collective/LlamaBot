@@ -1,36 +1,30 @@
 import { ButtonBuilder, ButtonInteraction, ButtonStyle } from "discord.js";
+import { editReceipt } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { canEditSubmission, replyEphemeral } from "../../utils/Util.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { SetAttachmentsMenu } from "../menus/SetAttachmentsMenu.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class SkipImagesButton implements Button {
+    readonly customId = CustomIds.skipImagesButton;
+
     getID(): string {
-        return "skip-images-button";
+        return this.customId.id;
     }
 
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.getID())
-            .setLabel('Skip Images')
+            .setCustomId(this.customId.write())
+            .setLabel('No images')
             .setStyle(ButtonStyle.Danger);
     }
 
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found');
-            return;
-        }
-
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
 
         const images = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES);
@@ -39,9 +33,9 @@ export class SkipImagesButton implements Button {
             return;
         } else {
             submission.getConfigManager().setConfig(SubmissionConfigs.IMAGES, []);
-            await interaction.reply({
+            await interaction.reply(editReceipt(guildHolder, {
                 content: `<@${interaction.user.id}> skipped setting images for this submission. You can still add images later.`,
-            });
+            }));
         }
 
         await submission.statusUpdated();

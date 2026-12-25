@@ -1,12 +1,16 @@
+import { defaultIds } from "./PickerPages.js";
 import { RoleSelectMenuBuilder, RoleSelectMenuInteraction } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { isAdmin, replyEphemeral } from "../../utils/Util.js";
 import { GuildConfigs } from "../../config/GuildConfigs.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class SetEndorseRolesMenu implements Menu {
+    readonly customId = CustomIds.setEndorseRolesMenu;
+
     getID(): string {
-        return "set-endorse-roles-menu";
+        return this.customId.id;
     }
 
     async getBuilder(guildHolder: GuildHolder): Promise<RoleSelectMenuBuilder> {
@@ -15,11 +19,11 @@ export class SetEndorseRolesMenu implements Menu {
 
         const currentRoles = guildHolder.getConfigManager().getConfig(GuildConfigs.ENDORSE_ROLE_IDS) || [];
         return new RoleSelectMenuBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setMinValues(0)
-            .setMaxValues(Math.min(25, roles.size))
+            .setMaxValues(Math.max(1, Math.min(25, roles.size)))
             .setPlaceholder('Select endorsement roles')
-            .setDefaultRoles(currentRoles)
+            .setDefaultRoles(defaultIds(currentRoles, id => roles.has(id)))
     }
 
     async execute(guildHolder: GuildHolder, interaction: RoleSelectMenuInteraction): Promise<void> {

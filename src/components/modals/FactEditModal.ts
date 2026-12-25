@@ -1,24 +1,28 @@
+import { editableText } from "../../ui/DiscordLimits.js";
 import { LabelBuilder, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
 import { Modal } from "../../interface/Modal.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { isAdmin, isEditor, isModerator, replyEphemeral } from "../../utils/Util.js";
 import { QAFactSheet } from "../../archive/PrivateFactBase.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class FactEditModal implements Modal {
+    readonly customId = CustomIds.factEditModal;
+
     getID(): string {
-        return "facteditmodal";
+        return this.customId.id;
     }
 
     async getBuilder(identifier: string, entry: QAFactSheet): Promise<ModalBuilder> {
         const modal = new ModalBuilder()
-            .setCustomId(`${this.getID()}|${identifier}`)
+            .setCustomId(this.customId.write(identifier))
             .setTitle('Edit Fact Entry');
 
         const questionInput = new TextInputBuilder()
             .setCustomId('question')
             .setRequired(true)
             .setStyle(TextInputStyle.Paragraph)
-            .setValue(entry.question || '');
+            .setValue(editableText(entry.question || '', "The question"));
 
         const questionLabel = new LabelBuilder()
             .setLabel('Question:')
@@ -28,7 +32,7 @@ export class FactEditModal implements Modal {
             .setCustomId('answer')
             .setRequired(false)
             .setStyle(TextInputStyle.Paragraph)
-            .setValue(entry.answer || '');
+            .setValue(editableText(entry.answer || '', "The answer"));
 
         const answerLabel = new LabelBuilder()
             .setLabel('Answer:')

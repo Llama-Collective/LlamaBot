@@ -1,3 +1,4 @@
+import { JobStopped } from "../staff/Jobs.js";
 import { LLMResponse } from "./LLMResponse.js";
 import { LLMResponseStatus } from "./LLMResponseStatus.js";
 
@@ -16,7 +17,7 @@ export class LLMResponseFuture {
                 this.result = response;
                 resolve();
             }).catch((error) => {
-                this.status = LLMResponseStatus.Error;
+                this.status = error instanceof JobStopped ? LLMResponseStatus.Cancelled : LLMResponseStatus.Error;
                 this.error = error;
                 this.promise = undefined; // Clear the promise after rejection
                 reject(error);
@@ -37,7 +38,7 @@ export class LLMResponseFuture {
             case LLMResponseStatus.Error:
                 throw this.error || new Error("An error occurred while processing the response");
             case LLMResponseStatus.Cancelled:
-                throw new Error("Response was cancelled");
+                throw this.error ?? new JobStopped();
             default:
                 throw new Error("Unknown response status");
         }

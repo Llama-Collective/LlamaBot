@@ -4,10 +4,22 @@ import { transformOutputWithReferencesForGithub } from "../utils/ReferenceUtils.
 import { escapeDiscordString, escapeString, getAuthorName } from "../utils/Util.js";
 import { ArchiveComment } from "./ArchiveComments.js";
 import { ArchiveEntryData } from "./ArchiveEntry.js";
+import { localFigures } from "../health/Figures.js";
+import { relationLines } from "../health/EntryHealth.js";
+import { sessionDescription, sessionFileText } from "../crea/SessionAttachment.js";
+
+function altAttribute(text: string): string {
+    return text.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
 
 function formatAttachment(attachment: Attachment): string {
     const firstLine = (() => {
-        if (attachment.litematic) {
+        if (attachment.creaSessions?.length) {
+            const file = `[${escapeDiscordString(attachment.name)}](${encodeURI(attachment.path || '')})`;
+            const details = attachment.creaSessions.length > 1 ? attachment.creaSessions.map((session, index) =>
+                `\n  - Session ${index + 1} · ${sessionDescription(session)}`).join("") : "";
+            return `- ${file} · ${sessionFileText(attachment)}${details}`;
+        } else if (attachment.litematic) {
             return `- [${attachment.name}](${encodeURI(attachment.path || '')}): ` + (attachment.litematic.error || `MC ${attachment.litematic.version}, Size ${attachment.litematic.size} blocks`);
         } else if (attachment.wdl) {
             return `- [${attachment.name}](${encodeURI(attachment.path || '')}): ${attachment.wdl.error || `MC ${attachment.wdl.version}`}`;
@@ -47,7 +59,7 @@ export function makeEntryReadMe(
 
     if (entryData.images.length > 0) {
         const image = entryData.images[0];
-        text.push(`<img alt="${escapeString(image.name)}" src="${encodeURI(image.path || '')}?raw=1"${(image.height || 200) > 300 ? " height=\"300px\"" : ""}>\n\n`)
+        text.push(`<img alt="${image.alt ? altAttribute(image.alt) : escapeString(image.name)}" src="${encodeURI(image.path || '')}?raw=1"${(image.height || 200) > 300 ? " height=\"300px\"" : ""}>\n\n`)
     }
     if (entryData.authors.length > 0) {
         text.push(`**Authors:** *${entryData.authors.filter(a => !a.dontDisplay).map(o => getAuthorName(o)).join(", ")}*\n\n`);
@@ -62,7 +74,8 @@ export function makeEntryReadMe(
 
     const post = postToMarkdown(entryData.records, entryData.styles || {}, schemaStyles);
     const transformed = transformOutputWithReferencesForGithub(post, entryData.references);
-    text.push(`${transformed}\n`);
+    text.push(`${localFigures(transformed, entryData.figures)}\n`);
+    for (const line of relationLines(entryData)) text.push(`\n${line}\n`);
 
 
     const authorsWithReasons = entryData.authors.filter(author => author.reason);
@@ -75,7 +88,10 @@ export function makeEntryReadMe(
 
     if (entryData.images.length > 1) {
         text.push(`\n## Other Images\n`);
-        text.push(entryData.images.slice(1).map(image => `<img src="${encodeURI(image.path || '')}?raw=1"${(image.height || 200) > 300 ? " height=\"300px\"" : ""}>`).join('\n\n') + '\n');
+        text.push(entryData.images.slice(1).map(image => {
+            const alt = image.alt ? ` alt="${altAttribute(image.alt)}"` : "";
+            return `<img${alt} src="${encodeURI(image.path || '')}?raw=1"${(image.height || 200) > 300 ? " height=\"300px\"" : ""}>`;
+        }).join('\n\n') + '\n');
     }
 
     if (entryData.attachments.length > 0) {
@@ -89,7 +105,7 @@ export function makeEntryReadMe(
         text.push(`\n## Comments\n`);
         comments.forEach(comment => {
             text.push(`\n### ${getAuthorName(comment.sender)} (${new Date(comment.timestamp).toLocaleDateString()})\n`);
-            text.push(`${comment.content}\n`);
+            text.push(`${localFigures(comment.content, entryData.figures)}\n`);
 
             const imageAttachments = comment.attachments.filter(attachment => attachment.contentType.startsWith('image/'));
             if (imageAttachments.length > 0) {

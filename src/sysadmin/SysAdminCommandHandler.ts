@@ -1,7 +1,9 @@
+import { Notifier } from "../notify/Notifier.js";
 import { Message } from "discord.js";
 import { DeopSysAdminCommand } from "./commands/DeopSysAdminCommand.js";
 import { JoinSysAdminCommand } from "./commands/JoinSysAdminCommand.js";
 import { LeaveSysAdminCommand } from "./commands/LeaveSysAdminCommand.js";
+import { MonitorSysAdminCommand } from "./commands/MonitorSysAdminCommand.js";
 import { ListSysAdminCommand } from "./commands/ListSysAdminCommand.js";
 import { OpSysAdminCommand } from "./commands/OpSysAdminCommand.js";
 import { PullSysAdminCommand } from "./commands/PullSysAdminCommand.js";
@@ -18,6 +20,7 @@ export class SysAdminCommandHandler {
     ) {
         this.commands = this.createCommandMap([
             new ListSysAdminCommand(),
+            new MonitorSysAdminCommand(),
             new OpSysAdminCommand(),
             new DeopSysAdminCommand(),
             new PullSysAdminCommand(),
@@ -28,34 +31,41 @@ export class SysAdminCommandHandler {
     }
 
     public async handleMessage(message: Message): Promise<void> {
-        console.log(`Received admin message: ${message.content} from ${message.author.tag} (${message.author.id})`);
         if (message.inGuild()) {
             return;
         }
 
+        // Only the SysAdmin's own messages are commands; other users' DMs are private and their content is never logged.
         if (message.author.id !== this.sysAdminId) {
             return;
         }
 
+        console.log(`Received admin message: ${message.content} from ${message.author.tag} (${message.author.id})`);
+
         if (!message.content.startsWith("/")) {
-            await message.reply("Please start your command with `/`");
+            await Notifier.reply("command-output", message, "Please start your command with `/`");
             return;
         }
 
         const args = message.content.slice(1).trim().split(/ +/);
         const commandName = args.shift()?.toLowerCase();
         if (!commandName) {
-            await message.reply("Please provide a command.");
+            await Notifier.reply("command-output", message, "Please provide a command.");
             return;
         }
 
         const command = this.commands.get(commandName);
         if (!command) {
-            await message.reply(`Unknown command: ${commandName}`);
+            await Notifier.reply("command-output", message, `Unknown command: ${commandName}`);
             return;
         }
 
-        await command.execute(this.context, message, args);
+        try {
+            await command.execute(this.context, message, args);
+        } catch (error) {
+            console.error(`Sysadmin command ${commandName} failed:`, error);
+            await Notifier.reply("command-output", message, `Command failed: ${error instanceof Error ? error.message : String(error)}`).catch(() => {});
+        }
     }
 
     private createCommandMap(commands: SysAdminCommand[]): Map<string, SysAdminCommand> {

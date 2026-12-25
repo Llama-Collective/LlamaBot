@@ -1,12 +1,16 @@
+import { defaultIds } from "./PickerPages.js";
 import { RoleSelectMenuBuilder, RoleSelectMenuInteraction } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { isAdmin, replyEphemeral } from "../../utils/Util.js";
 import { GuildConfigs } from "../../config/GuildConfigs.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class SetEditorRolesMenu implements Menu {
+    readonly customId = CustomIds.setEditorRolesMenu;
+
     getID(): string {
-        return "set-editor-roles-menu";
+        return this.customId.id;
     }
 
     async getBuilder(guildHolder: GuildHolder): Promise<RoleSelectMenuBuilder> {
@@ -15,11 +19,11 @@ export class SetEditorRolesMenu implements Menu {
 
         const currentRoles = guildHolder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROLE_IDS) || [];
         return new RoleSelectMenuBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setMinValues(0)
-            .setMaxValues(Math.min(25, roles.size))
+            .setMaxValues(Math.max(1, Math.min(25, roles.size)))
             .setPlaceholder('Select editor roles')
-            .setDefaultRoles(currentRoles)
+            .setDefaultRoles(defaultIds(currentRoles, id => roles.has(id)))
     }
 
     async execute(guildHolder: GuildHolder, interaction: RoleSelectMenuInteraction): Promise<void> {
@@ -35,6 +39,7 @@ export class SetEditorRolesMenu implements Menu {
         const roles = (await guild.roles.fetch()).filter(role => selectedRoles.includes(role.id));
         
         guildHolder.getConfigManager().setConfig(GuildConfigs.EDITOR_ROLE_IDS, roles.map(role => role.id));
+        guildHolder.getEditorRotation().reconcile().catch(error => console.error("Could not recheck editor assignments:", error));
         interaction.reply({
             content: `<@${interaction.user.id}> Modified the editor roles to: ${roles.map(role => role.name).join(', ')}`,
         });

@@ -1,4 +1,5 @@
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, ActionRowBuilder } from "discord.js";
+import { changeReply } from "../notify/ChangeReplies.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { canEditSubmission, replyEphemeral } from "../utils/Util.js";
@@ -10,6 +11,7 @@ import { SetTagsMenu } from "../components/menus/SetTagsMenu.js";
 import { SetImagesMenu } from "../components/menus/SetImagesMenu.js";
 import { SetAttachmentsMenu } from "../components/menus/SetAttachmentsMenu.js";
 import { PublishButton } from "../components/buttons/PublishButton.js";
+import { withSubmission } from "../interaction/SubmissionGuard.js";
 
 export class EditCommand implements Command {
     getID(): string {
@@ -64,20 +66,8 @@ export class EditCommand implements Command {
         }
 
 
-        const channelId = interaction.channelId;
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'You can only use this command in a submission channel.');
-            return;
-        }
-
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this command!');
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission, { notFound: "You can only use this command in a submission channel.", denied: "You do not have permission to use this command!" });
+        if (!submission) return;
 
 
 
@@ -109,10 +99,10 @@ export class EditCommand implements Command {
                     return;
                 }
                 const publishButton = new PublishButton().getBuilder(submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.ACCEPTED);
-                await interaction.reply({
+                await interaction.reply(changeReply(guildHolder, {
                     content: `Congratulations! Your submission is now ready to be published! Click the button below to proceed.`,
                     components: [(new ActionRowBuilder().addComponents(publishButton)) as any]
-                });
+                }));
 
                 break;
             }

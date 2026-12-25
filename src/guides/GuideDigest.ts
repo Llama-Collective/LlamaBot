@@ -1,0 +1,243 @@
+import { editableText } from "../ui/DiscordLimits.js";
+import { clip } from "../ui/Design.js";
+import { checkedEdit } from "../ui/Outbound.js";
+import { color } from "../ui/Colors.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, type ButtonInteraction, type ModalSubmitInteraction } from "discord.js";
+import { codec } from "../components/CustomIds.js";
+import { GuildConfigs } from "../config/GuildConfigs.js";
+import { isFeatureOn } from "../features/Features.js";
+import { WorkQueue } from "../utils/WorkQueue.js";
+import type { GuildHolder } from "../GuildHolder.js";
+import type { Button } from "../interface/Button.js";
+import type { Modal } from "../interface/Modal.js";
+import { answerEphemeral } from "../interaction/Reply.js";
+import { Notifier } from "../notify/Notifier.js";
+import { isGuideMaintainer } from "./GuideAccess.js";
+import { GuideBotState } from "./GuideState.js";
+import { changeGuides, readGuides } from "./GuideStore.js";
+import type { GuideFiles, GuideItem } from "./GuideTypes.js";
+
+/**
+ * The weekly guide digest (decision 91): one message per proposed item in the guide digest channel, with Accept, Edit
+ * and Reject (with a reason), one press each, the evidence one click away. A decision edits the message to say who
+ * decided what; the items and the rendered guide are committed to the archive repository.
+ */
+
+const decide = codec<string>("gd-a", id => [id], args => args[0] ?? null);
+const editId = codec<string>("gd-e", id => [id], args => args[0] ?? null);
+const rejectId = codec<string>("gd-r", id => [id], args => args[0] ?? null);
+const editModalId = codec<string>("gd-em", id => [id], args => args[0] ?? null);
+const rejectModalId = codec<string>("gd-rm", id => [id], args => args[0] ?? null);
+
+function itemEmbed(item: GuideItem, evidence: string, footer?: string): EmbedBuilder {
+    const embed = new EmbedBuilder()
+        .setTitle(clip(`${item.kind} · ${item.strength} · ${item.scope.category}`, 256))
+        .setDescription(clip(`${item.text}\n\n**Why:** ${item.rationale}${item.newEvidence ? `\n**New since it was rejected:** ${item.newEvidence}` : ""}\n\n**Evidence:**\n${evidence}`, 4000))
+        .setColor(item.status === "accepted" ? color.ready : item.status === "rejected" ? color.warning : color.blue);
+    if (footer) embed.setFooter({ text: clip(footer, 2048) });
+    return embed;
+}
+
+function buttons(item: GuideItem): ActionRowBuilder<ButtonBuilder> {
+    const itemId = item.id;
+    if (item.conflictWith) {
+        return new ActionRowBuilder<ButtonBuilder>().addComponents(
+            new ButtonBuilder().setCustomId(rejectId.write(itemId)).setLabel("Dismiss conflict with a reason").setStyle(ButtonStyle.Secondary));
+    }
+    return new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId(decide.write(itemId)).setLabel("Accept").setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(editId.write(itemId)).setLabel("Edit").setStyle(ButtonStyle.Secondary),
+        new ButtonBuilder().setCustomId(rejectId.write(itemId)).setLabel("Reject").setStyle(ButtonStyle.Danger),
+    );
+}
+
+/** Both the shared digest and /guide review use the same evidence and buttons. */
+export function reviewable(item: GuideItem, now = Date.now()): boolean {
+    return item.status === "proposed" && (item.expiresAt === undefined || item.expiresAt > now);
+}
+
+export function guideReviewMessage(files: GuideFiles, item: GuideItem, footer?: string) {
+    const lines = item.evidence.map(id => {
+        const observation = files.observations.find(candidate => candidate.id === id);
+        if (!observation) return `- ${id}`;
+        const citations = observation.cites.flatMap(cite => [
+            cite.feedbackId && `feedback ${cite.feedbackId}`, cite.revisionId && `draft edit ${cite.revisionId}`,
+            cite.timeline !== undefined && `timeline ${cite.timeline}`, cite.reviewId && "pre-review",
+            cite.postCode && `${cite.postCode} · ${cite.section}`,
+        ].filter(Boolean));
+        return `- ${observation.text} (<#${observation.submissionId}> · ${citations.join(", ")})`;
+    });
+    if (item.conflictWith) {
+        const current = files.items.find(candidate => candidate.id === item.conflictWith);
+        lines.unshift(`**Possible conflict with ${item.conflictWith}** — ${current?.text ?? "See the accepted guide."}\nThe accepted item stays in place. A maintainer can retire it separately.`);
+    }
+    const label = footer ?? `${item.id} · Proposed by the guide agent. Expires after four weeks.`;
+    return {
+        embeds: [itemEmbed(item, lines.join("\n") || "(none)", label)],
+        components: footer ? [] : [buttons(item)],
+        allowedMentions: { parse: [] as never[] },
+    };
+}
+
+const deliveries = new WeakMap<GuildHolder, WorkQueue>();
+
+/** A retry sends only unsent items. Update old messages after a decision or expiry, even if made through /guide review. */
+export async function postGuideDigest(holder: GuildHolder, now = Date.now(), decisionsOnly = false): Promise<void> {
+    const channelId = holder.getConfigManager().getConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID);
+    if (!channelId || !isFeatureOn(holder, "testingGuides")) return;
+    const queue = deliveries.get(holder) ?? new WorkQueue();
+    deliveries.set(holder, queue);
+    await queue.run(async () => {
+        const files = await readGuides(holder);
+        const state = holder.getBotState();
+        const read = () => state.getConfig(GuideBotState.GUIDES) ?? { lastRunAt: 0, mined: {}, digest: {} };
+        if (!files.items.some(item => reviewable(item, now) || read().digest[item.id])) return;
+        const channel = await holder.getGuild().channels.fetch(channelId);
+        if (!channel?.isSendable()) return;
+        for (const item of files.items) {
+            if (!isFeatureOn(holder, "testingGuides") || holder.getConfigManager().getConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID) !== channelId) return;
+            const previous = read().digest[item.id];
+            const open = reviewable(item, now);
+            if (open && (previous?.channelId === channel.id || decisionsOnly)) continue;
+            if (!open && previous?.channelId !== channel.id) continue;
+            let messageId: string | undefined;
+            if (open) {
+                const sent = await Notifier.send("digest", channel, guideReviewMessage(files, item));
+                messageId = sent.id;
+            } else {
+                const last = item.history.at(-1);
+                const label = item.status === "candidate" || item.status === "proposed" ? "Expired"
+                    : `${item.status}${last?.by && last.by !== "agent" ? ` by ${last.by}` : ""}`;
+                await channel.messages.edit(previous.messageId, await checkedEdit(guideReviewMessage(files, item, label))).catch(error => {
+                    if (error?.code !== 10008) throw error;
+                });
+            }
+            const updated = read();
+            if (messageId) updated.digest[item.id] = { channelId: channel.id, messageId };
+            else delete updated.digest[item.id];
+            state.setConfig(GuideBotState.GUIDES, updated);
+            await state.saveConfig();
+        }
+    });
+}
+
+async function applyDecision(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction, itemId: string,
+    change: (item: GuideItem) => string, allowConflict = false): Promise<void> {
+    const privateView = interaction.message?.flags.has(MessageFlags.Ephemeral);
+    if (privateView && (interaction.isButton() || interaction.isFromMessage())) await interaction.deferUpdate();
+    else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    let label = "";
+    await changeGuides(holder, `decision on ${itemId}`, files => {
+        const item = files.items.find(candidate => candidate.id === itemId);
+        if (!item || !reviewable(item) || (item.conflictWith && !allowConflict)) return false;
+        label = change(item);
+        return true;
+    });
+    const content = label ? `${label}.` : "That proposal has expired or is no longer available for this action.";
+    await interaction.editReply({ content, components: [], embeds: [], allowedMentions: { parse: [] } });
+    await postGuideDigest(holder, Date.now(), true).catch(error => console.error("Guide digest update failed:", error));
+}
+
+async function guard(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction): Promise<boolean> {
+    if (!isFeatureOn(holder, "testingGuides")) {
+        await answerEphemeral(interaction, "Testing guides are turned off in this archive.");
+        return false;
+    }
+    if (isGuideMaintainer(interaction, holder)) return true;
+    await answerEphemeral(interaction, "Only the archive's editors and guide maintainers decide guide items.");
+    return false;
+}
+
+export class GuideAcceptButton implements Button<string> {
+    readonly customId = decide;
+    getID() { return this.customId.id; }
+    getBuilder(itemId: string) { return new ButtonBuilder().setCustomId(decide.write(itemId)).setLabel("Accept").setStyle(ButtonStyle.Success); }
+    async execute(holder: GuildHolder, interaction: ButtonInteraction, itemId: string): Promise<void> {
+        if (!(await guard(holder, interaction))) return;
+        await applyDecision(holder, interaction, itemId, item => {
+            item.status = "accepted";
+            delete item.expiresAt;
+            item.history.push({ at: Date.now(), by: interaction.user.id, action: "accepted" });
+            return "Accepted";
+        });
+    }
+}
+
+export class GuideEditButton implements Button<string> {
+    readonly customId = editId;
+    getID() { return this.customId.id; }
+    getBuilder(itemId: string) { return new ButtonBuilder().setCustomId(editId.write(itemId)).setLabel("Edit").setStyle(ButtonStyle.Secondary); }
+    async execute(holder: GuildHolder, interaction: ButtonInteraction, itemId: string): Promise<void> {
+        if (!(await guard(holder, interaction))) return;
+        const item = (await readGuides(holder)).items.find(candidate => candidate.id === itemId);
+        if (!item || item.conflictWith || !reviewable(item)) {
+            await answerEphemeral(interaction, "That proposal was already decided or has expired.");
+            return;
+        }
+        await interaction.showModal(new GuideEditModal().getBuilder(item));
+    }
+}
+
+export class GuideRejectButton implements Button<string> {
+    readonly customId = rejectId;
+    getID() { return this.customId.id; }
+    getBuilder(itemId: string) { return new ButtonBuilder().setCustomId(rejectId.write(itemId)).setLabel("Reject").setStyle(ButtonStyle.Danger); }
+    async execute(holder: GuildHolder, interaction: ButtonInteraction, itemId: string): Promise<void> {
+        if (!(await guard(holder, interaction))) return;
+        await interaction.showModal(new GuideRejectModal().getBuilder(itemId));
+    }
+}
+
+/** Edit, then accept: the maintainer's wording becomes the item. */
+export class GuideEditModal implements Modal<string> {
+    readonly customId = editModalId;
+    getID() { return this.customId.id; }
+    getBuilder(item: GuideItem): ModalBuilder {
+        const text = new TextInputBuilder().setCustomId("text").setStyle(TextInputStyle.Paragraph).setMaxLength(500).setValue(editableText(item.text,"The guide item",500)).setRequired(true);
+        const strength = new TextInputBuilder().setCustomId("strength").setStyle(TextInputStyle.Short).setMaxLength(8).setValue(editableText(item.strength,"The guide strength",8)).setRequired(true);
+        return new ModalBuilder().setCustomId(editModalId.write(item.id)).setTitle("Edit and accept")
+            .addLabelComponents(
+                new LabelBuilder().setLabel("Item").setTextInputComponent(text),
+                new LabelBuilder().setLabel("Strength: must, should or consider").setTextInputComponent(strength),
+            );
+    }
+    async execute(holder: GuildHolder, interaction: ModalSubmitInteraction, itemId: string): Promise<void> {
+        if (!(await guard(holder, interaction))) return;
+        const text = interaction.fields.getTextInputValue("text").trim();
+        const strength = interaction.fields.getTextInputValue("strength").trim().toLowerCase();
+        if (text.length < 10 || !["must", "should", "consider"].includes(strength)) {
+            await answerEphemeral(interaction, "An item needs at least ten characters, and a strength of must, should or consider.");
+            return;
+        }
+        await applyDecision(holder, interaction, itemId, item => {
+            item.text = text;
+            item.strength = strength as GuideItem["strength"];
+            item.status = "accepted";
+            delete item.expiresAt;
+            item.history.push({ at: Date.now(), by: interaction.user.id, action: "edited" }, { at: Date.now(), by: interaction.user.id, action: "accepted" });
+            return "Edited and accepted";
+        });
+    }
+}
+
+/** Rejected with a reason, which the agent is given as a standing negative example (§5.5.4). */
+export class GuideRejectModal implements Modal<string> {
+    readonly customId = rejectModalId;
+    getID() { return this.customId.id; }
+    getBuilder(itemId: string): ModalBuilder {
+        const reason = new TextInputBuilder().setCustomId("reason").setStyle(TextInputStyle.Paragraph).setMaxLength(300).setRequired(true);
+        return new ModalBuilder().setCustomId(rejectModalId.write(itemId)).setTitle("Reject").addLabelComponents(new LabelBuilder().setLabel("Why").setTextInputComponent(reason));
+    }
+    async execute(holder: GuildHolder, interaction: ModalSubmitInteraction, itemId: string): Promise<void> {
+        if (!(await guard(holder, interaction))) return;
+        const reason = interaction.fields.getTextInputValue("reason").trim();
+        if (!reason) return answerEphemeral(interaction, "Give a reason before rejecting an item.");
+        await applyDecision(holder, interaction, itemId, item => {
+            item.status = "rejected";
+            item.reason = reason;
+            delete item.expiresAt;
+            item.history.push({ at: Date.now(), by: interaction.user.id, action: "rejected", note: reason });
+            return item.conflictWith ? "Conflict dismissed" : "Rejected";
+        }, true);
+    }
+}

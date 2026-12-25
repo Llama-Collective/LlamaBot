@@ -1,26 +1,33 @@
-import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, ForumChannel, GuildForumTag, SortOrderType, Snowflake, MessageFlags } from "discord.js";
+import { editMessage } from "../ui/Outbound.js";
+import { JobStopped } from "../staff/Jobs.js";
+import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, MessageFlags, escapeMarkdown } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
-import { areAuthorsSame, getAuthorFromIdentifier, getAuthorsString, getCodeAndDescriptionFromTopic, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
+import { allFeatures, featureDescription, isFeature } from "../features/Features.js";
+import { type ConfigSetting, featureSettingFor, describeSettings, findConfigSetting, setConfigChoices, unknownConfigProblem } from "../config/Settings.js";
+import { answerEphemeral } from "../interaction/Reply.js";
+import { getAuthorFromIdentifier, getAuthorsString, isAdmin, replyEphemeral, splitIntoChunks } from "../utils/Util.js";
+import { getRepositoryKey } from "../utils/GithubUrls.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { SetArchiveCategoriesMenu } from "../components/menus/SetArchiveCategoriesMenu.js";
 import { SetEndorseRolesMenu } from "../components/menus/SetEndorseRolesMenu.js";
-import { SubmissionTags } from "../submissions/SubmissionTags.js";
 import { SetEditorRolesMenu } from "../components/menus/SetEditorRolesMenu.js";
 import { SetHelperRoleMenu } from "../components/menus/SetHelperRoleMenu.js";
 import { SetDesignerRoleMenu } from "../components/menus/SetDesignerRoleMenu.js";
-import { SetScriptModal } from "../components/modals/SetScriptModal.js";
 import { republishAllEntries } from "../archive/Tasks.js";
-import { GlobalTag, RepositoryConfigs } from "../archive/RepositoryConfigs.js";
 import { GlobalTagSelectMenu } from "../components/menus/GlobalTagSelectMenu.js";
 import { GlobalTagModal } from "../components/modals/GlobalTagModal.js";
+import { type ArchiveForumSetup, configureArchiveForums, resolveSubmissionForum } from "../guild/ArchiveMaintenance.js";
+import { findOtherGuildUsingRepository } from "../guild/RepositoryOwnership.js";
+import { Notifier } from "../notify/Notifier.js";
+import { refreshBoard } from "../review/BoardMessage.js";
 
 export class Mwa implements Command {
     getID(): string {
         return "mwa";
     }
 
-    getBuilder(): SlashCommandBuilder {
+    getBuilder(holder?: GuildHolder): SlashCommandBuilder {
         const data = new SlashCommandBuilder()
         data
             .setName('mwa')
@@ -229,8 +236,21 @@ export class Mwa implements Command {
             )
             .addSubcommand(subcommand =>
                 subcommand
-                    .setName('setscript')
-                    .setDescription('Set the rules script for a channel subscription')
+                    .setName('setfeature')
+                    .setDescription('Turn a feature on or off for this archive')
+                    .addStringOption(option =>
+                        option
+                            .setName('feature')
+                            .setDescription('Feature')
+                            .setRequired(true)
+                            .addChoices(...allFeatures().map(value => ({ name: `${value}: ${featureDescription(value)}`.slice(0, 100), value })))
+                    )
+                    .addBooleanOption(option =>
+                        option
+                            .setName('enabled')
+                            .setDescription('On or off')
+                            .setRequired(true)
+                    )
             )
             .addSubcommand(subcommand =>
                 subcommand
@@ -241,16 +261,7 @@ export class Mwa implements Command {
                             .setName('name')
                             .setDescription('Config to set')
                             .setRequired(true)
-                            .addChoices(
-                                { name: 'Auto-join server links', value: 'autojoin' },
-                                { name: 'Auto-lookup post codes', value: 'autolookup' },
-                                { name: 'Minimum endorsements required', value: 'minendorsements' },
-                                { name: 'Helper role threshold', value: 'helperrolethreshold' },
-                                { name: 'Conversational LLM enabled', value: 'llmenabled' },
-                                { name: 'Conversational LLM channel', value: 'llmchannel' },
-                                { name: 'Editor rotation enabled', value: 'editorrotation' },
-                                { name: 'Self endorsement disallowed', value: 'selfendorsementdisallowed' },
-                            )
+                            .addChoices(...setConfigChoices(holder?.getConfigManager()))
                     )
                     .addStringOption(option =>
                         option
@@ -259,10 +270,20 @@ export class Mwa implements Command {
                             .setRequired(true)
                     )
             )
+            .addSubcommand(subcommand =>
+                subcommand
+                    .setName('settings')
+                    .setDescription('Show every setting for this server with its current value and default')
+            )
         return data;
     }
 
     async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
+        if (!isAdmin(interaction)) {
+            await replyEphemeral(interaction, 'You do not have permission to use this command.');
+            return;
+        }
+
         if (interaction.options.getSubcommand() === 'setsubmissions') {
             this.setSubmissions(guildHolder, interaction)
         } else if (interaction.options.getSubcommand() === 'setarchives') {
@@ -270,7 +291,7 @@ export class Mwa implements Command {
         } else if (interaction.options.getSubcommand() === 'setupdates') {
             this.setUpdates(guildHolder, interaction)
         } else if (interaction.options.getSubcommand() === 'setuparchives') {
-            this.setupArchives(guildHolder, interaction)
+            await this.setupArchives(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setendorseroles') {
             this.setEndorseRoles(guildHolder, interaction)
         } else if (interaction.options.getSubcommand() === 'seteditorroles') {
@@ -288,7 +309,7 @@ export class Mwa implements Command {
         } else if (interaction.options.getSubcommand() === 'globaltagremove') {
             this.removeGlobalTag(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'applyglobaltags') {
-            this.applyGlobalTags(guildHolder, interaction);
+            await this.applyGlobalTags(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'blacklistadd') {
             this.addToBlacklist(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'blacklistremove') {
@@ -296,22 +317,65 @@ export class Mwa implements Command {
         } else if (interaction.options.getSubcommand() === 'blacklistlist') {
             this.listBlacklist(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'republisheverything') {
-            this.republishEverything(guildHolder, interaction);
+            await this.republishEverything(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setdesignerrole') {
             this.setDesignerRole(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'refreshdesignerroles') {
-            this.refreshDesignerRoles(guildHolder, interaction);
+            await this.refreshDesignerRoles(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setwebsite') {
             this.setWebsite(guildHolder, interaction);
-        } else if (interaction.options.getSubcommand() === 'setscript') {
-            this.setScript(guildHolder, interaction);
+        } else if (interaction.options.getSubcommand() === 'setfeature') {
+            await this.setFeature(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'setconfig') {
             this.setConfig(guildHolder, interaction);
+        } else if (interaction.options.getSubcommand() === 'settings') {
+            await this.showSettings(guildHolder, interaction);
         } else if (interaction.options.getSubcommand() === 'alias') {
             this.setAlias(guildHolder, interaction);
         } else {
             await replyEphemeral(interaction, 'Invalid subcommand. Use a valid `/mwa` setup command.');
             return;
+        }
+    }
+
+    /**
+     * Turns one Crea feature flag on or off (decision 103: every feature starts off). An alias of the feature's setting
+     * in the registry (src/config/Settings.ts), which `/mwa setconfig` also sets. The reply is private.
+     */
+    async setFeature(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
+        const feature = interaction.options.getString('feature', true);
+        const enabled = interaction.options.getBoolean('enabled', true);
+        if (!isFeature(feature)) {
+            await replyEphemeral(interaction, 'Unknown feature.');
+            return;
+        }
+        await this.applySetting(guildHolder, interaction, featureSettingFor(feature), enabled ? 'true' : 'false');
+    }
+
+    /** Sets a registry setting from an admin's text and answers as that setting says (refusals privately). */
+    private async applySetting(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction, setting: ConfigSetting, rawValue: string) {
+        const outcome = await setting.set(rawValue, guildHolder.getConfigManager(), {
+            fetchChannel: id => guildHolder.getGuild().channels.fetch(id).catch(() => null),
+            redeployCommands: () => guildHolder.getBot().redeployCommands(guildHolder),
+        });
+        if (!outcome.ok) {
+            await replyEphemeral(interaction, outcome.problem);
+        } else if (outcome.visibility === 'private') {
+            await replyEphemeral(interaction, outcome.reply);
+        } else {
+            await interaction.reply({ content: outcome.reply, allowedMentions: { parse: [] } });
+        }
+        if (outcome.ok && setting.name === "reviewboardchannel") {
+            const channelId = guildHolder.getConfigManager().getConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID);
+            if (channelId) await refreshBoard(guildHolder, channelId).catch(() =>
+                answerEphemeral(interaction, "The board could not be posted. Check the bot's permissions in the selected channel."));
+        }
+    }
+
+    /** Every setting with its current value and default; private, with mentions shown but not pinging. */
+    async showSettings(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
+        for (const chunk of splitIntoChunks(describeSettings(guildHolder.getConfigManager()), 2000)) {
+            await answerEphemeral(interaction, chunk);
         }
     }
 
@@ -349,33 +413,18 @@ export class Mwa implements Command {
             return;
         }
 
-        const blacklistedUsers = guildHolder.getConfigManager().getConfig(GuildConfigs.THANKS_BLACKLIST);
-        if (blacklistedUsers.some(user => areAuthorsSame(user, author))) {
+        const thanks = guildHolder.getThanksService();
+        if (!thanks.addToBlacklist(author, reason)) {
             await replyEphemeral(interaction, `User ${getAuthorsString([author])} is already in the thank you blacklist.`);
             return;
         }
 
-        author.reason = reason; // Add reason to the author object
-        blacklistedUsers.push(author);
-        guildHolder.getConfigManager().setConfig(GuildConfigs.THANKS_BLACKLIST, blacklistedUsers);
-
         interaction.reply({
-            content: `Successfully added ${getAuthorsString([author])} to the thank you blacklist for reason: ${reason}`,
+            content: `Successfully added ${getAuthorsString([author])} to the thank you blacklist for reason: ${escapeMarkdown(reason)}`,
+            allowedMentions: { parse: [], users: author.id ? [author.id] : [] },
         });
 
-        const member = await guildHolder.getGuild().members.fetch(author.id || '').catch(() => null);
-        if (!member) {
-            return;
-        }
-
-        const userData = await guildHolder.getUserManager().getUserData(member.id);
-        if (!userData) {
-            return;
-        }
-
-        await guildHolder.checkHelper(userData, member).catch(e => {
-            console.error(`Error checking helper role for user ${author.id}:`, e);
-        });
+        await thanks.refreshHelperRole(author.id);
     }
 
     async removeFromBlacklist(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
@@ -391,33 +440,17 @@ export class Mwa implements Command {
             return;
         }
 
-        const blacklistedUsers = guildHolder.getConfigManager().getConfig(GuildConfigs.THANKS_BLACKLIST);
-        const index = blacklistedUsers.findIndex(user => areAuthorsSame(user, author));
-        if (index === -1) {
+        const thanks = guildHolder.getThanksService();
+        if (!thanks.removeFromBlacklist(author)) {
             await replyEphemeral(interaction, `User ${getAuthorsString([author])} is not in the thank you blacklist.`);
             return;
         }
-
-        blacklistedUsers.splice(index, 1);
-        guildHolder.getConfigManager().setConfig(GuildConfigs.THANKS_BLACKLIST, blacklistedUsers);
 
         interaction.reply({
             content: `Successfully removed ${getAuthorsString([author])} from the thank you blacklist.`,
         });
 
-        const member = await guildHolder.getGuild().members.fetch(author.id || '').catch(() => null);
-        if (!member) {
-            return;
-        }
-
-        const userData = await guildHolder.getUserManager().getUserData(member.id);
-        if (!userData) {
-            return;
-        }
-
-        await guildHolder.checkHelper(userData, member).catch(e => {
-            console.error(`Error checking helper role for user ${author.id}:`, e);
-        });
+        await thanks.refreshHelperRole(author.id);
     }
 
     async listBlacklist(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
@@ -433,10 +466,10 @@ export class Mwa implements Command {
 
         const chunks = splitIntoChunks(response, 2000);
         const message = await interaction.reply({ content: 'pending...', flags: MessageFlags.SuppressNotifications });
-        await message.edit({ content: chunks[0] });
+        await editMessage(message, { content: chunks[0] });
         for (let i = 1; i < chunks.length; i++) {
             const message = await interaction.followUp({ content: 'pending...', flags: MessageFlags.SuppressNotifications });
-            await message.edit({ content: chunks[i] });
+            await editMessage(message, { content: chunks[i] });
         }
     }
 
@@ -448,6 +481,19 @@ export class Mwa implements Command {
             return
         }
 
+        const repoKey = getRepositoryKey(url);
+        if (!repoKey) {
+            await replyEphemeral(interaction, 'Invalid URL. Provide a GitHub repository URL such as https://github.com/owner/repository.')
+            return
+        }
+
+        const otherGuildId = await findOtherGuildUsingRepository(guildHolder, repoKey);
+        if (otherGuildId) {
+            console.warn(`Refused /mwa setrepo in guild ${guildHolder.getGuildId()}: ${repoKey} is already used by guild ${otherGuildId}`);
+            await replyEphemeral(interaction, 'This repository is already used by another archive server. Each server must use its own repository.')
+            return
+        }
+
         guildHolder.getConfigManager().setConfig(GuildConfigs.GITHUB_REPO_URL, url)
         await replyEphemeral(interaction, `Successfully set Git repository URL to ${url}!`);
         interaction.followUp({
@@ -455,8 +501,8 @@ export class Mwa implements Command {
         });
 
         try {
-            await guildHolder.getRepositoryManager().updateRemote();
-            await guildHolder.getRepositoryManager().push();
+            // Under the repository lock; the error is redacted (no token in it).
+            await guildHolder.getRepositoryManager().updateRemoteAndPush();
         } catch (error) {
             console.error('Error setting remote repository:', error)
             await replyEphemeral(interaction, 'Error setting remote repository. Please check the URL and try again.')
@@ -504,89 +550,12 @@ export class Mwa implements Command {
             return;
         }
 
-        if (configName === 'autojoin' || configName === 'autolookup' || configName === 'acknowledgethanks' || configName === 'llmenabled' || configName === 'editorrotation' || configName === 'selfendorsementdisallowed') {
-            const normalized = rawValue.toLowerCase();
-            if (normalized !== 'true' && normalized !== 'false') {
-                await replyEphemeral(interaction, 'Provide a boolean value (true/false) for this config.');
-                return;
-            }
-
-            const value = normalized === 'true';
-            const configMap = {
-                autojoin: GuildConfigs.AUTOJOIN_ENABLED,
-                autolookup: GuildConfigs.AUTOLOOKUP_ENABLED,
-                acknowledgethanks: GuildConfigs.ACKNOWLEDGE_THANKS,
-                llmenabled: GuildConfigs.CONVERSATIONAL_LLM_ENABLED,
-                editorrotation: GuildConfigs.EDITOR_ROTATION_ENABLED,
-                selfendorsementdisallowed: GuildConfigs.SELF_ENDORSEMENT_DISALLOWED,
-            } as const;
-
-            guildHolder.getConfigManager().setConfig(configMap[configName], value);
-            await interaction.reply(`Set \`${configName}\` to ${value ? 'enabled' : 'disabled'}.`);
+        const setting = findConfigSetting(configName);
+        if (!setting) {
+            await replyEphemeral(interaction, unknownConfigProblem(guildHolder.getConfigManager()));
             return;
         }
-
-        if (configName === 'llmchannel') {
-            const normalized = rawValue.trim();
-            const lower = normalized.toLowerCase();
-            const clear = lower === 'clear' || lower === 'none';
-
-            if (clear || normalized === '') {
-                guildHolder.getConfigManager().setConfig(GuildConfigs.CONVERSATIONAL_LLM_CHANNEL, '');
-                await interaction.reply('Cleared the conversational LLM channel.');
-                return;
-            }
-
-            const mentionMatch = normalized.match(/^<#(\d+)>$/);
-            const channelId = mentionMatch ? mentionMatch[1] : normalized;
-
-            if (!/^[0-9]{17,20}$/.test(channelId)) {
-                await replyEphemeral(interaction, 'Provide a valid text channel mention or ID for this config.');
-                return;
-            }
-
-            const channel = await guildHolder.getGuild().channels.fetch(channelId).catch(() => null);
-            if (!channel || channel.type !== ChannelType.GuildText) {
-                await replyEphemeral(interaction, 'Conversational LLM channel must be a text channel.');
-                return;
-            }
-
-            guildHolder.getConfigManager().setConfig(GuildConfigs.CONVERSATIONAL_LLM_CHANNEL, channel.id);
-            await interaction.reply(`Set conversational LLM channel to <#${channel.id}>.`);
-            return;
-        }
-
-        if (configName === 'minendorsements') {
-            const parsed = Number(rawValue);
-            if (!Number.isInteger(parsed) || parsed < 0) {
-                await replyEphemeral(interaction, 'Provide a non-negative integer for minimum endorsements.');
-                return;
-            }
-
-            guildHolder.getConfigManager().setConfig(GuildConfigs.MIN_ENDORSEMENTS_REQUIRED, parsed);
-            await interaction.reply(`Set \`minEndorsements\` to ${parsed}.`);
-            return;
-        }
-
-        if (configName === 'helperrolethreshold') {
-            const parsed = Number(rawValue);
-            if (!Number.isInteger(parsed) || parsed < 0) {
-                await replyEphemeral(interaction, 'Provide a non-negative integer for the helper role threshold.');
-                return;
-            }
-
-            guildHolder.getConfigManager().setConfig(GuildConfigs.HELPER_ROLE_THRESHOLD, parsed);
-            await interaction.reply(`Set \`helperRoleThreshold\` to ${parsed}.`);
-            return;
-        }
-
-        await replyEphemeral(interaction, 'Invalid config name. Valid options: autojoin, autolookup, minendorsements, helperrolethreshold, llmenabled, llmchannel, editorrotation, selfendorsementdisallowed.');
-    }
-
-    async setScript(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
-        const channelSubscriptions = await guildHolder.getChannelSubscriptionManager().getSubscriptions();
-        const modal = new SetScriptModal().getBuilder(channelSubscriptions[interaction.channelId]?.code || '');
-        await interaction.showModal(modal);
+        await this.applySetting(guildHolder, interaction, setting, rawValue);
     }
 
     async setEndorseRoles(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction) {
@@ -641,214 +610,39 @@ export class Mwa implements Command {
         }
 
         // Setup submission channel
-        const submissionChannelId = guildHolder.getConfigManager().getConfig(GuildConfigs.SUBMISSION_CHANNEL_ID);
-        if (!submissionChannelId) {
-            await replyEphemeral(interaction, 'Submission channel is not set. Please set it using `/mwa setsubmissions` command.');
-            return;
-        }
-
-        const submissionChannel = await guildHolder.getGuild().channels.fetch(submissionChannelId);
-        if (!submissionChannel || submissionChannel.type !== ChannelType.GuildForum) {
-            await replyEphemeral(interaction, 'Submission channel is not a valid forum channel. Please set it using `/mwa setsubmissions` command.');
+        const resolved = await resolveSubmissionForum(guildHolder);
+        if ('problem' in resolved) {
+            await replyEphemeral(interaction, resolved.problem);
             return;
         }
 
         await interaction.deferReply()
 
-        let channels;
+        let setup: ArchiveForumSetup | null = null;
         try {
-
-            const tags = submissionChannel.availableTags.filter(tag => {
-                return !SubmissionTags.some(t => t.name === tag.name)
-            })
-            const newTags = SubmissionTags.map((t) => {
-                const existingTag = submissionChannel.availableTags.find(tag => tag.name === t.name);
-                if (existingTag) {
-                    return existingTag;
-                }
-                return t;
-            }).concat(tags);
-
-            await submissionChannel.setAvailableTags(newTags);
-            await submissionChannel.setDefaultReactionEmoji({
-                name: '👍',
-                id: null
-            });
-
-            const dictionaryChannelId = guildHolder.getConfigManager().getConfig(GuildConfigs.DICTIONARY_CHANNEL_ID);
-            if (dictionaryChannelId) {
-                const dictionaryChannel = await guildHolder.getGuild().channels.fetch(dictionaryChannelId).catch(() => null);
-                if (dictionaryChannel && dictionaryChannel.type === ChannelType.GuildForum) {
-                    const dictionaryStatusTags: GuildForumTag[] = [
-                        { name: 'Pending', emoji: { name: '🕒' }, moderated: true },
-                        { name: 'Approved', emoji: { name: '✅' }, moderated: true },
-                        { name: 'Rejected', emoji: { name: '🚫' }, moderated: true },
-                    ] as GuildForumTag[];
-
-                    const existingDictionaryTags = dictionaryChannel.availableTags.filter(tag => {
-                        return !dictionaryStatusTags.some(t => t.name === tag.name);
-                    });
-
-                    const mergedDictionaryTags = dictionaryStatusTags.map(t => {
-                        const existing = dictionaryChannel.availableTags.find(tag => tag.name === t.name);
-                        return existing || t;
-                    }).concat(existingDictionaryTags);
-
-                    await dictionaryChannel.setAvailableTags(mergedDictionaryTags);
-                }
-            }
-
-            const currentCategories = guildHolder.getConfigManager().getConfig(GuildConfigs.ARCHIVE_CATEGORY_IDS);
-
-            const allchannels = await guildHolder.getGuild().channels.fetch()
-
-            // get all categories in the guild
-            const categories = guildHolder.getGuild().channels.cache.filter(channel => {
-                return channel && channel.type === ChannelType.GuildCategory && currentCategories.includes(channel.id)
-            });
-
-            const endorserRoles = guildHolder.getConfigManager().getConfig(GuildConfigs.ENDORSE_ROLE_IDS);
-            const editorRoles = guildHolder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROLE_IDS);
-
-            const me = guildHolder.getGuild().members.me;
-
-            if (!me) {
-                await replyEphemeral(interaction, 'Bot is not in the guild. Please invite the bot to the guild and try again.');
-                return;
-            }
-
-            for (const category of categories.values()) {
-                // set permissions
-                if (category.type !== ChannelType.GuildCategory) {
-                    continue;
-                }
-
-                const permissions = category.permissionOverwrites;
-
-                // set permissions for the bot
-                await permissions.edit(me, {
-                    SendMessages: true,
-                    SendMessagesInThreads: true,
-                    CreatePrivateThreads: true,
-                    CreatePublicThreads: true,
-                    ManageMessages: true,
-                    ManageThreads: true,
-                    AttachFiles: true,
-                    ReadMessageHistory: true,
-                    ViewChannel: true,
-                    ManageChannels: true,
-                    ManageWebhooks: true,
-                    ManageRoles: true,
-                    EmbedLinks: true,
-                });
-
-                await permissions.edit(guildHolder.getGuild().roles.everyone, {
-                    SendMessages: false,
-                    SendMessagesInThreads: false,
-                    AddReactions: true,
-                    CreatePrivateThreads: false,
-                    CreatePublicThreads: false,
-                });
-
-
-                for (const endorserRole of endorserRoles) {
-                    await permissions.edit(endorserRole, {
-                        SendMessagesInThreads: true,
-                    })
-                }
-
-                for (const editorRole of editorRoles) {
-                    await permissions.edit(editorRole, {
-                        SendMessagesInThreads: true,
-                        ManageThreads: true,
-                        ManageMessages: true,
-                        ManageChannels: true,
-                    })
-                }
-            }
-
-            // get all channels in categories
-            channels = allchannels.filter(channel => {
-                return channel && channel.type === ChannelType.GuildForum && channel.parentId && currentCategories.includes(channel.parentId)
-            }) as unknown as ForumChannel[];
-
-            const basicTagsConfig: GlobalTag[] = guildHolder.getRepositoryManager().getConfigManager().getConfig(RepositoryConfigs.GLOBAL_TAGS);
-            // check each channel
-
-            const basicTags: GuildForumTag[] = basicTagsConfig.map(t => ({
-                name: t.name,
-                emoji: t.emoji ? { name: t.emoji } : null,
-                moderated: !!t.moderated,
-            })) as GuildForumTag[];
-
-            const codeMap = new Map<Snowflake, string>();
-            for (const channel of channels.values()) {
-                const tags = channel.availableTags.filter(tag => {
-                    return !basicTags.some(t => t.name === tag.name)
-                })
-                const newTags = basicTags.map((t) => {
-                    const existingTag = channel.availableTags.find(tag => tag.name === t.name);
-                    if (existingTag) {
-                        return existingTag;
-                    }
-                    return t;
-                }).concat(tags);
-                await channel.setAvailableTags(newTags)
-                await channel.setDefaultReactionEmoji({
-                    name: '👍',
-                    id: null
-                })
-                // await channel.setDefaultForumLayout(ForumLayoutType.ListView)
-                await channel.setDefaultSortOrder(SortOrderType.CreationDate)
-
-                // check if topic exists
-                if (channel.topic) {
-                    const { code } = getCodeAndDescriptionFromTopic(channel.topic);
-                    if (code) {
-                        codeMap.set(channel.id, code);
-                    } else {
-                        interaction.editReply(`Error: Channel ${channel.name} does not have a valid code in the topic. Please set the topic to include a code in the format "Code: <code>"`);
-                        return;
-                    }
-                } else {
-                    interaction.editReply(`Error: Channel ${channel.name} does not have a topic set. Please set the topic to include a code in the format "Code: <code>"`)
-                    return;
-                }
-            }
-
-
-            // Check if codemap has duplicates
-            const codes = Array.from(codeMap.values());
-            const duplicates = codes.filter((code, index) => codes.indexOf(code) !== index);
-            if (duplicates.length > 0) {
-                await interaction.editReply(`Error: The following codes are duplicated across channels: ${duplicates.join(', ')}`);
-                return;
-            }
-
+            setup = await configureArchiveForums(guildHolder, resolved.forum);
         } catch (error: any) {
             console.error('Error setting up archives:', error);
             await interaction.editReply(`An error occurred while setting up archives. ${error.message}`);
             return;
         }
+        if (!setup) return;
 
+        if (setup.kind === 'not-in-guild') {
+            await replyEphemeral(interaction, 'Bot is not in the guild. Please invite the bot to the guild and try again.');
+            return;
+        }
 
-        // Print each channel and its code
-        // let response = 'Channel codes:\n';
-        // codeMap.forEach((code, channelId) => {
-        //     const channel = guildHolder.getGuild().channels.cache.get(channelId);
-        //     if (channel) {
-        //         response += `- ${channel.name}: ${code}\n`;
-        //     } else {
-        //         response += `- Channel with ID ${channelId} not found.\n`;
-        //     }
-        // });
-        // await interaction.channel.send(response);
+        if (setup.kind === 'invalid') {
+            await interaction.editReply(setup.message);
+            return;
+        }
 
         try {
-            await guildHolder.getRepositoryManager().setupArchives(channels)
+            await guildHolder.getRepositoryManager().setupArchives(setup.channels)
         } catch (error) {
             console.error('Error setting up archives:', error);
-            await interaction.channel.send('An error occurred while setting up archives. Please check the console for details.');
+            await Notifier.send('command-output', interaction.channel, 'An error occurred while setting up archives. Please check the console for details.');
             return;
         }
 
@@ -948,6 +742,7 @@ export class Mwa implements Command {
         try {
             await republishAllEntries(guildHolder, channel, reupload, silent, reanalyze, reprocessImages, interaction);
         } catch (error) {
+            if (error instanceof JobStopped) throw error;
             console.error('Error republishing all entries:', error);
             await interaction.followUp('An error occurred while republishing all entries. Please check the console for details.');
             return;

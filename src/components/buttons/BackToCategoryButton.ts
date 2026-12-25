@@ -1,34 +1,28 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonInteraction, ButtonStyle } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
-import { canEditSubmission, replyEphemeral } from "../../utils/Util.js";
+import { canEditSubmission } from "../../utils/Util.js";
 import { SetArchiveCategoryMenu } from "../menus/SetArchiveCategoryMenu.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class BackToCategoryButton implements Button {
+    readonly customId = CustomIds.backToCategoryButton;
+
     getID(): string {
-        return "back-to-category-button";
+        return this.customId.id;
     }
 
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.getID())
-            .setLabel('Change Category')
+            .setCustomId(this.customId.write())
+            .setLabel('Change category')
             .setStyle(ButtonStyle.Secondary)
     }
 
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found');
-            return;
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         const row = new ActionRowBuilder()
             .addComponents(await new SetArchiveCategoryMenu().getBuilder(guildHolder))

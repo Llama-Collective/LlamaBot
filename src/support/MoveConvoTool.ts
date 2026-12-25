@@ -1,3 +1,4 @@
+import type { MoveTicket } from "./VerifiedMove.js";
 import { Snowflake } from "discord.js"
 import { Bot } from "../Bot.js";
 
@@ -6,10 +7,7 @@ export type MoveConvoData = {
     channelId: Snowflake;
     startMessageId?: Snowflake;
     endMessageId?: Snowflake;
-    moveToChannelId?: Snowflake;
-    toMoveMessageIds: Snowflake[];
-    movedMessageIds: Snowflake[];
-    statusMessages: Snowflake[];
+    ticket?: MoveTicket;
 }
 
 export function getOrMakeMoveConvoData(bot: Bot, userId: Snowflake, channelId: Snowflake): MoveConvoData {
@@ -18,12 +16,10 @@ export function getOrMakeMoveConvoData(bot: Bot, userId: Snowflake, channelId: S
         data = {
             userId,
             channelId,
-            toMoveMessageIds: [],
-            movedMessageIds: [],
-            statusMessages: []
         };
         saveMoveConvoData(bot, data);
     }
+    delete data.ticket; // changing a marker invalidates any pending confirmation
     return data;
 }
 
@@ -31,7 +27,7 @@ export function getMoveConvoData(bot: Bot, userId: Snowflake, channelId: Snowfla
     const tempDataStore = bot.getTempDataStore();
     const key = `move-convo-${userId}-${channelId}`;
     let data = tempDataStore.getEntry(key);
-    if (data) {
+    if (data && data.expiresAt > Date.now()) {
         return data.data as MoveConvoData;
     };
     return undefined;

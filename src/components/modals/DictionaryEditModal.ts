@@ -1,3 +1,5 @@
+import { editableText } from "../../ui/DiscordLimits.js";
+import { color } from "../../ui/Colors.js";
 import { EmbedBuilder, LabelBuilder, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
 import { Modal } from "../../interface/Modal.js";
 import { GuildHolder } from "../../GuildHolder.js";
@@ -5,22 +7,25 @@ import { DictionaryEntry, DictionaryEntryStatus } from "../../archive/Dictionary
 import { isEditor, isModerator, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
 import { GuildConfigs } from "../../config/GuildConfigs.js";
 import { tagReferences, transformOutputWithReferencesForDiscord } from "../../utils/ReferenceUtils.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class DictionaryEditModal implements Modal {
+    readonly customId = CustomIds.dictionaryEditModal;
+
     getID(): string {
-        return "dictionaryeditmodal";
+        return this.customId.id;
     }
 
     async getBuilder(entry: DictionaryEntry): Promise<ModalBuilder> {
         const modal = new ModalBuilder()
-            .setCustomId(`${this.getID()}|${entry.id}`)
+            .setCustomId(this.customId.write(entry.id))
             .setTitle('Edit Dictionary Entry');
 
         const termsInput = new TextInputBuilder()
             .setCustomId('terms')
             .setRequired(false)
             .setStyle(TextInputStyle.Short)
-            .setValue(entry.terms.join(', '));
+            .setValue(editableText(entry.terms.join(', '), "The term list"));
 
         const termsLabel = new LabelBuilder()
             .setLabel('Terms (comma-separated):')
@@ -30,7 +35,7 @@ export class DictionaryEditModal implements Modal {
             .setCustomId('definition')
             .setRequired(false)
             .setStyle(TextInputStyle.Paragraph)
-            .setValue(entry.definition || '');
+            .setValue(editableText(entry.definition || '', "The definition"));
 
         const definitionLabel = new LabelBuilder()
             .setLabel('Definition:')
@@ -112,15 +117,15 @@ export class DictionaryEditModal implements Modal {
 
         const fields = [];
         if (oldTerms.join(', ') !== entry.terms.join(', ')) {
-            fields.push({
-                name: 'Terms',
-                value: `**Before:** ${truncateStringWithEllipsis(oldTerms.join(', ') || 'None', 1000)}\n**After:** ${truncateStringWithEllipsis(entry.terms.join(', ') || 'None', 1000)}`
-            });
+            fields.push(
+                {name: 'Previous terms', value: truncateStringWithEllipsis(oldTerms.join(', ') || 'None', 1024)},
+                {name: 'Updated terms', value: truncateStringWithEllipsis(entry.terms.join(', ') || 'None', 1024)}
+            );
         }
 
         const embed = new EmbedBuilder()
             .setTitle('Dictionary Entry Updated')
-            .setColor(0x0099ff)
+            .setColor(color.blue)
             .addFields(fields)
             .setFooter({ text: `Updated by ${interaction.user.tag}` })
             .setTimestamp(new Date(entry.updatedAt));

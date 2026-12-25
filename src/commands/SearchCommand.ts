@@ -1,4 +1,6 @@
-import { AutocompleteInteraction, ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, MessageFlags, SlashCommandBuilder } from "discord.js";
+import { discordUrl } from "../ui/DiscordLimits.js";
+import { color } from "../ui/Colors.js";
+import { AutocompleteInteraction, ChatInputCommandInteraction, EmbedBuilder, InteractionContextType, SlashCommandBuilder } from "discord.js";
 import { Command } from "../interface/Command.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { getAuthorsString, replyEphemeral, truncateStringWithEllipsis } from "../utils/Util.js";
@@ -179,7 +181,7 @@ export class SearchCommand implements Command {
         const authors = getAuthorsString(entryData.authors);
         const tags = entryData.tags.map(tag => tag.name).join(', ');
         const description = entryData.records.description as string || '';
-        const image = guildHolder.getPostThumbnailURL(entryData);
+        const image = await guildHolder.getPostThumbnailURL(entryData);
 
         const textArr = [
             `**Authors:** ${authors}`,
@@ -192,8 +194,8 @@ export class SearchCommand implements Command {
         const embed = new EmbedBuilder()
             .setTitle(truncateStringWithEllipsis(name, 256))
             .setDescription(truncateStringWithEllipsis(textArr.join('\n'), 500))
-            .setColor(0x00AE86)
-            .setURL(entryData.post?.threadURL || '');
+            .setColor(color.teal);
+        if (entryData.post?.threadURL && discordUrl(entryData.post.threadURL)) embed.setURL(entryData.post.threadURL);
         if (image) {
             embed.setThumbnail(image);
         }
@@ -209,24 +211,16 @@ export class SearchCommand implements Command {
 
         const query = interaction.options.getString("query", true);
         const results = await this.getCombinedResults(guildHolder, query, MIN_RESULTS);
-        const embeds = [];
-
-        for (const result of results.slice(0, MIN_RESULTS)) {
-            const embed = await this.getEntryEmbed(guildHolder, result.code);
-            if (embed) {
-                embeds.push(embed);
-            }
-        }
-
-        if (embeds.length === 0) {
+        if (!results.length) {
             await interaction.reply({ content: `No results found for "${query}".`, ephemeral: true });
             return;
         }
-
-        await interaction.reply({ 
+        await interaction.deferReply();
+        const matches = await Promise.all(results.slice(0, MIN_RESULTS).map(result => this.getEntryEmbed(guildHolder, result.code)));
+        const embeds = matches.filter((embed): embed is EmbedBuilder => embed !== null);
+        await interaction.editReply({
             content: `Search results for "${query}":`,
             embeds,
-            flags: [MessageFlags.SuppressNotifications],
             allowedMentions: { parse: [] }
         });
     }
@@ -236,8 +230,8 @@ export class SearchCommand implements Command {
         const ranked = await this.getCombinedResults(guildHolder, query, MIN_RESULTS);
 
         const choices = ranked.slice(0, AUTOCOMPLETE_LIMIT).map(entry => ({
-            name: `${entry.code} — ${entry.name}`.slice(0, 100),
-            value: entry.code.slice(0, 100),
+            name: `${entry.code} — ${entry.name}`,
+            value: entry.code,
         }));
 
         await interaction.respond(choices);

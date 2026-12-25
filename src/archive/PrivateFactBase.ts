@@ -1,9 +1,9 @@
 import fs from "fs/promises";
-import { EmbeddingsEntry, base64ToInt8Array, makeHNSWIndex, EmbeddingsSearchResult, loadHNSWIndex, generateDocumentEmbeddings } from "../llm/EmbeddingUtils.js";
-import { TemporaryCache } from "./TemporaryCache.js";
-import { HierarchicalNSW } from "hnswlib-node";
+import { EmbeddingsEntry, EmbeddingsSearchResult } from "../llm/EmbeddingUtils.js";
 import { Snowflake } from "discord.js";
 import { safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
+import { EmbeddingIndex, type EmbeddingIndexOptions } from "./EmbeddingIndex.js";
 
 export type QAFactSheet = {
     question: string;
@@ -15,15 +15,28 @@ export type QAFactSheet = {
 
 export class PrivateFactBase {
     private isEnabled: boolean = false;
-    private hnswIndexCache: TemporaryCache<HierarchicalNSW | null>;
+    private index: EmbeddingIndex;
 
-    constructor(private folderPath: string) {
+    /** Settles once the folder has been read and its embeddings brought up to date. */
+    readonly ready: Promise<void>;
+
+    /** `index` replaces the embedder and vector store (tests); by default the Python server and hnswlib. */
+    constructor(private folderPath: string, index: Pick<EmbeddingIndexOptions, 'embedder' | 'store'> = {}) {
         this.folderPath = safeWorkspacePath(folderPath);
-        this.hnswIndexCache = new TemporaryCache<HierarchicalNSW | null>(5 * 60 * 1000, async () => {
-            return await loadHNSWIndex(this.getEmbeddingsIndexPath()).catch(() => null);
+        this.index = new EmbeddingIndex({
+            embeddingsPath: safeJoinPath(this.folderPath, 'embeddings.json'),
+            indexPath: safeJoinPath(this.folderPath, 'hnsw.idx'),
+            lookupPath: safeJoinPath(this.folderPath, 'embeddings_lookup.json'),
+            embedder: index.embedder,
+            store: index.store,
         });
 
-        this.init();
+        this.ready = this.init();
+    }
+
+    /** Drops the cached vector index and its timer. */
+    dispose(): void {
+        this.index.invalidate();
     }
 
     private async getJSONFileList(): Promise<string[]> {
@@ -57,25 +70,6 @@ export class PrivateFactBase {
         this.isEnabled = true;
     }
 
-    getEmbeddingsPath(): string {
-        return safeJoinPath(this.folderPath, 'embeddings.json');
-    }
-
-    getEmbeddingsIndexPath(): string {
-        return safeJoinPath(this.folderPath, 'hnsw.idx');
-    }
-
-    async getEmbeddings(): Promise<EmbeddingsEntry[]> {
-        const embeddingsPath = this.getEmbeddingsPath();
-        try {
-            const data = await fs.readFile(embeddingsPath, 'utf-8');
-            const embeddings: EmbeddingsEntry[] = JSON.parse(data);
-            return embeddings;
-        } catch (e) {
-            return [];
-        }
-    }
-
     async buildEmbeddingsIndex(): Promise<void> {
         const factCategories = await this.getFactsCategories();
         const factsForEmbedding: Array<{ identifier: string; text: string; }> = [];
@@ -103,14 +97,11 @@ export class PrivateFactBase {
         }
 
         if (factsForEmbedding.length === 0) {
-            await fs.writeFile(this.getEmbeddingsPath(), JSON.stringify([], null, 2), 'utf-8').catch(() => null);
-            await fs.writeFile(safeJoinPath(this.folderPath, 'embeddings_lookup.json'), JSON.stringify([], null, 2), 'utf-8').catch(() => null);
-            await fs.unlink(this.getEmbeddingsIndexPath()).catch(() => null);
-            this.hnswIndexCache.clear();
+            await this.index.reset();
             return;
         }
 
-        const existingEmbeddings = await this.getEmbeddings();
+        const existingEmbeddings = await this.index.load();
         const embeddingsMap = new Map<string, EmbeddingsEntry>(existingEmbeddings.map(entry => [entry.identifier, entry]));
         const validIdentifiers = new Set(factsForEmbedding.map(fact => fact.identifier));
 
@@ -124,7 +115,7 @@ export class PrivateFactBase {
         const chunkSize = 1000;
         for (let i = 0; i < missingFacts.length; i += chunkSize) {
             const chunk = missingFacts.slice(i, i + chunkSize);
-            const embeddingResult = await generateDocumentEmbeddings(chunk.map(item => item.text)).catch(() => null);
+            const embeddingResult = await this.index.embed(chunk.map(item => item.text)).catch(() => null);
             if (!embeddingResult || embeddingResult.embeddings.length === 0) {
                 continue;
             }
@@ -147,31 +138,8 @@ export class PrivateFactBase {
             }
         }
 
-        await fs.writeFile(this.getEmbeddingsPath(), JSON.stringify(orderedEmbeddings, null, 2), 'utf-8');
-
-        if (orderedEmbeddings.length === 0) {
-            await fs.writeFile(safeJoinPath(this.folderPath, 'embeddings_lookup.json'), JSON.stringify([], null, 2), 'utf-8');
-            await fs.unlink(this.getEmbeddingsIndexPath()).catch(() => null);
-            this.hnswIndexCache.clear();
-            return;
-        }
-
-        const embeddingVectors: Int8Array[] = orderedEmbeddings.map(entry => base64ToInt8Array(entry.embedding));
-        const lookupFile = orderedEmbeddings.map(entry => entry.identifier);
-        await fs.writeFile(safeJoinPath(this.folderPath, 'embeddings_lookup.json'), JSON.stringify(lookupFile, null, 2), 'utf-8');
-        await makeHNSWIndex(embeddingVectors, this.getEmbeddingsIndexPath());
-        this.hnswIndexCache.clear();
-    }
-
-    async getLookupList(): Promise<string[]> {
-        const lookupPath = safeJoinPath(this.folderPath, 'embeddings_lookup.json');
-        try {
-            const data = await fs.readFile(lookupPath, 'utf-8');
-            const lookupList: string[] = JSON.parse(data);
-            return lookupList;
-        } catch (e) {
-            return [];
-        }
+        // Writes embeddings.json, embeddings_lookup.json and the index (or removes it when nothing is embedded).
+        await this.index.save(orderedEmbeddings);
     }
 
     async getClosest(embedding: Int8Array, numNeighbors: number): Promise<EmbeddingsSearchResult[]> {
@@ -179,30 +147,7 @@ export class PrivateFactBase {
             return [];
         }
 
-        const [index, lookupList] = await Promise.all([
-            this.hnswIndexCache.get(),
-            this.getLookupList()
-        ]);
-        if (!index) {
-            return [];
-        }
-        const results = index.searchKnn(Array.from(embedding), numNeighbors);
-        const closestEntries: EmbeddingsSearchResult[] = [];
-        for (let i = 0; i < results.neighbors.length; i++) {
-            const neighborIdx = results.neighbors[i];
-            if (neighborIdx < 0 || neighborIdx >= lookupList.length) {
-                continue;
-            }
-            closestEntries.push({
-                identifier: lookupList[neighborIdx],
-                distance: results.distances[i],
-            });
-        }
-
-        // sort in ascending order of distance
-        closestEntries.sort((a, b) => a.distance - b.distance);
-
-        return closestEntries;
+        return this.index.search(embedding, numNeighbors);
     }
 
     async getFact(identifier: string): Promise<QAFactSheet | null> {
@@ -247,11 +192,11 @@ export class PrivateFactBase {
         }
         data[index] = entry;
 
-        // write updated entry
-        await fs.writeFile(path, JSON.stringify(entry, null, 2), 'utf-8');
+        // Write the whole category back: the file is the array of every fact in it.
+        await writeFileAtomic(path, JSON.stringify(data, null, 2));
 
         // update embeddings
-        const embeddings = await this.getEmbeddings();
+        const embeddings = await this.index.load();
         const embeddingEntry = embeddings.find(e => e.identifier === identifier);
         if (!embeddingEntry) {
             return;
@@ -259,15 +204,14 @@ export class PrivateFactBase {
 
         // re-embed text
         const text = `Q: ${entry.question}\nA: ${entry.answer}`;
-        const newEmbedding = await generateDocumentEmbeddings([text]).catch(() => null);
+        const newEmbedding = await this.index.embed([text]).catch(() => null);
         if (!newEmbedding || newEmbedding.embeddings.length === 0) {
             return;
         }
         embeddingEntry.embedding = newEmbedding.embeddings[0];
 
         // save embeddings
-        const embeddingsPath = this.getEmbeddingsPath();
-        await fs.writeFile(embeddingsPath, JSON.stringify(embeddings, null, 2), 'utf-8');
+        await this.index.writeEntries(embeddings);
 
         // rebuild index
         await this.buildEmbeddingsIndex();

@@ -1,10 +1,14 @@
+import type { GuildMember } from "discord.js";
+import type { Submission } from "../submissions/Submission.js";
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType } from "discord.js";
+import { changeDefer } from "../notify/ChangeReplies.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { isDiscordAuthor, isEditor, isEndorser, isModerator, replyEphemeral } from "../utils/Util.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { AuthorType } from "../submissions/Author.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
+import { withSubmission } from "../interaction/SubmissionGuard.js";
 
 export class EndorseCommand implements Command {
     getID(): string {
@@ -35,45 +39,31 @@ export class EndorseCommand implements Command {
             return;
         }
 
-        const channelId = interaction.channelId;
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'You can only use this command in a submission channel.');
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, null, { notFound: "You can only use this command in a submission channel." });
+        if (!submission) return;
 
-        // Check if self endorsement is disallowed
-        const selfEndorsementDisallowed = guildHolder.getConfigManager().getConfig(GuildConfigs.SELF_ENDORSEMENT_DISALLOWED);
-        if (selfEndorsementDisallowed) {
-            const author = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) || [];
-            const isAuthor = author.some(a => isDiscordAuthor(a) && a.id === interaction.user.id);
-
-            if (isAuthor) {
-                replyEphemeral(interaction, 'You cannot endorse your own submission.');
-                return;
-            }
-        }
-        
-        // get endorsements
-        const endorsements = submission.getConfigManager().getConfig(SubmissionConfigs.ENDORSERS);
-        const index = endorsements.findIndex(endorser => endorser.id === interaction.user.id);
-        if (index !== -1) {
-            // User has already endorsed, remove endorsement
-            endorsements.splice(index, 1);
-            submission.getConfigManager().setConfig(SubmissionConfigs.ENDORSERS, endorsements);
-            interaction.reply({
-                content: `<@${interaction.user.id}> Has removed their endorsement.`,
-            });
-        } else {
-            // User has not endorsed, add endorsement
-            endorsements.push({ type: AuthorType.DiscordInGuild, id: interaction.user.id, username: interaction.user.username, displayName: interaction.member.displayName, iconURL: interaction.user.displayAvatarURL() });
-            submission.getConfigManager().setConfig(SubmissionConfigs.ENDORSERS, endorsements);
-            interaction.reply({
-                content: `<@${interaction.user.id}> Has endorsed this submission.`,
-            });
-        }
-
-        submission.statusUpdated();
+        const member = interaction.member;
+        const add = !submission.getConfigManager().getConfig(SubmissionConfigs.ENDORSERS).some(e => e.id === member.id);
+        await interaction.deferReply(changeDefer(guildHolder));
+        const result = await setEndorsement(submission, member, add);
+        await interaction.editReply({ content: result.text, allowedMentions: { parse: [] } });
     }
+}
 
+/** An explicit add/remove is idempotent if someone retries. Slash /endorse supplies its usual toggle. */
+export async function setEndorsement(submission: Submission, member: GuildMember, add: boolean) {
+    const config = submission.getConfigManager();
+    const endorsements = config.getConfig(SubmissionConfigs.ENDORSERS);
+    const existing = endorsements.some(item => item.id === member.id);
+    if (existing === add) return { changed: false, text: add ? "Already endorsed." : "You haven’t endorsed this submission." };
+    const disallow = submission.getGuildHolder().getConfigManager().getConfig(GuildConfigs.SELF_ENDORSEMENT_DISALLOWED);
+    if (add && disallow && config.getConfig(SubmissionConfigs.AUTHORS)?.some(a => isDiscordAuthor(a) && a.id === member.id)) {
+        return { changed: false, text: "You cannot endorse your own submission." };
+    }
+    config.setConfig(SubmissionConfigs.ENDORSERS, add ? [...endorsements, {
+        type: AuthorType.DiscordInGuild, id: member.id, username: member.user.username,
+        displayName: member.displayName, iconURL: member.user.displayAvatarURL(),
+    }] : endorsements.filter(item => item.id !== member.id));
+    await submission.statusUpdated();
+    return { changed: true, text: `<@${member.id}> has ${add ? "endorsed this submission" : "removed their endorsement"}.` };
 }
