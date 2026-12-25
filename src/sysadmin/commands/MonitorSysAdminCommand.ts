@@ -12,7 +12,6 @@ import type { GuildHolder } from "../../GuildHolder.js";
 import { Notifier } from "../../notify/Notifier.js";
 import { listJobs } from "../../staff/Jobs.js";
 import { card, clip, count, illustrate } from "../../ui/Design.js";
-import { nextPose } from "../../ui/LlamaChoice.js";
 import { managedDirectory } from "../../utils/SafePath.js";
 import type { SysAdminCommand } from "../SysAdminCommand.js";
 import type { SysAdminCommandContext } from "../SysAdminCommandContext.js";
@@ -162,7 +161,7 @@ export class MonitorSysAdminCommand implements SysAdminCommand {
             const deadline = Date.now() + 4500;
             const [host, archives] = await Promise.all([hostUsage(), Promise.all(selected.map(holder => archiveStats(holder, deadline)))]);
             const embed = systemReport(host, archives, context.client.ws.ping, Date.now());
-            const { embeds, files, allowedMentions } = await illustrate(embed, nextPose("monitor", message), true);
+            const { embeds, files, allowedMentions } = await illustrate(embed, "monitor", true);
             await Notifier.reply("command-output", message, { embeds, files, allowedMentions });
         } catch {
             await Notifier.reply("command-output", message, "I couldn’t finish the system report. Try again shortly.");

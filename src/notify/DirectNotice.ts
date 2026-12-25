@@ -9,21 +9,21 @@ import { Notifier } from "./Notifier.js";
 import { isThreadQuiet } from "./ThreadQuiet.js";
 import { actionLineText, actionState, statusTell, type ActionState, type StatusChange } from "./StatusNotices.js";
 
-const notices: Record<ActionState | "assignment", Pick<Page, "title" | "tone" | "pose">> = {
-    assignment: { title: "A review for you", pose: "assignment" },
-    review: { title: "Ready for review", pose: "review" },
-    ready: { title: "Ready to publish", tone: "ready", pose: "ready" },
-    hold: { title: "On hold", tone: "waiting", pose: "hold" },
-    accepted: { title: "Published", tone: "ready", pose: "done" },
-    rejected: { title: "Submission rejected", tone: "warning", pose: "rejected" },
-    retracted: { title: "Post retracted", tone: "muted", pose: "retracted" },
+const notices: Record<ActionState | "assignment", Pick<Page, "title" | "tone" | "icon">> = {
+    assignment: { title: "A review for you", icon: "assignment" },
+    review: { title: "Ready for review", icon: "review" },
+    ready: { title: "Ready to publish", tone: "ready", icon: "ready" },
+    hold: { title: "On hold", tone: "waiting", icon: "hold" },
+    accepted: { title: "Published", tone: "ready", icon: "published" },
+    rejected: { title: "Submission rejected", tone: "warning", icon: "rejected" },
+    retracted: { title: "Post retracted", tone: "muted", icon: "retracted" },
 };
 
-export function directNotice(state: ActionState | "assignment", text: string, url: string, viewer?: string) {
+export function directNotice(state: ActionState | "assignment", text: string, url: string) {
     return page({
         ...notices[state], description: text,
         controls: [buttons(new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(url).setLabel("Open submission"))],
-    }, true, viewer);
+    }, true);
 }
 
 /**
@@ -53,7 +53,7 @@ export async function tellPerson(
     const holder = submission.getGuildHolder();
     const user = await holder.getBot().client.users.fetch(userId).catch(() => null);
     if (user) {
-        const sent = await Notifier.send(category, user, await directNotice(category === "assignment" ? category : state, text, threadUrl(submission), userId))
+        const sent = await Notifier.send(category, user, await directNotice(category === "assignment" ? category : state, text, threadUrl(submission)))
             .then(() => true, () => false);
         if (sent) return "dm";
     }

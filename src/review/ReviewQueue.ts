@@ -51,7 +51,7 @@ export function queuePage(
     const title = titles[filter] + (category ? `  ·  ${category}` : "");
     return {
         title,
-        pose: shown.length ? "queue" : "clear",
+        icon: shown.length ? "queue" : "clear",
         tone: shown.some((row) => isStuck(row, now)) ? "waiting" : "teal",
         description: [
             receipt,
@@ -120,7 +120,7 @@ export async function showQueue(holder: GuildHolder, interaction: ToolInteractio
         (row) => enabled && !authors.get(row.id)?.includes(interaction.user.id),
         section
     );
-    await interaction.editReply(await page(screen, canIllustrate(interaction.appPermissions), interaction));
+    await interaction.editReply(await page(screen, canIllustrate(interaction.appPermissions)));
 }
 
 export class ReviewQueueButton implements Button<string> {

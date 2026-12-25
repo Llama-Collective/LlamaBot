@@ -1,5 +1,4 @@
 import { buttons, canIllustrate, card, clip, illustrate } from "../ui/Design.js";
-import { pinnedPose } from "../ui/LlamaChoice.js";
 import { BoardAssignButton, BoardSelectReview } from "./BoardAssignment.js";
 import { queueShortcut } from "./ReviewQueue.js";
 import { openWorkload } from "../staff/StaffHome.js";
@@ -114,9 +113,8 @@ export async function boardPages(
     if (options.assignments) controls.push(queueShortcut("assigned", "My reviews"));
     if (options.assignments && options.workload) controls.push(openWorkload());
     const menu = suggestionMenu(rows);
-    // A daily rotation on the normal refresh. Each queue state has its own set.
-    const theme = overdue ? "overdue" : active ? "board" : "clear";
-    const header = await illustrate(embed, pinnedPose(theme, "", Math.floor(now / 86_400_000)), options.art);
+    const icon = overdue ? "overdue" : active ? "board" : "clear";
+    const header = await illustrate(embed, icon, options.art);
     const cards = waiting.map((row) => reviewEmbed(row, now));
     // A short, consistent stack per post. Reserve the whole header and page count even on follow-on posts.
     const groups = packBySize(

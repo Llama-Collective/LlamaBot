@@ -17,7 +17,7 @@ import { CustomIds } from "../CustomIds.js";
 export function testingPage(url: string, expires: number, balance?: string): Page {
     const compact = url.length <= 512;
     return {
-        title: "Test with Crea", tone: "blue", pose: "testing",
+        title: "Test with Crea", tone: "blue", icon: "testing",
         description: "Testing is optional. This shared session is public under your Discord name.",
         footer: balance,
         sections: [{ label: "Personal link", text: `Only use this link yourself. It expires <t:${expires}:R>.` +
@@ -88,7 +88,7 @@ export class TestWithCreaButton implements Button {
         const initial = creditLine(cachedTestingCredits(submission));
         const render = (line: string) => page(
             testingPage(grantLink(token), Math.floor(cutoff / 1000) + GRANT_LIFETIME_S, line),
-            canIllustrate(interaction.appPermissions), interaction
+            canIllustrate(interaction.appPermissions)
         );
         await interaction.reply(privateScreen(await render(initial)));
         // The personal link works immediately, even while the balance is still on its way.

@@ -139,11 +139,21 @@ test("More upgrades only the stored open checklist, once, without re-posting or 
     await refresh({ channel: withArt, embeds: updated.embeds, components: rows() });
     const held = JSON.parse(JSON.stringify(sent[3]));
     const icon = held.embeds[0].thumbnail.url.slice("attachment://".length);
-    assert.match(icon, /^llamabot-(hold|pauseflag)\.png$/);
+    assert.equal(icon, "llamabot-icon-hold.png");
     const missing = { ...held.embeds[0], thumbnail: undefined };
     await refresh({ channel: withArt, embeds: [missing], components: rows() });
     assert.equal(sent.length, 5, "an existing held panel without art gains its icon when opened");
+    const oldName = "llamabot-hold.png";
+    await refresh({
+        channel: withArt, components: rows(),
+        embeds: [{ ...missing, thumbnail: { url: `https://cdn.discordapp.com/attachments/1/2/${oldName}` } }],
+        attachments: [{ id: "old", name: oldName }],
+    });
+    assert.equal(sent.length, 6, "replace old artwork even when the checklist text is unchanged");
+    const replaced = JSON.parse(JSON.stringify(sent[5]));
+    assert.equal(replaced.files[0].name, icon);
+    assert.deepEqual(replaced.attachments, []);
     const echoedIcon = { ...missing, thumbnail: { url: `https://cdn.discordapp.com/attachments/1/2/${icon}?ex=123` } };
     await refresh({ channel: withArt, embeds: [echoedIcon], components: rows() });
-    assert.equal(sent.length, 5, "the Discord CDN URL refers to the same icon");
+    assert.equal(sent.length, 6, "the Discord CDN URL refers to the same icon");
 });

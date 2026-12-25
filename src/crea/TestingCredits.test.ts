@@ -314,7 +314,7 @@ test("a replacement and restoration amend the original evidence embed without a 
     const refresh = () => refreshCreaRecord(holder, room, true);
     await refresh();
     assert.equal(sent[0].title, "Crea finding · Pass");
-    assert.equal(sent[0].thumbnail?.url, "attachment://llamabot-testPass.png");
+    assert.equal(sent[0].thumbnail?.url, "attachment://llamabot-icon-testPass.png");
     cfg.setConfig(C.ATTACHMENTS, [replacement as Attachment]);
     message.author.id = "someone-else";
     await refresh();
@@ -324,7 +324,7 @@ test("a replacement and restoration amend the original evidence embed without a 
     await refresh();
     assert.equal(edits.length, 1);
     assert.match(edits[0].title!, /Potentially outdated/);
-    assert.equal(edits[0].thumbnail?.url, "attachment://llamabot-alarm.png");
+    assert.equal(edits[0].thumbnail?.url, "attachment://llamabot-icon-outdated.png");
     cfg.setConfig(C.ATTACHMENTS, [file as Attachment]);
     await refresh();
     assert.equal(edits[1].title, "Crea finding · Pass");

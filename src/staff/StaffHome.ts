@@ -22,7 +22,7 @@ export function staffHome(holder: GuildHolder): Page {
     if (reviews) launch.unshift(openQueue());
     if (imports) launch.push(button(nav.write("import"), "Import tips"));
     return {
-        title: "What can I help with?", pose: "hello", tone: "sand",
+        title: "What can I help with?", icon: "help", tone: "sand",
         description: "Mention me or use `/llama ask` privately.",
         sections: [{ text: [
             "“What’s missing from this submission?”",
@@ -51,7 +51,7 @@ export class StaffHomeButton implements Button<string> {
             return;
         }
         if (route === "home" || route === "import" && isFeatureOn(holder, "conversationSubmissions")) {
-            await interaction.editReply(await page(route === "home" ? staffHome(holder) : importGuide(), art, interaction));
+            await interaction.editReply(await page(route === "home" ? staffHome(holder) : importGuide(), art));
             return;
         }
         const task: Task | undefined = route === "queue" ? { action: "queue", filter: "all" } :

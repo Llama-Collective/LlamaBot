@@ -7,7 +7,7 @@ import { routeNotice } from "../notify/NoticePolicy.js";
 import { isThreadQuiet } from "../notify/ThreadQuiet.js";
 import { isOpenStatus } from "../submissions/SubmissionRules.js";
 import { button, buttons, canIllustrate, card, illustrate, type Tone } from "../ui/Design.js";
-import type { Pose } from "../ui/Llama.js";
+import type { Icon } from "../ui/Icons.js";
 import { editExactMessage } from "../ui/Outbound.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Submission } from "../submissions/Submission.js";
@@ -105,9 +105,9 @@ export function findingEmbed(summary: CreaRecordState, check: CreaFinding, draft
 
 /** Keep a stale or replaced result visually distinct from a current pass. */
 export async function findingMessage(summary: CreaRecordState, check: CreaFinding, draft: string | undefined, art: boolean, feedback = true) {
-    const pose: Pose = check.supersededBy ? "notebook" : testFileDetail(check.files)?.outdated ? "alarm"
+    const icon: Icon = check.supersededBy ? "superseded" : testFileDetail(check.files)?.outdated ? "outdated"
         : check.outcome === "pass" ? "testPass" : check.outcome === "fail" ? "testFail" : check.outcome === "mixed" ? "testMixed" : "testing";
-    const { embeds, files } = await illustrate(findingEmbed(summary, check, draft), pose, art);
+    const { embeds, files } = await illustrate(findingEmbed(summary, check, draft), icon, art);
     const actions: ButtonBuilder[] = [];
     const url = sessionLink(summary.id, check);
     if (url) actions.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("Open in Crea").setURL(url));

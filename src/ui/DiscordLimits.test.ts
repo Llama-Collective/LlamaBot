@@ -104,11 +104,11 @@ test("components V2 count nested nodes, accessories and all text together", asyn
             sections,
             footer: "End",
             controls: [buttons(button("next", "Next"))],
-            pose: "draft",
+            icon: "draft",
         });
         checkComponents(sample.components, "v2");
     }
-    const crowded = await page({ title: "Five rows", sections: items.slice(0, 5), footer: "End", pose: "draft" }, true);
+    const crowded = await page({ title: "Five rows", sections: items.slice(0, 5), footer: "End", icon: "draft" }, true);
     checkComponents(crowded.components, "v2");
     await assert.rejects(page({ title: "Unrepresentable", sections: items.slice(0, 7) }), DiscordLimitError);
 });

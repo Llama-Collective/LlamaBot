@@ -106,7 +106,7 @@ export async function submissionFilesPage(submission: Submission, requested = 0)
     if (current > 0) controls.push(button(filesId.write(String(current - 1)), "Previous"));
     if (current + 1 < pages) controls.push(button(filesId.write(String(current + 1)), "Next"));
     return {
-        pose: "files",
+        icon: "files",
         title: [files.length && count(files.length, "file"), images.length && count(images.length, "image")]
             .filter(Boolean)
             .join("  ·  "),
@@ -130,6 +130,6 @@ export class SubmissionFilesButton implements Button<string> {
         if (value === "open") await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         else await interaction.deferUpdate();
         const position = /^\d{1,4}$/.test(value) ? Number(value) : 0;
-        await interaction.editReply(await page(await submissionFilesPage(submission, position), canIllustrate(interaction.appPermissions), interaction));
+        await interaction.editReply(await page(await submissionFilesPage(submission, position), canIllustrate(interaction.appPermissions)));
     }
 }

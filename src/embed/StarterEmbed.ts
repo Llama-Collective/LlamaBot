@@ -17,21 +17,20 @@ import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus as Status } from "../submissions/SubmissionStatus.js";
 import { card, clip, count, illustrate, type Tone } from "../ui/Design.js";
 import { MAX_EMBED_CHARS_PER_MESSAGE } from "../review/MessagePacking.js";
-import { llamaFilename, type Pose } from "../ui/Llama.js";
-import { pinnedPose, type LlamaTheme } from "../ui/LlamaChoice.js";
+import { iconFilename, type Icon } from "../ui/Icons.js";
 import { getAuthorName, getAuthorsString } from "../utils/AuthorUtils.js";
 import "../features/featureModules.js";
 
-type Appearance = { label: string; tone: Tone; pose: LlamaTheme };
+type Appearance = { label: string; tone: Tone; icon: Icon };
 export function submissionAppearance(status: Status, hold: boolean, locked: boolean): Appearance {
-    if (status === Status.REJECTED) return { label: "Submission rejected", tone: "warning", pose: "rejected" };
-    if (status === Status.RETRACTED) return { label: "Post retracted", tone: "muted", pose: "retracted" };
-    if (hold) return { label: "On hold", tone: "waiting", pose: "hold" };
-    if (locked) return { label: "Republishing locked", tone: "waiting", pose: "locked" };
-    if (status === Status.ACCEPTED) return { label: "Published", tone: "ready", pose: "done" };
-    if (status === Status.WAITING) return { label: "Ready to publish", tone: "ready", pose: "ready" };
-    if (status === Status.NEED_ENDORSEMENT) return { label: "In review", tone: "blue", pose: "review" };
-    return { label: "Submission", tone: "sand", pose: "draft" };
+    if (status === Status.REJECTED) return { label: "Submission rejected", tone: "warning", icon: "rejected" };
+    if (status === Status.RETRACTED) return { label: "Post retracted", tone: "muted", icon: "retracted" };
+    if (hold) return { label: "On hold", tone: "waiting", icon: "hold" };
+    if (locked) return { label: "Republishing locked", tone: "waiting", icon: "locked" };
+    if (status === Status.ACCEPTED) return { label: "Published", tone: "ready", icon: "published" };
+    if (status === Status.WAITING) return { label: "Ready to publish", tone: "ready", icon: "ready" };
+    if (status === Status.NEED_ENDORSEMENT) return { label: "In review", tone: "blue", icon: "review" };
+    return { label: "Submission", tone: "sand", icon: "draft" };
 }
 
 type Row = ActionRowBuilder<ButtonBuilder>;
@@ -54,7 +53,7 @@ export class StarterEmbed {
     constructor(
         private readonly embed: EmbedBuilder,
         private readonly rows: Row[],
-        private readonly pose?: Pose
+        private readonly icon?: Icon
     ) {}
     getEmbed() {
         return this.embed;
@@ -66,10 +65,10 @@ export class StarterEmbed {
         return this.rows;
     }
     getIconName() {
-        return this.pose && llamaFilename(this.pose);
+        return this.icon && iconFilename(this.icon);
     }
     async payload(art: boolean) {
-        const view = await illustrate(EmbedBuilder.from(this.embed), this.pose, art);
+        const view = await illustrate(EmbedBuilder.from(this.embed), this.icon, art);
         return { ...view, components: this.rows };
     }
 
@@ -97,11 +96,11 @@ export class StarterEmbed {
         const setup = next !== -1 && !closed && !published;
         const paused = held || locked;
         const prompts = [
-            { title: "Who designed this?", pose: "curious" },
-            { title: "Where should it go?", pose: "channel" },
-            { title: "Which tags fit?", pose: "tags" },
-            { title: "Which images should appear?", pose: "images" },
-            { title: "Which files go with it?", pose: "attachments" },
+            { title: "Who designed this?", icon: "authors" },
+            { title: "Where should it go?", icon: "channel" },
+            { title: "Which tags fit?", icon: "tags" },
+            { title: "Which images should appear?", icon: "images" },
+            { title: "Which files go with it?", icon: "attachments" },
         ] as const;
         const required = submission.areEndorsersRequired() ? submission.getRequiredEndorsementsCount() : 0;
         const endorsers = countedEndorsers(
@@ -235,14 +234,8 @@ export class StarterEmbed {
         if (primary && showSuggestion && pending) actions.push(pending);
         if (files?.length || images?.length) actions.push(submissionFilesButton());
         if (status !== Status.REJECTED) actions.push(new ReviewDetailsButton().getBuilder());
-        // Pick once for this step. Reading the panel and reusing its uploaded
-        // thumbnail must agree even across restarts and background updates.
-        const theme = setup && !paused ? prompts[next].pose
-            : reviewing && (focus || waitingOnAuthor) ? "feedback" : appearance.pose;
-        return new StarterEmbed(
-            embed,
-            actions.length ? [row(actions)] : [],
-            pinnedPose(theme, submission.getId(), theme === "review" ? endorsers.length : 0)
-        );
+        const icon = setup && !paused ? prompts[next].icon
+            : reviewing && (focus || waitingOnAuthor) ? "feedback" : appearance.icon;
+        return new StarterEmbed(embed, actions.length ? [row(actions)] : [], icon);
     }
 }

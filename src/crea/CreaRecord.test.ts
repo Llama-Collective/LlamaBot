@@ -68,7 +68,7 @@ test("findings carry their measured outcome into both the checklist and styled a
         assert.ok(embed.fields![1].value.includes(recordLink(ID, check)));
         const message = await findingMessage(state, state.latest!, check.revision, true);
         assert.equal(message.files.length, 1);
-        assert.equal(message.files[0].name, `llamabot-test${title}.png`);
+        assert.equal(message.files[0].name, `llamabot-icon-test${title}.png`);
         assert.equal(message.embeds[0].thumbnail?.url, `attachment://${message.files[0].name}`);
         const plain = await findingMessage(state, state.latest!, check.revision, false);
         assert.equal(plain.files.length, 0);
@@ -153,13 +153,15 @@ test("file warnings survive tight budgets and malformed filenames cannot inject 
     }
 });
 
-test("a superseded finding keeps the original evidence link and points to the correction", () => {
+test("a superseded finding keeps the original evidence link and points to the correction", async () => {
     const target = { conversation: "updated", at: check.at + 1 };
     const old = { ...check, outcome: "mixed", supersededBy: target };
     const updated = { ...check, ...target, outcome: "pass" };
     const snapshot = recordStateOf({ recordId: ID, summary: { ...summary, recent: [updated, old], latest: updated } })!;
     assert.equal(snapshot.latest?.outcome, "pass");
-    const embed = findingEmbed(snapshot, snapshot.recent![1], check.revision).toJSON();
+    const message = await findingMessage(snapshot, snapshot.recent![1], check.revision, true);
+    const embed = message.embeds[0];
+    assert.equal(embed.thumbnail?.url, "attachment://llamabot-icon-superseded.png");
     assert.equal(embed.title, "Crea finding · Mixed · Superseded");
     assert.ok(embed.fields?.find(f => f.name === "Evidence")?.value.includes(recordLink(ID, check)));
     assert.ok(embed.fields?.find(f => f.name === "Superseded")?.value.includes(recordLink(ID, target)));

@@ -6,8 +6,7 @@ import sharp from "sharp";
 import { designExamples } from "../testing/DesignExamples.js";
 import { screenText } from "../testing/ScreenText.js";
 import { button, canIllustrate, clip, page, privateScreen, replacePage, sectionPages } from "./Design.js";
-import { illustrations, llamaIcon, type Pose } from "./Llama.js";
-import { llamaPoses, nextPose, pinnedPose, type LlamaTheme } from "./LlamaChoice.js";
+import { iconFilename, iconPng, icons, type Icon } from "./Icons.js";
 import { fileSummary, submissionFilesPage } from "../submissions/sections/SubmissionFiles.js";
 import type { Submission } from "../submissions/Submission.js";
 import type { Attachment } from "../submissions/Attachment.js";
@@ -224,13 +223,11 @@ test("checklist suggestions are optional and immediately reviewable next to the 
     );
 });
 
-test("a rejection freezes testing and a retraction leaves it available, with separate illustrations", () => {
-    assert.match(samples["On hold"].embeds![0].thumbnail!.url, /^attachment:\/\/llamabot-(hold|pauseflag)\.png$/);
-    assert.match(samples["Republishing locked"].embeds![0].thumbnail!.url, /^attachment:\/\/llamabot-(locked|padlock)\.png$/);
+test("a rejection freezes testing and a retraction leaves it available, with separate icons", () => {
     const rejected = samples["Rejected submission"],
         retracted = samples["Retracted post"];
-    assert.equal(rejected.embeds![0].thumbnail!.url, "attachment://llamabot-rejected.png");
-    assert.equal(retracted.embeds![0].thumbnail!.url, "attachment://llamabot-retracted.png");
+    assert.equal(rejected.embeds![0].thumbnail!.url, "attachment://llamabot-icon-rejected.png");
+    assert.equal(retracted.embeds![0].thumbnail!.url, "attachment://llamabot-icon-retracted.png");
     assert.ok(!controls(rejected).includes("test-with-crea-button"));
     assert.doesNotMatch(screenText(rejected), /credits? left/);
     assert.doesNotMatch(screenText(retracted), /credits? left/);
@@ -240,64 +237,56 @@ test("a rejection freezes testing and a retraction leaves it available, with sep
     assert.ok(controls(retracted).includes("p-more"));
 });
 
-test("each checklist step has its own art and support for multiple submissions", () => {
+test("each checklist step uses a distinct icon for the current task or status", () => {
     const phases = {
-        "New submission": "curious", "Choosing a channel": "channel", "Choosing tags": "tags",
+        "New submission": "authors", "Choosing a channel": "channel", "Choosing tags": "tags",
         "Uploaded session": "images", "Choosing attachments": "attachments", "Preparing the draft": "draft",
-        "Submission in review": "review", "Ready to publish": "ready", "Published": "done",
-        "Checklist with feedback": "feedback",
+        "Submission in review": "review", "Ready to publish": "ready", "Published": "published",
+        "Checklist with feedback": "feedback", "On hold": "hold", "Republishing locked": "locked",
     } as const;
-    const shown = new Set<string>();
-    for (const [name, theme] of Object.entries(phases)) {
-        const url = samples[name].embeds![0].thumbnail!.url;
-        assert.ok(llamaPoses[theme].some(pose => url === "attachment://llamabot-" + pose + ".png"), name + " " + url);
-        shown.add(url);
-        const seen = Array.from({ length: 24 }, (_, i) => pinnedPose(theme, String(150000000000000000n + BigInt(i))));
-        assert.deepEqual(new Set(seen), new Set(llamaPoses[theme]));
-    }
-    assert.equal(shown.size, Object.keys(phases).length);
-});
-
-test("each person gets a full cycle of distinct poses, independent of other people and redraws", () => {
-    const assigned = Object.values(llamaPoses).flat();
-    assert.deepEqual([...assigned].sort(), Object.keys(illustrations).sort(), "one home for each portrait");
-    for (const theme of Object.keys(llamaPoses) as LlamaTheme[]) {
-        const options = llamaPoses[theme];
-        if (theme !== "rejected" && theme !== "retracted") assert.ok(options.length > 1, theme);
-        const viewer = "reviewer A";
-        const results: Pose[] = [];
-        for (let turn = 0; turn < options.length; turn++) {
-            const visit = { user: { id: viewer } };
-            const pose = nextPose(theme, visit);
-            results.push(pose);
-            nextPose(theme, { author: { id: "reviewer B" } });
-            assert.equal(nextPose(theme, visit), pose, "same request keeps its thumbnail");
-        }
-        assert.deepEqual(new Set(results), new Set(options));
-        assert.equal(nextPose(theme, { author: { id: viewer } }), results[0]);
+    for (const [name, icon] of Object.entries(phases)) {
+        assert.equal(samples[name].embeds![0].thumbnail!.url, "attachment://" + iconFilename(icon), name);
     }
 });
 
-test("Crea and Post tools keep the same picture through a balance update and rotate on a new visit", async () => {
-    for (const pose of ["testing","tools"] as const) {
-        const view = { title: "Review", pose };
-        const request = { user: { id: "balance-tester" } };
-        const initial = await page(view, true, request);
-        const again = await page(view, true, { user: request.user });
-        const delayed = await page({ ...view, footer: "200 credits left" }, true, request);
-        assert.notEqual(again.files[0].name, initial.files[0].name);
-        assert.equal(delayed.files[0].name, initial.files[0].name);
+test("direct notices and public checklists use the same status icons", async () => {
+    const { directNotice } = await import("../notify/DirectNotice.js");
+    const states = {
+        review: "Submission in review", ready: "Ready to publish", hold: "On hold",
+        accepted: "Published", rejected: "Rejected submission", retracted: "Retracted post",
+    } as const;
+    for (const state of Object.keys(states) as (keyof typeof states)[]) {
+        const notice = await directNotice(state, "Status update", "https://discord.com/channels/1/2");
+        const thumbnail = samples[states[state]].embeds![0].thumbnail!;
+        assert.equal(thumbnail.url, "attachment://" + notice.files[0].name, state);
+    }
+});
+
+test("private screens keep the same icon and accessible label on repeat visits and balance updates", async () => {
+    for (const icon of ["testing", "tools"] as const) {
+        const view = { title: "Review", icon };
+        const initial = await page(view, true);
+        const again = await page(view, true);
+        const delayed = await page({ ...view, footer: "200 credits left" }, true);
+        assert.equal(again.files[0].name, initial.files[0].name);
+        assert.equal(delayed.files[0].name, iconFilename(icon));
         assert.equal(delayed.files[0].attachment, initial.files[0].attachment);
+        assert.equal(delayed.files[0].description, icons[icon].description);
         assert.equal(delayed.files.length, 1);
-        assert.ok(JSON.stringify(delayed.components).includes("attachment://" + delayed.files[0].name));
+        const header = delayed.components[0].toJSON().components[0];
+        assert.ok("accessory" in header && "media" in header.accessory);
+        assert.equal(header.accessory.media.url, "attachment://" + delayed.files[0].name);
+        assert.equal(header.accessory.description, icons[icon].description);
     }
 });
 
-test("all poses render to small transparent PNGs and the same pose is reused", async () => {
+test("all icons render to distinct, cached transparent PNGs with meaningful labels", async () => {
     const results = new Set<string>();
-    for (const pose of Object.keys(illustrations) as Pose[]) {
-        const bytes = await llamaIcon(pose);
-        assert.equal(await llamaIcon(pose), bytes);
+    for (const icon of Object.keys(icons) as Icon[]) {
+        assert.ok(icons[icon].description.trim());
+        assert.doesNotMatch(icons[icon].description, /llama|🦙/i);
+        const bytes = await iconPng(icon);
+        assert.equal(await iconPng(icon), bytes);
         assert.ok(bytes.length < 100_000);
         const data = await sharp(bytes).metadata();
         assert.equal(data.width, 192);
@@ -305,19 +294,20 @@ test("all poses render to small transparent PNGs and the same pose is reused", a
         assert.equal(data.format, "png");
         assert.equal(data.hasAlpha, true);
         const a = await sharp(bytes).extractChannel("alpha").raw().toBuffer();
+        assert.ok(a.includes(255), icon + " is blank");
         for (let i = 0; i < 192; i++) {
-            assert.ok(!a[i] && !a[191 * 192 + i] && !a[i * 192] && !a[i * 192 + 191], pose + " cropped");
+            assert.ok(!a[i] && !a[191 * 192 + i] && !a[i * 192] && !a[i * 192 + 191], icon + " cropped");
         }
         results.add(bytes.toString("base64"));
     }
-    assert.equal(results.size, Object.keys(illustrations).length);
+    assert.equal(results.size, Object.keys(icons).length);
 });
 
 test("without Attach Files the content and controls survive and upgrades clear legacy fields only once", async () => {
     assert.equal(canIllustrate({ has: (bit) => bit === PermissionFlagsBits.AttachFiles }), true);
     assert.equal(canIllustrate(null), false);
     const screen = await page(
-        { title: "Pick a file", pose: "guide", sections: [{ text: "A", action: button("choose", "Choose") }] },
+        { title: "Pick a file", icon: "guide", sections: [{ text: "A", action: button("choose", "Choose") }] },
         false
     );
     assert.equal(screen.files.length, 0);

@@ -31,7 +31,7 @@ export const summary = (session: Session) => `${session.created} created · ${se
 
 export function importGuide(): Page {
     return {
-        title: "Shape the import", pose: "guide", tone: "sand",
+        title: "Shape the import", icon: "guide", tone: "sand",
         description: "Mention me in every reply to the preview. Use your own words or try an example below.",
         sections: [
             { label: "Choose a source", text: "Mention a channel, paste links, or say \`this channel from the beginning\`. For older relays, add \`include bot posts\`." },
@@ -65,7 +65,7 @@ export function preview(session: Session, notice = "", ended = false): Page {
     const stop = action("cancel", "Cancel");
     if (!posts.length && !ended) {
         return {
-            title: "Which posts should I read?", pose: "source", tone: "sand",
+            title: "Which posts should I read?", icon: "source", tone: "sand",
             description: "Mention me with a channel, a forum, message links or “this channel from the beginning”.",
             sections: notice ? [{ text: notice }] : [],
             controls: [buttons(help, stop)], footer: job.id,
@@ -87,7 +87,7 @@ export function preview(session: Session, notice = "", ended = false): Page {
         context: "Archive import",
         title: ended ? "Drafts ready for review" : ready ? `${count(ready,"group")} ready` : "No groups selected",
         description: [details, completed, notice].filter(Boolean).join("\n\n"),
-        tone: ended ? "ready" : "teal", pose: ended ? "done" : "collect",
+        tone: ended ? "ready" : "teal", icon: ended ? "review" : "collect",
         sections: visible.map((group, i) => {
             const first = group.rows[0];
             const files = group.rows.reduce((sum, ref) => sum + ref.files, 0);

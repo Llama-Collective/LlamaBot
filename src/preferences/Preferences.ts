@@ -224,7 +224,7 @@ export function settingsPage(data: Profile): Page {
     return {
         title: "Your settings",
         tone: "teal",
-        pose: "settings",
+        icon: "settings",
         sections,
         footer: a ? "Try “Pause my assignments” or “Set my limit to 3.”" : "Try “Notify me about new submissions in #redstone.”",
     };

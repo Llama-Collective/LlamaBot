@@ -1,6 +1,5 @@
 import { ActionRowBuilder, ButtonBuilder, PermissionFlagsBits } from "discord.js";
 import { canIllustrate, card, illustrate } from "../ui/Design.js";
-import { pinnedPose } from "../ui/LlamaChoice.js";
 import { TestWithCreaButton } from "../components/buttons/TestWithCreaButton.js";
 import { Notifier } from "../notify/Notifier.js";
 import { routeNotice } from "../notify/NoticePolicy.js";
@@ -28,7 +27,7 @@ export async function suggestTestWithCrea(submission: Submission): Promise<void>
     const permissions = channel.permissionsFor(channel.client.user);
     const preview = permissions?.has(PermissionFlagsBits.EmbedLinks)
         ? await illustrate(card("Optional testing", "teal", "Try the design with the Crea assistant. Your test is public under your Discord name."),
-            pinnedPose("testing", channel.id), canIllustrate(permissions))
+            "testing", canIllustrate(permissions))
         : { content: CREA_SUGGESTION };
     await Notifier.send("crea", channel, {
         ...preview,

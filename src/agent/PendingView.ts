@@ -119,7 +119,7 @@ export async function pendingPage(submission: Submission, userId: string, seesAl
     if (i > 0) nav.push(button(AgentIds.pendingList.write(i-1),"Previous"));
     if (i+1 < pages.length) nav.push(button(AgentIds.pendingList.write(i+1),"Next"));
     return {
-        pose: "suggestions",
+        icon: "suggestions",
         title: list.length === 1 && list[0].kind === "checklist" ? "Checklist suggestions" : count(list.length,"pending change"),
         description: receipt ?? (list.some(item => item.kind === "checklist")
             ? "Confirm fills in unanswered items. Discard keeps your choices." : undefined), sections: pages[i], tone: "waiting",
@@ -130,7 +130,7 @@ export async function pendingPage(submission: Submission, userId: string, seesAl
 
 async function redraw(interaction: ButtonInteraction, submission: Submission, receipt?: string, position = 0) {
     const view = await pendingPage(submission, interaction.user.id, seesAllPending(interaction,submission), receipt, position);
-    return replacePage(await page(view, canIllustrate(interaction.appPermissions), interaction),interaction.message);
+    return replacePage(await page(view, canIllustrate(interaction.appPermissions)),interaction.message);
 }
 
 /** The changes waiting for the person who pressed, ephemeral. */

@@ -76,7 +76,7 @@ export function jobPage(jobs: readonly Job[], member: GuildMember, filter: strin
     const empty = single ? "This job has expired or is outside your access." : filter === "recent" ? "No recent jobs to show."
         : filter === "mine" ? "You have no active jobs." : "Nothing running right now.";
     return {
-        title: shown.length && filter === "list" ? count(jobs.length, "active job") : title, pose: shown.length ? "working" : "rest",
+        title: shown.length && filter === "list" ? count(jobs.length, "active job") : title, icon: shown.length ? "working" : "idle",
         description: [receipt, !shown.length ? empty : pages > 1 ? `Page ${index} of ${pages}` : ""].filter(Boolean).join("\n"),
         tone: shown.length ? "teal" : "muted",
         sections: shown.map(job => {
@@ -97,7 +97,7 @@ export function jobPage(jobs: readonly Job[], member: GuildMember, filter: strin
 }
 
 export async function jobsMessage(holder: GuildHolder, member: GuildMember, filter: string, index: number, receipt?: string, art = false, room?:string) {
-    return page(jobPage(await visibleJobs(holder, member, filter, room), member, filter, index, receipt, !!room), art, member.id);
+    return page(jobPage(await visibleJobs(holder, member, filter, room), member, filter, index, receipt, !!room), art);
 }
 
 /** Show action buttons immediately. The public list is limited to jobs safe to discuss in this room. */
