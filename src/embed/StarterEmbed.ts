@@ -74,7 +74,7 @@ export class StarterEmbed {
 
     static async create(submission: Submission, sections?: PanelExtras, finding?: CreaFinding): Promise<StarterEmbed> {
         const cfg = submission.getConfigManager();
-        const channel = await submission.getSubmissionChannel();
+        const channel = await submission.getSubmissionChannel(true);
         if (!channel) throw new Error("Submission channel not found");
         const holder = submission.getGuildHolder();
         const authors = cfg.getConfig(C.AUTHORS);

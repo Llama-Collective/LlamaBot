@@ -1,6 +1,7 @@
+import { withOpenThread } from "../guild/ThreadArchive.js";
 import { submissionContact } from "./SubmissionContact.js";
 import { reconcileUploadPrompts } from "../candidates/UploadPrompt.js";
-import { ActionRowBuilder, ButtonBuilder, escapeMarkdown } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, escapeMarkdown, type TextThreadChannel } from "discord.js";
 import { PublishButton } from "../components/buttons/PublishButton.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -73,118 +74,113 @@ export function isPublishable(submission: Submission, withoutEndorsers: boolean 
  * thread's tags. An archived thread is opened for it and closed again. A failure is logged, never thrown.
  */
 export async function statusUpdated(submission: Submission, { holdChanged = false } = {}) {
-    const config = submission.getConfigManager();
-    const guildHolder = submission.getGuildHolder();
     try {
-        await checkStatusMessage(submission); // very very very rarely, for some reason status message gets sent but the id is not saved. This is a safeguard against that.
-        const statusMessageId = config.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID);
-        if (!statusMessageId) {
-            throw new Error('Status message not sent yet!');
-        }
-
         const channel = await submission.getSubmissionChannel(true);
-        if (!channel) {
-            throw new Error('Submission channel not found');
-        }
-
-        const contact = submissionContact(submission, channel.ownerId);
-        const wasArchived = channel.archived;
-        if (wasArchived) {
-            await channel.setArchived(false);
-        }
-
-        const message = await channel.messages.fetch(statusMessageId).catch(() => null);
-
-        if (!message) {
-            throw new Error('Status message not found');
-        }
-
-        const updatedAuthors = await reclassifyAuthors(guildHolder, config.getConfig(SubmissionConfigs.AUTHORS) || []);
-        if (updatedAuthors.length > 0) {
-            config.setConfig(SubmissionConfigs.AUTHORS, updatedAuthors);
-        }
-
-        const updatedEndorsers = await reclassifyAuthors(guildHolder, config.getConfig(SubmissionConfigs.ENDORSERS) || []);
-        if (updatedEndorsers.length > 0) {
-            config.setConfig(SubmissionConfigs.ENDORSERS, updatedEndorsers);
-        }
-
-        const status = config.getConfig(SubmissionConfigs.STATUS);
-        const next = nextStatus(status, isPublishable(submission, true), isPublishable(submission));
-        if (next) config.setConfig(SubmissionConfigs.STATUS, next);
-        await reconcileUploadPrompts(submission, channel).catch(() => console.warn("Could not close an upload prompt."));
-        // Draw the actual status once, even in archives that also send status notices.
-        await renderPanel(submission, message);
-        if (!wasArchived && !channel.locked && status !== SubmissionStatus.REJECTED)
-            await refreshDraftThumbnail(submission).catch(() => console.warn("Could not update the draft thumbnail."));
-        if (next === SubmissionStatus.NEED_ENDORSEMENT) {
-            if (status === SubmissionStatus.NEW) {
-                // quietBot: nobody is told; the panel and the review board carry it.
-                if (!holdChanged && routeNotice(guildHolder, 'status', channel.id) === 'post') {
-                    await Notifier.send('status', channel, {
-                        content: `<@${contact}> Your draft is ready for review. The reviewers will take it from here.`,
-                    });
-                }
-                if (areEndorsersRequired(submission)) {
-                    sendNotificationsToSubscribers(submission, channel).catch((e) => {
-                        console.error('Error sending notifications to subscribers:', e);
-                    });
-                }
-            }
-        } else if (next === SubmissionStatus.WAITING) {
-            if (config.getConfig(SubmissionConfigs.ON_HOLD)) {
-                // Holds have their own shared thread notice.
-                if (!holdChanged && routeNotice(guildHolder, 'status', channel.id) === 'post') {
-                    await Notifier.send('status', channel, {
-                        content: `<@${contact}> The draft is ready. An editor needs to lift the hold first.\n${escapeMarkdown(config.getConfig(SubmissionConfigs.HOLD_REASON)) || 'No reason provided.'}`,
-                        allowedMentions: { parse: [], users: contact ? [contact] : [] },
-                    });
-                }
-            } else {
-                if (!holdChanged && routeNotice(guildHolder, 'status', channel.id) === 'post') {
-                    const publishButton = new PublishButton().getBuilder(false);
-
-                    await Notifier.send('status', channel, {
-                        content: `<@${contact}> Your draft is ready to publish.`,
-                        components: [new ActionRowBuilder<ButtonBuilder>().addComponents(publishButton)]
-                    });
-                } else if (!holdChanged) {
-                    // quietBot: the panel shows it and only the owner, who must press Publish, is told.
-                    await tellOwnerOfStatus(submission, 'ready');
-                }
-
-                if (!areEndorsersRequired(submission)) {
-                    sendNotificationsToSubscribers(submission, channel).catch((e) => {
-                        console.error('Error sending notifications to subscribers:', e);
-                    });
-                }
-            }
-        }
-
-        // A line naming someone whose DMs are closed goes once the state it was about has moved on (none: nothing).
-        await clearActionLine(submission, currentActionState(submission));
-
-        if (isFeatureOn(guildHolder, "editorAssignments")) {
-            const rotation = guildHolder.getEditorRotation();
-            const assigned = config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR);
-            if (!isOpenStatus(config.getConfig(SubmissionConfigs.STATUS)) && assigned) {
-                await rotation.change(submission, { action: "closed", by: "bot" });
-            } else if (assigned && (assigned === contact || updatedAuthors.some(author => "id" in author && author.id === assigned))) {
-                await rotation.change(submission, { action: "ineligible", by: "bot" });
-            } else if (next === SubmissionStatus.NEED_ENDORSEMENT && !assigned) {
-                // A post already ready for the author to publish does not need a new volunteer.
-                await rotation.change(submission, { action: "automatic", by: "bot" });
-            }
-        }
-        markBoardDirty(guildHolder, Date.now(), holdChanged || next ? "review" : "activity");
-
-        await updateTags(submission); // Update tags based on the current status
-
-        if (wasArchived) {
-            await channel.setArchived(true);
-        }
+        if (!channel) throw new Error('Submission channel not found');
+        await withOpenThread(channel, wasArchived => updateOpenThread(submission, channel, wasArchived, holdChanged));
     } catch (error) {
         console.error('Error updating status:', error);
     }
+}
 
+async function updateOpenThread(
+    submission: Submission, channel: TextThreadChannel, wasArchived: boolean, holdChanged: boolean,
+) {
+    const config = submission.getConfigManager();
+    const guildHolder = submission.getGuildHolder();
+    // A panel with no stored ID may itself need to be posted.
+    await checkStatusMessage(submission);
+    const statusMessageId = config.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID);
+    if (!statusMessageId) {
+        throw new Error('Status message not sent yet!');
+    }
+
+    const contact = submissionContact(submission, channel.ownerId);
+    const mention = contact ? `<@${contact}> ` : "";
+    const message = await channel.messages.fetch(statusMessageId).catch(() => null);
+
+    if (!message) {
+        throw new Error('Status message not found');
+    }
+
+    const updatedAuthors = await reclassifyAuthors(guildHolder, config.getConfig(SubmissionConfigs.AUTHORS) || []);
+    if (updatedAuthors.length > 0) {
+        config.setConfig(SubmissionConfigs.AUTHORS, updatedAuthors);
+    }
+
+    const updatedEndorsers = await reclassifyAuthors(guildHolder, config.getConfig(SubmissionConfigs.ENDORSERS) || []);
+    if (updatedEndorsers.length > 0) {
+        config.setConfig(SubmissionConfigs.ENDORSERS, updatedEndorsers);
+    }
+
+    const status = config.getConfig(SubmissionConfigs.STATUS);
+    const next = nextStatus(status, isPublishable(submission, true), isPublishable(submission));
+    if (next) config.setConfig(SubmissionConfigs.STATUS, next);
+    await reconcileUploadPrompts(submission, channel).catch(() => console.warn("Could not close an upload prompt."));
+    // Draw the actual status once, even in archives that also send status notices.
+    await renderPanel(submission, message);
+    if (!wasArchived && !channel.locked && status !== SubmissionStatus.REJECTED)
+        await refreshDraftThumbnail(submission).catch(() => console.warn("Could not update the draft thumbnail."));
+    if (next === SubmissionStatus.NEED_ENDORSEMENT) {
+        if (status === SubmissionStatus.NEW) {
+            // quietBot: nobody is told; the panel and the review board carry it.
+            if (!holdChanged && routeNotice(guildHolder, 'status', channel.id) === 'post') {
+                await Notifier.send('status', channel, {
+                    content: `${mention}Your draft is ready for review. The reviewers will take it from here.`,
+                });
+            }
+            if (areEndorsersRequired(submission)) {
+                await sendNotificationsToSubscribers(submission, channel).catch((e) => {
+                    console.error('Error sending notifications to subscribers:', e);
+                });
+            }
+        }
+    } else if (next === SubmissionStatus.WAITING) {
+        if (config.getConfig(SubmissionConfigs.ON_HOLD)) {
+            // Holds have their own shared thread notice.
+            if (!holdChanged && routeNotice(guildHolder, 'status', channel.id) === 'post') {
+                await Notifier.send('status', channel, {
+                    content: `${mention}The draft is ready. An editor needs to lift the hold first.\n${escapeMarkdown(config.getConfig(SubmissionConfigs.HOLD_REASON)) || 'No reason provided.'}`,
+                    allowedMentions: { parse: [], users: contact ? [contact] : [] },
+                });
+            }
+        } else {
+            if (!holdChanged && routeNotice(guildHolder, 'status', channel.id) === 'post') {
+                const publishButton = new PublishButton().getBuilder(false);
+
+                await Notifier.send('status', channel, {
+                    content: `${mention}Your draft is ready to publish.`,
+                    components: [new ActionRowBuilder<ButtonBuilder>().addComponents(publishButton)]
+                });
+            } else if (!holdChanged) {
+                // quietBot: the panel shows it and only the owner, who must press Publish, is told.
+                await tellOwnerOfStatus(submission, 'ready');
+            }
+
+            if (!areEndorsersRequired(submission)) {
+                await sendNotificationsToSubscribers(submission, channel).catch((e) => {
+                    console.error('Error sending notifications to subscribers:', e);
+                });
+            }
+        }
+    }
+
+    // A line naming someone whose DMs are closed goes once the state it was about has moved on (none: nothing).
+    await clearActionLine(submission, currentActionState(submission));
+
+    if (isFeatureOn(guildHolder, "editorAssignments")) {
+        const rotation = guildHolder.getEditorRotation();
+        const assigned = config.getConfig(SubmissionConfigs.ASSIGNED_EDITOR);
+        if (!isOpenStatus(config.getConfig(SubmissionConfigs.STATUS)) && assigned) {
+            await rotation.change(submission, { action: "closed", by: "bot" });
+        } else if (assigned && (assigned === contact || updatedAuthors.some(author => "id" in author && author.id === assigned))) {
+            await rotation.change(submission, { action: "ineligible", by: "bot" });
+        } else if (next === SubmissionStatus.NEED_ENDORSEMENT && !assigned) {
+            // A post already ready for the author to publish does not need a new volunteer.
+            await rotation.change(submission, { action: "automatic", by: "bot" });
+        }
+    }
+    markBoardDirty(guildHolder, Date.now(), holdChanged || next ? "review" : "activity");
+
+    await updateTags(submission);
 }

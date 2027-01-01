@@ -24,7 +24,7 @@ export class SubmissionMedia {
 
     constructor(private readonly submission: Submission) {
         this.cachedAttachments = new TemporaryCache<BaseAttachment[]>(5 * 60 * 1000, async () => {
-            const channel = await submission.getSubmissionChannel();
+            const channel = await submission.getSubmissionChannel(true);
             if (!channel) {
                 throw new Error('Submission channel not found');
             }

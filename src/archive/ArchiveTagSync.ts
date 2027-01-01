@@ -1,3 +1,4 @@
+import { withOpenThread } from "../guild/ThreadArchive.js";
 import { checkedForumTags } from "../guild/ForumTags.js";
 import { MAX_APPLIED_TAGS } from "../ui/DiscordLimits.js";
 import { AnyThreadChannel, ChannelType, ForumChannel, GuildForumTag } from "discord.js";
@@ -196,19 +197,9 @@ export class ArchiveTagSync {
                         const currentTags = thread.appliedTags;
                         const idsAreSame = newIds.length === currentTags.length && newIds.every(id => currentTags.includes(id));
                         if (!idsAreSame && newIds.length <= MAX_APPLIED_TAGS) {
-
-
-                            const wasArchived = thread.archived;
-
                             this.ignored.add(entryData.id);
                             try {
-                                if (wasArchived) {
-                                    await thread.setArchived(false);
-                                }
-                                await thread.setAppliedTags(newIds);
-                                if (wasArchived) {
-                                    await thread.setArchived(true);
-                                }
+                                await withOpenThread(thread, () => thread.setAppliedTags(newIds));
                             } finally {
                                 this.ignored.remove(entryData.id);
                             }

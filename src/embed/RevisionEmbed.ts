@@ -12,7 +12,7 @@ import { getAuthorsString, splitIntoChunks } from "../utils/Util.js";
 /** The one draft, split across as many Discord messages as its text needs. */
 export class RevisionEmbed {
     public static async render(submission: Submission, draft: Revision) {
-        const channel = await submission.getSubmissionChannel();
+        const channel = await submission.getSubmissionChannel(true);
         if (!channel) throw new Error("Submission channel not found");
         const config = submission.getConfigManager();
         config.setConfig(SubmissionConfigs.NAME, channel.name);

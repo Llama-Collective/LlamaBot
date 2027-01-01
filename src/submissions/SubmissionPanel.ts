@@ -27,7 +27,7 @@ export async function checkStatusMessage(submission: Submission) {
             return;
         }
         const message = await Notifier.send("panel", channel, await starterEmbed.payload(canIllustrate(channel.permissionsFor(channel.client.user))));
-        message.pin().catch(error => console.error("Could not pin the submission panel:", error));
+        await message.pin().catch(error => console.error("Could not pin the submission panel:", error));
         config.setConfig(SubmissionConfigs.STATUS_MESSAGE_ID, message.id);
 
         // set new tag

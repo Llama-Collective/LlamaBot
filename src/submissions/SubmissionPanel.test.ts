@@ -1,7 +1,7 @@
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, type Message } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, ChannelType, type Message } from "discord.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
 import type { Submission } from "./Submission.js";
@@ -156,4 +156,84 @@ test("More upgrades only the stored open checklist, once, without re-posting or 
     const echoedIcon = { ...missing, thumbnail: { url: `https://cdn.discordapp.com/attachments/1/2/${icon}?ex=123` } };
     await refresh({ channel: withArt, embeds: [echoedIcon], components: rows() });
     assert.equal(sent.length, 6, "the Discord CDN URL refers to the same icon");
+});
+
+function threadFixture(archived = true) {
+    const holder = fakeGuild();
+    const cfg = new ConfigManager("thread-never-written.json");
+    const client = { user: { id: "bot" } };
+    const events: string[] = [];
+    Object.assign(holder, {
+        getBot: () => ({ client, getCreaGrantKey: () => null }),
+        getSchemaStyles: () => ({}),
+        getGuild: () => ({ channels: { fetch: async () => ({ type: ChannelType.GuildForum, availableTags: [] }) } }),
+    });
+    const thread = {
+        id: "thread", name: "Draft", ownerId: null, parentId: "parent", appliedTags: [], client,
+        guildId: holder.getGuildId(), archived, isThread: () => true, isDMBased: () => false,
+        permissionsFor: () => ({ has: () => false }),
+        setArchived: async (value: boolean) => {
+            events.push(value ? "closed" : "opened");
+            thread.archived = value;
+        },
+        messages: { fetch: async () => ({ client, channel: thread, edit: async () => { events.push("edited"); } }) },
+        send: async () => { throw new Error("Could not post the missing panel"); },
+    };
+    const sub = {
+        getConfigManager: () => cfg, getGuildHolder: () => holder, getId: () => thread.id,
+        getSubmissionChannel: async (readOnly = false) => {
+            if (!readOnly && thread.archived) await thread.setArchived(false);
+            return thread;
+        },
+        getRevisionsManager: () => ({ getCurrentRevision: () => null }),
+        areEndorsersRequired: () => false, isPublishable: () => false,
+    } as unknown as Submission;
+    cfg.setConfig(C.STATUS_MESSAGE_ID, "pinned");
+    return { thread, holder, cfg, sub, events };
+}
+
+test("status updates restore the original archive state even if a panel cannot be fetched or created", async t => {
+    const { statusUpdated } = await import("./SubmissionFlow.js");
+    const logged = t.mock.method(console, "error", () => {});
+    for (const archived of [true, false]) {
+        for (const missingId of [false, true]) {
+            const { thread, cfg, sub, events } = threadFixture(archived);
+            if (missingId) cfg.deleteConfig(C.STATUS_MESSAGE_ID);
+            thread.messages.fetch = async () => { throw new Error("offline"); };
+            await statusUpdated(sub);
+            assert.deepEqual(events, archived ? ["opened", "closed"] : []);
+            assert.equal(thread.archived, archived);
+        }
+    }
+    assert.equal(logged.mock.callCount(), 4);
+});
+
+test("reading the checklist and private draft does not reopen a discussion", async () => {
+    const { StarterEmbed } = await import("../embed/StarterEmbed.js");
+    const { RevisionEmbed } = await import("../embed/RevisionEmbed.js");
+    const { sub, events } = threadFixture();
+    await StarterEmbed.create(sub);
+    await RevisionEmbed.render(sub, { records: {}, styles: {}, references: [] } as unknown as import("./Revision.js").Revision);
+    assert.deepEqual(events, []);
+});
+
+test("the thread stays open until subscriber work finishes and unknown contacts do not produce a broken mention", async () => {
+    const { statusUpdated } = await import("./SubmissionFlow.js");
+    const { sub, cfg, thread, holder, events } = threadFixture();
+    cfg.setConfig(C.ARCHIVE_CHANNEL_ID, "archive");
+    cfg.setConfig(C.IMAGES, []);
+    cfg.setConfig(C.ATTACHMENTS, []);
+    cfg.setConfig(C.TAGS, []);
+    cfg.setConfig(C.AUTHORS, []);
+    Object.assign(sub, { getRevisionsManager: () => ({ getCurrentRevision: () => ({ id: "draft" }), getRevisionById: async () => null }) });
+    Object.assign(holder, {
+        getUserSubscriptionManager: () => ({ getSubscribersForChannel: async () => {
+            await new Promise(resolve => setImmediate(resolve));
+            events.push("subscribers");
+            return [];
+        } }),
+    });
+    Object.assign(thread, { send: async ({ content }: { content: string }) => events.push(content) });
+    await statusUpdated(sub);
+    assert.deepEqual(events, ["opened", "edited", "Your draft is ready to publish.", "subscribers", "closed"]);
 });
