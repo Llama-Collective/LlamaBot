@@ -282,13 +282,15 @@ Start with **/review brief** for an overview of your archive and current work. U
 **/review queue** to open the private queue. The shared board keeps its first message in
 the staff channel. Reviews appear oldest first, up to four per message. Each
 card shows the selected preview, designer, tags and file details when available.
-Open the title to visit the thread or go directly to **Draft** or **Checklist**.
-A bold age marks a wait of a week or more. **Open queue** lists every page. **My reviews** includes assignments waiting on authors, and **Workload**
-shows who has room to take a review. These controls depend on the enabled features.
-For a single submission use **Assign editor** or **Manage editor** directly on
-the card. With several cards, choose the submission from the menu on that page.
-The private picker shows eligible editors and their open work. Opening it makes
-no assignment. Authors cannot claim their own submissions.
+Open the title to visit the thread, or use **Open draft** or **Checklist** below
+that review. A bold age marks a wait of a week or more. At the top, **Browse queue**
+lists every page. **Assigned to me** includes assignments waiting on authors.
+**Editor workload** shows who has room to take a review.
+
+With editor assignments enabled, press **Claim for myself** to take an unassigned
+review immediately. Authors cannot claim their own submissions. **Choose editor**
+opens a private list of eligible editors and their open work. The assignment
+changes only when you select an action from that list.
 If suggestions are waiting, choose one in the menu to check its evidence.
 **More suggestions** opens the next page for you without changing the shared board.
 
@@ -340,7 +342,9 @@ submission's **Alt text** control or `/review alt`.
 Use `/review tidy` to review up to five suggestions at a time. Choose **Apply** or
 **Dismiss** under each one. Leave anything undecided alone. You can undo a choice
 or mark the whole page, then adjust individual rows. **Save** commits the choices
-on that page. Save or clear them before switching pages.
+on that page. A private progress message shows when the work is queued, which
+change is being saved and how many have finished. Save or clear your choices
+before switching pages.
 
 Version indexing preserves the original text. Section and tag corrections go into
 the draft for the next publish. New dictionary terms still need normal dictionary

@@ -28,6 +28,7 @@ export type Section = {
     text: string;
     /** A small action immediately beside the item it affects. */
     action?: ButtonBuilder;
+    thumbnail?: { url: string; description: string };
     controls?: Controls;
     divide?: boolean;
 };
@@ -38,6 +39,7 @@ export type Page = {
     description?: string;
     tone?: Tone;
     icon?: Icon;
+    headerControls?: Controls[];
     sections?: Section[];
     footer?: string;
     controls?: Controls[];
@@ -108,9 +110,10 @@ export function sectionPages(sections: readonly Section[], perPage: number, budg
                           text,
                           divide: section.divide,
                           action: last ? section.action : undefined,
+                          thumbnail: last ? section.thumbnail : undefined,
                           controls: last ? section.controls : undefined,
                       };
-            const cost = (part.action ? 4 : 2) + (part.controls ? part.controls.components.length + 1 : 0);
+            const cost = (part.action || part.thumbnail ? 4 : 2) + (part.controls ? part.controls.components.length + 1 : 0);
             if (pages.at(-1)!.length >= perPage || used + text.length > budget || nodes + cost > MAX_COMPONENTS - 9) {
                 pages.push([]);
                 used = 0;
@@ -142,7 +145,8 @@ export async function page(model: Page, showArt = false) {
     const required =
         2 +
         (footer ? 1 : 0) +
-        sections.reduce((total, s) => total + (s.action ? 3 : 1) + rowCost(s.controls), 0) +
+        (model.headerControls ?? []).reduce((total, row) => total + rowCost(row), 0) +
+        sections.reduce((total, s) => total + (s.action || s.thumbnail ? 3 : 1) + rowCost(s.controls), 0) +
         (model.controls ?? []).reduce((total, row) => total + rowCost(row), 0);
     requireLimit(required <= MAX_COMPONENTS, "This page has too many controls. Choose a smaller group.");
     const art = model.icon && showArt && required + 2 <= MAX_COMPONENTS
@@ -162,6 +166,7 @@ export async function page(model: Page, showArt = false) {
                 .setThumbnailAccessory(new ThumbnailBuilder().setURL(art.url).setDescription(art.description))
         );
     } else container.addTextDisplayComponents(display(header));
+    for (const row of model.headerControls ?? []) container.addActionRowComponents(row);
 
     let left = MAX_DISPLAY_TEXT - 10 - header.length - (footer?.length ?? 0);
     const values = sections.map((section) =>
@@ -182,6 +187,9 @@ export async function page(model: Page, showArt = false) {
             container.addSectionComponents(
                 new SectionBuilder().addTextDisplayComponents(text).setButtonAccessory(section.action)
             );
+        } else if (section.thumbnail) {
+            container.addSectionComponents(new SectionBuilder().addTextDisplayComponents(text)
+                .setThumbnailAccessory(new ThumbnailBuilder().setURL(section.thumbnail.url).setDescription(section.thumbnail.description)));
         } else container.addTextDisplayComponents(text);
         if (section.controls) container.addActionRowComponents(section.controls);
     }

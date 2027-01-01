@@ -1,7 +1,10 @@
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ChannelType, RESTJSONErrorCodes } from "discord.js";
+import { ChannelType, ComponentType, MessageFlags, RESTJSONErrorCodes, type APIButtonComponentWithCustomId, type APIButtonComponentWithURL } from "discord.js";
+import { screenText } from "../testing/ScreenText.js";
+import { checkComponents } from "../ui/DiscordLimits.js";
+import { messageFlags } from "../ui/Outbound.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -97,6 +100,7 @@ function review(i: number): BoardRow {
         line: "Needs 1 more endorsement · then the author can publish",
         waitingSince: now - (i + 1) * 3_600_000,
         assignment: { id: null, since: null, seen: "new" },
+        claim: { revision: "1500000000000000099", stamp: "none:0" },
         involved: [],
         reviewed: false,
         suggestions: [],
@@ -105,42 +109,45 @@ function review(i: number): BoardRow {
 }
 const options = { assignments: true, workload: true, art: true };
 
-test("the shared board fits two waiting reviews with no repeated instructions or pings and routes straight to the real controls", async () => {
+type Board = Awaited<ReturnType<typeof boardCard>>;
+function actions(page: Board) {
+    checkComponents(page.components, "v2");
+    return page.components[0].toJSON().components.flatMap(row => row.type === ComponentType.ActionRow
+        ? [row.components.filter((button): button is APIButtonComponentWithCustomId | APIButtonComponentWithURL =>
+            button.type === ComponentType.Button && !("sku_id" in button))] : []);
+}
+
+test("all queue tools appear once above the reviews and each action names its own target", async () => {
     const result = await boardCard([review(0), review(3)], now, [], options);
-    const embed = result.embeds[0].toJSON();
-    assert.equal(embed.title, "Review board");
-    assert.equal(embed.description, "2 unassigned reviews");
-    const cards = result.embeds.slice(1).map((embed) => embed.toJSON());
-    assert.deepEqual(
-        cards.map((e) => e.title),
-        ["IS  ·  Device 3", "IS  ·  Device 0"]
-    );
-    assert.equal(cards[0].url, review(3).url);
-    assert.match(cards[0].description!, /1 endorsement left.*4h/);
-    assert.doesNotMatch(cards[0].description!, /then the author|No editor assigned|\/review/);
-    assert.equal(embed.thumbnail!.url, "attachment://llamabot-icon-board.png");
-    assert.equal(embed.thumbnail!.url, "attachment://" + result.files[0].name);
+    assert.equal(result.flags, MessageFlags.IsComponentsV2);
+    const visible = screenText(result);
+    assert.match(visible, /^## Review board\n2 unassigned reviews\n[\s\S]*Browse queue/);
+    assert.match(visible, /IS  ·  \[Device 3\].*\n.*1 endorsement left.*Waiting 4 hours/);
+    assert.ok(visible.indexOf("Device 3") < visible.indexOf("Device 0"));
+    assert.doesNotMatch(visible, /then the author|No editor assigned|\/review /);
+    assert.equal(result.files[0].name, "llamabot-icon-board.png");
+    assert.ok(JSON.stringify(result.components).includes("attachment://" + result.files[0].name));
     assert.equal(result.files.length, 1);
     assert.deepEqual(result.allowedMentions.parse, []);
-    assert.equal(result.components.length, 2);
-    const picker = JSON.parse(JSON.stringify(result.components[1])).components[0];
-    assert.equal(picker.custom_id, "rb-editors");
-    assert.deepEqual(picker.options.map((o: { value: string }) => o.value), [review(3).id, review(0).id]);
-    const row = JSON.parse(JSON.stringify(result.components[0])).components;
-    assert.deepEqual(
-        row.map((b: { label: string }) => b.label),
-        ["Open queue", "My reviews", "Workload"]
-    );
+    const [toolbar, ...rows] = actions(result);
+    assert.deepEqual(toolbar.map(b => b.label), ["Browse queue", "Assigned to me", "Editor workload"]);
     const { getButtons } = await import("../components/buttons/index.js");
-    for (const button of row) {
+    for (const button of [toolbar, ...rows].flat()) {
+        if (!("custom_id" in button)) continue;
         const { id, args } = splitCustomId(button.custom_id);
         const handler = getButtons().find((c) => c.getID() === id);
         assert.ok(handler && handler.customId.read(args) !== null);
     }
+    assert.equal(rows.length, 2);
+    for (const [i, row] of rows.entries()) {
+        const target = review(i ? 0 : 3);
+        assert.deepEqual(row.map(b => b.label), ["Open thread", "Claim for myself", "Choose editor"]);
+        assert.deepEqual(row.map(b => "custom_id" in b ? b.custom_id : "url" in b && b.url),
+            [target.url, `review-queue|claim:${target.id}/${target.claim!.revision}/none:0`, "rb-editor|" + target.id]);
+    }
     const quiet = await boardCard([], now, [], { assignments: false, workload: false, art: false });
     assert.equal(quiet.files.length, 0);
-    assert.equal(quiet.embeds[0].toJSON().thumbnail, undefined);
-    assert.equal(quiet.components[0].components.length, 1);
+    assert.equal(actions(quiet)[0].length, 1);
     assert.deepEqual(quiet.attachments, []);
 });
 
@@ -156,41 +163,99 @@ test("the board icon changes only when the queue becomes overdue or empty", asyn
     assert.equal(await icon([]), "llamabot-icon-clear.png");
 });
 
+test("four fully illustrated reviews, all four actions each and both header rows fit without cutting links", async () => {
+    const rows = Array.from({ length: 4 }, (_, i) => {
+        const row = review(i);
+        row.name = "Example [title]".repeat(50);
+        row.line = "Review".repeat(60);
+        row.preview = {
+            image: `https://cdn.discordapp.com/attachments/1234/5678/preview${i}.png`,
+            draft: row.url + "/1500000000000000010", checklist: row.url + "/1500000000000000011",
+            testing: { record: "A".repeat(22), outcomes: "Failed".repeat(100) },
+            change: { subject: "Files", at: now, url: row.url + "/1500000000000000012" },
+            designers: ["Long".repeat(100)], description: "Example".repeat(100), tags: ["Tileable"],
+        };
+        return row;
+    });
+    rows[0].suggestions = [{ kind: "tag", text: "Use the Tileable tag", id: "first", evidence: "" }];
+    const board = await boardCard(rows, now, [{ title: "Maintenance", lines: ["x".repeat(600)] }], options);
+    assert.equal(actions(board).filter(row => row.length === 4).length, 4);
+    for (const row of rows) {
+        assert.ok(screenText(board).includes(`[Files updated](<${row.preview!.change!.url}>)`));
+        assert.ok(JSON.stringify(board.components).includes(row.preview!.image!));
+    }
+    assert.ok(JSON.stringify(board.components).includes("rb-sg"));
+});
+
+test("a shrinking board retires its old continuations and leaves a V2 notice if Discord refuses deletion", async () => {
+    const { holder, config } = fixture();
+    const pages = await boardPages(Array.from({ length: 13 }, (_, i) => review(i)), now, [], options);
+    const ids = pages.map((_, i) => String(1500000000000000100n + BigInt(i)));
+    config.setConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID, ids[0]);
+    config.setConfig(GuildConfigs.REVIEW_BOARD_PAGES, { channel: "staff", board: ids[0], ids: ids.slice(1) });
+    Object.assign(holder, { getBot: () => ({ client: { user: { id: "bot" } } }) });
+    const deleted: string[] = [], edits: string[] = [];
+    const channel = { messages: {
+        edit: async () => {},
+        fetch: async (id: string) => ({
+            id, channelId: "staff", guildId: "guild", author: { id: "bot" }, pinned: id === ids[1],
+            embeds: [], components: pages[ids.indexOf(id)].components.map(c => c.toJSON()),
+            flags: { has: (flag: number) => flag === MessageFlags.IsComponentsV2 },
+            delete: async () => { if (id === ids[3]) throw new Error("unavailable"); deleted.push(id); },
+            edit: async (options: Board) => {
+                assert.equal(options.flags, MessageFlags.IsComponentsV2);
+                assert.ok(!("content" in options));
+                edits.push(screenText(options));
+            },
+        }),
+    } } as unknown as Parameters<typeof writePages>[1];
+    await writePages(holder, channel, "staff", pages.slice(0, 1));
+    assert.deepEqual(deleted, [ids[2]]);
+    assert.deepEqual(edits, ["These reviews have moved up to the main board."]);
+    assert.deepEqual(config.getConfig(GuildConfigs.REVIEW_BOARD_PAGES).ids, []);
+});
+
 test("a busy board keeps priority order, complete links, a remaining count, decisions and actionable maintenance", async () => {
     const many = Array.from({ length: 210 }, (_, i) => ({ ...review(i), name: "Example [broken] title ☀️".repeat(6) }));
     many[0].suggestions = [{ kind: "tag", text: "Use the Tileable tag", id: "first", evidence: "" }];
     const pages = await boardPages(many, now, [{ title: "Archive health", lines: ["1 reported problem"] }], options);
     const result = pages[0];
-    const body = result.embeds[0].toJSON().description!;
-    assert.ok(body.length <= 4096);
     assert.equal(pages.length, 53);
-    const urls = pages.flatMap((page) => page.embeds.map((embed) => embed.data.url).filter(Boolean));
-    assert.deepEqual(urls, many.map((row) => row.url).reverse());
-    assert.ok(pages.every((page) => page.embeds.length <= 5 && page.embeds.reduce((n, e) => n + e.length, 0) <= 6000));
-    assert.ok(pages.slice(1).every((page) => !page.files.length && page.components.length === 2));
+    const urls = pages.flatMap(page => actions(page).flatMap(row => row.flatMap(b => "url" in b ? [b.url] : [])));
+    assert.deepEqual(urls, many.map(row => row.url).reverse());
+    assert.ok(pages.slice(1).every(page => !page.files.length && !/Browse queue|Assigned to me|Editor workload/.test(screenText(page))));
     for (const page of pages) {
-        const options = JSON.parse(JSON.stringify(page.components.at(-1))).components[0].options as {label: string; value: string}[];
-        assert.ok(options.every(o => o.label.length <= 100));
-        assert.deepEqual(options.map(o => o.value),page.embeds.flatMap(e=>e.data.url ? [e.data.url.split("/").at(-1)] : []));
+        const body = JSON.stringify(page.components);
+        assert.doesNotMatch(body, /rb-editors/);
+        for (const row of actions(page)) {
+            if (row[0]?.label !== "Open thread") continue;
+            const first = row[0];
+            assert.ok("url" in first);
+            assert.ok(JSON.stringify(row).includes("rb-editor|" + first.url.split("/").at(-1)));
+        }
     }
-    assert.match(body, /Use the Tileable tag[\s\S]*1 reported problem/);
-    assert.equal(result.components.length, 3);
-    assert.ok(JSON.stringify(result.components[0]).includes(many[0].id + ":first"));
+    assert.match(screenText(result), /Use the Tileable tag[\s\S]*1 reported problem/);
+    assert.ok(JSON.stringify(result.components).includes(many[0].id + ":first"));
 });
 
 test("one board card has a direct editor button on that page, absent when assignments are off", async () => {
     const { getButtons } = await import("../components/buttons/index.js");
     const { getMenus } = await import("../components/menus/index.js");
     const single = await boardCard([review(1)], now, [], options);
-    const direct = JSON.parse(JSON.stringify(single.components[0])).components[0];
-    assert.equal(direct.custom_id, "rb-editor|" + review(1).id);
-    assert.equal(direct.label, "Assign editor");
+    const direct = actions(single)[1].at(-1)!;
+    assert.ok("custom_id" in direct && direct.custom_id === "rb-editor|" + review(1).id);
+    assert.equal(direct.label, "Choose editor");
     assert.ok(getButtons().some(c => c.getID() === "rb-editor" && "queuesTarget" in c && c.queuesTarget));
     for (const id of ["rb-editors","rb-assign"]) assert.ok(getMenus().some(c => c.getID() === id && "queuesTarget" in c && c.queuesTarget));
     const more = await boardPages([review(1),review(2),review(3),review(4),review(5)], now, [], options);
     assert.ok(JSON.stringify(more[1].components).includes("rb-editor|" + review(1).id));
     const off = await boardCard([review(1)], now, [], { ...options, assignments: false });
-    assert.doesNotMatch(JSON.stringify(off.components), /rb-editor/);
+    assert.doesNotMatch(JSON.stringify(off.components), /rb-editor|claim:|Assigned to me|workload/);
+    const assigned = review(1);
+    assigned.assignment!.id = "1500000000000000001";
+    const taken = await boardCard([assigned], now, [], options);
+    assert.doesNotMatch(screenText(taken), /Claim/);
+    assert.match(screenText(taken), /Editor <@1500000000000000001>[\s\S]*Choose editor/);
 });
 
 test("more than 25 suggestions remain reachable without adding another row to the shared board", () => {
@@ -225,14 +290,18 @@ test("continuations are reused, a missing middle shifts up, and a temporary fail
         send: async (page: (typeof pages)[number]) => {
             const id = String(1500000000000000100n + BigInt(ids.length));
             ids.push(id);
-            visible.set(id, page.embeds[0].data.title!);
+            assert.equal(messageFlags(page.flags), MessageFlags.IsComponentsV2 | MessageFlags.SuppressNotifications);
+            visible.set(id, screenText(page));
             return { id };
         },
         messages: {
             edit: async (id: string, page: (typeof pages)[number]) => {
                 if (fail) throw new Error("unavailable");
                 if (missing.has(id)) throw { code: RESTJSONErrorCodes.UnknownMessage };
-                visible.set(id, page.embeds[0].data.title!);
+                assert.equal(messageFlags(page.flags), MessageFlags.IsComponentsV2);
+                assert.ok("content" in page && page.content === null);
+                assert.ok("embeds" in page && Array.isArray(page.embeds) && !page.embeds.length);
+                visible.set(id, screenText(page));
             },
             fetch: async (id: string) => {
                 if (missing.has(id)) throw { code: RESTJSONErrorCodes.UnknownMessage };
@@ -253,8 +322,8 @@ test("continuations are reused, a missing middle shifts up, and a temporary fail
     missing.add(ids[1]);
     await writePages(holder, channel, "staff", pages);
     assert.deepEqual(config.getConfig(GuildConfigs.REVIEW_BOARD_PAGES).ids, [ids[2], ids[3]]);
-    assert.equal(visible.get(ids[2]), pages[1].embeds[0].data.title);
-    assert.equal(visible.get(ids[3]), pages[2].embeds[0].data.title);
+    assert.equal(visible.get(ids[2]), screenText(pages[1]));
+    assert.equal(visible.get(ids[3]), screenText(pages[2]));
     const remembered = new Map(visible);
     await writePages(holder, channel, "staff", pages.slice(0, 1));
     assert.deepEqual(config.getConfig(GuildConfigs.REVIEW_BOARD_PAGES).ids, []);
@@ -278,14 +347,16 @@ test("a rich review shows a safe preview, credit, context, work remaining and wo
         checklist: row.url + "/1500000000000000011",
     };
     const result = await boardCard([row], now, [], options);
-    const detail = result.embeds[1].toJSON();
-    assert.equal(detail.thumbnail?.url, image);
-    assert.match(detail.description!, /\[Crea tests\].*record\/\?r=A{22}.*1 failed · 41 passed/);
-    assert.equal(detail.url, row.url);
-    assert.match(detail.description!, /By Sol.*Tileable[\s\S]*The lamp[\s\S]*2 × 2 × 1[\s\S]*1 endorsement left/);
-    assert.match(detail.description!, /\[Draft\]\(<https:\/\/discord.com\/channels.*\[Checklist\]/);
+    const detail = screenText(result);
+    assert.ok(JSON.stringify(result.components).includes(JSON.stringify(image)));
+    assert.match(detail, /\[Crea tests\].*record\/\?r=A{22}.*1 failed · 41 passed/);
+    assert.ok(detail.includes(row.url));
+    assert.match(detail, /1 endorsement left[\s\S]*By Sol.*Tileable.*2 × 2 × 1[\s\S]*The lamp/);
+    const links = actions(result)[1];
+    assert.deepEqual(links.map(b => b.label), ["Open draft", "Checklist", "Claim for myself", "Choose editor"]);
+    assert.deepEqual(links.flatMap(b => "url" in b ? [b.url] : []), [row.preview.draft, row.preview.checklist]);
     for (const url of ["https://example.invalid/private.png", image.replace("preview", "SPOILER_preview")]) {
         row.preview.image = url;
-        assert.equal((await boardCard([row], now, [], options)).embeds[1].toJSON().thumbnail, undefined);
+        assert.doesNotMatch(JSON.stringify((await boardCard([row], now, [], options)).components), /preview\.png/);
     }
 });

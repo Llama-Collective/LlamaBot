@@ -203,16 +203,16 @@ async function main(): Promise<void> {
         const readBoard = () => boardChannel.messages.fetch({ message: config.getConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID), force: true });
         const board = await readBoard();
         const suggestionValue = `${thread.id}:${suggestion?.id}`;
-        const hasSuggestion = (message: Message) => message.components.some(row => 'components' in row && row.components.some(component =>
-            'options' in component && component.options.some(option => option.value === suggestionValue)));
-        const boardDescription = board.embeds[0]?.description ?? '';
+        const { screenText } = await import("../testing/ScreenText.js");
+        const hasSuggestion = (message: Message) => JSON.stringify(message.components).includes(JSON.stringify(suggestionValue));
+        const boardDescription = screenText(board.components);
         check('the board lists the suggestion, with a menu to decide it', boardDescription.includes(proposal) && hasSuggestion(board), board.id);
         const problem = suggestion ? await submission.run(() => decideSuggestion(submission, suggestion.id, true, botId)) : 'no suggestion';
         check('accepting the suggestion records the decision', problem === null && sconfig.getConfig(SubmissionConfigs.STAFF_SUGGESTIONS).some(entry => entry.id === suggestion?.id && entry.state === 'accepted'), problem ?? '');
         await refreshBoard(holder, boardChannelId);
         const refreshed = await readBoard();
         check('the board was edited in place', refreshed.id === board.id, `${board.id} → ${refreshed.id}`);
-        check('the board removed the decided suggestion from the text and menu', !(refreshed.embeds[0]?.description ?? '').includes(proposal) && !hasSuggestion(refreshed), suggestionValue);
+        check('the board removed the decided suggestion from the text and menu', !screenText(refreshed.components).includes(proposal) && !hasSuggestion(refreshed), suggestionValue);
         const digest = await digestText(holder, rows, Date.now());
         check('the digest has its numbers', digest.startsWith('**Weekly staff digest') && digest.includes('Endorsement backlog') && digest.includes('AI this month'), digest.split('\n').slice(0, 2).join(' / '));
 
@@ -313,7 +313,7 @@ async function main(): Promise<void> {
         const healthBoard = await readBoard();
         const hasReports = (text: string) => text.includes('Archive health') && text.includes('reported problem');
         check('the report appears on the same board and in the digest', healthBoard.id === board.id &&
-            hasReports(healthBoard.embeds[0]?.description ?? '') && hasReports(await digestText(holder, [], Date.now())));
+            hasReports(screenText(healthBoard.components)) && hasReports(await digestText(holder, [], Date.now())));
 
         // L10: the same two production steps in preview, so a synthetic finding never becomes a real guide or digest.
         const storedGuides = await readGuides(holder);

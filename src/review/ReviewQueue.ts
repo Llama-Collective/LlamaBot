@@ -8,6 +8,7 @@ import type { Button } from "../interface/Button.js";
 import { isEditor, isEndorser } from "../permissions/Permissions.js";
 import { button, buttons, canIllustrate, clip, count, page, type Page } from "../ui/Design.js";
 import { isStaff } from "./BoardMessage.js";
+import { isBoardMessage } from "./BoardAssignment.js";
 import { collectRows } from "./BoardRows.js";
 import { renderBoardSections } from "./BoardSections.js";
 import { claimReview } from "./QueueClaims.js";
@@ -26,6 +27,13 @@ const PER_PAGE = 7;
 
 export function queueShortcut(filter: BoardFilter, label: string, style?: ButtonStyle) {
     return button(queue.write(`page:${filter}:1:`), label, style);
+}
+
+/** Pin a voluntary claim to the exact unassigned draft shown when the button was drawn. */
+export function claimButton(row: BoardRow, shared = false) {
+    if (!row.claim || row.assignment?.id !== null) return;
+    return button(queue.write(`claim:${row.id}/${row.claim.revision}/${row.claim.stamp}`),
+        shared ? "Claim for myself" : "Claim", shared ? ButtonStyle.Primary : ButtonStyle.Secondary);
 }
 
 export function queuePage(
@@ -81,10 +89,7 @@ export function queuePage(
                 return {
                     text: `**[${name}](<${row.url}>)**\n${next}` + (meta || hint ? `\n-# ${meta}${hint}` : ""),
                     divide: true,
-                    action:
-                        row.claim && row.assignment?.id === null && canClaim(row)
-                            ? button(queue.write(`claim:${row.id}/${row.claim.revision}/${row.claim.stamp}`), "Claim")
-                            : undefined,
+                    action: canClaim(row) ? claimButton(row) : undefined,
                 };
             }),
             ...(extra.length
@@ -140,6 +145,9 @@ export class ReviewQueueButton implements Button<string> {
                 !isEditor(interaction, holder)
             ) {
                 return answerEphemeral(interaction, "Only current editors can claim reviews.");
+            }
+            if (!interaction.message.flags.has(MessageFlags.Ephemeral) && !isBoardMessage(holder, interaction)) {
+                return answerEphemeral(interaction, "Open the latest review board or use /review queue to claim a draft.");
             }
             await beginTool(interaction);
             const text = await claimReview(holder, interaction.user.id, action.slice(6));

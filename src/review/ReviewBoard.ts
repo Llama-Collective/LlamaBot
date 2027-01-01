@@ -7,7 +7,7 @@ import { assignmentLine, type AssignmentView } from "./AssignmentRules.js";
  * The staff review board's content (plan §11.6.2, decisions 29, 74; flag reviewBoard), pure: from one row per open
  * submission to the board's text, the `/review queue` filters and the weekly digest's numbers. Every submission whose
  * turn is not the author's is listed, oldest wait first; one waiting 7 days or more is stuck and shown at the top.
- * Nothing here pings anyone: the board is an embed in a staff channel, and mentions in embeds never notify.
+ * The board sends these mentions with notifications disabled.
  */
 
 export const STUCK_MS = 7 * 86_400_000;

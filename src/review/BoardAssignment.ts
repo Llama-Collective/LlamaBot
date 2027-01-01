@@ -16,8 +16,7 @@ const choose = one("rb-assign");
 const unavailable = "This review is no longer available here. Open the latest board or use /review queue.";
 type Press = ButtonInteraction | AnySelectMenuInteraction;
 
-/** Public controls can open a private choice only. The subsequent selection is bound to one
- * submission, assignment and edit, and goes through the same serialized changes as /review. */
+/** Board actions require a current staff channel and an active board. */
 function onBoard(holder: GuildHolder, interaction: Press) {
     const cfg = holder.getConfigManager();
     return interaction.guildId === holder.getGuildId() && !!cfg.getConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID)
@@ -34,14 +33,16 @@ async function target(holder: GuildHolder, interaction: Press, id: string) {
     return found?.submission.getId() === id ? found : null;
 }
 
-async function openReview(holder: GuildHolder, interaction: Press, id: string) {
+export function isBoardMessage(holder: GuildHolder, interaction: Press) {
     const cfg = holder.getConfigManager();
     const first = cfg.getConfig(GuildConfigs.REVIEW_BOARD_MESSAGE_ID);
     const pages = cfg.getConfig(GuildConfigs.REVIEW_BOARD_PAGES);
-    if (!onBoard(holder, interaction) || !first ||
-        (interaction.message.id !== first && !(pages.board === first && pages.channel === interaction.channelId && pages.ids.includes(interaction.message.id)))) {
-        return answerEphemeral(interaction, unavailable);
-    }
+    return onBoard(holder, interaction) && (interaction.message.id === first ||
+        (pages.board === first && pages.channel === interaction.channelId && pages.ids.includes(interaction.message.id)));
+}
+
+async function openReview(holder: GuildHolder, interaction: Press, id: string) {
+    if (!isBoardMessage(holder, interaction)) return answerEphemeral(interaction, unavailable);
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const review = await target(holder, interaction, id);
     if (review && ["editor", "reviewers"].includes((await submissionTurn(review.submission)).turn)) {
@@ -57,7 +58,7 @@ export class BoardAssignButton implements Button<string> {
     readonly customId = one("rb-editor");
     getID() { return this.customId.id; }
     getBuilder(row: BoardRow) {
-        return button(this.customId.write(row.id), row.assignment?.id ? "Manage editor" : "Assign editor");
+        return button(this.customId.write(row.id), "Choose editor");
     }
     execute(holder: GuildHolder, interaction: ButtonInteraction, id: string) {
         return openReview(holder, interaction, id);

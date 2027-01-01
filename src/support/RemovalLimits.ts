@@ -1,7 +1,7 @@
 import { editMessage } from "../ui/Outbound.js";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { Message } from "discord.js";
+import { MessageFlags, TextDisplayBuilder, type Message } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { managedDirectory } from "../utils/SafePath.js";
 import { writeFileAtomic } from "../utils/AtomicFile.js";
@@ -106,5 +106,8 @@ export async function retireOutput(holder: GuildHolder, message: Message, text: 
     } catch (error) {
         if ((error as { code?: number })?.code === 10008) return; // already gone
     }
-    await editMessage(message, { content: text, embeds: [], components: [], attachments: [], allowedMentions: { parse: [] } });
+    const replacement = message.flags?.has(MessageFlags.IsComponentsV2)
+        ? { flags: MessageFlags.IsComponentsV2 as const, components: [new TextDisplayBuilder().setContent(text)] }
+        : { content: text, embeds: [], components: [] };
+    await editMessage(message, { ...replacement, attachments: [], allowedMentions: { parse: [] } });
 }

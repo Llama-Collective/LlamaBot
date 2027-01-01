@@ -1,8 +1,8 @@
-import { EmbedBuilder, escapeMarkdown } from "discord.js";
+import { ButtonBuilder, ButtonStyle, escapeMarkdown } from "discord.js";
 import type { Attachment } from "../submissions/Attachment.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
-import { clip, color, count } from "../ui/Design.js";
+import { clip, count } from "../ui/Design.js";
 import { getAuthorName } from "../utils/AuthorUtils.js";
 import { submissionPreview, previewImage, isPreview } from "../crea/PreviewImage.js";
 import { currentCounts, outcomeLine, recordLink } from "../crea/FindingOverview.js";
@@ -53,46 +53,46 @@ export function reviewPreview(submission: Submission, snapshot: TurnSnapshot): B
     };
 }
 
-/** One small embed per review. The native title opens the thread and the two links skip to the actual work. */
-export function reviewEmbed(row: BoardRow, now: number): EmbedBuilder {
+/** Reserve complete links and status lines before spending the remaining space on an excerpt. */
+export function reviewCard(row: BoardRow, now: number) {
     const preview = row.preview ?? {};
-    const stuck = isStuck(row, now);
-    const title = clip(row.name.replace(/\s+/g, " ").trim() || "Untitled", 100);
+    const title = text(row.name.replace(/[<>\[\]\\]/g, " "), 96).replace(/\\+$/, "") || "Untitled";
     const category = row.category && /^[\w-]{1,12}$/.test(row.category) ? row.category + "  ·  " : "";
-    const embed = new EmbedBuilder()
-        .setTitle(category + title)
-        .setColor(stuck || row.turn === "editor" ? color.waiting : row.assignment?.id ? color.blue : color.teal);
-    if (postUrl.test(row.url)) embed.setURL(row.url);
-    const photo = isPreview(preview.image) ? preview.image : previewImage(preview.image);
-    if (photo) embed.setThumbnail(photo);
-    const designers = preview.designers?.length ? "By " + text(preview.designers.join(", "), 72) : "";
-    const tags = preview.tags?.length ? text(preview.tags.join("  ·  "), 72) : "";
-    const who = [designers, tags].filter(Boolean).join("  ·  ");
-    const summary = preview.description && text(preview.description, 145);
-    const age = waited(row.waitingSince, now)
-        .replace(/ hours?$/, "h")
-        .replace(/ days?$/, "d");
-    const need = text(reviewNeed(row), 85);
+    const heading = "### " + category + (postUrl.test(row.url) ? `[${title}](<${row.url}>)` : title);
+    const age = waited(row.waitingSince, now);
     const progress = [
-        need && "**" + need + "**",
-        age && (stuck ? `**${age}**` : age),
+        "**" + (text(reviewNeed(row), 80) || "Needs review") + "**",
+        age && (age === "just now" ? "Just added" : isStuck(row, now) ? `**Waiting ${age}**` : `Waiting ${age}`),
+        row.assignment?.id && `Editor <@${row.assignment.id}>`,
         row.assignment?.seen === "changed" && "Needs another look",
-    ]
-        .filter(Boolean)
-        .join("  ·  ");
-    const editor = row.assignment?.id ? `Editor <@${row.assignment.id}>` : "";
-    const links = [
-        preview.draft && postUrl.test(preview.draft) && `[Draft](<${preview.draft}>)`,
-        preview.checklist && postUrl.test(preview.checklist) && `[Checklist](<${preview.checklist}>)`,
-    ]
-        .filter(Boolean)
-        .join("  ·  ");
+    ].filter(Boolean).join("  ·  ");
     const testing = preview.testing && /^[\w-]{22}$/.test(preview.testing.record)
-        ? "[Crea tests](<" + recordLink(preview.testing.record) + ">)  ·  " + text(preview.testing.outcomes, 145) : "";
-    const details = [who, summary, preview.files && clip(preview.files, 110), testing].filter(Boolean).join("\n");
+        ? "[Crea tests](<" + recordLink(preview.testing.record) + ">)  ·  " + text(preview.testing.outcomes, 90) : "";
     const change = preview.change;
     const label = change && text(change.subject, 24) + " updated";
     const recent = change && `${change.url && postUrl.test(change.url) ? `[${label}](<${change.url}>)` : label} <t:${Math.floor(change.at / 1000)}:R>`;
-    const actions = [progress, recent, [editor, links].filter(Boolean).join("  ·  ")].filter(Boolean).join("\n");
-    return embed.setDescription([details, actions].filter(Boolean).join("\n\n") || "Needs review");
+    const lines = [heading, progress, recent, testing].filter(Boolean);
+    const details = [
+        preview.designers?.length && "By " + text(preview.designers.join(", "), 72),
+        preview.tags?.length && text(preview.tags.join("  ·  "), 72),
+        preview.files && text(preview.files, 110),
+    ].filter(Boolean).join("  ·  ");
+    // Four reviews and up to 1,000 characters of board summary share one Discord message.
+    const left = 725 - lines.join("\n").length;
+    if (details && left >= 24) lines.push("-# " + clip(details, left - 4));
+    const room = 725 - lines.join("\n").length;
+    if (preview.description && room >= 30) lines.push(text(preview.description, Math.min(145, room - 1)));
+    const photo = isPreview(preview.image) ? preview.image : previewImage(preview.image);
+    const links: ButtonBuilder[] = [];
+    const link = (label: string, url?: string) => {
+        if (url && postUrl.test(url)) links.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel(label).setURL(url));
+    };
+    link("Open draft", preview.draft);
+    link("Checklist", preview.checklist);
+    if (!links.length) link("Open thread", row.url);
+    return {
+        text: lines.join("\n"),
+        thumbnail: photo ? { url: photo, description: `Preview of ${title}` } : undefined,
+        links,
+    };
 }

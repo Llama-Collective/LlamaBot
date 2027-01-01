@@ -20,6 +20,7 @@ const { EditorButton, EditorMenu } = await import("../review/AssignmentControls.
 const { QueueClaimMenu, claimControls, workloads } = await import("../review/QueueClaims.js");
 const { collectRows } = await import("../review/BoardRows.js");
 const { BoardAssignButton, BoardSelectReview, BoardSelectEditor } = await import("../review/BoardAssignment.js");
+const { claimButton, ReviewQueueButton } = await import("../review/ReviewQueue.js");
 
 function fixture() {
     const holder = fakeGuild(["panel", "reviewBoard", "editorAssignments"]);
@@ -142,6 +143,37 @@ test("the public board picks a review, privately offers eligible editors and com
     assert.match((await click(page, command)).content, /assignment changed/);
     assert.equal(item.fields.getConfig(SubmissionConfigs.EDITOR_HISTORY).length, 1);
     assert.equal((await click(first)).components.length, 0);
+});
+
+test("one-click board claims are private, reject stale or ineligible presses and serialize competing clicks", async () => {
+    const { first, page, thread, author, candidate, item, holder, members } = boardFixture();
+    const row = (await collectRows(holder)).rows[0];
+    const control = claimButton(row, true)!.toJSON();
+    assert.ok("custom_id" in control);
+    const action = control.custom_id.split("|")[1];
+    const click = async (actor: string, message: string) => {
+        let reply = "";
+        const receive = async (payload: { content: string }) => { reply = payload.content; };
+        await new ReviewQueueButton().execute(holder, {
+            user: { id: actor }, member: members.get(actor), guildId: holder.getGuildId(), inCachedGuild: () => true,
+            channelId: holder.getConfigManager().getConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID),
+            message: { id: message, flags: { has: () => false } },
+            deferReply: async (r: { flags: number }) => { assert.equal(r.flags, MessageFlags.Ephemeral); },
+            reply: receive, editReply: receive,
+        } as never, action);
+        return reply;
+    };
+    assert.match(await click(candidate, thread), /latest review board/);
+    assert.match(await click(author, first), /cannot claim/);
+    item.revision.id += "1";
+    assert.match(await click(candidate, first), /draft or its assignment changed/);
+    item.revision.id = row.claim!.revision;
+    const second = "1500000000000000098";
+    members.set(second, { ...members.get(candidate)!, id: second });
+    const responses = await Promise.all([click(candidate, page), click(second, page)]);
+    assert.ok(responses.some(text => text.includes("assignment changed")));
+    assert.equal(item.owner(), candidate);
+    assert.equal(item.fields.getConfig(SubmissionConfigs.EDITOR_HISTORY).length, 1);
 });
 
 test("board choices recheck access, draft, author, workload and board page before changing a review", async () => {

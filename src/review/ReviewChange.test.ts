@@ -13,7 +13,7 @@ import type { Candidate } from "../submissions/SubmissionState.js";
 import type { BoardRow } from "./ReviewBoard.js";
 import type { TurnSnapshot } from "./TurnState.js";
 import { assignmentView } from "./AssignmentRules.js";
-import { reviewEmbed, reviewPreview } from "./ReviewPreview.js";
+import { reviewCard, reviewPreview } from "./ReviewPreview.js";
 import { changeLine, lastReviewChange, prepareReviewEdit } from "./ReviewChange.js";
 
 const { PanelSinceButton } = await import("../components/buttons/PanelSinceButton.js");
@@ -189,12 +189,12 @@ test("a confirmed older upload is new to a reviewer at adoption, even when the d
     const seen = () => assignmentView(by, [], cfg.getConfig(C.LAST_LOOKED), "current", change.at).seen;
     assert.equal(seen(), "changed");
     const preview = reviewPreview(sub, { currentRevision: { at: 10 }, reviewChange: { ...change, messageId } } as TurnSnapshot);
-    const embed = reviewEmbed(
+    const card = reviewCard(
         { preview, name: "Demo", line: "Needs review", turn: "reviewers", waitingSince: 10 } as BoardRow,
         150
     );
     assert.ok(
-        embed.data.description!.includes(
+        card.text.includes(
             `[Files updated](<https://discord.com/channels/${holder.getGuildId()}/${room}/${messageId}>)`
         )
     );

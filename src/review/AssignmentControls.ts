@@ -90,7 +90,7 @@ export async function showEditors(holder: GuildHolder, interaction: ToolInteract
                 lines.push("\nYou can volunteer while assignments are paused.");
         }
     }
-    const embed = card(current ? "Manage editor" : "Assign editor", "blue", lines.join("\n"));
+    const embed = card(current ? "Change editor" : "Choose an editor", "blue", lines.join("\n"));
     await interaction.editReply({ ...await illustrate(embed, "assignment", canIllustrate(interaction.appPermissions)), components });
 }
 
@@ -111,14 +111,15 @@ export class EditorMenu implements Menu<string> {
     getID() { return this.customId.id; }
 
     getBuilder(stamp: string, current: string, candidates: readonly EditorCandidate[], mayClaim: boolean) {
-        const menu = new StringSelectMenuBuilder().setCustomId(this.customId.write(stamp)).setPlaceholder("Manage this review…");
+        const menu = new StringSelectMenuBuilder().setCustomId(this.customId.write(stamp))
+            .setPlaceholder(current ? "Hand off or release this review" : mayClaim ? "Claim this review or assign an editor" : "Select an editor to assign");
         if (!current && mayClaim) menu.addOptions({ label: "Claim this review", value: "claim" });
         if (current) menu.addOptions({ label: "Return to the unassigned queue", value: "release" });
         if (current && candidates.length) menu.addOptions({ label: "Hand off to next available editor", value: "handoff" });
         for (const editor of candidates.slice(0, 25 - menu.options.length)) {
             const load = editor.limit === null ? String(editor.active) : `${editor.active}/${editor.limit}`;
             menu.addOptions({
-                label: `${current ? "Hand off to" : "Assign"} ${editor.name}`.slice(0, 100),
+                label: `${current ? "Hand off to" : "Assign to"} ${editor.name}`.slice(0, 100),
                 description: `${load} open${editor.interested ? " · subscribed to this category" : ""}`,
                 value: `${current ? "handoff" : "assign"}:${editor.id}`,
             });

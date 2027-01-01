@@ -1,12 +1,13 @@
-import { buttons, canIllustrate, card, clip, illustrate } from "../ui/Design.js";
-import { BoardAssignButton, BoardSelectReview } from "./BoardAssignment.js";
-import { queueShortcut } from "./ReviewQueue.js";
+import { buttons, canIllustrate, clip, page, type Controls } from "../ui/Design.js";
+import { BoardAssignButton } from "./BoardAssignment.js";
+import { claimButton, queueShortcut } from "./ReviewQueue.js";
 import { openWorkload } from "../staff/StaffHome.js";
 import {
     ActionRowBuilder,
     ButtonBuilder,
     ButtonStyle,
     ChannelType,
+    ComponentType,
     MessageFlags,
     StringSelectMenuBuilder,
     RESTJSONErrorCodes,
@@ -32,10 +33,9 @@ import { WorkQueue } from "../utils/WorkQueue.js";
 import { renderBoardSections } from "./BoardSections.js";
 import { collectRows } from "./BoardRows.js";
 import { boardRows, boardText, isStuck, type BoardRow } from "./ReviewBoard.js";
-import { reviewEmbed } from "./ReviewPreview.js";
+import { reviewCard } from "./ReviewPreview.js";
 import { previewChecks } from "../crea/PreviewImage.js";
 import { checkedEdit } from "../ui/Outbound.js";
-import { packBySize, MAX_EMBED_CHARS_PER_MESSAGE } from "./MessagePacking.js";
 import { retireOutput } from "../support/RemovalLimits.js";
 import { decideSuggestion } from "./Suggestions.js";
 
@@ -93,7 +93,7 @@ function canDecide(interaction: Interaction, holder: GuildHolder, suggestion: St
     return suggestion.kind === "move" ? isStaff(interaction, holder) : isEditor(interaction, holder) || isAdmin(interaction);
 }
 
-/** Keep the existing shared message editable by older clients and put queue actions below the summary. */
+/** One toolbar per board. A review and its controls always move together when the queue changes. */
 export async function boardPages(
     rows: readonly BoardRow[],
     now: number,
@@ -104,47 +104,38 @@ export async function boardPages(
     const pending = rows.some((row) => row.suggestions.length > 0);
     const overdue = waiting.some((row) => isStuck(row, now));
     const active = waiting.length > 0 || pending || extra.length > 0;
-    const embed = card(
-        "Review board",
-        overdue ? "waiting" : active ? "teal" : "muted",
-        boardText(rows, "all", null, now, extra, 3000, false)
-    );
-    const controls = [queueShortcut("all", "Open queue", ButtonStyle.Primary)];
-    if (options.assignments) controls.push(queueShortcut("assigned", "My reviews"));
-    if (options.assignments && options.workload) controls.push(openWorkload());
+    const toolbar = [queueShortcut("all", "Browse queue", ButtonStyle.Primary)];
+    if (options.assignments) toolbar.push(queueShortcut("assigned", "Assigned to me"));
+    if (options.assignments && options.workload) toolbar.push(openWorkload().setLabel("Editor workload"));
+    const headerControls: Controls[] = [buttons(...toolbar)];
     const menu = suggestionMenu(rows);
-    const icon = overdue ? "overdue" : active ? "board" : "clear";
-    const header = await illustrate(embed, icon, options.art);
-    const cards = waiting.map((row) => reviewEmbed(row, now));
-    // A short, consistent stack per post. Reserve the whole header and page count even on follow-on posts.
-    const groups = packBySize(
-        cards.map((card) => card.length),
-        4,
-        MAX_EMBED_CHARS_PER_MESSAGE - embed.length - 80
-    );
-    if (!groups.length) groups.push([]);
-    return groups.map((group, index) => {
-        const entries = group.map((i) => cards[i]);
-        const reviews = options.assignments ? group.map(i => waiting[i]) : [];
-        const direct = reviews.length === 1 ? [new BoardAssignButton().getBuilder(reviews[0])] : [];
-        const components = [
-            ...(index === 0 && menu ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)] : []),
-            buttons(...direct, ...controls),
-            ...(reviews.length > 1 ? [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(new BoardSelectReview().getBuilder(reviews))] : []),
-        ];
-        const embeds = index === 0 ? [embed, ...entries] : entries;
-        if (groups.length > 1) {
-            embeds[embeds.length - 1].setFooter({ text: `Review board  ·  ${index + 1} of ${groups.length}` });
-        }
-        return {
-            ...header,
-            embeds,
-            files: index === 0 ? header.files : [],
-            components,
-        };
-    });
+    if (menu) headerControls.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
+    const total = Math.max(1, Math.ceil(waiting.length / 4));
+    return Promise.all(Array.from({ length: total }, (_, index) => {
+        const start = index * 4;
+        const group = waiting.slice(start, start + 4);
+        const sections = group.map(row => {
+            const { links, ...detail } = reviewCard(row, now);
+            if (options.assignments) {
+                const claim = claimButton(row, true);
+                if (claim) links.push(claim);
+                links.push(new BoardAssignButton().getBuilder(row));
+            }
+            return { ...detail, divide: true, controls: links.length ? buttons(...links) : undefined };
+        });
+        // Four thumbnails and four full action rows take 32 components. With both header rows
+        // the first page uses all 40, so the continuation marker belongs only on later pages.
+        return page({
+            title: index ? `Reviews ${start + 1}–${start + group.length}` : "Review board",
+            description: index ? undefined : boardText(rows, "all", null, now, extra, 2500, false),
+            tone: group.some(row => isStuck(row, now)) ? "waiting" : active ? "teal" : "muted",
+            icon: overdue ? "overdue" : active ? "board" : "clear",
+            headerControls: index ? undefined : headerControls,
+            sections,
+            footer: index ? `Review board  ·  ${index + 1} of ${total}` : undefined,
+        }, !index && options.art);
+    }));
 }
-
 export async function boardCard(...args: Parameters<typeof boardPages>) {
     return (await boardPages(...args))[0];
 }
@@ -177,7 +168,7 @@ export function suggestionMenu(rows: readonly BoardRow[], request = 1): StringSe
     const suffix = pages > 1 ? `  ·  ${index}/${pages}` : "";
     const menu = new StringSelectMenuBuilder()
         .setCustomId(BoardIds.suggestions.write())
-        .setPlaceholder("Review a suggestion" + suffix);
+        .setPlaceholder("Preview a suggested change" + suffix);
     if (index > 1) menu.addOptions({ label: "Previous suggestions", value: `page:${index - 1}` });
     for (const { row, suggestion } of choices.slice((index - 1) * size, index * size)) {
         menu.addOptions({
@@ -256,13 +247,16 @@ export async function writePages(
     for (const [i, page] of pages.entries()) {
         while (current()) {
             if (!ids[i]) {
-                const posted = await Notifier.send("digest", channel, { ...page, flags: MessageFlags.SuppressNotifications });
+                const posted = await Notifier.send("digest", channel, {
+                    ...page, flags: [MessageFlags.IsComponentsV2, MessageFlags.SuppressNotifications],
+                });
                 ids.push(posted.id);
                 await save();
                 break;
             }
             try {
-                await channel.messages.edit(ids[i], await checkedEdit(page));
+                // Clear the old embed body when converting the original message in place.
+                await channel.messages.edit(ids[i], await checkedEdit({ ...page, content: null, embeds: [] }));
                 break;
             } catch (error) {
                 if ((error as { code?: number })?.code !== RESTJSONErrorCodes.UnknownMessage) throw error;
@@ -277,8 +271,10 @@ export async function writePages(
             return null;
         });
         if (!current()) return;
-        const footer = message?.embeds.at(-1)?.footer?.text;
-        if (message && message.channelId === channelId && !message.pinned && footer?.startsWith("Review board  ·  ")) {
+        const container = message?.components?.[0];
+        const last = container?.type === ComponentType.Container ? container.components.at(-1) : undefined;
+        const footer = last?.type === ComponentType.TextDisplay ? last.content : message?.embeds.at(-1)?.footer?.text;
+        if (message && message.channelId === channelId && !message.pinned && /^(?:-# )?Review board  ·  \d+ of \d+$/.test(footer ?? "")) {
             await retireOutput(holder, message, "These reviews have moved up to the main board.");
         }
         ids.pop();
