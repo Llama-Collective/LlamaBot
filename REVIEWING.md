@@ -352,7 +352,8 @@ or mark the whole page, then adjust individual rows. **Previous** and **Next**
 keep your selections. **Clear this page** leaves choices on other pages intact.
 Check the total and press **Save** once for all pages when you’re done. A private
 progress message shows when the work is queued, which change is being saved
-and how many have finished.
+and how many have finished. If the list changes while you review it, the bot
+keeps choices on unchanged suggestions and asks you to check the updated list.
 
 For version suggestions, **Edit version** lets you correct a filter before the
 final save. Section and tag corrections go into

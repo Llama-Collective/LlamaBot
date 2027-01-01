@@ -7,7 +7,7 @@ import { button, buttons, count, page, replacePage } from "../ui/Design.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
 import { readHealth, type HealthState } from "./ArchiveHealth.js";
 import { tidyText } from "./HealthRules.js";
-import { applying, BATCH_SIZE, decideTidiness, type TidyChoice, type TidyProgress } from "./Tidiness.js";
+import { applying, BATCH_SIZE, decideTidiness, LIST_CHANGED, sameSuggestions, type TidyChoice, type TidyProgress } from "./Tidiness.js";
 import { invalidVersion, readVersionFields, versionFields } from "./VersionForm.js";
 import type { VersionRange } from "./VersionRange.js";
 
@@ -35,6 +35,7 @@ export const tidyId = codec<TidyControl>("health-batch",
 type Review = {
     id: string;
     scan: string;
+    rows: string[];
     offset: number;
     revision: number;
     choices: TidyChoice[];
@@ -105,7 +106,8 @@ export async function openTidy(holder: GuildHolder, user: string, state: HealthS
     const last = Math.floor((state.pending.length - 1) / BATCH_SIZE) * BATCH_SIZE;
     offset = Math.max(0, Math.min(offset, last));
     const choices = preset ?? state.pending.map(() => "pending" as const);
-    const review: Review = { id: randomUUID(), scan: state.scan, offset, choices, revision: 0, queue: new WorkQueue() };
+    const rows = state.pending.map(item => JSON.stringify(item));
+    const review: Review = { id: randomUUID(), scan: state.scan, rows, offset, choices, revision: 0, queue: new WorkQueue() };
     const screen = await render(state, review, notice);
     holder.getBot().getTempDataStore().addEntry(key(holder, user, review.id), review, lifetime);
     return screen;
@@ -154,7 +156,7 @@ async function saveChoices(holder: GuildHolder, interaction: ButtonInteraction, 
         }).catch(() => { /* Progress is best effort. The save and its receipt still run. */ });
     };
     try {
-        return await decideTidiness(holder, interaction.user.id, review.scan, review.choices, report);
+        return await decideTidiness(holder, interaction.user.id, review.scan, review.choices, report, review.rows);
     } catch (error) {
         console.error("Could not finish archive cleanup:", error);
         return "I couldn’t confirm every change. Check the remaining suggestions before trying again.";
@@ -176,6 +178,17 @@ export function tidyVersionForm(input: Control, code: string, range: VersionRang
         .setTitle(`Edit version · ${code}`).addLabelComponents(...versionFields(range));
 }
 
+/** Rebuild the preview after a concurrent change. Never transfer a choice to a different suggestion
+ * at the same position or apply any action from the superseded message. */
+async function refreshTidy(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction, review: Review, state: HealthState) {
+    const previous = new Map(review.rows.map((row, i) => [row, review.choices[i]]));
+    const choices = state.pending.map(item => previous.get(JSON.stringify(item)) ?? "pending");
+    const kept = choices.filter(choice => choice !== "pending").length;
+    const notice = kept ? `The list changed. Kept ${count(kept, "choice")} on unchanged suggestions. Check the list before saving.` : changed;
+    await interaction.editReply(await openTidy(holder, interaction.user.id, state, review.offset, notice, choices));
+    holder.getBot().getTempDataStore().removeEntry(key(holder, interaction.user.id, review.id));
+}
+
 /** A modal stages the correction with the other choices. It must belong to this exact preview. */
 export async function tidyVersion(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction, input: Control) {
     const store = holder.getBot().getTempDataStore();
@@ -186,10 +199,15 @@ export async function tidyVersion(holder: GuildHolder, interaction: ButtonIntera
     await review.queue.run(async () => {
         const state = readHealth(holder);
         const item = state?.pending[index];
-        if (!state || state.scan !== review.scan || item?.kind !== "version" ||
-            review.revision !== input.revision || store.getEntry(handle)?.data !== review) {
+        if (!state || review.revision !== input.revision || store.getEntry(handle)?.data !== review ||
+            (!interaction.isButton() && !interaction.isFromMessage())) {
             return answerEphemeral(interaction, "That preview changed. Open Edit version again.");
         }
+        if (state.scan !== review.scan && !sameSuggestions(review.rows, state.pending)) {
+            await interaction.deferUpdate();
+            return refreshTidy(holder, interaction, review, state);
+        }
+        if (item?.kind !== "version") return answerEphemeral(interaction, "Choose a version suggestion.");
         const choice = review.choices[index];
         if (interaction.isButton()) {
             const range = typeof choice === "object" ? choice.version : item.range;
@@ -198,7 +216,6 @@ export async function tidyVersion(holder: GuildHolder, interaction: ButtonIntera
         }
         const version = readVersionFields(interaction.fields);
         if (!version) return answerEphemeral(interaction, invalidVersion);
-        if (!interaction.isFromMessage()) return answerEphemeral(interaction, "Reopen the cleanup preview.");
         await interaction.deferUpdate();
         const updated = { ...review, revision: review.revision + 1, choices: [...review.choices] };
         updated.choices[index] = { version };
@@ -226,7 +243,7 @@ export async function updateTidy(holder: GuildHolder, interaction: ButtonInterac
             await interaction.editReply(await openTidy(holder, user, snapshot, start, notice, preset));
             store.removeEntry(handle);
         };
-        if (review.scan !== state.scan) return reopen(state, offset, changed);
+        if (review.scan !== state.scan && !sameSuggestions(review.rows, state.pending)) return refreshTidy(holder, interaction, review, state);
         if (revision !== review.revision && row === undefined) {
             return answerEphemeral(interaction, "Your choices changed. Check the preview and try again.");
         }
@@ -236,7 +253,9 @@ export async function updateTidy(holder: GuildHolder, interaction: ButtonInterac
         if (action === "save") {
             if (choices.every(value => value === "pending")) return answerEphemeral(interaction, "Choose a suggestion first.");
             const result = await saveChoices(holder, interaction, review);
-            return reopen(readHealth(holder) ?? state, offset, result);
+            const latest = readHealth(holder) ?? state;
+            if (result === LIST_CHANGED) return refreshTidy(holder, interaction, review, latest);
+            return reopen(latest, offset, result);
         }
         if (row !== undefined && offset + row >= choices.length) return answerEphemeral(interaction, "That suggestion is unavailable.");
         const next = choices.map((value, i): TidyChoice => {

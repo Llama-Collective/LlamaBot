@@ -419,12 +419,58 @@ test("tidy guards private previews, changed choices, stale scans and expired but
     f.state.setConfig(HEALTH, { ...f.snapshot(), scan: "new", pending: f.snapshot().pending.slice(1) });
     await f.click(changed);
     assert.match(f.screen(), /list changed/);
-    assert.equal(f.find("Save choices").disabled, true);
+    assert.match(f.screen(), /Kept 1 choice/);
+    assert.ok(f.find("Save 1 choice") && f.find("Undo dismiss"));
     for (const entry of f.store.entries.values()) entry.expiresAt = Date.now();
     await f.click(f.find("Dismiss"));
     assert.match(f.replies.at(-1)!, /expired/);
     assert.equal(f.commits.length, 0);
     assert.deepEqual(f.snapshot().decided, []);
+});
+
+test("a rescan keeps manual versions on the same entry across pages and drops choices for changed entries", async t => {
+    const f = await tidyFixture(t, 7);
+    await f.open();
+    await f.click(f.find("Edit version"));
+    await f.submitVersion("exact", "1.20.2");
+    await f.click(f.find("Dismiss", 1));
+    const same = f.snapshot();
+    f.state.setConfig(HEALTH, { ...same, scan: "identical", pending: structuredClone(same.pending) });
+    await f.click(f.find("Next"));
+    assert.match(f.screen(), /Page 2 of 2/);
+    await f.click(f.find("Dismiss"));
+    const [version, tag, ...remaining] = same.pending;
+    f.state.setConfig(HEALTH, { ...same, scan: "different", pending: [{ ...tag, updatedAt: 11 }, ...remaining, version] });
+    await f.click(f.find("Save 3 choices"));
+    assert.match(f.screen(), /Kept 2 choices/);
+    assert.match(f.screen(), /1.20.2 only/);
+    assert.equal(f.commits.length, 0);
+    assert.equal(f.snapshot().decided.length, 0);
+    await f.click(f.find("Save 2 choices"));
+    assert.equal(f.snapshot().decided.length, 2);
+    assert.equal(f.snapshot().pending[0].code, tag.code);
+    assert.equal(f.entry.getData().versionRange?.exact, "1.20.2");
+    assert.equal(f.commits.length, 1);
+});
+
+test("a new scan while Save waits in the queue returns a refreshed preview without losing unchanged choices", async t => {
+    const f = await tidyFixture(t, 3);
+    await f.open();
+    await f.click(f.find("Dismiss", 1));
+    const release = Promise.withResolvers<void>();
+    const queue = healthQueue(f.holder).run(async () => {
+        await release.promise;
+        f.state.setConfig(HEALTH, { ...f.snapshot(), scan: "shorter", pending: f.snapshot().pending.slice(1) });
+    });
+    const saving = f.click(f.find("Save 1 choice"));
+    await new Promise(resolve => setImmediate(resolve));
+    release.resolve();
+    await Promise.all([queue, saving]);
+    assert.match(f.screen(), /Kept 1 choice/);
+    assert.ok(f.find("Undo dismiss"));
+    assert.equal(f.snapshot().decided.length, 0);
+    await f.click(f.find("Save 1 choice"));
+    assert.deepEqual(f.snapshot().pending.map(row => row.code), ["IS003"]);
 });
 
 test("an older tidy menu or batch button must be previewed before saving", async t => {

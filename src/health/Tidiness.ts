@@ -21,6 +21,13 @@ export type TidyProgress = { completed: number; failed: number } & (
     { stage: "waiting" | "saving" } | { stage: "apply" | "dismiss"; item: Tidy }
 );
 const STALE = "The entry changed. Refresh archive health before deciding.";
+export const LIST_CHANGED = "The list changed. Nothing was saved.";
+
+/** A scan can refresh unrelated issues. Match the complete suggestion, including the post revision,
+ * the wording of dictionary proposals and the order shown to the editor. */
+export function sameSuggestions(rows: readonly string[], pending: readonly Tidy[]) {
+    return rows.length === pending.length && pending.every((item, i) => JSON.stringify(item) === rows[i]);
+}
 
 async function proposeTerm(holder: GuildHolder, change: Extract<Tidy, { kind: "dictionary" }>): Promise<void> {
     const manager = holder.getDictionaryManager();
@@ -98,14 +105,15 @@ async function applyChange(holder: GuildHolder, change: Tidy, editor: string, ov
 /** Save every selected row in a single queue turn, validating the whole scan before starting. */
 export async function decideTidiness(
     holder: GuildHolder, editor: string, scan: string,
-    choices: readonly TidyChoice[], progress?: (step: TidyProgress) => void,
+    choices: readonly TidyChoice[], progress?: (step: TidyProgress) => void, preview?: readonly string[],
 ): Promise<string> {
     const queue = healthQueue(holder);
     if (queue.inFlight) progress?.({ stage: "waiting", completed: 0, failed: 0 });
     return queue.run(async () => {
         const state = holder.getBotState();
         const snapshot = state.getConfig(HEALTH);
-        if (!isFeatureOn(holder, "archiveHealth") || !snapshot || snapshot.scan !== scan) return "The list changed. Nothing was saved.";
+        if (!isFeatureOn(holder, "archiveHealth") || !snapshot ||
+            (snapshot.scan !== scan && (!preview || !sameSuggestions(preview, snapshot.pending)))) return LIST_CHANGED;
         if (choices.length !== snapshot.pending.length || snapshot.pending.some((item, i) => {
             const choice = choices[i];
             return typeof choice === "object" ? item.kind !== "version" || choice?.version?.source !== "manual"
