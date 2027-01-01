@@ -19,7 +19,7 @@ export interface SettingsStore {
 /** What setting a value may need from the guild. */
 export interface SettingContext {
     /** The guild's channel with this id, or null. */
-    fetchChannel(id: Snowflake): Promise<{ readonly id: Snowflake; readonly type: ChannelType } | null>;
+    fetchChannel(id: Snowflake): Promise<{ readonly id: Snowflake; readonly type: ChannelType; readonly parentId?: string | null } | null>;
     /** Registers the guild's slash commands again (a Crea feature decides which commands the guild gets). */
     redeployCommands(): void;
 }
@@ -252,6 +252,12 @@ function channelSetting(spec: Described & {
             if (reference === undefined || reference === "") return { ok: false, problem: spec.unreadable };
             const channel = await context.fetchChannel(reference);
             if (!channel || !spec.channelTypes.includes(channel.type)) return { ok: false, problem: spec.wrongType };
+            if (spec.config === GuildConfigs.GUIDE_FORUM_ID &&
+                (channel.id === store.getConfig(GuildConfigs.SUBMISSION_CHANNEL_ID) ||
+                 channel.id === store.getConfig(GuildConfigs.DICTIONARY_CHANNEL_ID) ||
+                 store.getConfig(GuildConfigs.ARCHIVE_CATEGORY_IDS).includes(channel.parentId ?? ""))) {
+                return { ok: false, problem: "Choose a dedicated forum outside the archive, submissions and dictionary forums." };
+            }
             store.setConfig(spec.config, channel.id);
             return { ok: true, reply: spec.confirm(channel.id), visibility: "public" };
         },
@@ -401,6 +407,15 @@ export const SETTINGS: readonly Setting[] = [
     shownWith(["testingGuides"], roleSetting({
         name: "guidemaintainerrole", label: "Guide maintainer role", config: GuildConfigs.GUIDE_MAINTAINER_ROLE_ID,
         description: "A role that maintains the testing guides with the editors (`clear` removes it)",
+    })),
+    shownWith(["testingGuides"], channelSetting({
+        name: "guideforumchannel", label: "Testing guide forum", offered: false, config: GuildConfigs.GUIDE_FORUM_ID,
+        description: "Where members propose testing checks and everyone can browse accepted guidance",
+        channelTypes: [ChannelType.GuildForum], clearable: true,
+        unreadable: "Provide a dedicated forum mention or ID.",
+        wrongType: "The testing guide forum must be a forum channel.",
+        cleared: "Cleared the testing guide forum.",
+        confirm: id => `Set the testing guide forum to <#${id}>.`,
     })),
     shownWith(["testingGuides"], channelSetting({
         name: "guidedigestchannel", label: "Guide digest channel", offered: false, config: GuildConfigs.GUIDE_DIGEST_CHANNEL_ID,

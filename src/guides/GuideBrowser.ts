@@ -1,5 +1,5 @@
 import {
-    ActionRowBuilder, MessageFlags, ModalBuilder, StringSelectMenuBuilder,
+    ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, ModalBuilder, StringSelectMenuBuilder,
     type AnySelectMenuInteraction, type ButtonInteraction, type ChatInputCommandInteraction, type ModalSubmitInteraction,
 } from "discord.js";
 import { codec } from "../components/CustomIds.js";
@@ -12,7 +12,8 @@ import { answerEphemeral } from "../interaction/Reply.js";
 import { button, buttons, card, clip, count, silent, type Controls } from "../ui/Design.js";
 import { isGuideMaintainer } from "./GuideAccess.js";
 import { acceptedGuideItems } from "./GuideCheck.js";
-import { postGuideDigest } from "./GuideDigest.js";
+import { updateGuideMessages } from "./GuideDigest.js";
+import { forumAddress } from "./GuideForum.js";
 import { categoryName, guideFields, pageId, readGuideEdits, scopeCode, scopeError, sourceCategories, type GuidePage } from "./GuideFields.js";
 import { changeGuides, readGuides } from "./GuideStore.js";
 import { kindLabels, scopeKey, scopeLabel, strengthHelp, strengthLabels, WHOLE_SERVER, type GuideItem } from "./GuideTypes.js";
@@ -47,7 +48,9 @@ export async function guidePage(holder: GuildHolder, request: GuidePage, manage 
         const limits = [item.scope.version, item.scope.tags?.join(", ")].filter(Boolean).join(" · ");
         const short = item.text.length <= 225 && !item.text.includes("\n");
         const heading = `${start + index + 1}. ${short ? item.text : kindLabels[item.kind]}`;
-        const details = [where, short && kindLabels[item.kind], `${strengthLabels[item.strength]} (${strengthHelp[item.strength].toLowerCase()})`, clip(limits, 120)];
+        const thread = forumAddress(holder, item.id);
+        const details = [where, short && kindLabels[item.kind], `${strengthLabels[item.strength]} (${strengthHelp[item.strength].toLowerCase()})`,
+            clip(limits, 120), thread && `[Discussion](<${thread}>)`];
         const value = (short ? "" : item.text + "\n") + "-# " + details.filter(Boolean).join(" · ");
         embed.addFields({ name: heading, value });
     }
@@ -58,6 +61,8 @@ export async function guidePage(holder: GuildHolder, request: GuidePage, manage 
     if (page < pages) actions.push(nav.getBuilder({ page: page + 1, category }, "Next"));
     if (category) actions.push(nav.getBuilder({ page: 1 }, "All categories"));
     if (category !== WHOLE_SERVER && shared && local) actions.push(nav.getBuilder({ page: 1, category: WHOLE_SERVER }, "Whole server only"));
+    const forum = forumAddress(holder);
+    if (forum) actions.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(forum).setLabel("Browse testing forum"));
     const components: Controls[] = actions.length ? [buttons(...actions)] : [];
     const codes = new Set(files.items.flatMap(item => item.status === "accepted" && item.scope.category ? [item.scope.category] : []));
     const choices = channels.filter(channel => codes.has(channel.code)).map(channel => ({
@@ -185,6 +190,6 @@ export class GuideUpdateModal implements Modal<EditTarget> {
         });
         const view = update && target.returnTo ? await guidePage(holder, target.returnTo, true) : {};
         await interaction.editReply({ ...view, content, allowedMentions: silent });
-        await postGuideDigest(holder, Date.now(), true).catch(error => console.error("Guide digest update failed:", error));
+        await updateGuideMessages(holder);
     }
 }

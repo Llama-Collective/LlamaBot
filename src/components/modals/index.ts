@@ -1,5 +1,6 @@
 import { GuideEditModal, GuideRejectModal } from "../../guides/GuideDigest.js";
 import { GuideUpdateModal } from "../../guides/GuideBrowser.js";
+import { ForumAcceptModal } from "../../guides/GuideForumControls.js";
 import { GuideCharterModal } from "../../commands/GuideCommand.js";
 import { AiEditModal } from "../../agent/AiEdit.js";
 import { AltTextModal } from "../../health/AltTextView.js";
@@ -33,6 +34,7 @@ export function getModals(): Modal[] {
         new PublishAddSummaryModal(),
         new GuideEditModal(),
         new GuideUpdateModal(),
+        new ForumAcceptModal(),
         new GuideRejectModal(),
         new GuideCharterModal(),
         new AiEditModal(),

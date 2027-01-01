@@ -170,4 +170,7 @@ export const GuildConfigs = {
 
     /** Where the weekly guide digest is posted (testingGuides). */
     GUIDE_DIGEST_CHANNEL_ID: new Config<Snowflake>("guideDigestChannel", ""),
+
+    /** Member proposals and accepted checks. Bot proposals stay in the separate staff channel. */
+    GUIDE_FORUM_ID: new Config<Snowflake>("guideForumChannel", ""),
 }

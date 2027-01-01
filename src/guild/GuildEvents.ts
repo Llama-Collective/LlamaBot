@@ -12,6 +12,7 @@ import { AnyThreadChannel, ChannelType, GuildAuditLogsEntry, GuildChannel, Guild
 import { markBoardDirty } from "../review/BoardMessage.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { isFeatureOn } from "../features/Features.js";
+import { guideThreadDeleted, isGuideThread, receiveGuideProposal } from "../guides/GuideForum.js";
 import { conversationRequest } from "../conversation/ConversationRules.js";
 import { forgetConversationThread, handleConversationRequest } from "../conversation/ConversationSubmission.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -107,6 +108,12 @@ export class GuildEvents {
      */
     public async handleMessage(message: Message) {
         if (message.author.bot || message.system) return; // skip bot messages
+
+        // A member's opening post is a proposal. Replies are discussion and never create another item.
+        if (message.id === message.channelId && message.channel.isThread() && isGuideThread(this.guildHolder, message.channel)) {
+            if (!await this.services.antiSpam.handleMessage(message)) await receiveGuideProposal(this.guildHolder, message);
+            return;
+        }
 
         let checkedSpam = false;
         const conversations = isFeatureOn(this.guildHolder, "conversationSubmissions");
@@ -260,6 +267,7 @@ export class GuildEvents {
     // id, guild_id, parent_id, type
     public async handleThreadDelete(thread: AnyThreadChannel) {
         this.services.antiNuke.handleThreadDelete(thread).catch(e => console.error('Error handling thread delete:', e));
+        await guideThreadDeleted(this.guildHolder, thread);
 
         // Handle message inside archived post
         if (this.isArchiveChannel(thread.parentId)) {

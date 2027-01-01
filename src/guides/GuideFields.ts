@@ -33,8 +33,8 @@ export function sourceCategories(files: GuideFiles, item: GuideItem) {
     return new Set(files.observations.filter(row => item.evidence.includes(row.id)).map(row => row.category));
 }
 
-const strengthOptions = GUIDE_STRENGTHS.map(value => ({ value, label: strengthLabels[value], description: strengthHelp[value] }));
-const kindOptions = GUIDE_KINDS.map(value => ({ value, label: kindLabels[value] }));
+export const strengthOptions = GUIDE_STRENGTHS.map(value => ({ value, label: strengthLabels[value], description: strengthHelp[value] }));
+export const kindOptions = GUIDE_KINDS.map(value => ({ value, label: kindLabels[value] }));
 
 /** Keep the scope from the card selected. The evidence category is always available alongside Whole server. */
 export function guideFields(item: GuideItem, channels: Channels, sources: ReadonlySet<string>, selected = scopeKey(item.scope)) {
@@ -58,13 +58,18 @@ export function guideFields(item: GuideItem, channels: Channels, sources: Readon
     ];
 }
 
-/** Old proposal forms lacked scope and kind. A missing field in one of those forms preserves its original value. */
-export function readGuideEdits(fields: ModalSubmitFields, channels: Channels, legacy = false) {
+export function guideInputValues(fields: ModalSubmitFields) {
     const text = fields.getTextInputValue("text").trim();
     const value = choiceValue(fields, "strength")?.toLowerCase();
     const strength = GUIDE_STRENGTHS.find(option => option === value);
     const selected = choiceValue(fields, "kind");
     const kind = GUIDE_KINDS.find(option => option === selected);
+    return { text, strength, kind };
+}
+
+/** Old proposal forms lacked scope and kind. A missing field in one of those forms preserves its original value. */
+export function readGuideEdits(fields: ModalSubmitFields, channels: Channels, legacy = false) {
+    const { text, strength, kind } = guideInputValues(fields);
     const code = scopeCode(choiceValue(fields, "scope") ?? "", channels);
     if (text.length < 10 || text.length > 500 || !strength) return;
     if ((!kind || !code) && (!legacy || fields.fields.has("kind") || fields.fields.has("scope"))) return;

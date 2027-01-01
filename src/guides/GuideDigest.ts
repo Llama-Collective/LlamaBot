@@ -12,9 +12,10 @@ import type { Button } from "../interface/Button.js";
 import type { Modal } from "../interface/Modal.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { Notifier } from "../notify/Notifier.js";
-import { isGuideMaintainer } from "./GuideAccess.js";
+import { decisionFooter, isGuideMaintainer } from "./GuideAccess.js";
 import { categoryName, guideFields, pageId, readGuideEdits, scopeCode, scopeError, sourceCategories, type GuidePage } from "./GuideFields.js";
 import { GuideBotState } from "./GuideState.js";
+import { guideForumId, guidePosts, syncGuideForum } from "./GuideForum.js";
 import { changeGuides, readGuides } from "./GuideStore.js";
 import { appliesTo, kindLabels, scopeKey, scopeLabel, strengthHelp, strengthLabels, type GuideFiles, type GuideItem } from "./GuideTypes.js";
 
@@ -95,18 +96,6 @@ export function guideReviewMessage(files: GuideFiles, item: GuideItem, footer?: 
 
 const deliveries = new WeakMap<GuildHolder, WorkQueue>();
 
-/** Discord footers are plain text. Resolve the reviewer without writing display names into the archive. */
-async function decisionFooter(holder: GuildHolder, item: GuideItem): Promise<string> {
-    if (item.status === "candidate" || item.status === "proposed") return "Expired";
-    const action = item.status === "rejected" && item.conflictWith ? "Conflict dismissed"
-        : item.status[0].toUpperCase() + item.status.slice(1);
-    const decision = item.history.findLast(event => event.action === item.status ||
-        (item.status === "accepted" && event.action === "added"));
-    if (!decision || decision.by === "agent") return action;
-    const members = holder.getGuild().members;
-    const reviewer = members.cache.get(decision.by) ?? await members.fetch(decision.by).catch(() => null);
-    return `${action} by ${reviewer?.displayName || "a guide maintainer"}`;
-}
 
 /** A retry sends only unsent items. Update old messages after a decision or expiry, even if made through /guide review. */
 export async function postGuideDigest(holder: GuildHolder, now = Date.now(), decisionsOnly = false): Promise<void> {
@@ -161,6 +150,14 @@ export async function postGuideDigest(holder: GuildHolder, now = Date.now(), dec
     });
 }
 
+/** One unavailable destination cannot block the other. Both are reconciled at startup. */
+export async function updateGuideMessages(holder: GuildHolder) {
+    await Promise.all([
+        postGuideDigest(holder, Date.now(), true).catch(error => console.error("Guide digest update failed:", error)),
+        syncGuideForum(holder).catch(error => console.error("Guide forum update failed:", error)),
+    ]);
+}
+
 async function applyDecision(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction, itemId: string,
     change: (item: GuideItem) => string, allowConflict = false): Promise<void> {
     const privateView = interaction.message?.flags.has(MessageFlags.Ephemeral);
@@ -177,7 +174,7 @@ async function applyDecision(holder: GuildHolder, interaction: ButtonInteraction
     const remaining = privateView && files.items.filter(item => reviewable(item)).length;
     const next = remaining ? [actionRow(new GuideReviewPageButton().getBuilder({ page: 1 }, `Review remaining (${remaining})`))] : [];
     await interaction.editReply({ content, components: next, embeds: [], allowedMentions: silent });
-    await postGuideDigest(holder, Date.now(), true).catch(error => console.error("Guide digest update failed:", error));
+    await updateGuideMessages(holder);
 }
 
 async function guard(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction): Promise<boolean> {
@@ -197,6 +194,9 @@ export async function guideReviewPage(holder: GuildHolder, { page, category }: G
     if (category && !code) return { content: scopeError, embeds: [], components: [], allowedMentions: silent };
     const files = await readGuides(holder);
     const pending = files.items.filter(item => reviewable(item) && (!code || appliesTo(item.scope, code)));
+    const forum = guideForumId(holder);
+    const members = forum ? Object.values(guidePosts(holder)).filter(post => post.forum === forum && !post.removed && post.status === "pending").length : 0;
+    const inbox = members ? `\n${members} member proposal${members > 1 ? "s" : ""} awaiting review in <#${forum}>.` : "";
     const nav = new GuideReviewPageButton();
     const actions = [];
     const number = Math.min(page, pending.length);
@@ -207,12 +207,12 @@ export async function guideReviewPage(holder: GuildHolder, { page, category }: G
     const filter = code ? ` · ${categoryName(code, channels)}` : "";
     const item = pending[number - 1];
     if (!item) return {
-        content: `No suggestions awaiting review${filter}. See accepted items with /guide show.`,
+        content: `No suggestions awaiting review${filter}. See accepted items with /guide show.` + inbox,
         embeds: [], components: navigation, allowedMentions: silent,
     };
     const card = guideReviewMessage(files, item, undefined, channels);
     return {
-        ...card, content: `Suggestion ${number} of ${pending.length}${filter}`,
+        ...card, content: `Suggestion ${number} of ${pending.length}${filter}` + inbox,
         components: [...card.components, ...navigation],
     };
 }

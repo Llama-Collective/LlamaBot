@@ -126,9 +126,11 @@ test("Discord offers the settings of enabled features only, keeping switches in 
     config.setConfig(GuildConfigs.BOT_FEATURES, ["panel", "reviewBoard", "editorAssignments"]);
     assert.ok(names().includes("reviewboardchannel") && names().includes("digestchannel"));
     assert.ok(!names().includes("guidedigestchannel"));
+    assert.ok(!names().includes("guideforumchannel"));
     assert.match(unknownConfigProblem(config), /reviewboardchannel/);
     config.setConfig(GuildConfigs.BOT_FEATURES, ["panel", "reviewBoard", "archiveHealth", "testingGuides", "submissionAgent"]);
     assert.ok(names().includes("guidedigestchannel") && names().includes("guidemaintainerrole") && names().includes("agentmonthlytokens"));
+    assert.ok(names().includes("guideforumchannel"));
     assert.ok(!names().includes("testingGuides") && !names().includes("reviewBoard") && !names().includes("acknowledgethanks"));
     assert.ok(names().length <= 25);
 });
@@ -184,6 +186,23 @@ test("the LLM channel takes a text channel, can be cleared, and refuses others",
     assert.equal(config.getConfig(GuildConfigs.CONVERSATIONAL_LLM_CHANNEL), TEXT_CHANNEL);
     assert.deepEqual(await llm.set(" none ", config, context()), { ok: true, reply: "Cleared the conversational LLM channel.", visibility: "public" });
     assert.equal(config.getConfig(GuildConfigs.CONVERSATIONAL_LLM_CHANNEL), "");
+});
+
+test("a guide forum cannot reuse the dictionary, a submission forum or an archive category", async () => {
+    const config = store(), forum = setting("guideforumchannel");
+    assert.equal((await forum.set(TEXT_CHANNEL, config, context())).ok, false);
+    for (const key of [GuildConfigs.DICTIONARY_CHANNEL_ID, GuildConfigs.SUBMISSION_CHANNEL_ID]) {
+        config.setConfig(key, FORUM_CHANNEL);
+        assert.equal((await forum.set(FORUM_CHANNEL, config, context())).ok, false);
+        config.setConfig(key, "");
+    }
+    config.setConfig(GuildConfigs.ARCHIVE_CATEGORY_IDS, ["archive"]);
+    assert.equal((await forum.set(FORUM_CHANNEL, config, { ...context(), fetchChannel: async id => ({
+        id, type: ChannelType.GuildForum, parentId: "archive",
+    }) })).ok, false);
+    assert.equal(config.getConfig(GuildConfigs.GUIDE_FORUM_ID), "");
+    assert.equal((await forum.set(FORUM_CHANNEL, config, context())).ok, true);
+    assert.equal(config.getConfig(GuildConfigs.GUIDE_FORUM_ID), FORUM_CHANNEL);
 });
 
 test("a Crea feature adds or removes only its name, keeps unknown names, redeploys, and answers privately", async () => {

@@ -372,6 +372,26 @@ publication also refreshes the filter.
 
 ## Testing guides
 
+### Browse and propose checks in Discord
+
+Open the testing forum from `/guide show`. Filter the forum by **Accepted** to
+find current checks, or open a check’s **Discussion** link. Each item has one
+thread. The bot keeps its approved instruction and scope up to date in that
+thread.
+
+To suggest a test, choose **New Post**. Give the test a short, searchable title
+and explain what to do and what to look for. The bot marks the thread **Pending**.
+Replies are for discussion. A guide maintainer can choose **Review & accept**
+to confirm the final wording, strength, type and scope. Leave the category
+blank for the whole server. **Reject** marks the thread **Rejected** in one
+click. The original post and discussion remain available either way.
+
+Only the accepted wording enters the guide. Later changes to a member’s
+original message do not change an accepted instruction. A maintainer can
+use **Edit guide item** on the bot’s message to update it.
+
+### Suggestions from the bot
+
 Every week, or when a maintainer runs `/guide run`, the bot looks for useful testing
 notes in accepted submissions. Sources include published test sets, feedback,
 reader reports, edit summaries, pre-review suggestions and published Crea timelines.
@@ -393,7 +413,9 @@ has three slots for specific suggestions. Pending suggestions and those
 proposed in the past week occupy slots.
 
 Editors, admins and designated guide maintainers can use the digest or
-`/guide review` to read the evidence and decide each item.
+`/guide review` to read the evidence and decide each item. Bot suggestions
+reach the member forum only after acceptance. The staff card stays in its
+original channel with the decision and evidence.
 
 - **Accept for whole server** or **Accept for** a category adds it immediately.
 - **Edit & accept** lets you change the wording, strength, scope and type.
@@ -437,8 +459,12 @@ the proposals, decisions and any existing notes in `guides/items.json`.
    This applies to new requests for endorsements. Existing unassigned submissions
    remain available for manual claims.
 5. Optional features include `archiveHealth` and `testingGuides`. Configure
-   `guidedigestchannel` for shared guide decisions. Choose a separate channel
-   to keep the decision history off the board. Use `guidemaintainerrole` to
+   `guidedigestchannel` for staff review of bot suggestions. Set
+   `guideforumchannel` to a dedicated forum outside the published archive,
+   separate from submissions and the dictionary. Let members create posts
+   and reply. Give the bot permission to read history, post, embed links and
+   manage threads. It needs Manage Channels to add missing status tags.
+   Use `guidemaintainerrole` to
    include additional maintainers, and `agentmonthlytokens` to cap model spending.
    The private guide review works without a digest channel.
 6. Enable chat requests with `/mwa setfeature feature:conversationSubmissions enabled:true`.

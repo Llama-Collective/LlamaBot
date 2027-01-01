@@ -10,6 +10,7 @@ import { StaffJobsButton } from "../../staff/JobControls.js";
 import { AnnouncementOpenButton } from "../../announce/AnnouncementButton.js";
 import { GuideAcceptButton, GuideEditButton, GuideRejectButton, GuideReviewPageButton } from "../../guides/GuideDigest.js";
 import { GuidePageButton } from "../../guides/GuideBrowser.js";
+import { ForumEditButton, ForumRejectButton, ForumReviewButton } from "../../guides/GuideForumControls.js";
 import { candidateButtons } from "../../candidates/CandidateComponents.js";
 import { PendingActionButton, PendingListButton } from "../../agent/PendingView.js";
 import { FeedbackActionButton, FeedbackListButton } from "../../agent/FeedbackView.js";
@@ -124,6 +125,9 @@ export function getButtons() {
         new EditAuthorsButton(),
         new GuideAcceptButton(),
         new GuidePageButton(),
+        new ForumReviewButton(),
+        new ForumRejectButton(),
+        new ForumEditButton(),
         new GuideReviewPageButton(),
         new GuideEditButton(),
         new GuideRejectButton(),

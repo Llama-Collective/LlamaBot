@@ -11,7 +11,7 @@ import type { GuildHolder } from "../GuildHolder.js";
 import { isGuideMaintainer } from "../guides/GuideAccess.js";
 import { runGuideAgent } from "../guides/GuideAgent.js";
 import { guidePage, openAcceptedEditor } from "../guides/GuideBrowser.js";
-import { guideReviewPage, postGuideDigest } from "../guides/GuideDigest.js";
+import { guideReviewPage, updateGuideMessages } from "../guides/GuideDigest.js";
 import { categoryName, scopeCode, scopeError } from "../guides/GuideFields.js";
 import { changeGuides, readGuides } from "../guides/GuideStore.js";
 import { GUIDE_KINDS, GUIDE_STRENGTHS, guideScope, kindLabels, scopeLabel, strengthHelp, strengthLabels, WHOLE_SERVER, type GuideItem } from "../guides/GuideTypes.js";
@@ -177,7 +177,7 @@ export class GuideCommand implements Command {
             });
         }
         await interaction.editReply({ content: outcome, allowedMentions: { parse: [] } });
-        if (sub === "retire") await postGuideDigest(guildHolder, Date.now(), true).catch(error => console.error("Guide digest update failed:", error));
+        if (sub === "retire" || sub === "add") await updateGuideMessages(guildHolder);
     }
 }
 

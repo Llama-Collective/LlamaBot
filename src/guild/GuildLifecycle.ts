@@ -3,6 +3,7 @@ import { restoreTestingPanels, watchCreaRecordsIfDue } from "../crea/CreaRecord.
 import { refreshBoardIfDue } from "../review/BoardMessage.js";
 import { staffDigestIfDue } from "../review/StaffDigest.js";
 import { guideAgentIfDue } from "../guides/GuideAgent.js";
+import { syncGuideForum } from "../guides/GuideForum.js";
 import { scanHealth } from "../health/ArchiveHealth.js";
 import { retagEverythingTask, updateMetadataTask } from "../archive/Tasks.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -97,6 +98,7 @@ export class GuildLifecycle {
             console.error("Could not check open editor assignments:", error);
         });
 
+        await syncGuideForum(this.guildHolder, true).catch(error => console.error("Could not sync the testing guide forum:", error));
         // The guide agent's weekly run, where testingGuides is on (plan §5.4).
         await guideAgentIfDue(this.guildHolder).catch(e => {
             console.error('Error running the guide agent:', e);

@@ -56,6 +56,8 @@ export type NoticeCategory =
     | "moderation"
     /** A warning in a dictionary thread that its terms duplicate another entry's. */
     | "dictionary"
+    /** Accepted checks and the status of a member's own proposal in the configured testing forum. */
+    | "guide"
     /** What a command or modal posts to the channel beyond its own reply: progress, results in parts, templates. */
     | "command-output"
     /** Threads recreated by the import tasks, posted by webhook. */
