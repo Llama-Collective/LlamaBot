@@ -233,6 +233,8 @@ export class StarterEmbed {
         else if (publishNow && submission.isPublishable()) actions.push(new PublishButton().getBuilder(false));
         if (primary && showSuggestion && pending) actions.push(pending);
         if (files?.length || images?.length) actions.push(submissionFilesButton());
+        if (testing && TestWithCreaButton.onChecklist(status, !!draft, !!record, files))
+            actions.push(new TestWithCreaButton().getBuilder());
         if (status !== Status.REJECTED) actions.push(new ReviewDetailsButton().getBuilder());
         const icon = setup && !paused ? prompts[next].icon
             : reviewing && (focus || waitingOnAuthor) ? "feedback" : appearance.icon;

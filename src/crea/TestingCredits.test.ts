@@ -51,6 +51,21 @@ function fixture() {
     return { holder, submission, cfg };
 }
 
+test("the checklist shortcut needs a draft and either a testable selection or an existing session", () => {
+    const shown = TestWithCreaButton.onChecklist;
+    const { ACCEPTED, REJECTED, RETRACTED, WAITING } = SubmissionStatus;
+    const files = (name: string, canDownload = true) => [{ name, canDownload }] as Attachment[];
+    assert.ok(!shown(WAITING, true, false, null));
+    assert.ok(!shown(WAITING, true, false, files("notes.txt")));
+    assert.ok(!shown(WAITING, true, false, files("external.schem", false)));
+    assert.ok(!shown(WAITING, false, true, files("example.litematic")));
+    assert.ok(!shown(REJECTED, true, true, files("example.litematic")));
+    assert.ok(!shown(RETRACTED, true, true, files("example.litematic")));
+    assert.ok(shown(WAITING, true, true, []));
+    for (const name of ["test.schem", "test.schematic", "test.LITEMATIC", "test.nbt", "test.json", "test.crea.zip"])
+        assert.ok(shown(ACCEPTED, true, false, files(name)), name);
+});
+
 test("credit labels distinguish an empty pool, a freeze and an unavailable balance", () => {
     assert.equal(creditLine(shared), "31.75 credits left");
     assert.equal(creditLine({ ...shared, submission: 200 }), "200 credits left");

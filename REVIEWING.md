@@ -255,10 +255,12 @@ from Discord and drop it into Crea. Published entries have an **Open in Crea** l
 to the archive copy. Review saved sessions for private material before sharing them.
 The entire download goes into the archive.
 
-## Test with Crea
+## Test in Crea
 
-Testing is optional. Choose **More → Optional testing → Test with Crea** and open
-your personal link yourself. Keep it private. The credit line shows how much AI
+Testing is optional. Choose **Test in Crea** on the checklist once a draft
+has a testable file or a shared test. You can also open **More → Optional testing**
+to start from an empty session. Keep your personal link private.
+The credit line shows how much AI
 credit remains for this submission. A manual test does not require an AI request.
 
 Your work joins the submission’s shared testing record under your Discord name.

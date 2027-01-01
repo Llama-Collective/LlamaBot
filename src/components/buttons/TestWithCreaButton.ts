@@ -5,6 +5,8 @@ import { Button } from "../../interface/Button.js";
 import { replyEphemeral } from "../../utils/Util.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../../submissions/SubmissionStatus.js";
+import type { Attachment } from "../../submissions/Attachment.js";
+import { isAttachmentLitematic, isAttachmentSchematic } from "../../utils/attachments/AttachmentKinds.js";
 import { prepareTestingFolder } from "../../crea/TestingFolder.js";
 import { GRANT_LIFETIME_S, signGrant } from "../../crea/CreaGrant.js";
 import { cachedTestingCredits, creditLine, refreshTestingCredits, testingEnabled } from "../../crea/TestingCredits.js";
@@ -17,7 +19,7 @@ import { CustomIds } from "../CustomIds.js";
 export function testingPage(url: string, expires: number, balance?: string): Page {
     const compact = url.length <= 512;
     return {
-        title: "Test with Crea", tone: "blue", icon: "testing",
+        title: "Test in Crea", tone: "blue", icon: "testing",
         description: "Testing is optional. This shared session is public under your Discord name.",
         footer: balance,
         sections: [{ label: "Personal link", text: `Only use this link yourself. It expires <t:${expires}:R>.` +
@@ -43,13 +45,23 @@ export class TestWithCreaButton implements Button {
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
             .setCustomId(this.customId.write())
-            .setLabel("Test with Crea")
+            .setLabel("Test in Crea")
             .setStyle(ButtonStyle.Secondary);
     }
 
     /** Whether Post tools offers testing: the archive turned the feature on and this bot can sign grants. */
     static shown(guildHolder: GuildHolder): boolean {
         return testingEnabled(guildHolder);
+    }
+
+    /** The public shortcut is for reopening a test or starting with a selected simulation input.
+     * The private tools also let eligible people start from an empty session. */
+    static onChecklist(status: SubmissionStatus, draft: boolean, record: boolean, files: readonly Attachment[] | null): boolean {
+        return draft && status !== SubmissionStatus.REJECTED && status !== SubmissionStatus.RETRACTED &&
+            (record || !!files?.some(file => (file.canDownload || file.path) && (
+                isAttachmentLitematic(file) || isAttachmentSchematic(file) || /\.(?:json|crea\.zip)$/i.test(file.name) ||
+                file.creaSessions?.length || file.wdl || file.wdls?.length
+            )));
     }
 
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {

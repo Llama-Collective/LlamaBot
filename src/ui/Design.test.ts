@@ -59,7 +59,7 @@ test("linked feedback follows the file checklist, draft link and any review deta
     assert.match(text, /Reviewers.*Check the lamp.*\/100000000000000117>/);
     assert.match(text, /More → Review → Feedback$/);
     assert.doesNotMatch(text, /Where is the schematic|100000000000000118|1 open question/);
-    assert.deepEqual(controls(status), ["p-files|open", "p-more"]);
+    assert.deepEqual(controls(status), ["p-files|open", "test-with-crea-button", "p-more"]);
     assert.match(samples["Submission draft"].embeds![0].thumbnail!.url, /preview\.png$/);
     assert.deepEqual(controls(samples["Suggested edit"]), ["staff-tool|confirm:example", "staff-tool|cancel:example"]);
 });
@@ -74,7 +74,7 @@ test("selected uploads appear once and undecided uploads have their own question
     assert.match(text, /2×2×1.*26\.4\.1/);
     assert.match(text, /Light · 1 timeline · up to tick 3/);
     assert.doesNotMatch(text, /Pre-review|No editor assigned|posted in the thread|world\.zip|notes\.zip|timeline-v2|Pending|Sol/);
-    assert.deepEqual(controls(status), ["p-files|open", "p-more"]);
+    assert.deepEqual(controls(status), ["p-files|open", "test-with-crea-button", "p-more"]);
     assert.equal(controls(samples["Upload question"]).length, 2);
     assert.match(screenText(samples["Choose files"]), /timeline-v2\.crea\.zip[\s\S]*world\.zip[\s\S]*notes\.zip/);
     assert.match(screenText(samples["Submission downloads"]), /2 × 2 × 1.*26\.4\.1/);
@@ -143,7 +143,12 @@ test("a single short prompt leads a live checklist, with completed choices, file
     assert.match(screenText(review), /timeline.crea.zip[\s\S]+up to tick 3/);
     assert.match(screenText(review), /Current draft/);
     assert.match(screenText(samples["Uploaded session"]), /Original uploads[\s\S]*1 timeline/);
-    assert.deepEqual(controls(review), ["p-files|open", "p-more"]);
+    assert.deepEqual(controls(review), ["p-files|open", "test-with-crea-button", "p-more"]);
+    assert.deepEqual(review.components[0].components!.map(item => item.label), ["Open files", "Test in Crea", "More"]);
+    for (const state of ["New submission", "Choosing attachments", "Preparing the draft"])
+        assert.ok(!controls(samples[state]).includes("test-with-crea-button"), state);
+    for (const state of ["Ready to publish", "Published", "Republishing locked", "On hold"])
+        assert.ok(controls(samples[state]).includes("test-with-crea-button"), state);
     const all = controls(samples["Post tools"]);
     for (const id of [
         "p-edit-text",
@@ -171,7 +176,7 @@ test("a single short prompt leads a live checklist, with completed choices, file
     assert.match(content.find((item) => item.accessory?.label === "Editor")?.components?.[0].content ?? "", /Review/);
     assert.ok(group("Files")?.includes("Alt text"));
     assert.ok(group("Review")?.includes("Since you looked"));
-    assert.ok(!group("Review")?.includes("Test with Crea"));
+    assert.ok(!group("Review")?.includes("Test in Crea"));
     const optional = content.find((item) => item.accessory?.custom_id === "test-with-crea-button");
     assert.equal(optional!.components![0].content, "**Optional testing**\n-# 200 credits left");
     assert.equal(samples["Submission in review"].embeds![0].footer, undefined);
@@ -180,7 +185,7 @@ test("a single short prompt leads a live checklist, with completed choices, file
     assert.match(screenText(samples["Test with Crea"]), /Testing is optional/);
     for (const sample of Object.values(samples).filter((s) => s.embeds?.some((e) => e.description?.includes("Authors")))) {
         assert.ok(sample.components.length <= 1);
-        assert.ok(controls(sample).length <= 3);
+        assert.ok(controls(sample).length <= 4);
     }
     assert.ok(controls(samples["Ready to publish"]).includes("publish-button"));
     assert.ok(!controls(samples["On hold"]).includes("publish-button"));
