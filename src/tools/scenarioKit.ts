@@ -6,7 +6,7 @@
  */
 import fs from 'fs/promises';
 import path from 'path';
-import { AttachmentBuilder, ChannelType, ForumChannel, Message, ThreadChannel } from 'discord.js';
+import { AttachmentBuilder, ChannelType, ForumChannel, Message, MessageFlags, ThreadChannel } from 'discord.js';
 import { Bot } from '../Bot.js';
 import { GuildHolder } from '../GuildHolder.js';
 import { GuildConfigs } from '../config/GuildConfigs.js';
@@ -114,7 +114,8 @@ export async function checkRetiredExample(holder: GuildHolder, id?: string) {
     }
     const starter = await thread.fetchStarterMessage({ force: true });
     const retired = thread.archived && thread.locked && !!starter &&
-        (starter.content.includes("entry was retracted") || starter.embeds.some(e => e.title === "Post retracted"));
+        (starter.content.includes("entry was retracted") ||
+            (!starter.flags.has(MessageFlags.SuppressEmbeds) && starter.embeds.some(e => e.title === "Post retracted")));
     check("a retraction retires the bot post without deleting its discussion", !!retired);
     if (retired && thread.name.startsWith("[Retracted] ")) await disposeFixture(holder, thread);
 }

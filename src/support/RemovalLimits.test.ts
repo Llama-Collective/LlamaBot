@@ -3,7 +3,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { ChatInputCommandInteraction, ForumThreadChannel, Message } from "discord.js";
+import { MessageFlags, MessageFlagsBitField, type ChatInputCommandInteraction, type ForumThreadChannel, type Message, type MessageEditOptions } from "discord.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
 import { guardedRetraction, removeMessages, RemovalDenied, MESSAGE_WINDOW, MESSAGE_LIMIT, RETRACTION_LIMIT, RETRACTION_WINDOW, retireOutput } from "./RemovalLimits.js";
 
@@ -218,6 +218,31 @@ test("deleteconvo rejects the entire selection above the cap and reads only the 
     marks.startMessageId = "11";
     await command.execute(f.holder, interaction);
     assert.deepEqual(f.deleted, Array.from({ length: 30 }, (_, i) => String(40 - i)));
+});
+
+test("retracting a starter clears embed suppression and uses text if Discord drops the notice", async () => {
+    for (const outcome of ["visible", "empty", "suppressed", "failed"]) {
+        const edits: MessageEditOptions[] = [];
+        const starter = {
+            id: "post", author: { id: "bot" },
+            async edit(options: MessageEditOptions) {
+                edits.push(options);
+                if (outcome === "failed" && edits.length === 1) throw new Error("Upload failed");
+                const flags = new MessageFlagsBitField(outcome === "suppressed" || !options.flags ? MessageFlags.SuppressEmbeds : 0);
+                return { flags, embeds: outcome === "empty" ? [] : [{ title: "Post retracted" }] };
+            },
+        };
+        const thread = {
+            id: "post", parentId: "forum", ownerId: "bot", name: "Example", client: { user: starter.author },
+            permissionsFor: () => ({ has: () => true }), fetchStarterMessage: async () => starter,
+            edit: async () => {}, setArchived: async () => {},
+        } as unknown as ForumThreadChannel;
+        await retirePost(thread, { forumId: "forum", threadId: "post", continuingMessageIds: [] } as never, "Entry retracted.");
+        assert.deepEqual(edits[0].flags, []);
+        assert.equal(edits[0].embeds?.length, 1);
+        assert.equal(edits.length, outcome === "visible" ? 1 : 2);
+        if (outcome !== "visible") assert.equal(edits[1].content, "Entry retracted.");
+    }
 });
 
 test("expanding, shrinking and retiring posts leaves member replies and the thread intact", async t => {

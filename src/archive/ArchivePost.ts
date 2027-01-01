@@ -109,8 +109,12 @@ export async function retirePost(thread: ForumThreadChannel, post: DiscordPostRe
             const design = await illustrate(card("Post retracted", "muted",
                 "This entry is no longer in the archive. You can still read the discussion below."),
                 "retracted", canIllustrate(permissions));
-            // Even a failed file upload must leave the post clearly marked.
-            await editMessage(starter, { ...design, content: "", components: [] }).catch(() => editMessage(starter, replacement));
+            // Published starters suppress previews. Discord can accept an edit but hide the entire notice
+            // if that flag is retained. Fall back to text if the response still lacks a visible embed.
+            const edited = await editMessage(starter, { ...design, content: "", components: [], flags: [] }).catch(() => null);
+            if (!edited || edited.flags.has(MessageFlags.SuppressEmbeds) || !edited.embeds.some(embed => embed.title === "Post retracted")) {
+                await editMessage(starter, replacement);
+            }
         } else await editMessage(starter, replacement);
         for (const messageId of new Set(post.continuingMessageIds)) {
             if (messageId === starter.id) continue;
