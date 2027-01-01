@@ -120,6 +120,8 @@ test("mining, charter check, delivery and concurrent approvals produce one accep
     assert.deepEqual(await first, { observations: 1, proposals: 1, incomplete: false });
     assert.equal(stages.length, 3);
     assert.equal(messages.length, 1);
+    assert.equal(JSON.parse(messages[0]).embeds[0].title, "Testing Guide Suggestion");
+    assert.match(JSON.parse(messages[0]).embeds[0].description, /IS\*\* · check · should/);
     assert.match(messages[0], /feedback reader/);
     assert.doesNotMatch(messages[0], /Invented/);
     const pending = await readGuides(holder);
@@ -146,6 +148,26 @@ test("mining, charter check, delivery and concurrent approvals produce one accep
     await runGuideAgent(holder, now + 200);
     assert.equal(stages.filter(item => item === "observations").length, 1);
     assert.equal((await readGuides(holder)).observations.length, 1);
+});
+
+test("older open suggestions get the clearer title once, in place, without another digest", async t => {
+    const f = await fixture(t);
+    await runGuideAgent(f.holder, now);
+    const state = f.state.getConfig(GuideBotState.GUIDES)!;
+    const [id] = Object.keys(state.digest);
+    const { channelId, messageId } = state.digest[id];
+    state.digest[id] = { channelId, messageId };
+    f.state.setConfig(GuideBotState.GUIDES, state);
+    await postGuideDigest(f.holder, now, true);
+    assert.equal(f.edits.length, 0);
+    await guideAgentIfDue(f.holder, now + 1);
+    await guideAgentIfDue(f.holder, now + 2);
+    assert.equal(f.messages.length, 1);
+    assert.equal(f.edits.length, 1);
+    assert.equal(JSON.parse(f.edits[0]).embeds[0].title, "Testing Guide Suggestion");
+    assert.match(f.edits[0], /gd-e/);
+    assert.equal(f.state.getConfig(GuideBotState.GUIDES)?.digest[id].messageId, messageId);
+    assert.equal(f.commits.length, 1);
 });
 
 test("editing a proposal preselects its strength and accepts the new choice with its original evidence", async t => {

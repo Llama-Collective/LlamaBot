@@ -29,11 +29,13 @@ const editId = codec<string>("gd-e", id => [id], args => args[0] ?? null);
 const rejectId = codec<string>("gd-r", id => [id], args => args[0] ?? null);
 const editModalId = codec<string>("gd-em", id => [id], args => args[0] ?? null);
 const rejectModalId = codec<string>("gd-rm", id => [id], args => args[0] ?? null);
+const DIGEST_LAYOUT = 2;
 
 function itemEmbed(item: GuideItem, evidence: string, footer?: string): EmbedBuilder {
+    const details = `**${item.scope.category}** · ${item.kind} · ${item.strength}`;
     const embed = new EmbedBuilder()
-        .setTitle(clip(`${item.kind} · ${item.strength} · ${item.scope.category}`, 256))
-        .setDescription(clip(`${item.text}\n\n**Why:** ${item.rationale}${item.newEvidence ? `\n**New since it was rejected:** ${item.newEvidence}` : ""}\n\n**Evidence:**\n${evidence}`, 4000))
+        .setTitle("Testing Guide Suggestion")
+        .setDescription(clip(`${details}\n\n${item.text}\n\n**Why:** ${item.rationale}${item.newEvidence ? `\n**New since it was rejected:** ${item.newEvidence}` : ""}\n\n**Evidence:**\n${evidence}`, 4000))
         .setColor(item.status === "accepted" ? color.ready : item.status === "rejected" ? color.warning : color.blue);
     if (footer) embed.setFooter({ text: clip(footer, 2048) });
     return embed;
@@ -99,22 +101,25 @@ export async function postGuideDigest(holder: GuildHolder, now = Date.now(), dec
             if (!isFeatureOn(holder, "testingGuides") || holder.getConfigManager().getConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID) !== channelId) return;
             const previous = read().digest[item.id];
             const open = reviewable(item, now);
-            if (open && (previous?.channelId === channel.id || decisionsOnly)) continue;
-            if (!open && previous?.channelId !== channel.id) continue;
+            const posted = previous?.channelId === channel.id;
+            if (open && (decisionsOnly || (posted && previous.layout === DIGEST_LAYOUT))) continue;
+            if (!open && !posted) continue;
             let messageId: string | undefined;
-            if (open) {
+            if (!posted) {
                 const sent = await Notifier.send("digest", channel, guideReviewMessage(files, item));
                 messageId = sent.id;
             } else {
+                // Refresh older open cards in place once, keeping their links and decision buttons.
                 const last = item.history.at(-1);
-                const label = item.status === "candidate" || item.status === "proposed" ? "Expired"
+                const label = open ? undefined : item.status === "candidate" || item.status === "proposed" ? "Expired"
                     : `${item.status}${last?.by && last.by !== "agent" ? ` by ${last.by}` : ""}`;
                 await channel.messages.edit(previous.messageId, await checkedEdit(guideReviewMessage(files, item, label))).catch(error => {
                     if (error?.code !== 10008) throw error;
                 });
+                if (open) messageId = previous.messageId;
             }
             const updated = read();
-            if (messageId) updated.digest[item.id] = { channelId: channel.id, messageId };
+            if (messageId) updated.digest[item.id] = { channelId: channel.id, messageId, layout: DIGEST_LAYOUT };
             else delete updated.digest[item.id];
             state.setConfig(GuideBotState.GUIDES, updated);
             await state.saveConfig();

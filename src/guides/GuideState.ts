@@ -6,7 +6,7 @@ export type GuideRunState = {
     /** Submission id → the revision id it was mined at. */
     mined: Record<string, string>;
     /** Item id → the digest message that shows it. */
-    digest: Record<string, { channelId: string; messageId: string }>;
+    digest: Record<string, { channelId: string; messageId: string; layout?: number }>;
 };
 
 export const GuideBotState = {
