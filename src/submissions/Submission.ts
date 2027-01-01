@@ -14,7 +14,7 @@ import { WorkQueue } from "../utils/WorkQueue.js";
 import { SubmissionAuthors } from "./SubmissionAuthors.js";
 import { SubmissionExtraction } from "./SubmissionExtraction.js";
 import { areEndorsersRequired, getRequiredEndorsementsCount, isPublishable, statusUpdated } from "./SubmissionFlow.js";
-import { SubmissionMedia } from "./SubmissionMedia.js";
+import { SubmissionMedia, type ReviewedMedia } from "./SubmissionMedia.js";
 import { sendNotificationsToSubscribers } from "./SubmissionNotifications.js";
 import { checkStatusMessage, updateTags } from "./SubmissionPanel.js";
 import { SubmissionPublishing } from "./SubmissionPublishing.js";
@@ -204,6 +204,10 @@ export class Submission {
 
     async getAttachments(): Promise<BaseAttachment[]> {
         return this.media.getAttachments();
+    }
+
+    public withReviewedMedia(files: ReviewedMedia, save: (ready: ReviewedMedia) => Promise<void>) {
+        return this.media.withReviewedMedia(files, save);
     }
 
     /**

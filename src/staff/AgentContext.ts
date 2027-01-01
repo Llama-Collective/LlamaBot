@@ -8,6 +8,7 @@ import { canRead, freshStaff, admin, mayShare } from "./Access.js";
 import { RequestError, type Task } from "./Actions.js";
 import { checkTask } from "./Operations.js";
 import { messageLinks } from "./Requests.js";
+import type { UpdateSource } from "./DraftUpdate.js";
 import { resolveTarget } from "./Target.js";
 
 export const RESTRICTED = "That source has a different audience. Ask there or use /llama ask.";
@@ -30,6 +31,7 @@ export type Memory = {
     prompt?: string;
     /** IDs in the last question that the requester supplied or the bot actually read. */
     clarification?: { sources: string[] };
+    update?: { target: string; source: UpdateSource };
     expires: number;
     scope: Scope;
     turns: { request: string; answer: string }[];
@@ -161,6 +163,7 @@ export class AgentContext {
     readonly cursors: Record<string, string>;
     /** Only IDs from the currently authorized history lookups, never the raw discussion. */
     readonly messages = new Set<string>();
+    update?: Memory["update"];
     constructor(
         readonly input: StaffInput,
         readonly member: GuildMember
@@ -215,6 +218,7 @@ export class AgentContext {
             expires: this.input.prior?.expires ?? Date.now() + STAFF_TTL,
             prompt,
             clarification: clarification ? { sources } : undefined,
+            update: this.update,
         };
     }
 }

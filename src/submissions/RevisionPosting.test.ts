@@ -283,7 +283,7 @@ test("simultaneous saves serialize, stale editing and AI proposals cannot replac
 });
 
 test("applying an approved short rewrite changes just the exact quote once in the original message", async t => {
-    const { applyWording } = await import("../staff/Operations.js");
+    const { applyEditPlan } = await import("../staff/ApplyEditPlan.js");
     const { wordingChange } = await import("../staff/Wording.js");
     const f = await fixture(t,true);
     Object.assign(f.holder,{ getSchema:()=>({properties:{description:{type:"string"}}}) });
@@ -293,8 +293,10 @@ test("applying an approved short rewrite changes just the exact quote once in th
     const draft = await edit(f.submission,null,"One. " + before + " End.");
     cfg.setConfig(SubmissionConfigs.STATUS,SubmissionStatus.NEED_ENDORSEMENT);
     Object.assign(f.submission,{ statusUpdated:async()=>{} });
-    const target = { submission:f.submission, channel:f.channel, manage:true };
-    await applyWording(target as never, {id:editor} as never, {before,after});
+    const target = { submission:f.submission, channel:f.channel, manage:true } as unknown as import("../staff/Target.js").Target;
+    const wording = { before, after };
+    const text = await wordingChange(f.submission, wording);
+    await applyEditPlan(target, {id:editor} as never, { action: "suggest", wording }, { text }, async () => target);
     const current = await f.manager.getDraft();
     assert.deepEqual(current?.records,{description:"One. " + after + " End."});
     assert.deepEqual(current?.messageIds,draft.messageIds);
@@ -307,6 +309,110 @@ test("applying an approved short rewrite changes just the exact quote once in th
     const literal=await wordingChange(f.submission,{before:"Stone",after:"$&"});
     assert.match(literal.records.description as string,/One\. \$& supports/);
 });
+
+for (const mode of ["success", "bad image", "source changed", "disk full", "access lost"]) {
+    test("one reviewed edit saves text, a credit, an upload and an image together · " + mode, async t => {
+        const { createServer } = await import("node:http");
+        const { default: sharp } = await import("sharp");
+        const { draftUpdate } = await import("../staff/DraftUpdate.js");
+        const { applyEditPlan } = await import("../staff/ApplyEditPlan.js");
+        const { AuthorType } = await import("./Author.js");
+        const { AttachmentSource } = await import("./Attachment.js");
+        const { MessageType, Collection } = await import("discord.js");
+        const f = await fixture(t, true);
+        const cfg = f.submission.getConfigManager();
+        const user = { type: AuthorType.Unknown, username: "Original designer" } as const;
+        const saved = (id: string, name: string) => ({
+            id, name, description: "", author: user, contentType: "application/octet-stream", canDownload:true, timestamp:10,
+            source: AttachmentSource.MessageAttachment, url:"https://cdn.discordapp.com/attachments/" + threadId + "/" + id + "/" + name,
+        });
+        const old = {...saved("150000000000000051","old.txt"),path:"old.txt"};
+        const image = {...saved("150000000000000052","old.png"),path:"old.png"};
+        const fileDir = f.submission.getAttachmentFolder(), imageDir = f.submission.getProcessedImagesFolder();
+        await fs.mkdir(fileDir); await fs.mkdir(imageDir);
+        await fs.writeFile(path.join(fileDir,old.path),"previous");
+        await fs.writeFile(path.join(imageDir,image.path),"previous");
+        cfg.setConfig(SubmissionConfigs.AUTHORS,[user]);
+        cfg.setConfig(SubmissionConfigs.ATTACHMENTS,[old]);
+        cfg.setConfig(SubmissionConfigs.IMAGES,[image]);
+        cfg.setConfig(SubmissionConfigs.IS_LOCKED,true);
+        const original = await edit(f.submission,null,"Original draft");
+        cfg.setConfig(SubmissionConfigs.STATUS,SubmissionStatus.ACCEPTED);
+        await f.submission.save(true);
+
+        const input = saved("150000000000000061", "next.txt");
+        const cover = {...saved("150000000000000062", "next.png"), contentType:"image/png"};
+        const upload = {
+            id:"150000000000000060", channelId:threadId, guildId:f.holder.getGuildId(), type:MessageType.Default,
+            author:{id:editor, bot:false, username:"Ada",displayAvatarURL:()=>"https://example.invalid"},
+            createdTimestamp:20, content:"Changes to the output.", messageSnapshots:new Collection(),
+            attachments:new Collection([[input.id,input],[cover.id,cover]]),
+        };
+        f.messages.set(upload.id, upload as unknown as Posted);
+        const png = await sharp({create: {width: 5, height: 7, channels: 3, background: "blue"}}).png().toBuffer();
+        let sawUnchanged = false;
+        const server = createServer((request, response) => {
+            if (request.url === "/image" && mode === "source changed") upload.attachments.delete(input.id);
+            if (request.url === "/image") {
+                sawUnchanged = cfg.getConfig(SubmissionConfigs.ATTACHMENTS)?.[0].id === old.id &&
+                    cfg.getConfig(SubmissionConfigs.IMAGES)?.[0].id === image.id &&
+                    f.manager.getCurrentRevision()?.id === original.id;
+            }
+            response.end(request.url === "/image" && mode !== "bad image" ? png : "updated");
+        });
+        await new Promise<void>(resolve => server.listen(0,"127.0.0.1",resolve));
+        t.after(()=>{ server.close(); });
+        const address = server.address();
+        assert.ok(address && typeof address === "object");
+        const post = async (_route:string, request: {body:{attachment_urls:string[]}}) => ({
+            refreshed_urls: request.body.attachment_urls.map(url=>({original:url,refreshed:
+                "http://127.0.0.1:" + address.port + (url === cover.url ? "/image" : "/file")})),
+        });
+        Object.assign(f.channel.client,{rest:{post}});
+        Object.assign(f.submission,{statusUpdated:async()=>{},checkReview:async()=>{}});
+        const target = {submission:f.submission,channel:f.channel,manage:true} as unknown as import("../staff/Target.js").Target;
+        const body = "Update the post https://discord.com/channels/" + upload.guildId + "/" + threadId + "/" + upload.id;
+        const task = {action:"suggest" as const,draftUpdate: await draftUpdate({
+            input:{holder:f.holder,body,cutoff:"150000000000000099"}, messages:new Set(),
+        } as never, target)};
+        const next = {
+            text:{base:original.id,records:{description:"Updated draft"},styles:{}},
+            authors:[user,{type:AuthorType.Unknown, username:"New designer"} as const],
+            attachments:[input],images:[cover],
+        };
+        if (mode === "disk full") t.mock.method(cfg,"saveConfigOrThrow",async()=>{throw new Error("disk full");});
+        const apply = () => applyEditPlan(target,{id:editor} as never,task,next,async()=>{
+            if (mode === "access lost") throw new Error("access lost");
+            return target;
+        });
+        if (mode === "success") assert.match(await apply(),/Applied changes/);
+        else await assert.rejects(apply, /disk full|image|source update changed|access lost/);
+        assert.ok(sawUnchanged);
+        const loaded = await f.reload();
+        const record = loaded.getConfigManager();
+        const live = await loaded.getRevisionsManager().getDraft();
+        const success = mode === "success";
+        assert.equal(record.getConfig(SubmissionConfigs.AUTHORS)?.length,success ? 2 : 1);
+        assert.equal(live?.records.description, success ? "Updated draft" : "Original draft");
+        assert.equal(live?.id === original.id, !success);
+        assert.equal(record.getConfig(SubmissionConfigs.IS_LOCKED),true);
+        assert.deepEqual(live?.messageIds, original.messageIds);
+        assert.match(f.visible(),success?/Updated draft/:/Original draft/);
+        assert.equal(f.visible().includes("New designer"),success);
+        for (const [dir,key,wanted] of [[fileDir,SubmissionConfigs.ATTACHMENTS,success ? input : old],
+            [imageDir,SubmissionConfigs.IMAGES,success ? cover : image]] as const) {
+            const [selected] = record.getConfig(key) ?? [];
+            assert.equal(selected.id,wanted.id);
+            assert.deepEqual(await fs.readdir(dir),[selected.path]);
+            assert.equal(cfg.getConfig(key)?.[0].id,wanted.id);
+            assert.equal(!!selected.hash, success);
+        }
+        assert.deepEqual(await fs.readdir(f.submission.getTempFolder()),[]);
+        assert.equal(f.submission.imagesProcessing || f.submission.attachmentsProcessing, false);
+        assert.equal(f.controls.sent, success ? 2 : 1);
+        if (success) assert.match(record.getConfig(SubmissionConfigs.REVIEW_CHANGE)!.summary,/draft text, credits, files, and images/);
+    });
+}
 
 test("pending edits show actual changed passages, with one decision after the final part and no stale Apply button", async t => {
     const { pendingPage } = await import("../agent/PendingView.js");

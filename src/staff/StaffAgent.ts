@@ -5,6 +5,8 @@ import { allFeatures, isFeatureOn } from "../features/Features.js";
 import { type AgentContext, checkScope, checkAudience, openContext, type StaffInput } from "./AgentContext.js";
 import { modelText } from "../guild/ChatText.js";
 import { messageLinks } from "./Requests.js";
+import { uploadRequest } from "./EditUploads.js";
+import { simpleUpdate } from "./DraftUpdate.js";
 import { preferenceMember } from "../preferences/Preferences.js";
 import { AgentTools, type Presentation } from "./AgentTools.js";
 import { JobStopped, withJob } from "./Jobs.js";
@@ -28,7 +30,7 @@ const instructions = [
     personal,
 ].join("\n");
 const wordingPrompt =
-    "For a sentence rewrite, inspect_submission (draft) then return wording for a clickable preview. Keep facts. For broader edits or any design update from a discussion, use propose_change (suggest), even for one list item. Cite the exact source message link in any clarification. Put the link in suggest's note on confirmation or a direct request. Never use publish to prepare an update.";
+    "For an isolated sentence rewrite, inspect_submission (draft) and return wording. Otherwise use propose_change (suggest) for any submission edit, including title, versions, credits, tags, destination, attachments and images. Prepare changes immediately. Only ask when a source or change is ambiguous. For a design update use its exact message URL in note and cite it in any clarification. The requester can apply, amend or decline. Never use publish to prepare an update.";
 
 export type AgentAnswer = { steps: readonly string[]; context: AgentContext; reply: string; clarification: boolean; presentation?: Presentation };
 
@@ -65,6 +67,12 @@ export async function askStaff(input: StaffInput): Promise<AgentAnswer | null> {
                 !input.personalOnly &&
                 isFeatureOn(holder, "submissionAgent") &&
                 (context.direct.size === 1 || (context.direct.size === 0 && inSubmission));
+            const plainUpdate = simpleUpdate(input.body) && (input.origin?.attachments?.size || recent?.items.some(item => item.files?.length));
+            if (canSuggest && inSubmission && [...context.direct].every(id => id === channel) && (uploadRequest(input.body) || plainUpdate)) {
+                const presentation = await agent.submissionEdit();
+                job.checkpoint();
+                return { steps: agent.steps, context, reply: "Review the submission changes.", clarification: false, presentation };
+            }
             const result: (z.infer<typeof answer> & Partial<z.infer<typeof draftAnswer>>) | null = await runAgent({
                 holder,
                 instructions: input.personalOnly

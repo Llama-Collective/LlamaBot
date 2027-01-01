@@ -74,6 +74,19 @@ for (const images of [false, true]) {
     });
 }
 
+test("reviewed renames and removals leave every selected path intact after a failed write", async t => {
+    const {sub, dir, saved, oldPath, stored} = await fixture(t,false);
+    const proposed = {attachments:[{...saved,name:"upgraded.txt",description:"New label"}]};
+    await assert.rejects(sub.withReviewedMedia(proposed, async ready => {
+        assert.equal(await fs.readFile(path.join(dir, ready.attachments![0].path!),"utf8"),"previous contents");
+        assert.equal(await fs.readFile(oldPath,"utf8"),"previous contents");
+        throw new Error("disk full");
+    }), /disk full/);
+    assert.deepEqual(await stored(), [saved]);
+    assert.deepEqual(await fs.readdir(dir), [saved.path]);
+    assert.equal(sub.attachmentsProcessing, false);
+});
+
 test("a saved replacement retires the old file only after its metadata is durable", async t => {
     const { sub, dir, oldPath, stored, saved, config } = await fixture(t, false);
     const replacement = file("2", "new.txt");

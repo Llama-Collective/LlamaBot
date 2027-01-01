@@ -1,9 +1,10 @@
 import { scriptedAgent } from "../testing/AgentScript.js";
 import { screenText } from "../testing/ScreenText.js";
+import { modalFields } from "../testing/ModalFields.js";
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ChannelType, Collection, MessageType, MessageFlags, PermissionsBitField, PermissionFlagsBits as P, type Message,
+import { ChannelType, Collection, MessageType, MessageFlags, PermissionsBitField, PermissionFlagsBits as P, type Message, type ModalBuilder,
     type ButtonInteraction, type MessageReplyOptions, type InteractionReplyOptions } from "discord.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -20,7 +21,7 @@ const { LlamaCommand } = await import("../commands/LlamaCommand.js");
 const { GuildEvents } = await import("../guild/GuildEvents.js");
 const { getButtons } = await import("../components/buttons/index.js");
 const { splitCustomId } = await import("../components/CustomIds.js");
-const { StaffListButton, StaffToolButton } = await import("./Assistant.js");
+const { StaffListButton, StaffToolButton, StaffAmendModal } = await import("./Assistant.js");
 
 const id = (i: number) => String(1500000000000000000n + BigInt(i));
 const guildId = id(1), actor = id(2), bot = id(3), room = id(4), thread = id(5), forum = id(6), second = id(7);
@@ -48,7 +49,8 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
     const client = { user: me };
     const state = {
         input: null as Message<true> | null, edit: id(11), allowed: true, active: true, swapped: false,
-        records: { description: "Original design" } as SubmissionRecords, failSave: false,
+        records: { description: "Original design" } as SubmissionRecords, failSave: false, media: 0,
+        modal: undefined as ModalBuilder | undefined,
         narrow:false, calls: 0, chat: 0, spam: 0, changed: 0, saved: 0, published: 0, retracted: 0, retired: 0, failMember: false,
     };
     const notifications: unknown[] = [], assignments: unknown[] = [];
@@ -61,7 +63,7 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
     const history:Message<true>[] = [];
     const channel = (key: string) => ({
         guild: {roles:{everyone:{id:"everyone"}}}, permissionOverwrites:{cache:new Collection(state.narrow && key === forum ? [["deny",{id:"everyone",type:0,allow:{bitfield:0n},deny:{bitfield:P.ViewChannel}}]] : [])},
-        isTextBased:() => key !== forum, isSendable:()=>key!==forum, guildId, id: key, name: "Secret", url: `https://discord.com/channels/${guildId}/${key}`,
+        client, isTextBased:() => key !== forum, isSendable:()=>key!==forum, guildId, id: key, name: "Private sorter notes", url: `https://discord.com/channels/${guildId}/${key}`,
         isThread: () => [thread, archivedPost].includes(key),
         type: [thread, archivedPost].includes(key) ? ChannelType.PublicThread : ChannelType.GuildText,
         parentId: key === thread ? forum : key === archivedPost ? archive : null,
@@ -89,6 +91,8 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
             getRevisionById: draft, getDraft: draft,
         }),
         areEndorsersRequired: () => false, isPublishable: () => true,
+        refreshDraft: async () => {}, checkReview: async () => {},
+        withReviewedMedia: async (files: unknown, save: (files: unknown) => Promise<void>) => { state.media++; await save(files); },
         statusUpdated: async () => { state.changed++; }, save: async (requireSuccess = false) => {
             if (state.failSave && requireSuccess) throw new Error("Could not persist the proposal");
             state.saved++;
@@ -134,13 +138,15 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
         await request(input);
         return publicMessages.at(-1)!;
     };
-    const click = async (customId: string, by = actor, override?: string) => {
+    const click = async (customId: string, by = actor, override?: string, fields?: Record<string, string | string[]>) => {
         const { id: route, args } = splitCustomId(customId);
         const list = new StaffListButton();
-        const shared = publicMessages.some(event => JSON.stringify(event).includes(customId));
+        const shared = [...publicMessages, ...publicEdits].some(event => JSON.stringify(event).includes(args[0]?.split(":").at(-1) || customId));
         const interaction = {
             guildId, member, channel: channel(here), channelId: here, user: { ...member.user, id: by },
             inGuild: () => true, inCachedGuild: () => true, isButton: () => true, memberPermissions: member.permissions,
+            showModal: async (modal: ModalBuilder) => { state.modal = modal; },
+            isFromMessage: () => true, fields: modalFields(fields ?? {}),
             message: { id: override ?? id(shared ? 90 : 91), flags: { has: (flag: number) => !shared && flag === MessageFlags.Ephemeral },
                 author:me, guildId, channelId:here, delete:async()=>{state.retired++;}, edit:async (reply: Reply) => { publicEdits.push(reply); } },
             deferred: false, replied: false,
@@ -154,11 +160,17 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
             followUp: async (reply: InteractionReplyOptions) => { assert.equal(reply.flags, MessageFlags.Ephemeral); answers.push(reply as Reply); },
             editReply: async (reply: Reply | string) => {
                 assert.ok(interaction.deferred);
-                answers.push(typeof reply === "string" ? { content: reply } : reply);
+                const value = typeof reply === "string" ? { content: reply } : reply;
+                if (shared && (fields || value.components?.length && value.components[0].toJSON().components[0].custom_id?.startsWith("staff-tool|")))
+                    publicEdits.push(value);
+                answers.push(value);
                 return { id: id(91) };
             },
         };
-        if (route === list.getID()) {
+        if (fields) {
+            assert.equal(route, "staff-amend");
+            await new StaffAmendModal().execute(holder, interaction as never, args[0]);
+        } else if (route === list.getID()) {
             const task = list.customId.read(args);
             assert.ok(task);
             await list.execute(holder, interaction as unknown as ButtonInteraction, task);
@@ -183,7 +195,7 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
         await new LlamaCommand().execute(holder,interaction as never);
         return answers.at(-1)!;
     }
-    return { holder, config, guild, member, state, permissions, publicMessages, publicEdits, answers, entries, request, ask, direct, history, click, notifications, assignments };
+    return { holder, config, guild, member, state, permissions, publicMessages, publicEdits, answers, entries, request, ask, direct, history, click, notifications, assignments, submission };
 }
 
 test("staff mention dispatch works from an ordinary channel, the submission itself and its archive post. Shared views answer directly", async () => {
@@ -435,7 +447,12 @@ const updateQuestion = {
     reply: `Should I update ${tag} to reflect [this design update](${sourceLink(12)}), or did you have other changes in mind?`,
     clarification: true,
 };
+const noEdit = {
+    title: null, addAuthors: [], removeAuthors: [], addTags: [], removeTags: [], channelId: null,
+    attachmentIds: null, imageIds: null, captions: [], summary: "unchanged", sections: [],
+};
 const updateAnswer = { structured: {
+    ...noEdit,
     summary: "remove the obsolete buffer requirement",
     sections: [{ key: "considerations", remove: false, text: null, items: [{ text: "No empty boxes need to be buffered.", subitems: [] }] }],
 } };
@@ -452,49 +469,268 @@ function updateFixture(agent: ReturnType<typeof scriptedAgent>) {
     return { ...f, records, source };
 }
 
-test("FLS010: a confirmation carries the cited design update through to one pending edit on a locked published submission", async () => {
+function withUploads(f: ReturnType<typeof updateFixture>) {
+    const saved = (index: number, name: string) => ({
+        id: id(index), name, description: "", contentType: name.endsWith(".png") ? "image/png" : "application/octet-stream",
+        size: 42, canDownload: true, timestamp: 1, url: "https://cdn.discordapp.com/attachments/" + thread + "/" + id(index) + "/" + name,
+    });
+    const old = saved(-8, "2x5x6byGufen_ichika.litematic");
+    const render = saved(-7, "area_render_62_.png");
+    const other = saved(-6, "unrelated.litematic");
+    const photo = saved(-5, "wiring_diagram.png");
+    const next = saved(15, "2564byGufen_ichika_Astra.litematic");
+    const front = saved(16, "area_render_73_.png");
+    const back = saved(17, "area_render_72_.png");
+    const files = [front, back, next];
+    f.config.setConfig(C.ATTACHMENTS, [old, other] as never);
+    f.config.setConfig(C.IMAGES, [render, photo] as never);
+    const metadata = {
+        createdTimestamp: 1000, author: {id: second, username:"gufen.java", bot:false,displayAvatarURL:()=> "https://example.invalid"},
+        messageSnapshots: new Collection(),
+        attachments: new Collection(files.map(file => [file.id, { ...file, url: file.url + "?ex=signature" }])),
+    };
+    Object.assign(f.source, metadata, {content:f.source.content + " I worked on this update with 6.3astra, who found the reset."});
+    return { old, render, other, photo, next, front, back, metadata };
+}
+
+test("FLS010 update files too immediately previews both replacement lists, keeps unrelated files, and applies exactly once", async () => {
+    const model = scriptedAgent();
+    const f = updateFixture(model);
+    const a = withUploads(f);
+    const key = await f.request("update files too");
+    const card = f.publicMessages.at(-1)!;
+    assert.ok(key, JSON.stringify(card));
+    const preview = screenText(card);
+    assert.match(preview, /Remove .*2x5x6byGufen/);
+    assert.match(preview, /Remove .*area_render_62_/);
+    assert.match(preview, /Keep .*unrelated/);
+    assert.match(preview, /Keep .*wiring_diagram/);
+    assert.match(preview, /Add .*area_render_73_.*Cover/);
+    assert.match(preview, /Add .*area_render_72_/);
+    assert.match(preview, /Add .*2564byGufen/);
+    assert.doesNotMatch(preview, /6.3astra|signature|cdn.discordapp|empty box/);
+    assert.ok(preview.includes(sourceLink(12)));
+    assert.equal(model.prompts.length, 0);
+    assert.equal(f.state.saved, 0);
+    assert.equal(f.state.media, 0);
+    assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 0);
+    await Promise.all([f.click(key), f.click(key)]);
+    assert.equal(f.state.media, 1);
+    assert.equal(f.state.changed, 1);
+    assert.equal(f.state.retired, 1);
+    assert.equal(f.state.published, 0);
+    assert.equal(f.config.getConfig(C.IS_LOCKED), true);
+    assert.deepEqual(f.config.getConfig(C.ATTACHMENTS)?.map(file => file.id), [a.next.id, a.other.id]);
+    assert.deepEqual(f.config.getConfig(C.IMAGES)?.map(file => file.id), [a.front.id, a.photo.id, a.back.id]);
+    assert.equal(f.config.getConfig(C.AUTHORS), null);
+    assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 0);
+});
+
+test("a full update previews credit, old and new uploads and text in one review, with manual amendments before the only save", async () => {
+    const { checkModal } = await import("../ui/DiscordLimits.js");
+    const model = scriptedAgent(updateAnswer);
+    const f = updateFixture(model);
+    const a = withUploads(f);
+    const key = await f.request("update the submission");
+    const card = f.publicMessages.at(-1)!;
+    assert.match(screenText(card), /6\.3astra \(name only\)/);
+    assert.match(screenText(card), /No empty boxes/);
+    assert.match(screenText(card), /area_render_72_/);
+    assert.doesNotMatch(model.prompts.at(-1)!, /signature|cdn\.discordapp/);
+    assert.match((await f.click(control(card,1), second)).content!, /someone else/);
+    assert.equal(f.state.modal, undefined);
+    await f.click(control(card,1));
+    const modal = f.state.modal as ModalBuilder | undefined;
+    assert.ok(modal);
+    checkModal(modal);
+    const json = modal.toJSON();
+    assert.equal(json.components.length, 5);
+    assert.match(JSON.stringify(json), /Images to keep/);
+    assert.doesNotMatch(JSON.stringify(json), /signature/);
+    const fields = {keep: ["authors"], title: "Private sorter notes", request: "", attachments: ["1","2"], images: ["0","1","2"]};
+    assert.match((await f.click(json.custom_id, second, undefined, fields)).content!, /someone else/);
+    const revised = await f.click(json.custom_id, actor, undefined, fields);
+    assert.match(screenText(revised), /6\.3astra/);
+    assert.match(screenText(revised), /area_render_73_/);
+    assert.doesNotMatch(screenText(revised), /area_render_72_|No empty boxes/);
+    assert.equal(f.state.media, 0);
+    assert.equal(f.state.changed, 0);
+    assert.equal(f.state.saved, 0);
+    assert.equal(model.prompts.length, 1, "selects alone do not need another model call");
+    assert.match((await f.click(key)).content!, /expired/);
+    assert.match((await f.click(json.custom_id, actor, undefined, fields)).content!, /expired/);
+    assert.match((await f.click(control(revised))).content!, /Applied changes/);
+    assert.equal(f.state.media, 1);
+    assert.equal(f.state.changed, 1);
+    assert.equal(f.state.published, 0);
+    assert.deepEqual(f.config.getConfig(C.AUTHORS), [{type:"unknown",username:"6.3astra"}]);
+    assert.deepEqual(f.config.getConfig(C.IMAGES)?.map(item=>item.id).sort(), [a.render.id, a.photo.id, a.front.id].sort());
+    assert.deepEqual(f.config.getConfig(C.ATTACHMENTS)?.map(item=>item.id), [a.next.id,a.other.id]);
+});
+
+test("stale uploaded files, a changed selection and ambiguous upload batches fail without applying", async () => {
+    for (const mode of ["missing", "changed", "selected", "ambiguous", "spoiler", "ignore"]) {
+        const f = updateFixture(scriptedAgent());
+        const a = withUploads(f);
+        if (mode === "ambiguous") f.history.push(Object.assign(post(14, "other update", thread), a.metadata));
+        if (mode === "spoiler") for (const file of a.metadata.attachments.values()) Object.assign(file, {spoiler:true});
+        if (mode === "ignore") Object.assign(f.source, {content:"!ignore hidden upload"});
+        const key = await f.request("Update files too");
+        if (["ambiguous","spoiler","ignore"].includes(mode)) {
+            assert.equal(key, "", mode);
+            assert.match(f.publicMessages.at(-1)!.content!, /Reply to the design update/);
+        } else {
+            assert.ok(key);
+            if (mode === "missing") a.metadata.attachments.delete(a.front.id);
+            if (mode === "changed") a.metadata.attachments.get(a.next.id)!.name = "different.litematic";
+            if (mode === "selected") f.config.setConfig(C.IMAGES, []);
+            assert.match((await f.click(key)).content!, /changed|available/, mode);
+        }
+        assert.equal(f.state.media,0);
+        assert.equal(f.state.changed,0);
+        assert.equal(f.config.getConfig(C.ATTACHMENTS)?.[0].id, a.old.id);
+    }
+});
+
+test("a private file preview can be amended in words, then declined without changing the submission", async () => {
+    const model = scriptedAgent({ structured: {...noEdit, title: "New title"} });
+    const f = updateFixture(model);
+    withUploads(f);
+    const initial = await f.ask("Update the images");
+    assert.doesNotMatch(screenText(initial),/2564by/);
+    await f.click(control(initial,1));
+    const modal = f.state.modal!.toJSON();
+    const next = await f.click(modal.custom_id,actor,undefined,
+        { title:"Private sorter notes",request:"Rename this to New title",attachments:["0","1"],images:["1","2","3"] });
+    assert.match(screenText(next),/New title/);
+    assert.match(screenText(next),/area_render_73_/);
+    assert.match((await f.click(control(next,2))).content!, /declined/);
+    assert.equal(f.state.saved,0);
+    assert.equal(f.state.media,0);
+    assert.equal(f.publicMessages.length,0);
+    assert.equal(f.publicEdits.length,0);
+});
+
+test("a caption and filename amendment edits one selected file without replacing it or renaming the thread", async () => {
+    const agent = scriptedAgent(proposal("suggest"), {reply:"Review."}, {structured: {
+        ...noEdit, title:"Incorrect", captions:[{id:id(-8), name:"Compact v2.litematic", description:"No buffer needed."}],
+    }});
+    const f = updateFixture(agent);
+    const a = withUploads(f);
+    const key = await f.request("Rename the first file to Compact v2 and set its caption to No buffer needed.");
+    const preview = screenText(f.publicMessages.at(-1)!);
+    assert.match(preview, /2x5x6byGufen.*Compact v2\.litematic.*No buffer needed/);
+    assert.doesNotMatch(preview,/Incorrect|signature|cdn.discordapp/);
+    assert.match((await f.click(key)).content!, /Applied changes/);
+    const [file, unrelated] = f.config.getConfig(C.ATTACHMENTS)!;
+    assert.equal(file.id, a.old.id);
+    assert.equal(file.description, "No buffer needed.");
+    assert.equal(file.name, "Compact v2.litematic");
+    assert.equal(unrelated.name, a.other.name);
+    assert.equal(f.config.getConfig(C.NAME), "Private sorter notes");
+});
+
+test("a short rewrite of a single list entry preserves the other entries and rejects ambiguous quotes", async () => {
+    const { wordingChange } = await import("./Wording.js");
+    const f = updateFixture(scriptedAgent());
+    f.records.considerations.push("Leave room for the service door.");
+    const change = { before: "Buffers 3 empty boxes in empty box output", after: "No buffer required." };
+    const next = await wordingChange(f.submission as never, change);
+    assert.deepEqual(next.records.considerations, [change.after,"Leave room for the service door."]);
+    assert.equal(f.records.considerations[0], change.before);
+    f.records.considerations.push(change.before);
+    await assert.rejects(wordingChange(f.submission as never,change),/match/);
+});
+
+test("a mentioned archive destination moves the current submission and previews final tags in the same review", async () => {
+    for (const stale of [false, true]) {
+        const proposed = { ...noEdit, channelId: archive, addTags: [id(117)] };
+        const agent = scriptedAgent(proposal("suggest", archive), { reply: "Check the new destination." }, { structured: proposed });
+        const f = updateFixture(agent);
+        const availableTags = [
+            {id:id(116),name:"Compact",moderated:false},
+            {id:id(117),name:"Reviewed",moderated:true},
+        ];
+        const fetch = f.guild.channels.fetch;
+        Object.assign(f.guild.channels,{fetch:async (key:string) => {
+            const room = await fetch(key);
+            return key === archive ? { ...room, type: ChannelType.GuildForum, availableTags } : room;
+        }});
+        Object.assign(f.holder, { getRepositoryManager:()=>({getChannelReferences:async()=>[{id:archive,name:"Storage"}]}) });
+        f.config.setConfig(C.ARCHIVE_CHANNEL_ID,id(112));
+        f.config.setConfig(C.TAGS,[{id:id(113),name:"Compact"},{id:id(114),name:"Other"}]);
+        const key = await f.request("Move to <#" + archive + "> and add the Reviewed tag");
+        const preview = screenText(f.publicMessages.at(-1)!);
+        assert.ok(key,preview);
+        assert.match(preview, /Compact, Other → Compact, Reviewed/);
+        assert.equal(f.config.getConfig(C.ARCHIVE_CHANNEL_ID),id(112));
+        if (stale) availableTags[1].name = "Changed";
+        const answer = await f.click(key);
+        if (stale) {
+            assert.match(answer.content!, /tags changed/);
+            assert.equal(f.config.getConfig(C.ARCHIVE_CHANNEL_ID),id(112));
+        } else {
+            assert.match(answer.content!, /Applied changes/);
+            assert.equal(f.config.getConfig(C.ARCHIVE_CHANNEL_ID),archive);
+            assert.deepEqual(f.config.getConfig(C.TAGS)?.map(tag=>tag.id), [id(116),id(117)]);
+        }
+    }
+});
+
+test("a long review shows all pages before Apply, and a version edit stays in the draft", async () => {
+    const sections = [
+        {key:"description",text:"Mechanism ".repeat(385),items:null,remove:false},
+        {key:"versions",text:"1.21+",items:null,remove:false},
+    ];
+    const model = scriptedAgent(proposal("suggest"), {reply:"Review the edit."}, {structured:{...noEdit,sections}});
+    const f = updateFixture(model);
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, ["staffAssistant","submissionAgent","panel","archiveHealth"]);
+    let panel = await f.direct("Explain the mechanism in detail and set Minecraft version to 1.21+");
+    const first = control(panel);
+    assert.doesNotMatch(JSON.stringify(panel),/Apply changes/);
+    assert.match((await f.click(first.replace("amend:", "confirm:"))).content!, /remaining pages/);
+    for (let i=0;i<6 && JSON.stringify(panel).includes('"label":"Next"');i++) {
+        const row = panel.components![0].toJSON().components;
+        const next = row.find(c=>c.custom_id?.includes("|next:"));
+        assert.ok(next?.custom_id);
+        panel = await f.click(next.custom_id);
+    }
+    assert.match(JSON.stringify(panel),/Apply changes/);
+    assert.match(screenText(panel),/1\.21\+/);
+    assert.match((await f.click(first)).content!,/expired/);
+    await f.click(control(panel,2));
+    assert.equal(f.state.published,0);
+    assert.equal(f.state.saved,0);
+});
+
+test("FLS010: a confirmed source produces the actual draft differences immediately, with no preparation click or pending changes", async () => {
     const model = scriptedAgent(updateQuestion, proposal("suggest", null), { reply: "Review the update." }, updateAnswer);
     const f = updateFixture(model);
     await f.request("update the post");
     assert.equal(f.publicMessages[0].content, updateQuestion.reply);
     const key = await f.request("yes that is correct");
-    const preview = screenText(f.publicMessages.at(-1)!);
+    const panel = f.publicMessages.at(-1)!;
+    const preview = screenText(panel);
     assert.ok(preview.includes(sourceLink(12)));
-    assert.doesNotMatch(preview, /yes that is correct/);
+    assert.match(preview, /- - Buffers 3 empty boxes/);
+    assert.match(preview, /\+ - No empty boxes need to be buffered/);
+    assert.match(JSON.stringify(panel), /Apply changes.*Amend.*Decline/);
+    assert.doesNotMatch(preview, /yes that is correct|Prepare changes for approval/);
     assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 0);
     assert.match((await f.click(key, second)).content!, /someone else/);
-    const receipt = await f.click(key);
-    assert.match(receipt.content!, /One proposal is ready/);
-    assert.equal(control(receipt), "ag-pending");
-    assert.match(f.publicEdits.at(-1)!.content!, /ready.*Nothing applied/);
     assert.equal(model.prompts.length, 4);
     assert.match(model.prompts[3], /reference_message.*buffer down from 3 to 0/);
     assert.match(model.prompts[3], /Buffers 3 empty boxes/);
     assert.doesNotMatch(model.prompts[3], /yes that is correct|current_authors|archive_channels/);
-    const pending = f.config.getConfig(C.PENDING_CHANGES);
-    assert.equal(pending.length, 1);
-    const [edit] = pending;
-    assert.ok(edit.kind === "edit");
-    assert.equal(edit.sourceMessageId, f.source.id);
-    assert.equal(edit.baseRevisionId, f.state.edit);
-    assert.equal(edit.forUser, actor);
-    assert.deepEqual(edit.records, { ...f.records, considerations: ["No empty boxes need to be buffered."] });
     assert.deepEqual(f.records.considerations, ["Buffers 3 empty boxes in empty box output"]);
     assert.equal(f.config.getConfig(C.IS_LOCKED), true);
     assert.equal(f.state.published, 0);
-    assert.equal(f.state.changed, 1);
-    assert.equal(f.state.saved, 1);
-    const { pendingPage } = await import("../agent/PendingView.js");
-    const submission = await f.holder.getSubmissionsManager().getSubmission(thread);
-    const review = JSON.stringify(await pendingPage(submission!, actor, true));
-    assert.match(review, /- - Buffers 3 empty boxes/);
-    assert.match(review, /\+ - No empty boxes need to be buffered/);
-    assert.ok(review.includes(sourceLink(12)));
-    assert.match(review, /Apply edit.*Discard/);
+    assert.equal(f.state.changed, 0);
+    assert.equal(f.state.saved, 0);
+    assert.match((await f.click(control(panel, 2))).content!, /declined/);
     assert.match((await f.click(key)).content!, /expired/);
-    assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 1);
+    assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 0);
 });
-
 test("private requests, explicit links, replies and agent citations can select the same source without unrelated history", async () => {
     for (const mode of ["private", "link", "reply", "citation"]) {
         const note = mode === "citation" ? sourceLink(12) : sourceLink(14);
@@ -506,11 +742,11 @@ test("private requests, explicit links, replies and agent citations can select t
         const key = mode === "private" ? control(await f.ask(input))
             : await f.request(mode === "link" ? input : "Update the post", mode === "reply" ? f.source.id : undefined);
         assert.ok(key, mode);
-        assert.match((await f.click(key)).content!, /One proposal is ready/, mode);
+        assert.match(JSON.stringify(mode === "private" ? f.answers.at(-1) : f.publicMessages.at(-1)), /Apply changes.*Amend.*Decline/);
         const material = agent.prompts.at(-1)!;
         assert.match(material, /buffer down from 3 to 0/);
         assert.doesNotMatch(material, /unrelated update|hidden|secret/);
-        assert.equal(f.config.getConfig(C.PENDING_CHANGES)[0].sourceMessageId, f.source.id);
+        assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 0);
     }
 });
 
@@ -525,8 +761,9 @@ test("a linked question still goes through proposal review if the agent returns 
     const key = await f.request("Yes, please do.");
     assert.ok(screenText(f.publicMessages.at(-1)!).includes(sourceLink(12)));
     assert.doesNotMatch(JSON.stringify(f.publicMessages.at(-1)), /Apply edit/);
-    assert.match((await f.click(key)).content!, /One proposal is ready/);
-    assert.equal(f.config.getConfig(C.PENDING_CHANGES)[0].sourceMessageId, f.source.id);
+    assert.ok(key);
+    assert.match(screenText(f.publicMessages.at(-1)!), /No empty boxes need to be buffered/);
+    assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 0);
 });
 
 test("only the cited message survives an intervening page of unrelated replies to a private clarification", async () => {
@@ -535,21 +772,25 @@ test("only the cited message survives an intervening page of unrelated replies t
     await f.ask("Update the post");
     for (let n = 14; n < 26; n++) f.history.push(post(n, "Not the update", thread));
     const key = control(await f.ask("Yes"));
-    assert.match((await f.click(key)).content!, /One proposal is ready/);
+    assert.ok(key);
+    assert.match(screenText(f.answers.at(-1)!), /No empty boxes need to be buffered/);
     assert.match(model.prompts.at(-1)!, /buffer down from 3 to 0/);
     assert.doesNotMatch(model.prompts.at(-1)!, /Not the update/);
     assert.equal(f.publicMessages.length, 0);
 });
 
-test("a request to credit an author keeps the typed request path even when a Discord post is linked", async () => {
+test("an explicit credit is reviewed and applied once even when a Discord post is linked", async () => {
     const model = scriptedAgent(proposal("suggest", archivedPost), { reply: "Review the credit." }, { structured: {
-        addAuthors: [{ userId: null, name: "Alex" }], removeAuthors: [], addTags: [], removeTags: [], channelId: null, editInstruction: null,
+        ...noEdit, addAuthors: [{ userId: null, name: "Alex" }],
     } });
     const f = updateFixture(model);
     const key = await f.request("Credit Alex as co-author of " + sourceLink(9, archivedPost));
-    assert.match((await f.click(key)).content!, /One proposal is ready/);
+    assert.match(screenText(f.publicMessages.at(-1)!), /Alex/);
+    assert.equal(f.config.getConfig(C.AUTHORS), null);
+    assert.match((await f.click(key)).content!, /Applied changes/);
     assert.match(model.prompts.at(-1)!, /current_authors/);
-    assert.equal(f.config.getConfig(C.PENDING_CHANGES)[0].kind, "authors");
+    assert.equal(f.config.getConfig(C.AUTHORS)?.[0].username, "Alex");
+    assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 0);
 });
 
 test("ambiguous, ignored, future, foreign and invented evidence never creates a preview", async () => {
@@ -563,15 +804,17 @@ test("ambiguous, ignored, future, foreign and invented evidence never creates a 
     }
 });
 
-test("a storage failure restores the queue and cannot produce a success receipt", async () => {
-    const model = scriptedAgent(proposal("suggest"), { reply: "Prepare." }, updateAnswer);
+test("a storage failure restores the original settings and cannot produce a success receipt", async () => {
+    const model = scriptedAgent(proposal("suggest"), { reply: "Prepare." },
+        {structured: {...noEdit, addAuthors: [{ userId: null, name: "Alex" }]}});
     const f = updateFixture(model);
     f.state.failSave = true;
-    const key = await f.request("Update the post", f.source.id);
+    const key = await f.request("Credit Alex");
     assert.match((await f.click(key)).content!, /couldn’t finish/);
     assert.doesNotMatch(f.publicEdits.at(-1)!.content!, /Confirmed by|ready for/);
     assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 0);
     assert.equal(f.config.isConfigSet(C.PENDING_CHANGES), false);
+    assert.equal(f.config.isConfigSet(C.AUTHORS), false);
     assert.equal(f.state.changed, 0);
 });
 
@@ -593,10 +836,10 @@ test("a clarified text change with no source shows the agreed instruction before
     const f = updateFixture(model);
     await f.request("Correct the buffer size");
     const key = await f.request("Yes, that's right.");
-    assert.ok(screenText(f.publicMessages.at(-1)!).includes(instruction));
-    assert.match((await f.click(key)).content!, /One proposal is ready/);
+    assert.ok(key);
+    assert.match(screenText(f.publicMessages.at(-1)!), /No empty boxes need to be buffered/);
     assert.ok(model.prompts.at(-1)!.includes(instruction));
-    assert.doesNotMatch(model.prompts.at(-1)!, /reference_message|Yes, that's right/);
+    assert.doesNotMatch(model.prompts.at(-1)!, /<data name=.{0,3}reference_message|Yes, that's right/);
 });
 
 test("a changed, missing or inaccessible update cannot be used at confirmation or while the proposal is prepared", async () => {
@@ -608,6 +851,12 @@ test("a changed, missing or inaccessible update cannot be used at confirmation o
         const f = updateFixture(agent);
         await f.request("Update the post");
         const key = await f.request("Yes, that’s correct!", id(90));
+        if (reason === "during") {
+            assert.equal(key, "");
+            assert.match(f.publicMessages.at(-1)!.content!, /source update changed/);
+            assert.equal(f.state.changed, 0);
+            continue;
+        }
         assert.ok(key);
         if (reason === "edit") Object.assign(f.source, { content: "New requirements." });
         if (reason === "delete") f.history.length = 0;
@@ -616,7 +865,7 @@ test("a changed, missing or inaccessible update cannot be used at confirmation o
         const answer = await f.click(key);
         assert.match(answer.content!, /changed|access|unavailable/, reason);
         assert.doesNotMatch(f.publicEdits.at(-1)!.content!, /Confirmed by|ready for/);
-        assert.equal(agent.prompts.length, reason === "during" ? 4 : 3);
+        assert.equal(agent.prompts.length, 4);
         assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 0);
         assert.equal(f.state.changed, 0);
     }
@@ -624,13 +873,12 @@ test("a changed, missing or inaccessible update cannot be used at confirmation o
 
 test("zero edits never reports a confirmation or success in either reply", async () => {
     const agent = scriptedAgent(updateQuestion, proposal("suggest"), { reply: "Review it." },
-        { structured: { summary: "unchanged", sections: [] } });
+        { structured: noEdit });
     const f = updateFixture(agent);
     await f.request("Update the post");
-    const result = await f.click(await f.request("Yes"));
-    assert.match(result.content!, /No proposal was prepared/);
-    assert.match(f.publicEdits.at(-1)!.content!, /No proposal was prepared/);
-    assert.doesNotMatch(f.publicEdits.at(-1)!.content!, /Confirmed by|ready for/);
+    assert.equal(await f.request("Yes"), "");
+    assert.match(f.publicMessages.at(-1)!.content!, /no changes to apply/);
+    assert.equal(f.publicEdits.length, 0);
     assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 0);
     assert.equal(f.state.changed, 0);
 });
@@ -661,12 +909,11 @@ test("a short rewrite uses the inspected draft and a single requester-only previ
     assert.match(agent.prompts[1],/Original design/);
     const text = JSON.stringify(preview);
     assert.match(text,/Current.*Original design.*Suggested.*Simple sorter/);
-    assert.match(text,/Apply edit/);
-    assert.match(text,/Discard/);
+    assert.match(text,/Apply changes.*Amend.*Decline/);
     assert.equal(f.state.changed,0);
     assert.match((await f.click(control(preview),second)).content!,/expired|someone else/);
     assert.equal(f.state.retired,0);
-    assert.match((await f.click(control(preview,1))).content!,/discarded/);
+    assert.match((await f.click(control(preview,2))).content!,/declined/);
     assert.match((await f.click(control(preview))).content!,/expired/);
     assert.equal(f.state.changed,0);
     assert.equal(f.state.retired,1);

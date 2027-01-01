@@ -114,17 +114,30 @@ when a wider channel would reveal a restricted discussion.
 **Only the requester can confirm a change.** Check the target, reason and editor.
 The buttons expire in ten minutes. An edit to your original request, draft or
 assignment invalidates the preview. Permissions are checked again on the click.
-For a short rewrite, compare the two passages and choose **Apply edit** or **Discard**.
 
-To update a draft from a design change, reply to the designer’s message in the
-submission thread with “@LlamaBot update the post to reflect this change.”
-You can also paste the message link. If the bot asks which update you mean,
-answer its question and check the source on the preview. **Confirm** prepares
-a text proposal. Choose **Review proposals** or **More → Suggestions → Pending**
-on the checklist to see the differences and apply or discard the edit.
-If the source changes while the bot prepares the edit, ask again.
-Handle new files and credits separately. Publishing is a separate step and
-leaves a receipt in the submission thread.
+### Review an edit
+
+Reply to the designer’s message with “@LlamaBot update the submission” or
+paste its Discord link. For just the uploads, try “@LlamaBot update files too”.
+The bot checks the cited source or a single recent batch. If several uploads
+could fit, reply to the one you want. You can also ask for a specific title,
+Minecraft version, credit, tag, category or file description.
+
+The preview shows the proposed changes together. A newer version of a
+matching file or render replaces the older one by default. Unrelated files
+stay selected. Check the cover image and the names in the credits. A
+name-only credit gives no account access. Mention the member explicitly
+if you want to credit their Discord account.
+
+- **Apply changes** saves everything shown, once. On long edits, use **Next**
+  to review the remaining pages first. Publishing is separate.
+- **Amend** lets you pick files and images, leave out changes, edit the title
+  or request another revision. Submitting the form updates the preview.
+- **Decline** leaves the submission unchanged.
+
+Previews expire after ten minutes. If the draft, selected files, source
+message or permissions change, ask again. Earlier checklist suggestions
+remain under **More → Suggestions → Pending**.
 
 ### Jobs
 

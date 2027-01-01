@@ -412,7 +412,7 @@ export class Bot {
                 }
 
                 try {
-                    await this.inSubmissionThread(guildHolder, interaction, () => modal.execute(guildHolder, interaction, value))
+                    await this.inSubmissionThread(guildHolder, interaction, () => modal.execute(guildHolder, interaction, value), !modal.queuesTarget)
                 } catch (error) {
                     if (await explainLimit(interaction, error)) return;
                     console.error(error)

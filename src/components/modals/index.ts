@@ -1,4 +1,5 @@
 import { GuideEditModal, GuideRejectModal } from "../../guides/GuideDigest.js";
+import { StaffAmendModal } from "../../staff/Assistant.js";
 import { GuideUpdateModal } from "../../guides/GuideBrowser.js";
 import { ForumAcceptModal } from "../../guides/GuideForumControls.js";
 import { GuideCharterModal } from "../../commands/GuideCommand.js";
@@ -22,6 +23,7 @@ import { AuthorModal } from "./AuthorModal.js";
 export function getModals(): Modal[] {
     const Modals: Modal[] = [
         new EditRevisionModal(),
+        new StaffAmendModal(),
         new AuthorModal(),
         new SetTemplateModal(),
         new AddAttachmentModal(),

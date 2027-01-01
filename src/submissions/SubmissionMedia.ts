@@ -1,8 +1,9 @@
 import { TemporaryCache } from "../archive/TemporaryCache.js";
+import fs from "node:fs/promises";
 import { optimizeAttachments, processAttachments } from "../utils/attachments/AttachmentFiles.js";
 import { getAllAttachments } from "../utils/attachments/AttachmentSources.js";
 import { processImages } from "../utils/attachments/Images.js";
-import { safeJoinPath } from "../utils/SafePath.js";
+import { managedDirectory, managedFile, mediaPath, privateDirectory, removePrivateDirectory, safeJoinPath } from "../utils/SafePath.js";
 import { selectionLimit, type Attachment, type BaseAttachment } from "./Attachment.js";
 import type { Image } from "./Image.js";
 import type { Config } from "../config/ConfigManager.js";
@@ -12,6 +13,9 @@ import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { getDiscordAuthorsFromIDs } from "../utils/AuthorLookup.js";
 import { AuthorType, type Author } from "./Author.js";
 import { canOptimizeWorld } from "../utils/attachments/AttachmentKinds.js";
+import { uniqueFileName } from "../utils/attachments/FileNames.js";
+
+export type ReviewedMedia = { images?: Image[]; attachments?: Attachment[] };
 
 /**
  * A submission's files: the attachments found in its thread (cached for five minutes), and the images and
@@ -108,6 +112,77 @@ export class SubmissionMedia {
             }
             return async saved => { if (saved) await pruneMedia(folder, files); };
         });
+    }
+
+    /** Multi-field reviews have a single save. Process only new uploads in scratch space,
+     * then install them without ever overwriting a file selected by the current draft. */
+    public async withReviewedMedia(proposed: ReviewedMedia, save: (ready: ReviewedMedia) => Promise<void>) {
+        if (!proposed.images && !proposed.attachments) return save({});
+        if (this.imagesProcessing || this.attachmentsProcessing || this.submission.publishingInProgress)
+            throw new Error("Files or publication are already in progress.");
+        this.imagesProcessing = this.attachmentsProcessing = true;
+        const config = this.submission.getConfigManager();
+        const ready = structuredClone(proposed);
+        const bot = this.submission.getGuildHolder().getBot();
+        const installed: string[] = [];
+        const retired: string[] = [];
+        let scratch: string | undefined;
+        let saved = false;
+        try {
+            for (const list of ["attachments", "images"] as const) {
+                const images = list === "images";
+                const files = ready[list];
+                if (!files) continue;
+                if (files.length > selectionLimit(images) || new Set(files.map(file => file.id)).size !== files.length)
+                    throw new Error("Invalid upload selection.");
+                const previous = config.getConfig(images ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS) ?? [];
+                const folder = images ? this.submission.getProcessedImagesFolder() : this.submission.getAttachmentFolder();
+                await managedDirectory(folder);
+                for (const file of files) {
+                    const prior = previous.find(old => old.id === file.id);
+                    if (prior && prior.canDownload && prior.name !== file.name) {
+                        const staged = await stageRename(folder, prior, file, images);
+                        if (staged && file.path) installed.push(mediaPath(folder, file.path));
+                    }
+                }
+                const added = files.filter(file => !previous.some(was => was.id === file.id));
+                if (added.length) {
+                    scratch ??= await privateDirectory(this.submission.getTempFolder(), "review-");
+                    const staging = safeJoinPath(scratch, list);
+                    if (images) await processImages(added, scratch, staging, bot, false);
+                    else {
+                        await processAttachments(added, staging, bot, false);
+                        if (added.some(canOptimizeWorld)) await optimizeAttachments(added, staging, scratch, async () => {});
+                    }
+                    const used = new Set((await fs.readdir(folder)).map(name => name.toLowerCase()));
+                    for (const file of added) {
+                        if (!file.path) throw new Error("The upload could not be processed.");
+                        const from = mediaPath(staging, file.path);
+                        if (!await managedFile(from)) throw new Error("A processed upload is missing.");
+                        file.path = uniqueFileName(file.path, used);
+                        used.add(file.path.toLowerCase());
+                        const to = mediaPath(folder, file.path);
+                        await fs.rename(from, to);
+                        installed.push(to);
+                    }
+                }
+                const keep = new Set(files.map(file => file.path?.toLowerCase()));
+                for (const old of previous) {
+                    if (old.path && !keep.has(old.path.toLowerCase())) retired.push(mediaPath(folder, old.path));
+                }
+            }
+            await save(ready);
+            saved = true;
+        } finally {
+            for (const file of saved ? retired : installed) {
+                await fs.unlink(file).catch(error => {
+                    if (error.code !== "ENOENT") console.warn("An unused submission file could not be removed.");
+                });
+            }
+            if (scratch) await removePrivateDirectory(scratch).catch(() => console.warn("Could not remove review workspace."));
+            this.imagesProcessing = this.attachmentsProcessing = false;
+            if (saved) this.clearAttachmentsCache();
+        }
     }
 
     /** A details form edits one saved item. Avoid re-downloading or re-analyzing the entire selection. */

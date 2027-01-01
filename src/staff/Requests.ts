@@ -6,6 +6,7 @@ const LINK = /<?https:\/\/(?:(?:canary|ptb|www)\.)?discord(?:app)?\.com\/channel
 export function messageLinks(text: string) {
     return [...text.matchAll(LINK)].flatMap(([, guild, channel, id]) => id ? [{ guild, channel, id }] : []);
 }
+export const destinationRequest = /\b(?:move|channel|category|categorize|forum|reclassify)\b/i;
 const TARGET = /<#(\d{17,20})>/g;
 const USER = /<@!?(\d{17,20})>/g;
 const MULTI = /\b(?:all|both|every|multiple|several|batch|bulk|everything|everyone)\b/i;

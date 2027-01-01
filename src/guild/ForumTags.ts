@@ -62,9 +62,7 @@ export function submissionTags(
     return { ok: true as const, tags, added, removed };
 }
 
-/** A tag ID belongs to one forum. Update both settings before any reply or autosave can intervene. */
-export function moveSubmissionTags(config: ConfigManager, channelId: string, available: readonly Tag[]): string[] {
-    const current = config.getConfig(SubmissionConfigs.TAGS);
+export function tagsForChannel(current: readonly Tag[] | null, available: readonly Tag[]) {
     const dropped: string[] = [];
     const moved: Tag[] = [];
     for (const tag of current ?? []) {
@@ -72,6 +70,13 @@ export function moveSubmissionTags(config: ConfigManager, channelId: string, ava
         if (match) moved.push({ id: match.id, name: match.name });
         else dropped.push(tag.name);
     }
+    return { moved, dropped };
+}
+
+/** A tag ID belongs to one forum. Update both settings before any reply or autosave can intervene. */
+export function moveSubmissionTags(config: ConfigManager, channelId: string, available: readonly Tag[]): string[] {
+    const current = config.getConfig(SubmissionConfigs.TAGS);
+    const { moved, dropped } = tagsForChannel(current, available);
     config.setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, channelId);
     if (current?.length) config.setConfig(SubmissionConfigs.TAGS, moved);
     return dropped;

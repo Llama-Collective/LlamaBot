@@ -24,7 +24,7 @@ import { addPending, onFreshSubmission, type PendingHead } from "./PendingStore.
  * proposal is applied only when they confirm it, through the same checks as the buttons.
  */
 
-const ANSWER = z.object({
+export const REQUEST_SCHEMA = z.object({
     addAuthors: z.array(z.object({
         userId: z.string().nullable().describe("A mentioned user's id, or null."),
         name: z.string().nullable().describe("A person named (not mentioned), exactly as written, or null."),
@@ -61,19 +61,11 @@ export type EditInstruction = { text:string; mentioned:{id:string;displayName:st
 type Proposal = { summary: string; payload: PendingPayload };
 type Recheck = (fresh: Submission) => Promise<void>;
 
-/** A contextual edit is only a text proposal. Discussion evidence never enters the
- * interpreter for author, category or tag requests. */
-async function draftProposal(submission: Submission, instruction: string, reference?: string): Promise<Proposal | null> {
-    const edit = await proposeEdit(submission, instruction, submission.getId(), reference);
+async function draftProposal(submission: Submission, instruction: string): Promise<Proposal | null> {
+    const edit = await proposeEdit(submission, instruction, submission.getId());
     return edit && { summary: `Edit: ${edit.summary}`, payload: {
         kind: "edit", baseRevisionId: edit.baseRevisionId, records: edit.records, styles: edit.styles, source: "ai-edit",
     } };
-}
-
-export async function suggestDraftUpdate(submission: Submission, input: Pick<EditInstruction, "actor" | "text" | "message">,
-    reference: string | undefined, recheck: Recheck): Promise<number> {
-    const proposal = await draftProposal(submission, input.text, reference);
-    return proposal ? saveProposals(submission, input, [proposal], recheck) : 0;
 }
 
 export async function readInstruction(submission:Submission, input:EditInstruction, privileged:boolean,
@@ -99,7 +91,7 @@ export async function readInstruction(submission:Submission, input:EditInstructi
             tags_of_current_channel: tags.filter(tag => privileged || !tag.moderated).map(tag => `${tag.id}: ${tag.name}${currentTagIds.includes(tag.id) ? " (set)" : ""}`).join("\n") || "none",
             archive_channels: refs.map(ref => `${ref.id}: ${ref.name}${ref.id === currentChannelId ? " (current)" : ""}: ${ref.description.replace(/\s+/g, " ").slice(0, 200)}`).join("\n"),
         },
-        schema: ANSWER,
+        schema: REQUEST_SCHEMA,
         estimate: 6_000,
     });
     if (!answer) return 0;

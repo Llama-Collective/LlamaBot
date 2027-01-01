@@ -1,4 +1,3 @@
-import { applyEdit } from "../agent/ApplyPending.js";
 import { RETRACTION_RULE } from "../support/RemovalLimits.js";
 import { wordingChange } from "./Wording.js";
 import { retireQuietPrompts } from "../candidates/UploadPrompt.js";
@@ -6,10 +5,9 @@ import type { ToolInteraction } from "../interaction/ToolInput.js";
 import { staffHome } from "./StaffHome.js";
 import { canIllustrate, page, type Controls } from "../ui/Design.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
-import { escapeMarkdown, MessageFlags, type ButtonInteraction, type GuildMember, type Message } from "discord.js";
+import { escapeMarkdown, MessageFlags, type ButtonInteraction, type GuildMember } from "discord.js";
 import { spendingSummary } from "../agent/AgentBudget.js";
 import { getPost, lookupDictionary, searchArchive } from "../agent/ReadTools.js";
-import { readInstruction, readRequest, suggestDraftUpdate } from "../agent/TypedRequests.js";
 import { poolChange } from "../commands/CreaCommand.js";
 import { setEndorsement } from "../commands/EndorseCommand.js";
 import { GuideCommand } from "../commands/GuideCommand.js";
@@ -34,7 +32,6 @@ import { admin, noPings } from "./Access.js";
 import { RequestError, rule, StaffFields, type Task } from "./Actions.js";
 import { currentJob } from "./Jobs.js";
 import { editorStamp, targetName, type Target } from "./Target.js";
-import { updateEvidence } from "./DraftUpdate.js";
 
 export function checkTask(holder: GuildHolder, member: GuildMember, task: Task) {
     const { action } = task;
@@ -86,16 +83,6 @@ export function previewChange(task: Task, target?: Target) {
     if (target) {
         const config = target.submission.getConfigManager();
         lines.push(targetName(target));
-        if (action === "suggest" && task.wording) {
-            const { before, after } = task.wording;
-            return [targetName(target), "**Current**\n" + escapeMarkdown(before), "**Suggested**\n" + escapeMarkdown(after)].join("\n\n");
-        }
-        if (action === "suggest" && task.draftUpdate) {
-            const { instruction, source } = task.draftUpdate;
-            return [targetName(target), escapeMarkdown(instruction),
-                source && `[Source update](<${target.channel.url}/${source.id}>)`,
-                "Review the proposed text before applying it. Files, credits and the published post stay unchanged."].filter(Boolean).join("\n\n");
-        }
         const editor = config.getConfig(C.ASSIGNED_EDITOR);
         if (editor) lines.push(`Editor  ·  <@${editor}>`);
         if (task.user) lines.push(`New editor · <@${task.user}>. They may receive a notification.`);
@@ -104,7 +91,6 @@ export function previewChange(task: Task, target?: Target) {
         if (action === "retract") lines.push(`Remove this entry from the archive and retire its Discord post. The discussion and submission remain. ${RETRACTION_RULE}`);
         if (action === "reject") lines.push("This is permanent. The author would need to start a new submission.");
         if (action === "clear") lines.push(`Remove ${config.getConfig(C.ENDORSERS).length} endorsements from this draft.`);
-        if (action === "suggest") lines.push("Prepare proposed edits only. Review each change in the submission panel.");
         if (action === "pool") lines.push(`Replace the testing limit adjustment with ${task.value} credits.`);
     }
     if (task.text) lines.push(escapeMarkdown(task.text));
@@ -181,40 +167,6 @@ export async function archiveOperation(holder: GuildHolder, interaction: ToolInt
     await privateText(interaction, text);
 }
 
-export async function saveSuggestions(target: Target, message: Message<true> | undefined, verify: () => Promise<Target>, member: GuildMember, task: Task) {
-    const actor = member.id;
-    const { draftUpdate, text = "" } = task;
-    await prepareTarget(task, target, member);
-    const recheck = async (fresh:Target["submission"]) => {
-        const current = await verify();
-        if (current.submission !== fresh) throw new RequestError("This submission changed. Ask again.");
-        await prepareTarget(task, current, member);
-        await updateEvidence(current, draftUpdate?.source);
-    };
-    if (draftUpdate) {
-        const evidence = await updateEvidence(target, draftUpdate.source);
-        return suggestDraftUpdate(target.submission, {
-            actor, text: draftUpdate.instruction, message: draftUpdate.source?.id ??
-                (message?.channelId === target.channel.id ? message.id : undefined),
-        }, evidence, recheck);
-    }
-    if (message) return readRequest(target.submission, message, message.client.user.id, true, recheck);
-    const guild = target.submission.getGuildHolder().getGuild();
-    const mentioned = [];
-    for (const match of [...text.matchAll(/<@!?(\d{17,20})>/g)].slice(0,10)) {
-        const person = await guild.members.fetch({user:match[1],force:true}).catch(() => null);
-        if (person && !person.user.bot) mentioned.push({id:person.id,displayName:person.displayName});
-    }
-    return readInstruction(target.submission, {actor,text,mentioned}, true, recheck);
-}
-
-export async function applyWording(target: Target, member: GuildMember, wording: NonNullable<Task["wording"]>) {
-    const { submission } = target;
-    const edit = await wordingChange(submission, wording);
-    const result = await applyEdit(submission, member.id, edit.base, edit.records, edit.styles, "ai-edit", "reworded a passage");
-    if (!result.ok) throw new RequestError(result.message);
-    return "Draft updated.";
-}
 
 /** Called in the target submission queue after rechecking the preview. */
 export async function changeTarget(target: Target, task: Task, interaction: ButtonInteraction, member: GuildMember) {

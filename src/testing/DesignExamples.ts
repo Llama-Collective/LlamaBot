@@ -19,6 +19,7 @@ export async function designExamples(art = true) {
     const { boardCard, boardPages } = await import("../review/BoardMessage.js");
     const { settingsPage, preparePreference } = await import("../preferences/Preferences.js");
     const { changePreview } = await import("../staff/Assistant.js");
+    const { editPreview, reviewEdit } = await import("../staff/EditReview.js");
     const { workloads, workloadPage } = await import("../review/QueueClaims.js");
     const { queuePage } = await import("../review/ReviewQueue.js");
     const { candidatesView } = await import("../candidates/CandidatesView.js");
@@ -510,13 +511,14 @@ export async function designExamples(art = true) {
         references: [],
     });
     data["Submission draft"] = { embeds: draft.embeds, components: [draft.row], allowedMentions: { parse: [] } };
-    data["Suggested edit"] = changePreview(
-        { action: "suggest", wording: { before, after } },
+    data["Suggested edit"] = editPreview(reviewEdit(
         { submission, channel: thread as never, manage: true },
-        "example",
-        me,
-        now + 600_000
-    );
+        { action: "suggest", wording: { before, after } },
+        { plan: { text: { base: "1", records: { description: "A lever switches the adjacent lamp. " + after }, styles: {} } },
+          current: { id: "1", messageIds: [channel], type: RevisionType.Manual, parentRevision: null, timestamp: now,
+              records: { description: "A lever switches the adjacent lamp. " + before }, styles: {}, references: [] },
+          options: { images: [], attachments: [] } }
+    ), "example", me, now + 600_000);
     config.setConfig(C.FEEDBACK, []);
     config.setConfig(C.IS_LOCKED, true);
     config.setConfig(C.LOCK_REASON, "An editor is checking the published files.");

@@ -32,6 +32,7 @@ import { JobStopped, type Job } from "./Jobs.js";
 import { prepareTarget } from "./Operations.js";
 import { basis, targetPage } from "./Target.js";
 import { draftUpdate } from "./DraftUpdate.js";
+import { destinationRequest } from "./Requests.js";
 
 export type ImportPlan = { scanned: Scanned[]; range: ImportRange; grouping: Grouping };
 export type Presentation =
@@ -86,18 +87,21 @@ const proposed = z.object({
 });
 
 /** The model can prepare one concrete preview. There is no confirm, delete, publish or write tool. */
-function proposalTask(ctx: AgentContext, args: z.infer<typeof proposed>): Task {
+function proposalTask(ctx: AgentContext, args: z.infer<typeof proposed>, destination?: string): Task {
     const { action, target, editor, note, value, enabled } = args;
     const { body, channel } = ctx.input;
     const task: Task = { action };
     if (rule(action).target) {
-        if (ctx.direct.size > 1) throw new RequestError("Choose a single submission for this change.");
-        task.target = target ?? [...ctx.direct][0] ?? channel;
-        if (ctx.direct.size && !ctx.direct.has(task.target)) throw new RequestError("The target must match the editor’s link.");
+        const direct = [...ctx.direct].filter(id => id !== destination);
+        if (direct.length > 1) throw new RequestError("Choose a single submission for this change.");
+        task.target = (target === destination ? null : target) ?? direct[0] ?? channel;
+        if (direct.length && !direct.includes(task.target)) throw new RequestError("The target must match the editor’s link.");
         if (dangerous.has(action) && task.target !== channel && !ctx.direct.has(task.target)) {
             throw new RequestError("Ask for one explicit submission link before proposing that action.");
         }
     }
+    if (action === "publish" && !/\b(?:publish|republish|re-publish)\b/i.test(body))
+        throw new RequestError("Use suggest for edits. Publishing needs an explicit request.");
     if (
         /\b(?:all|every|bulk|both|multiple|these|those|several)\s+(?:the\s+)?(?:old\s+)?(?:submissions?|designs?|posts?|entries|threads?)\b/i.test(
             body
@@ -225,6 +229,10 @@ export class AgentTools {
         return this.filter ? { kind: "jobs", filter: this.filter } : undefined;
     }
 
+    async submissionEdit(): Promise<Presentation> {
+        return this.choose(() => this.prepare({ action: "suggest", target: this.ctx.input.channel, text: this.ctx.input.body }));
+    }
+
     /** A short rewrite in the final answer uses the same target, permission and preview checks as a tool call. */
     async wording(change: Wording): Promise<Presentation> {
         const task = proposalTask(this.ctx, {
@@ -247,6 +255,7 @@ export class AgentTools {
         const expected = basis(result.submission);
         if (task.action === "suggest") {
             task.draftUpdate = await draftUpdate(ctx, result, note);
+            if (task.draftUpdate?.source) ctx.update = { target: result.channel.id, source: task.draftUpdate.source };
             // A cited update always goes through pending review, even if the model offered one line.
             if (task.draftUpdate) delete task.wording;
         }
@@ -396,11 +405,20 @@ export class AgentTools {
                     }),
             }),
             propose_change: tool({
-                description: "Preview one explicit request. Use suggest for broader text, credit or tag changes. For a design update, use suggest with its message URL as note, including after a clarification.",
+                description: "Prepare one preview. Use suggest for any submission edits including title, Minecraft version, credits, channel, tags, attachments, images or captions. For a design update put its source message URL in note. Do not request preparation approval.",
                 inputSchema: proposed,
                 execute: (args) =>
                     this.run("Preparing a change for review", async () => {
-                        const task = proposalTask(ctx, args);
+                        // A mentioned archive forum is a destination, never a second submission.
+                        let destination: string | undefined;
+                        if (args.action === "suggest" && ctx.direct.size && destinationRequest.test(ctx.input.body)) {
+                            const refs = await holder.getRepositoryManager().getChannelReferences();
+                            const destinations = refs.filter(ref => ctx.direct.has(ref.id));
+                            if (destinations.length > 1) throw new RequestError("Choose one destination channel.");
+                            destination = destinations[0]?.id;
+                            if (destination) await ctx.read(destination);
+                        }
+                        const task = proposalTask(ctx, args, destination);
                         await this.choose(() => this.prepare(task, args.note));
                         return {
                             preview: rule(task.action).label,

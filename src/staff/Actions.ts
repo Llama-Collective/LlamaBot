@@ -39,7 +39,7 @@ export const actions = {
     unlock: write("Allow republishing"), quiet: write("Quiet this thread", "quietBot"), unquiet: write("Resume thread notices", "quietBot"),
     endorse: write("Add my endorsement"), unendorse: write("Remove my endorsement"), clear: write("Clear endorsements"),
     publish: write("Publish to the archive"), reject: write("Permanently reject the submission"),
-    retract: write("Retract one published entry"), suggest: write("Prepare changes for approval", "submissionAgent"),
+    retract: write("Retract one published entry"), suggest: write("Edit submission", "submissionAgent"),
     creaReview: read("Review Crea publication options", "publishToCrea"),
     retry: write("Retry the missing first draft"), freeze: write("Freeze Crea testing spending", "testWithCrea"),
     unfreeze: write("Resume Crea testing spending", "testWithCrea"), pool: write("Adjust Crea testing credits", "testWithCrea"),

@@ -67,7 +67,8 @@ export function basis(submission: Submission) {
         c.getConfig(C.STATUS), c.getConfig(C.NAME), c.getConfig(C.ARCHIVE_CHANNEL_ID), c.getConfig(C.POST)?.threadId,
         c.getConfig(C.ON_HOLD), c.getConfig(C.IS_LOCKED), c.getConfig(C.QUIET), c.getConfig(C.ENDORSERS).map(e => e.id),
         c.getConfig(C.AUTHORS), c.getConfig(C.TAGS), c.getConfig(C.CREA_PUBLISH), c.getConfig(C.RELATIONS),
-        ...[...c.getConfig(C.ATTACHMENTS) ?? [], ...c.getConfig(C.IMAGES) ?? []].map(f => [f.name, f.hash, f.description, f.timestamp]),
+        ...[c.getConfig(C.ATTACHMENTS), c.getConfig(C.IMAGES)].map(files =>
+            files?.map(f => [f.id, f.name, f.hash, f.description, f.timestamp, "alt" in f ? f.alt : undefined]) ?? null),
     ];
     return createHash("sha256").update(JSON.stringify(material)).digest("hex");
 }

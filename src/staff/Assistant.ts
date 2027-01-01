@@ -1,5 +1,9 @@
 import { editMessage } from "../ui/Outbound.js";
-import { AgentIds } from "../agent/AgentIds.js";
+import { applyEditPlan } from "./ApplyEditPlan.js";
+import { canEditVersion, prepareEdit, type Review } from "./EditPlan.js";
+import { amendForm, amendmentControl, amendValues, editPreview, reviewEdit } from "./EditReview.js";
+import { updateEvidence } from "./DraftUpdate.js";
+import { uploadRequest } from "./EditUploads.js";
 import { reviewCreaPublish } from "../crea/CreaPublishReview.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -10,12 +14,14 @@ import {
     type ButtonInteraction,
     type GuildMember,
     type Message,
+    type ModalSubmitInteraction,
 } from "discord.js";
 import { one } from "../components/CustomIds.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import type { Button } from "../interface/Button.js";
+import type { Modal } from "../interface/Modal.js";
 import { Notifier } from "../notify/Notifier.js";
 import { memberIsStaff } from "../permissions/Permissions.js";
 import { applyPreference, preparePreference, preferenceMember, type PreferencePlan } from "../preferences/Preferences.js";
@@ -34,14 +40,12 @@ import { channelText, publicView, shareable } from "./PublicAnswers.js";
 import { jobsMessage, postJobs } from "./JobControls.js";
 import { basis, resolveTarget, staffListId, targetPage, type StaffList, type Target } from "./Target.js";
 import {
-    applyWording,
     archiveOperation,
     changeTarget,
     checkTask,
     prepareTarget,
     previewChange,
     privateText,
-    saveSuggestions,
 } from "./Operations.js";
 
 /** A change preview binds one actor, original request, preview message and draft to a short-lived approval. */
@@ -56,6 +60,7 @@ type Ticket = {
     task: Task;
     personalOnly?: boolean;
     plan?: PreferencePlan;
+    edit?: Review;
     panel?: string;
     expected?: string;
     expectedEdit?: string | null;
@@ -153,7 +158,8 @@ export async function staffMention(
     body: string,
     personalOnly = false
 ): Promise<boolean> {
-    if (!holder.getBot().models?.client()) return false;
+    if (!holder.getBot().models?.client() && !(uploadRequest(body) && !personalOnly &&
+        message.channel.isThread() && message.channel.parentId === holder.getSubmissionsChannelId())) return false;
     const actor = message.author.id,
         channel = message.channelId;
     const prior = recall(holder, actor, channel, personalOnly ? "my-mention" : "mention");
@@ -264,7 +270,7 @@ export async function offerStaffTool(holder: GuildHolder, message: Message<true>
     return true;
 }
 
-async function check(holder: GuildHolder, interaction: ToolInteraction | undefined, ticket: Ticket): Promise<Checked> {
+async function check(holder: GuildHolder, interaction: ToolInteraction | ModalSubmitInteraction | undefined, ticket: Ticket): Promise<Checked> {
     if (
         Date.now() >= ticket.expires ||
         (interaction &&
@@ -306,6 +312,8 @@ async function check(holder: GuildHolder, interaction: ToolInteraction | undefin
     }
     const action = ticket.task.action;
     const target = rule(action).target ? await resolveTarget(holder, ticket.task, ticket.channel, member) : undefined;
+    if (target && ticket.edit?.changesVersion && !canEditVersion(target, member))
+        throw new RequestError("You no longer have permission to edit the draft’s Minecraft version.");
     if (target && ticket.original) await shareable(holder, member, ticket.channel, target.channel.id);
     if (ticket.expected && (!target || ticket.targetId !== target.channel.id || basis(target.submission) !== ticket.expected)) {
         if (ticket.task.wording && target && ticket.targetId === target.channel.id &&
@@ -332,7 +340,8 @@ export function changePreview(
     plan?: PreferencePlan
 ) {
     const danger = ["retract", "reject", "clear"].includes(task.action);
-    const title = task.wording ? "Suggested edit" : (plan?.title ?? rule(task.action).label);
+    if (task.action === "suggest") throw new RequestError("Wait for the edit preview.");
+    const title = plan?.title ?? rule(task.action).label;
     const body = plan?.description ?? previewChange(task, target);
     const description = [body, `<@${actor}> can confirm until <t:${Math.floor(expires / 1000)}:t>.`].filter(Boolean).join("\n\n");
     if (description.length > 4096)
@@ -345,10 +354,10 @@ export function changePreview(
             new ActionRowBuilder<ButtonBuilder>().addComponents(
                 button(
                     "confirm:" + token,
-                    task.wording ? "Apply edit" : danger ? title : "Confirm",
+                    danger ? title : "Confirm",
                     danger ? ButtonStyle.Danger : ButtonStyle.Primary
                 ),
-                button("cancel:" + token, task.wording ? "Discard" : "Cancel")
+                button("cancel:" + token, "Cancel")
             ),
         ],
     };
@@ -385,7 +394,14 @@ async function review(
             ticket.original ? ticket.channel : undefined
         );
     }
-    const options = changePreview(ticket.task, target, token, ticket.actor, ticket.expires, ticket.plan);
+    if (target && ticket.task.action === "suggest") {
+        if (interaction) await privateText(interaction, "Preparing the preview…");
+        else if (checked.message && "sendTyping" in checked.message.channel)
+            void checked.message.channel.sendTyping().catch(() => {});
+        ticket.edit = await buildReview(holder, interaction, ticket, target, member);
+    }
+    const options = ticket.edit ? editPreview(ticket.edit, token, ticket.actor, ticket.expires)
+        : changePreview(ticket.task, target, token, ticket.actor, ticket.expires, ticket.plan);
     if (!checked.message && !interaction) throw new RequestError(expired);
     const panel = checked.message
         ? await Notifier.reply("command-output", checked.message, {
@@ -400,8 +416,25 @@ async function review(
         .addEntry(key(holder, token), ticket, Math.max(0, ticket.expires - Date.now()));
 }
 
+async function buildReview(holder: GuildHolder, interaction: ToolInteraction | ModalSubmitInteraction | undefined,
+    ticket: Ticket, target: Target, member: GuildMember, amendment?: ReturnType<typeof amendValues>) {
+    return withJob(holder, { kind: "Preparing edits", owner: member.id, channel: target.channel.id }, async job => {
+        const proposed = await prepareEdit(target, member, ticket.task, amendment);
+        job.checkpoint();
+        const live = await check(holder, interaction, ticket);
+        if (!live.target || live.target.submission !== target.submission) throw new RequestError(changed);
+        await prepareTarget(ticket.task, live.target, live.member);
+        await updateEvidence(live.target, ticket.task.draftUpdate?.source);
+        job.checkpoint();
+        const review = reviewEdit(live.target, ticket.task, proposed);
+        if (review.changesVersion && !canEditVersion(live.target, live.member))
+            throw new RequestError("Only authors and editors can change the draft’s Minecraft version.");
+        return review;
+    });
+}
+
 async function perform(holder: GuildHolder, interaction: ToolInteraction, ticket: Ticket, checked: Checked) {
-    const { member, target, message } = checked;
+    const { member, target } = checked;
     const { task } = ticket;
     if (task.action === "personal") {
         if (!interaction.isButton() || !ticket.plan || interaction.user.id !== member.id) throw new RequestError(expired);
@@ -421,7 +454,7 @@ async function perform(holder: GuildHolder, interaction: ToolInteraction, ticket
         if (!target || live.target?.submission !== target.submission) throw new RequestError(changed);
         return live.target;
     };
-    const atomic = policy.change && (!!task.wording || !["suggest", "mineGuides", "retry"].includes(task.action));
+    const atomic = policy.change && !["mineGuides", "retry"].includes(task.action);
     await withJob(
         holder,
         {
@@ -444,29 +477,23 @@ async function perform(holder: GuildHolder, interaction: ToolInteraction, ticket
                 job.checkpoint();
                 await verify();
                 return privateText(interaction, view.text, view.controls);
-            } else if (task.action === "suggest" && !task.wording) {
-                // The agent takes the target queue itself only when its suggestions are ready.
-                const count = await saveSuggestions(target, message, verify, member, task);
-                if (!count) throw new PreviewNotice("No proposal was prepared. The draft is unchanged.",
-                    "Reply to the design update with the specific change you want, or use **More → Edit text**.");
-                const here = interaction.channelId === target.channel.id;
-                const controls = here ? [new ActionRowBuilder<ButtonBuilder>().addComponents(
-                    new ButtonBuilder().setCustomId(AgentIds.pendingList.write()).setLabel("Review proposals").setStyle(ButtonStyle.Primary)
-                )] : [];
-                const where = here ? "Review before applying." : "Choose **More → Suggestions → Pending** on its checklist.";
-                return privateText(interaction, `${count === 1 ? "One proposal is" : count + " proposals are"} ready in <#${target.channel.id}>. ${where}`, controls);
             } else {
                 if (!interaction.isButton()) throw new RequestError("Review the requested change first.");
                 result = await target.submission.run(async () => {
                     const fresh = await verify();
                     await prepareTarget(task, fresh, member);
                     job.checkpoint();
-                    if (task.action === "suggest" && task.wording) return applyWording(fresh, member, task.wording);
+                    if (task.action === "suggest") {
+                        if (!ticket.edit || ticket.edit.page !== ticket.edit.pages.length - 1) throw new RequestError(expired);
+                        return applyEditPlan(fresh, member, task, ticket.edit.plan, verify);
+                    }
                     return changeTarget(fresh, task, interaction, member);
                 });
-                if (result) result += `\n<#${target.channel.id}>`;
+                if (result && !ticket.edit) result += `\n<#${target.channel.id}>`;
             }
-            if (result !== null) await privateText(interaction, result);
+            if (result !== null && ticket.edit) {
+                await privateText(interaction, result).catch(() => console.warn("Could not deliver the saved submission receipt."));
+            } else if (result !== null) await privateText(interaction, result);
         }
     );
 }
@@ -497,6 +524,66 @@ export class StaffListButton implements Button<StaffList> {
     }
 }
 
+/** Give each displayed revision a new handle. An old modal or double click must not
+ * be able to apply an edit that the requester has not seen. */
+async function replaceReview(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction,
+    ticket: Ticket, edit: Review) {
+    const token = randomUUID();
+    const payload = editPreview(edit, token, ticket.actor, ticket.expires);
+    await interaction.editReply(payload);
+    holder.getBot().getTempDataStore().addEntry(key(holder, token), { ...ticket, edit }, Math.max(0, ticket.expires - Date.now()));
+}
+
+export class StaffAmendModal implements Modal<string> {
+    readonly customId = amendmentControl;
+    readonly queuesTarget = true;
+    getID() { return amendmentControl.id; }
+    getBuilder(edit: Review, id: string, shared: boolean) { return amendForm(edit, id, shared); }
+
+    async execute(holder: GuildHolder, interaction: ModalSubmitInteraction, id: string) {
+        const store = holder.getBot().getTempDataStore();
+        const handle = key(holder, id);
+        const ticket: Ticket | undefined = store.getEntry(handle)?.data;
+        if (!ticket?.edit || ticket.task.action !== "suggest" || !interaction.isFromMessage() ||
+            interaction.guildId !== holder.getGuildId() || interaction.channelId !== ticket.channel ||
+            interaction.user.id !== ticket.actor || ticket.panel !== interaction.message.id ||
+            interaction.message.flags.has(MessageFlags.Ephemeral) === !!ticket.original || ticket.expires <= Date.now())
+            return answerEphemeral(interaction, expired);
+        store.removeEntry(handle);
+        await interaction.deferUpdate();
+        let reusable = false;
+        try {
+            const { target, member } = await check(holder, interaction, ticket);
+            if (!target) throw new RequestError(expired);
+            await updateEvidence(target, ticket.task.draftUpdate?.source);
+            reusable = true;
+            const amendment = amendValues(ticket.edit, interaction.fields);
+            if (!amendment.request && !Object.keys(amendment.plan).length) {
+                await interaction.editReply({ content: "All changes removed. The submission is unchanged.",
+                    components: [], embeds: [], allowedMentions: noPings });
+                return;
+            }
+            await interaction.editReply({ content: "Updating the preview…", embeds: [], components: [], allowedMentions: noPings });
+            const updated = await buildReview(holder, interaction, ticket, target, member, amendment);
+            await replaceReview(holder, interaction, ticket, updated);
+        } catch (error) {
+            const notice = error instanceof RequestError ? error.message : "I couldn’t revise this preview. Nothing was applied.";
+            if (reusable) {
+                try {
+                    const previous = await check(holder, interaction, ticket);
+                    if (!previous.target) throw new RequestError(expired);
+                    await updateEvidence(previous.target, ticket.task.draftUpdate?.source);
+                    await replaceReview(holder, interaction, ticket, ticket.edit);
+                    return answerEphemeral(interaction, notice + " The previous preview is still available.");
+                } catch { /* Retire the preview if access or the submission changed. */ }
+            }
+            await interaction.editReply({ content: "This preview is no longer available. Nothing was applied.",
+                embeds: [], components: [], allowedMentions: noPings });
+            await answerEphemeral(interaction, notice);
+        }
+    }
+}
+
 export class StaffToolButton implements Button<string> {
     readonly customId = control;
     readonly queuesTarget = true;
@@ -515,7 +602,7 @@ export class StaffToolButton implements Button<string> {
         if (
             !ticket ||
             extra !== undefined ||
-            !["confirm", "cancel"].includes(action) ||
+            !(["confirm", "cancel"].includes(action) || (ticket.edit && ["amend", "prev", "next"].includes(action))) ||
             interaction.guildId !== holder.getGuildId() ||
             interaction.channelId !== ticket.channel ||
             interaction.user.id !== ticket.actor ||
@@ -525,39 +612,65 @@ export class StaffToolButton implements Button<string> {
             interaction.message.flags.has(MessageFlags.Ephemeral) === !!ticket.original
         )
             return answerEphemeral(interaction, expired);
+        if (ticket.edit && action === "amend") {
+            try {
+                // A modal must be the initial Discord response. For a local edit the requester
+                // already sees these choices here. Recheck all sources on submit and on Apply.
+                if (ticket.targetId !== ticket.channel) await check(holder, interaction, ticket);
+                else if (!interaction.inCachedGuild() || !memberIsStaff(interaction.member, holder)) throw new RequestError(expired);
+                if (store.getEntry(handle)?.data !== ticket) throw new RequestError(expired);
+                await interaction.showModal(amendForm(ticket.edit, id, !!ticket.original));
+            } catch (error) {
+                await answerEphemeral(interaction, error instanceof RequestError ? error.message : "I couldn’t open the form. Try again.");
+            }
+            return;
+        }
+        if (ticket.edit && action === "confirm" && ticket.edit.page !== ticket.edit.pages.length - 1)
+            return answerEphemeral(interaction, "Review the remaining pages before applying.");
         // Consume before awaiting Discord. A double click or simultaneous Cancel cannot start another transaction.
         store.removeEntry(handle);
+        if (ticket.edit && (action === "prev" || action === "next")) {
+            await interaction.deferUpdate();
+            try {
+                await check(holder, interaction, ticket);
+                const page = ticket.edit.page + (action === "prev" ? -1 : 1);
+                if (!ticket.edit.pages[page]) throw new RequestError(expired);
+                await replaceReview(holder, interaction, ticket, { ...ticket.edit, page });
+            } catch {
+                await interaction.editReply({ content: "This preview is out of date. Ask for a new one.", embeds: [], components: [] });
+            }
+            return;
+        }
         const shared = !!ticket.original;
-        if (shared && (action !== "cancel" || ticket.task.wording))
+        if (shared && (action !== "cancel" || ticket.edit))
             await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         else await interaction.deferUpdate();
         try {
             if (action === "cancel") {
-                if (shared && ticket.task.wording)
-                    await retireOutput(holder, interaction.message, "Suggestion discarded.").catch(() => {});
+                if (shared && ticket.edit)
+                    await retireOutput(holder, interaction.message, "Changes declined.").catch(() => {});
                 return await privateText(
                     interaction,
-                    ticket.task.wording ? "Suggestion discarded. The draft is unchanged." : "Cancelled. No changes were made."
+                    ticket.edit ? "Changes declined. The submission is unchanged." : "Cancelled. No changes were made."
                 );
             }
             const checked = await check(holder, interaction, ticket);
-            if (!shared)
+            if (ticket.edit)
+                await privateText(interaction, ticket.edit.plan.images || ticket.edit.plan.attachments
+                    ? "Checking the uploads and saving changes…" : "Saving changes…");
+            else if (!shared)
                 await interaction.editReply({ content: "Working…", embeds: [], components: [], allowedMentions: noPings });
-            else if (ticket.task.action === "suggest" && !ticket.task.wording)
-                await privateText(interaction, "Preparing changes for review…");
             await perform(holder, interaction, ticket, checked);
-            if (shared && (ticket.task.wording || ticket.task.action === "hold" || ticket.task.action === "unhold")) {
+            if (shared && (ticket.edit || ticket.task.action === "hold" || ticket.task.action === "unhold")) {
                 // The submission thread has the single public notice, even when the request came from elsewhere.
-                await retireOutput(holder, interaction.message, ticket.task.wording ? "Edit applied." : "Request handled.").catch(
+                await retireOutput(holder, interaction.message, ticket.edit ? "Changes applied." : "Request handled.").catch(
                     () => {}
                 );
             } else if (shared)
                 await editMessage(interaction.message, {
                     content: ticket.plan
                         ? `Settings updated for <@${ticket.actor}>.`
-                        : ticket.task.action === "suggest"
-                          ? `Proposals ready for <@${ticket.actor}> to review. Nothing applied yet.`
-                          : `${rule(ticket.task.action).label} · Confirmed by <@${ticket.actor}>`,
+                        : `${rule(ticket.task.action).label} · Confirmed by <@${ticket.actor}>`,
                     components: [],
                     embeds: [],
                     allowedMentions: noPings,

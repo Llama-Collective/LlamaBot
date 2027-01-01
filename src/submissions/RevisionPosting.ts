@@ -9,7 +9,8 @@ import { RevisionEmbed } from "../embed/RevisionEmbed.js";
 import { Notifier } from "../notify/Notifier.js";
 import type { SubmissionRecord, SubmissionRecords } from "../utils/MarkdownUtils.js";
 import type { Revision } from "./Revision.js";
-import type { DraftUpdate } from "./RevisionManager.js";
+import type { DraftUpdate, InstallSettings } from "./RevisionManager.js";
+import type { Author } from "./Author.js";
 import type { Submission } from "./Submission.js";
 import { runRevisionHooks } from "./SubmissionHooks.js";
 import type { ReviewChange, RevisionSource } from "./SubmissionState.js";
@@ -24,12 +25,14 @@ export type RevisionMeta = {
 
 export type NewRevision = Omit<Revision, "id" | "messageIds" | "by" | "summary" | "source">;
 
+export type ReviewedSettings = { title?: string; authors?: Author[]; install: InstallSettings; summary: string };
+
 function unchangedDraft(draft: Revision): DraftUpdate {
     return { draft, async rollback() {}, async finish() {} };
 }
 
 /** Replace the one draft. parentRevision is only the expected edit token and never a history link. */
-export async function saveDraft(submission: Submission, input: NewRevision, meta: RevisionMeta): Promise<Revision> {
+export async function saveDraft(submission: Submission, input: NewRevision, meta: RevisionMeta, reviewed?: ReviewedSettings): Promise<Revision> {
     let reviewSummary = "";
     let changes: DraftChanges | undefined;
     let unchanged = false;
@@ -57,10 +60,15 @@ export async function saveDraft(submission: Submission, input: NewRevision, meta
             ...(meta.by ? { by: meta.by } : {}), source: meta.source,
             summary: reviewSummary || (meta.summary ?? delta),
         };
-        return display(submission, changed, current?.messageIds ?? []);
-    });
+        return display(submission, changed, current?.messageIds ?? [], reviewed);
+    }, reviewed?.install);
     if (unchanged) return draft;
     let notice: ReviewChange | undefined;
+    if (reviewed && reviewSummary) {
+        reviewSummary = reviewed.summary;
+        // Keep the combined receipt. A later text-only summary would hide file and credit changes.
+        changes = undefined;
+    }
     if (reviewSummary) {
         // updateDraft has already committed the new text and its Discord messages.
         notice = await saveReviewChange(submission, { by: meta.by, subject: "Draft", summary: reviewSummary })
@@ -130,10 +138,10 @@ export async function refreshDraftThumbnail(submission: Submission): Promise<voi
  * replacement. A temporary Discord failure leaves the last saved draft usable. Keep the old payloads in memory
  * just for this operation, so an interrupted multipart edit can be put back without storing copies of old text.
  */
-async function display(submission: Submission, next: Revision, ids: readonly Snowflake[]): Promise<DraftUpdate> {
+async function display(submission: Submission, next: Revision, ids: readonly Snowflake[], reviewed?: ReviewedSettings): Promise<DraftUpdate> {
     const channel = await submission.getSubmissionChannel();
     if (!channel?.isSendable()) throw new Error("Cannot send messages in this submission channel.");
-    const { embeds, row } = await RevisionEmbed.render(submission, next);
+    const { embeds, row } = await RevisionEmbed.render(submission, next, reviewed);
     const existing: Message[] = [];
     for (const id of new Set(ids)) {
         try {

@@ -6,6 +6,8 @@ import type { CustomIdCodec } from "../components/CustomIds.js";
  * Button interface for defining discord.js select modal components.
  */
 export interface Modal<T = any> {
+    /** Long-running previews manage their own target and must not block a submission queue. */
+    readonly queuesTarget?: boolean;
 
     /**
      * Returns the custom ID for the modal.

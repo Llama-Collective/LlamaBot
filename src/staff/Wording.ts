@@ -3,7 +3,7 @@ import type { Submission } from "../submissions/Submission.js";
 import { modelText } from "../guild/ChatText.js";
 import { RequestError } from "./Actions.js";
 
-/** Only the two displayed excerpts are retained in a confirmation ticket. */
+/** A literal short rewrite from the staff assistant. */
 export type Wording = { before: string; after: string };
 
 export async function wordingChange(submission: Submission, wording: Wording) {
@@ -23,21 +23,25 @@ export async function wordingChange(submission: Submission, wording: Wording) {
             throw new RequestError("Choose a short passage of plain text, or use **More → Edit text**.");
         }
     }
-    const matches = Object.entries(draft.records).filter(
-        (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].includes(before)
-    );
-    if (matches.length !== 1 || matches[0][1].indexOf(before) !== matches[0][1].lastIndexOf(before)) {
+    const matches = Object.entries(draft.records).flatMap(([key, value]) => {
+        const entries = typeof value === "string" ? [value] : value;
+        return entries.flatMap((text, index) => typeof text === "string" && text.includes(before) ? [{ key, index, text }] : []);
+    });
+    if (matches.length !== 1 || matches[0].text.indexOf(before) !== matches[0].text.lastIndexOf(before)) {
         throw new RequestError("I couldn’t match that passage once in the current draft. Quote the sentence you want to change.");
     }
-    const [key, original] = matches[0];
-    // Literal splice avoids special replacement patterns and preserves all unrelated draft text.
-    const at = original.indexOf(before);
-    const text = original.slice(0, at) + after + original.slice(at + before.length);
+    const { key, text: original, index } = matches[0];
+    const section = draft.records[key];
+    const text = original.replace(before, () => after);
+    if (Array.isArray(section) && !section.every(item => typeof item === "string"))
+        throw new RequestError("Use **More → Edit text** to edit nested lists.");
+    const next = typeof section === "string" ? text : section.map((item, i) => i === index ? text : String(item));
     const valid = validateEditAnswer(
-        [{ key, text, items: null, remove: false }],
+        [{ key, text: typeof next === "string" ? next : null,
+            items: Array.isArray(next) ? next.map(item => ({ text: item, subitems: [] })) : null, remove: false }],
         submission.getGuildHolder().getSchema(),
         draft.records
     );
-    if (!valid || valid.records[key] !== text) throw new RequestError("That edit would not make a valid change to the draft.");
+    if (!valid || JSON.stringify(valid.records[key]) !== JSON.stringify(next)) throw new RequestError("That edit would not make a valid change to the draft.");
     return { base: ref.id, records: valid.records, styles: draft.styles };
 }

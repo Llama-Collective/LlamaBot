@@ -61,7 +61,7 @@ test("linked feedback follows the file checklist, draft link and any review deta
     assert.doesNotMatch(text, /Where is the schematic|100000000000000118|1 open question/);
     assert.deepEqual(controls(status), ["p-files|open", "test-with-crea-button", "p-more"]);
     assert.match(samples["Submission draft"].embeds![0].thumbnail!.url, /preview\.png$/);
-    assert.deepEqual(controls(samples["Suggested edit"]), ["staff-tool|confirm:example", "staff-tool|cancel:example"]);
+    assert.deepEqual(controls(samples["Suggested edit"]), ["staff-tool|confirm:example", "staff-tool|amend:example", "staff-tool|cancel:example"]);
 });
 
 test("selected uploads appear once and undecided uploads have their own question and picker", () => {

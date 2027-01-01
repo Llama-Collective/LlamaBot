@@ -21,6 +21,10 @@ export type DraftUpdate = {
     finish(): Promise<void>;
 };
 
+/** Install reviewed settings immediately before the revision pointer is serialized.
+ * The returned function restores the old settings if that same write fails. */
+export type InstallSettings = () => () => void;
+
 /**
  * There is one editable draft. Keep the revisions/<id>.json path and isCurrent reference for Crea and
  * existing installations. The file id stays fixed. Each edit gets a separate token so an old modal, AI
@@ -94,7 +98,8 @@ export class RevisionManager {
     }
 
     /** Validate the edit base inside the queue, before changing a single Discord message. */
-    public updateDraft(expected: Snowflake | null, prepare: (current: Revision | null) => Promise<DraftUpdate>): Promise<Revision> {
+    public updateDraft(expected: Snowflake | null, prepare: (current: Revision | null) => Promise<DraftUpdate>,
+        install?: InstallSettings): Promise<Revision> {
         return this.writes.run(async () => {
             const config = this.submission.getConfigManager();
             if (this.submission.publishingInProgress) throw new Error("Wait for publication to finish before editing.");
@@ -107,7 +112,10 @@ export class RevisionManager {
                 if (this.submission.isDiscarded()) throw new Error("The submission was removed.");
                 // Redrawing authors or a title usually needs no storage change.
                 if (!current || JSON.stringify(current) !== JSON.stringify(update.draft)) {
-                    await this.store(update.draft, current);
+                    await this.store(update.draft, current, install);
+                } else if (install) {
+                    const undo = install();
+                    try { await config.saveConfigOrThrow(); } catch (error) { undo(); throw error; }
                 }
             } catch (error) {
                 await update.rollback();
@@ -118,7 +126,7 @@ export class RevisionManager {
         });
     }
 
-    private async store(draft: Revision, previous: Revision | null): Promise<void> {
+    private async store(draft: Revision, previous: Revision | null, install?: InstallSettings): Promise<void> {
         const config = this.submission.getConfigManager();
         const old = this.selected();
         const refs = config.getConfig(SubmissionConfigs.REVISIONS);
@@ -130,12 +138,15 @@ export class RevisionManager {
         await writeFileAtomic(path, contents(draft));
         const pending = config.getConfig(SubmissionConfigs.PENDING_CHANGES);
         const stillValid = pending.filter(change => change.kind !== "edit" || change.baseRevisionId === draft.id);
+        let restore: (() => void) | undefined;
         try {
             if (this.submission.isDiscarded()) throw new Error("The submission was removed.");
+            restore = install?.();
             config.setConfig(SubmissionConfigs.REVISIONS, [{ id, editId: draft.id, isCurrent: true }]);
             if (stillValid.length !== pending.length) config.setConfig(SubmissionConfigs.PENDING_CHANGES, stillValid);
             await config.saveConfigOrThrow();
         } catch (error) {
+            restore?.();
             if (stillValid.length !== pending.length) config.setConfig(SubmissionConfigs.PENDING_CHANGES, pending);
             if (hadRefs) config.setConfig(SubmissionConfigs.REVISIONS, refs);
             else config.deleteConfig(SubmissionConfigs.REVISIONS);
