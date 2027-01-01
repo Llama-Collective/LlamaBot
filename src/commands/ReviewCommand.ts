@@ -18,6 +18,7 @@ import { isAdmin, isEditor, isEndorser, isModerator } from "../permissions/Permi
 import { collectRows } from "../review/BoardRows.js";
 import type { BoardFilter } from "../review/ReviewBoard.js";
 import { readGuides } from "../guides/GuideStore.js";
+import { scopeLabel } from "../guides/GuideTypes.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 
 /**
@@ -141,7 +142,7 @@ const brief: ReviewSubcommand = {
         const now = Date.now();
         const staff = isStaff(holder, interaction);
         const guides = isFeatureOn(holder, "testingGuides") ? await readGuides(holder) : undefined;
-        const categories = guides && [...new Set(guides.items.filter(item => item.status === "accepted").map(item => item.scope.category))];
+        const categories = guides && [...new Set(guides.items.filter(item => item.status === "accepted").map(item => scopeLabel(item.scope)))];
         const view = briefPage({
             rows, now, viewer: interaction.user.id, assignments: staff && isFeatureOn(holder, "editorAssignments"),
             staffTools: staff && isFeatureOn(holder, "staffAssistant"), guides: categories, charter: guides?.charter,

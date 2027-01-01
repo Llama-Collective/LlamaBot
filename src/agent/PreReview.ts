@@ -74,7 +74,7 @@ export async function runPreReview(submission: Submission): Promise<void> {
     const channelId = config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
     const channel = channelId ? (await holder.getRepositoryManager().getChannelReferences()).find(ref => ref.id === channelId) : undefined;
     const tags = (config.getConfig(SubmissionConfigs.TAGS) ?? []).map(tag => tag.name);
-    const guides = isFeatureOn(holder, "testingGuides") && channel ? guideContext((await readGuides(holder).catch(() => null))?.items ?? [], channel.code, tags) : [];
+    const guides = isFeatureOn(holder, "testingGuides") ? guideContext((await readGuides(holder).catch(() => null))?.items ?? [], channel?.code, tags) : [];
     const range = entryVersionRange(revision.records);
 
     const answer = await runAgent({

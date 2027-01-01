@@ -1,5 +1,6 @@
 import { SetArchiveCategoriesMenu } from "./SetArchiveCategoriesMenu.js";
 import { BoardSuggestionMenu } from "../../review/BoardMessage.js";
+import { GuideFilterMenu, GuideItemMenu } from "../../guides/GuideBrowser.js";
 import { EditorMenu } from "../../review/AssignmentControls.js";
 import { BoardSelectReview, BoardSelectEditor } from "../../review/BoardAssignment.js";
 import { QueueClaimMenu } from "../../review/QueueClaims.js";
@@ -24,6 +25,8 @@ export function getMenus() {
     const Menus = [
         new SetArchiveCategoriesMenu(),
         new BoardSuggestionMenu(),
+        new GuideFilterMenu(),
+        new GuideItemMenu(),
         new EditorMenu(),
         new BoardSelectReview(),
         new BoardSelectEditor(),

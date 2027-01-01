@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { ComponentType, type ButtonInteraction, type ChatInputCommandInteraction, type ModalBuilder, type ModalSubmitInteraction } from "discord.js";
+import { ComponentType, MessageFlags, type AutocompleteInteraction, type ButtonInteraction, type ChatInputCommandInteraction, type ModalBuilder, type ModalSubmitInteraction } from "discord.js";
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
 import { splitCustomId } from "../components/CustomIds.js";
 import { ConfigManager } from "../config/ConfigManager.js";
@@ -11,20 +11,20 @@ import { GuildConfigs } from "../config/GuildConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
 import { modalFields } from "../testing/ModalFields.js";
-import { checkModal } from "../ui/DiscordLimits.js";
+import { checkComponents, checkModal } from "../ui/DiscordLimits.js";
 import { checkedInteraction } from "../interaction/CheckedInteraction.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
 import { GuideBotState } from "./GuideState.js";
-import { GUIDE_STRENGTHS, type GuideItem } from "./GuideTypes.js";
+import { DEFAULT_CHARTER, GUIDE_STRENGTHS, type GuideItem } from "./GuideTypes.js";
 
 const { ArchiveEntry } = await import("../archive/ArchiveEntry.js");
 const { SubmissionConfigs } = await import("../submissions/SubmissionConfigs.js");
 const { checkedObservations, guideRecord } = await import("./GuideEvidence.js");
 const { changeGuides, readGuides } = await import("./GuideStore.js");
 const { guideAgentIfDue, runGuideAgent } = await import("./GuideAgent.js");
-const { GuideAcceptButton, GuideEditButton, GuideEditModal, GuideRejectButton, GuideRejectModal, guideReviewMessage, postGuideDigest } = await import("./GuideDigest.js");
+const { GuideAcceptButton, GuideEditButton, GuideEditModal, GuideRejectButton, GuideRejectModal, guideReviewMessage, guideReviewPage, postGuideDigest } = await import("./GuideDigest.js");
 const { GuideCommand } = await import("../commands/GuideCommand.js");
-const { GuidePageButton } = await import("./GuideBrowser.js");
+const { GuidePageButton, guidePage, GuideUpdateModal, GuideItemMenu, GuideFilterMenu } = await import("./GuideBrowser.js");
 const { guideContext } = await import("../agent/PreReviewRules.js");
 
 const finding = "The hopper jammed when its output chest was full.";
@@ -68,7 +68,7 @@ async function fixture(t: TestContext) {
         },
     };
     const messages: string[] = [], edits: string[] = [], stages: string[] = [];
-    const controls = { model: true, deliveryFailure: false, charterPasses: true, duringCall: () => {} };
+    const controls = { model: true, deliveryFailure: false, charterPasses: true, appliesTo: "category", duringCall: () => {} };
     const members = {
         cache: new Map([["maintainer", { displayName: "River" }]]),
         fetch: async () => { throw new Error("Member unavailable"); },
@@ -93,7 +93,7 @@ async function fixture(t: TestContext) {
                 { source: 0, quote: finding }, { source: 0, quote: "Invented a new issue" },
             ] } : stage === "supported" ? { supported: controls.charterPasses ? [0] : [] }
                 : { proposals: [{
-                    kind: "check", text: advice, rationale: "A full chest jammed a hopper.", strength: "should",
+                    kind: "check", text: advice, rationale: "A full chest jammed a hopper.", strength: "should", appliesTo: controls.appliesTo,
                     evidence: [prompt.match(/o-[a-f0-9]{24}/)?.[0] ?? "bad"], conflictWith: null, newEvidence: "",
                 }] };
             return {
@@ -128,8 +128,8 @@ test("mining, charter check, delivery and concurrent approvals produce one accep
     assert.equal(stages.length, 3);
     assert.equal(messages.length, 1);
     assert.equal(JSON.parse(messages[0]).embeds[0].title, "Testing Guide Suggestion");
-    assert.match(JSON.parse(messages[0]).embeds[0].description, /IS\*\* · check · should/);
-    assert.match(messages[0], /feedback reader/);
+    assert.match(JSON.parse(messages[0]).embeds[0].description, /Applies to \*\*Item sorters \(IS\) only\*\*\nCheck · \*\*Should\*\*/);
+    assert.match(messages[0], /reader feedback/);
     assert.doesNotMatch(messages[0], /Invented/);
     const pending = await readGuides(holder);
     const proposal = pending.items[0];
@@ -182,6 +182,110 @@ test("older open suggestions get the clearer title once, in place, without anoth
     assert.match(f.edits[0], /gd-e/);
     assert.equal(f.state.getConfig(GuideBotState.GUIDES)?.digest[id].messageId, messageId);
     assert.equal(f.commits.length, 1);
+});
+
+test("only the unmodified original charter adopts the new whole-server wording", async t => {
+    const f = await fixture(t);
+    const pathToCharter = path.join(f.folder, "archive", "guides", "charter.md");
+    await fs.mkdir(path.dirname(pathToCharter), { recursive: true });
+    const legacy = DEFAULT_CHARTER.replace("help people test submissions across this server or in a specific category",
+        "help someone test a submission of this category");
+    assert.notEqual(legacy, DEFAULT_CHARTER);
+    await fs.writeFile(pathToCharter, legacy + "\n");
+    assert.equal((await readGuides(f.holder)).charter, DEFAULT_CHARTER);
+    const custom = legacy + "\nAsk for a time measurement.";
+    await fs.writeFile(pathToCharter, custom);
+    await changeGuides(f.holder, "save other changes", () => true);
+    assert.equal((await readGuides(f.holder)).charter, custom);
+    assert.equal(await fs.readFile(pathToCharter, "utf8"), custom + "\n");
+});
+
+test("an agent can propose transferable guidance without losing the category of the evidence", async t => {
+    const f = await fixture(t);
+    f.controls.appliesTo = "server";
+    await runGuideAgent(f.holder, now);
+    const files = await readGuides(f.holder);
+    const item = files.items[0];
+    assert.deepEqual(item.scope, { guild: true });
+    assert.equal(files.observations[0].category, "IS");
+    assert.match(f.messages[0], /Accept for whole server/);
+    assert.match(f.messages[0], /Applies to \*\*Whole server\*\*/);
+    assert.doesNotMatch(f.messages[0], /undefined/);
+    const edit = new GuideEditButton();
+    let form: ModalBuilder | undefined;
+    await edit.execute(f.holder, Object.assign(f.click(), { showModal: async (m: ModalBuilder) => { form = m; } }), item.id);
+    assert.ok(form);
+    checkModal(form);
+    const scope = form.toJSON().components[2];
+    assert.ok(scope.type === ComponentType.Label && scope.component.type === ComponentType.StringSelect);
+    assert.deepEqual(scope.component.options.map(option => option.value), ["*", "IS"]);
+    assert.deepEqual(scope.component.options.filter(option => option.default).map(option => option.value), ["*"]);
+    const submit = (value: string) => new GuideEditModal().execute(f.holder, {
+        ...f.click(), fields: modalFields({ text: advice, strength: ["should"], scope: [value], kind: ["procedure"] }),
+    } as unknown as ModalSubmitInteraction, item.id);
+    await submit("unknown");
+    assert.equal(f.commits.length, 1);
+    await submit("IS");
+    const saved = (await readGuides(f.holder)).items[0];
+    assert.equal(saved.kind, "procedure");
+    assert.deepEqual(saved.scope, { category: "IS" });
+    assert.equal(saved.status, "accepted");
+    assert.deepEqual(saved.evidence, item.evidence);
+    assert.match(f.edits[0], /Item sorters \(IS\) only/);
+    assert.equal(guideContext([saved], "TG", []).length, 0);
+});
+
+test("changing an accepted scope keeps its ID, evidence and approval, updates its receipt once and refuses a stale form", async t => {
+    const f = await fixture(t);
+    await runGuideAgent(f.holder, now);
+    const [item] = (await readGuides(f.holder)).items;
+    await new GuideAcceptButton().execute(f.holder, f.click(), item.id);
+    const [original] = (await readGuides(f.holder)).items;
+    const page = { page: 1 };
+    const publicView = await guidePage(f.holder, page);
+    assert.doesNotMatch(JSON.stringify(publicView), /gd-item|gd-update|g-[a-f0-9]/);
+    const maintainer = await guidePage(f.holder, page, true);
+    checkComponents(maintainer.components, "legacy");
+    assert.match(JSON.stringify(maintainer), /Edit an accepted item/);
+    const open = async (admin: boolean) => {
+        let form: ModalBuilder | undefined;
+        const press = Object.assign(f.click(admin), { values: [item.id], showModal: async (m: ModalBuilder) => { form = m; } });
+        await new GuideItemMenu().execute(f.holder, press as never, page);
+        return form;
+    };
+    assert.equal(await open(false), undefined);
+    const form = await open(true);
+    assert.ok(form);
+    checkModal(form);
+    const edit = new GuideUpdateModal();
+    const parsed = edit.customId.read(splitCustomId(form.toJSON().custom_id).args);
+    assert.ok(parsed);
+    const submit = (scope: string, admin = true) => edit.execute(f.holder, {
+        ...f.click(admin), fields: modalFields({ text: advice, strength: ["should"], scope: [scope], kind: ["check"] }),
+        message: { flags: { has: (flag: number) => flag === MessageFlags.Ephemeral } },
+        isFromMessage: () => true, deferUpdate: async () => {},
+    } as unknown as ModalSubmitInteraction, parsed);
+    await submit("*", false);
+    await submit("missing");
+    await submit("IS");
+    assert.equal(f.commits.length, 2);
+    await submit("*");
+    assert.match(f.replies.at(-1)!, /Saved.*Whole server/);
+    await submit("IS");
+    assert.match(f.replies.at(-1)!, /changed or was retired/);
+    const [saved] = (await readGuides(f.holder)).items;
+    assert.deepEqual(saved.scope, { guild: true });
+    assert.equal(saved.id, original.id);
+    assert.deepEqual(saved.evidence, original.evidence);
+    assert.deepEqual(saved.history.slice(0, -1), original.history);
+    assert.equal(guideContext([saved], "TG", [])[0].id, item.id);
+    assert.equal(f.commits.length, 3);
+    await postGuideDigest(f.holder);
+    assert.equal(f.messages.length, 1);
+    assert.equal(f.edits.length, 2);
+    assert.match(f.edits[1], /Applies to \*\*Whole server\*\*/);
+    assert.match(f.edits[1], /Accepted by River/);
+    assert.equal(f.state.getConfig(GuideBotState.GUIDES)?.digest[item.id].messageId, "1");
 });
 
 test("editing a proposal preselects its strength and accepts the new choice with its original evidence", async t => {
@@ -403,7 +507,7 @@ test("/guide show browses all accepted items, preserves category filters and kee
     };
     await changeGuides(f.holder, "seed", files => {
         files.items.push({ ...sample, id: "g-other", scope: { category: "TG" }, text: "Compare the sorting results." });
-        for (let i = 1; i <= 7; i++) files.items.push({ ...sample, id: `g-check-${i}` });
+        for (let i = 1; i <= 7; i++) files.items.push({ ...sample, id: `g-check-${i}`, text: i === 7 ? "Check the seventh sorter." : sample.text });
         for (const status of ["candidate", "proposed", "rejected", "retired"] as const) {
             files.items.push({ ...sample, id: status, status, text: "Private proposal." });
         }
@@ -416,16 +520,16 @@ test("/guide show browses all accepted items, preserves category filters and kee
     assert.equal(latest().split(sample.text).length - 1, 6);
     await click("Next");
     assert.match(latest(), /Page 2 of 2/);
-    assert.match(latest(), /g-check-7/);
+    assert.match(latest(), /Check the seventh sorter/);
     assert.match(latest(), /Test sets \(TG\)/);
-    assert.match(latest(), /g-other/);
+    assert.match(latest(), /Compare the sorting results/);
     assert.doesNotMatch(latest(), /Private proposal/);
     await click("Previous");
     assert.match(latest(), /Page 1 of 2/);
     await run("is");
     await click("Next");
     assert.match(latest(), /7 accepted items · Page 2 of 2/);
-    assert.doesNotMatch(latest(), /g-other/);
+    assert.doesNotMatch(latest(), /Compare the sorting results/);
     await click("All categories");
     assert.match(latest(), /8 accepted items · Page 1 of 2/);
     await run("missing");
@@ -450,4 +554,79 @@ test("legacy test fixtures provide exact published evidence even without feedbac
     const [obs] = checkedObservations(record, { observations: [{ source: 0, quote: text }] }, now);
     assert.deepEqual(obs.cites, [{ postCode: "TG001", section: "test-sets" }]);
     assert.equal(obs.text, text);
+});
+
+test("manual items default to the whole server and searchable scopes work beyond the first 25 categories", async t => {
+    const f = await fixture(t);
+    const channels = Array.from({ length: 41 }, (_, i) => ({ ...f.channel, code: "T" + i, name: "testing-area-" + i }));
+    Object.assign(f.holder.getRepositoryManager(), { getChannelReferences: async () => channels });
+    const command = new GuideCommand();
+    const add = (text: string, category?: string) => {
+        const fields: Record<string, string | undefined> = { category, kind: "check", strength: "must", text };
+        return command.execute(f.holder, {
+            ...f.click(), options: { getSubcommand: () => "add", getString: (key: string) => fields[key] ?? null },
+        } as unknown as ChatInputCommandInteraction);
+    };
+    await add("Check all relevant directions.");
+    await add("Check the last filter.", "t40");
+    const { items } = await readGuides(f.holder);
+    assert.deepEqual(items.map(item => item.scope), [{ guild: true }, { category: "T40" }]);
+    const get = async (name: string, value: string, admin = true) => {
+        let result: { name: string; value: string }[] = [];
+        await command.autocomplete(f.holder, {
+            ...f.click(admin), options: { getFocused: () => ({ name, value }), getSubcommand: () => "edit" },
+            respond: async (rows: typeof result) => { result = rows; },
+        } as unknown as AutocompleteInteraction);
+        return result;
+    };
+    assert.equal((await get("category", "")).length, 25);
+    assert.equal((await get("category", ""))[0].value, "*");
+    assert.equal((await get("category", "area 40"))[0].value, "T40");
+    assert.equal((await get("item", "last filter"))[0].value, items[1].id);
+    assert.deepEqual(await get("item", "last filter", false), []);
+    const render = async (category?: string) => JSON.stringify((await guidePage(f.holder, { page: 1, category })).embeds);
+    assert.match(await render("T40"), /all relevant directions.*last filter/);
+    assert.match(await render("T20"), /all relevant directions/);
+    assert.doesNotMatch(await render("T20"), /last filter/);
+    assert.doesNotMatch(await render("*"), /last filter/);
+    const forms: ModalBuilder[] = [];
+    await command.execute(f.holder, {
+        ...f.click(), options: { getSubcommand: () => "edit", getString: (key: string) => key === "item" ? items[0].id : "T40" },
+        showModal: async (form: ModalBuilder) => { forms.push(form); },
+    } as unknown as ChatInputCommandInteraction);
+    checkModal(forms[0]);
+    const scope = forms[0].toJSON().components[2];
+    assert.ok(scope.type === ComponentType.Label && scope.component.type === ComponentType.StringSelect);
+    assert.deepEqual(scope.component.options.filter(option => option.default).map(option => option.value), ["T40"]);
+    const filter = new GuideFilterMenu();
+    const choices = channels.map(({ name, code }) => ({ label: name, value: code }));
+    const pages = [1, 2].map(n => filter.getBuilder(choices, n, { page: 1 }).toJSON());
+    assert.ok(pages.every(p => p.options.length <= 25));
+    assert.deepEqual(pages.flatMap(p => p.options.map(o => o.value).filter(v => v.startsWith("T"))), channels.map(c => c.code));
+});
+
+test("private review pages show shared suggestions with the matching category and offer the remaining decisions", async t => {
+    const f = await fixture(t);
+    await runGuideAgent(f.holder, now);
+    await changeGuides(f.holder, "seed", files => {
+        const base = files.items[0];
+        files.items.push({ ...base, id: "wide", scope: { guild: true }, text: "Check other directions." });
+        files.items.push({ ...base, id: "different", scope: { category: "TG" }, text: "Check the fixture." });
+        return true;
+    });
+    const first = await guideReviewPage(f.holder, { category: "is", page: 1 });
+    assert.match(first.content, /1 of 2/);
+    assert.match(JSON.stringify(first.components), /gd-review-page\|2\|IS/);
+    checkComponents(first.components, "legacy");
+    const second = await guideReviewPage(f.holder, { category: "IS", page: 2 });
+    assert.match(second.content, /2 of 2/);
+    assert.match(JSON.stringify(second.embeds), /Check other directions/);
+    assert.doesNotMatch(JSON.stringify(second), /Check the fixture/);
+    const shared = await guideReviewPage(f.holder, { category: "*", page: 1 });
+    assert.match(shared.content, /1 of 1/);
+    await new GuideAcceptButton().execute(f.holder, Object.assign(f.click(), {
+        message: { flags: { has: () => true } }, isButton: () => true, deferUpdate: async () => {},
+    }), "wide");
+    assert.match(f.replies.at(-1)!, /Review remaining \(2\)/);
+    assert.match((await guideReviewPage(f.holder, { category: "*", page: 1 })).content, /No suggestions/);
 });

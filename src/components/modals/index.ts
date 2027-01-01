@@ -1,4 +1,5 @@
 import { GuideEditModal, GuideRejectModal } from "../../guides/GuideDigest.js";
+import { GuideUpdateModal } from "../../guides/GuideBrowser.js";
 import { GuideCharterModal } from "../../commands/GuideCommand.js";
 import { AiEditModal } from "../../agent/AiEdit.js";
 import { AltTextModal } from "../../health/AltTextView.js";
@@ -29,6 +30,7 @@ export function getModals(): Modal[] {
         new GlobalTagModal(),
         new PublishAddSummaryModal(),
         new GuideEditModal(),
+        new GuideUpdateModal(),
         new GuideRejectModal(),
         new GuideCharterModal(),
         new AiEditModal(),

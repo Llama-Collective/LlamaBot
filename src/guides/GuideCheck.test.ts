@@ -1,12 +1,49 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { citationsExist, expireProposals, proposalProblem, renderGuide, selectProposals, similarity, type ProposalDraft } from "./GuideCheck.js";
+import { acceptedGuideItems, citationsExist, expireProposals, proposalProblem, renderGuide, selectProposals, similarity, type ProposalDraft } from "./GuideCheck.js";
 import type { GuideItem, GuideObservation } from "./GuideTypes.js";
 import { GUIDE_RUN_INTERVAL_MS } from "./GuideTypes.js";
 
 const obs = (id: string): GuideObservation => ({ id, at: 0, category: "IS", submissionId: "1", text: "x", cites: [{ feedbackId: "f" }] });
 const item = (over: Partial<GuideItem>): GuideItem => ({ id: "g1", kind: "check", text: "State the overflow behaviour of the sorter", strength: "should", scope: { category: "IS" }, rationale: "", evidence: ["o1"], status: "accepted", history: [], ...over });
 const draft = (over: Partial<ProposalDraft>): ProposalDraft => ({ kind: "check", text: "Test every rotation of the device", strength: "should", scope: { category: "IS" }, rationale: "r", evidence: ["o1"], ...over });
+
+test("an unfiltered guide lists each check once, and categories inherit only accepted server-wide guidance", () => {
+    const items = [
+        item({ id: "local" }), item({ id: "shared", scope: { guild: true } }),
+        item({ id: "fixture", scope: { category: "TG" } }), item({ id: "draft", status: "proposed", scope: { guild: true } }),
+    ];
+    const list = (code?: string) => acceptedGuideItems(items, code).map(i => i.id);
+    assert.deepEqual(list(), ["shared", "local", "fixture"]);
+    assert.deepEqual(list("is"), ["shared", "local"]);
+    assert.deepEqual(list("TG"), ["shared", "fixture"]);
+    assert.deepEqual(list("SP"), ["shared"]);
+    assert.deepEqual(list("*"), ["shared"]);
+});
+
+test("broadening a proposal cannot bypass evidence, duplicate, lock or conflict checks", () => {
+    const observations = [obs("o1"), { ...obs("o2"), category: "TG" }];
+    const shared = draft({ scope: { guild: true } });
+    const local = item({ text: shared.text });
+    assert.equal(proposalProblem({ ...shared, evidence: ["o1", "o2"] }, [], observations), null);
+    assert.match(proposalProblem({ ...shared, evidence: ["absent"] }, [], observations)!, /do not exist/);
+    assert.match(proposalProblem(shared, [local], observations)!, /repeats accepted/);
+    assert.match(proposalProblem(shared, [{ ...local, status: "rejected" }], observations)!, /without new evidence/);
+    assert.match(proposalProblem(shared, [{ ...local, status: "candidate", locked: true }], observations)!, /locked/);
+    assert.match(proposalProblem(draft({}), [{ ...local, scope: { guild: true } }], observations)!, /repeats accepted/);
+    assert.equal(proposalProblem(draft({}), [{ ...local, scope: { category: "TG" } }], observations), null);
+    assert.match(proposalProblem({ ...shared, evidence: ["o2"], conflictWith: local.id }, [local], observations)!, /applies here/);
+    assert.equal(proposalProblem(draft({ conflictWith: local.id }), [{ ...local, scope: { guild: true }, evidence: ["o2"] }], observations), null);
+    assert.deepEqual(selectProposals([draft({}), shared], [], observations), [shared]);
+});
+
+test("server-wide proposals share one weekly cap across sources and keep category-specific checks available", () => {
+    const observations = [obs("o1"), { ...obs("o2"), category: "TG" }];
+    const proposed = ["Observe lamp updates", "Count full boxes", "Time hopper throughput"].map(text =>
+        item({ text, scope: { guild: true }, status: "proposed" }));
+    const local = draft({ text: "Verify comparator behavior" });
+    assert.deepEqual(selectProposals([draft({ scope: { guild: true }, evidence: ["o2"] }), local], proposed, observations), [local]);
+});
 
 test("citations must exist in the submission's record", () => {
     const lookup = (id: string) => id === "1" ? { feedbackIds: new Set(["f"]), revisionIds: new Set(["r"]) } : null;

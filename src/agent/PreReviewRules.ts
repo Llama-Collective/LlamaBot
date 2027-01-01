@@ -1,4 +1,4 @@
-import type { GuideItem } from "../guides/GuideTypes.js";
+import { appliesTo, type GuideItem } from "../guides/GuideTypes.js";
 import { type VersionRange } from "../health/VersionRange.js";
 import type { FeedbackItem } from "../submissions/SubmissionState.js";
 import { cutText } from "../candidates/CandidateRules.js";
@@ -21,9 +21,9 @@ export type Finding = { kind: FindingKind; text: string; cite: string | null };
 export const MAX_FINDINGS = 8;
 
 /** The accepted items of the submission's category (and its tags, where an item names some), as cited lines. */
-export function guideContext(items: readonly GuideItem[], category: string, tags: readonly string[]): { id: string; line: string }[] {
+export function guideContext(items: readonly GuideItem[], category: string | undefined, tags: readonly string[]): { id: string; line: string }[] {
     return items
-        .filter(item => item.status === "accepted" && item.scope.category === category)
+        .filter(item => item.status === "accepted" && appliesTo(item.scope, category))
         .filter(item => !item.scope.tags || item.scope.tags.length === 0 || item.scope.tags.some(tag => tags.includes(tag)))
         .map(item => {
             const accepted = [...item.history].reverse().find(entry => entry.action === "accepted" || entry.action === "added");

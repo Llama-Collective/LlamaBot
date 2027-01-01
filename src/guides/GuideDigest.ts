@@ -1,6 +1,5 @@
-import { editableText } from "../ui/DiscordLimits.js";
-import { choiceValue, singleChoice } from "../ui/ModalChoices.js";
-import { clip } from "../ui/Design.js";
+import { button, buttons as actionRow, clip, silent } from "../ui/Design.js";
+import type { ArchiveChannelReference } from "../archive/RepositoryConfigs.js";
 import { checkedEdit } from "../ui/Outbound.js";
 import { color } from "../ui/Colors.js";
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, type ButtonInteraction, type ModalSubmitInteraction } from "discord.js";
@@ -14,9 +13,10 @@ import type { Modal } from "../interface/Modal.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { Notifier } from "../notify/Notifier.js";
 import { isGuideMaintainer } from "./GuideAccess.js";
+import { categoryName, guideFields, pageId, readGuideEdits, scopeCode, scopeError, sourceCategories, type GuidePage } from "./GuideFields.js";
 import { GuideBotState } from "./GuideState.js";
 import { changeGuides, readGuides } from "./GuideStore.js";
-import { GUIDE_STRENGTHS, type GuideFiles, type GuideItem } from "./GuideTypes.js";
+import { appliesTo, kindLabels, scopeKey, scopeLabel, strengthHelp, strengthLabels, type GuideFiles, type GuideItem } from "./GuideTypes.js";
 
 /**
  * The weekly guide digest (decision 91): one message per proposed item in the guide digest channel, with Accept, Edit
@@ -29,24 +29,27 @@ const editId = codec<string>("gd-e", id => [id], args => args[0] ?? null);
 const rejectId = codec<string>("gd-r", id => [id], args => args[0] ?? null);
 const editModalId = codec<string>("gd-em", id => [id], args => args[0] ?? null);
 const rejectModalId = codec<string>("gd-rm", id => [id], args => args[0] ?? null);
-const DIGEST_LAYOUT = 2;
+const DIGEST_LAYOUT = 3;
 
-function itemEmbed(item: GuideItem, evidence: string, decision?: string): EmbedBuilder {
-    const details = `**${item.scope.category}** · ${item.kind} · ${item.strength}`;
+function itemEmbed(item: GuideItem, evidence: string, channels: readonly ArchiveChannelReference[], decision?: string): EmbedBuilder {
+    const destination = categoryName(scopeKey(item.scope), channels) + (item.scope.guild ? "" : " only");
     const expiry = !decision && item.status === "proposed" && item.expiresAt !== undefined
         ? Math.floor(item.expiresAt / 1000) : undefined;
     const description = [
-        details,
+        `**${item.text}**\n`,
+        `Applies to **${destination}**`,
+        item.scope.tags?.length && `Tags · ${item.scope.tags.join(", ")}`,
+        item.scope.version && `Version · ${item.scope.version}`,
+        `${kindLabels[item.kind]} · **${strengthLabels[item.strength]}** · ${strengthHelp[item.strength]}`,
         expiry !== undefined && `Expires <t:${expiry}:R> · <t:${expiry}:f>`,
-        `\n${item.text}`,
-        `\n**Why**\n${item.rationale}`,
+        `\n**Why this matters**\n${item.rationale}`,
         item.newEvidence && `\n**New evidence**\n${item.newEvidence}`,
         `\n**Evidence**\n${evidence}`,
     ].filter(Boolean).join("\n");
     return new EmbedBuilder()
         .setTitle("Testing Guide Suggestion")
         .setDescription(clip(description, 4000))
-        .setFooter({ text: clip(decision ?? `Proposed by LlamaBot · ${item.id}`, 2048) })
+        .setFooter({ text: clip(decision ?? "Proposed by LlamaBot · Awaiting a decision", 2048) })
         .setColor(item.status === "accepted" ? color.ready : item.status === "rejected" ? color.warning : color.blue);
 }
 
@@ -57,9 +60,9 @@ function buttons(item: GuideItem): ActionRowBuilder<ButtonBuilder> {
             new ButtonBuilder().setCustomId(rejectId.write(itemId)).setLabel("Dismiss conflict").setStyle(ButtonStyle.Secondary));
     }
     return new ActionRowBuilder<ButtonBuilder>().addComponents(
-        new ButtonBuilder().setCustomId(decide.write(itemId)).setLabel("Accept").setStyle(ButtonStyle.Success),
-        new ButtonBuilder().setCustomId(editId.write(itemId)).setLabel("Edit").setStyle(ButtonStyle.Secondary),
-        new ButtonBuilder().setCustomId(rejectId.write(itemId)).setLabel("Reject").setStyle(ButtonStyle.Danger),
+        new GuideAcceptButton().getBuilder(itemId, item.scope.guild ? "Accept for whole server" : `Accept for ${item.scope.category}`),
+        new GuideEditButton().getBuilder(itemId),
+        new GuideRejectButton().getBuilder(itemId),
     );
 }
 
@@ -68,23 +71,23 @@ export function reviewable(item: GuideItem, now = Date.now()): boolean {
     return item.status === "proposed" && (item.expiresAt === undefined || item.expiresAt > now);
 }
 
-export function guideReviewMessage(files: GuideFiles, item: GuideItem, footer?: string) {
+export function guideReviewMessage(files: GuideFiles, item: GuideItem, footer?: string, channels: readonly ArchiveChannelReference[] = []) {
     const lines = item.evidence.map(id => {
         const observation = files.observations.find(candidate => candidate.id === id);
-        if (!observation) return `- ${id}`;
+        if (!observation) return "- Source no longer available.";
         const citations = observation.cites.flatMap(cite => [
-            cite.feedbackId && `feedback ${cite.feedbackId}`, cite.revisionId && `draft edit ${cite.revisionId}`,
+            cite.feedbackId && "reader feedback", cite.revisionId && "draft edit",
             cite.timeline !== undefined && `timeline ${cite.timeline}`, cite.reviewId && "pre-review",
             cite.postCode && `${cite.postCode} · ${cite.section}`,
         ].filter(Boolean));
-        return `- ${observation.text} (<#${observation.submissionId}> · ${citations.join(", ")})`;
+        return `- ${observation.text}\n  <#${observation.submissionId}> · ${citations.join(", ")}`;
     });
     if (item.conflictWith) {
         const current = files.items.find(candidate => candidate.id === item.conflictWith);
         lines.unshift(`**Possible conflict with ${item.conflictWith}** — ${current?.text ?? "See the accepted guide."}\nThe accepted item stays in place. A maintainer can retire it separately.`);
     }
     return {
-        embeds: [itemEmbed(item, lines.join("\n") || "(none)", footer)],
+        embeds: [itemEmbed(item, lines.join("\n") || "(none)", channels, footer)],
         components: footer ? [] : [buttons(item)],
         allowedMentions: { parse: [] as never[] },
     };
@@ -115,30 +118,42 @@ export async function postGuideDigest(holder: GuildHolder, now = Date.now(), dec
         const files = await readGuides(holder);
         const state = holder.getBotState();
         const read = () => state.getConfig(GuideBotState.GUIDES) ?? { lastRunAt: 0, mined: {}, digest: {} };
-        if (!files.items.some(item => reviewable(item, now) || read().digest[item.id])) return;
+        // Accepted receipts remain linked to the guide. Only changed versions need another edit.
+        const due = files.items.filter(item => {
+            const previous = read().digest[item.id];
+            const here = previous?.channelId === channelId;
+            if (reviewable(item, now)) return !decisionsOnly && (!here || previous.layout !== DIGEST_LAYOUT);
+            return here && (item.status !== "accepted" || previous.layout !== DIGEST_LAYOUT ||
+                previous.acceptedVersion !== item.history.length);
+        });
+        if (!due.length) return;
         const channel = await holder.getGuild().channels.fetch(channelId);
         if (!channel?.isSendable()) return;
-        for (const item of files.items) {
+        const channels = await holder.getRepositoryManager().getChannelReferences();
+        for (const item of due) {
             if (!isFeatureOn(holder, "testingGuides") || holder.getConfigManager().getConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID) !== channelId) return;
             const previous = read().digest[item.id];
             const open = reviewable(item, now);
             const posted = previous?.channelId === channel.id;
-            if (open && (decisionsOnly || (posted && previous.layout === DIGEST_LAYOUT))) continue;
-            if (!open && !posted) continue;
             let messageId: string | undefined;
             if (!posted) {
-                const sent = await Notifier.send("digest", channel, guideReviewMessage(files, item));
+                const sent = await Notifier.send("digest", channel, guideReviewMessage(files, item, undefined, channels));
                 messageId = sent.id;
             } else {
                 // Refresh older open cards in place once, keeping their links and decision buttons.
                 const label = open ? undefined : await decisionFooter(holder, item);
-                await channel.messages.edit(previous.messageId, await checkedEdit(guideReviewMessage(files, item, label))).catch(error => {
-                    if (error?.code !== 10008) throw error;
-                });
-                if (open) messageId = previous.messageId;
+                try {
+                    await channel.messages.edit(previous.messageId, await checkedEdit(guideReviewMessage(files, item, label, channels)));
+                    if (open || item.status === "accepted") messageId = previous.messageId;
+                } catch (error) {
+                    if ((error as { code?: number })?.code !== 10008) throw error;
+                }
             }
             const updated = read();
-            if (messageId) updated.digest[item.id] = { channelId: channel.id, messageId, layout: DIGEST_LAYOUT };
+            if (messageId) updated.digest[item.id] = {
+                channelId: channel.id, messageId, layout: DIGEST_LAYOUT,
+                ...(item.status === "accepted" && { acceptedVersion: item.history.length }),
+            };
             else delete updated.digest[item.id];
             state.setConfig(GuideBotState.GUIDES, updated);
             await state.saveConfig();
@@ -152,14 +167,16 @@ async function applyDecision(holder: GuildHolder, interaction: ButtonInteraction
     if (privateView && (interaction.isButton() || interaction.isFromMessage())) await interaction.deferUpdate();
     else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     let label = "";
-    await changeGuides(holder, `decision on ${itemId}`, files => {
+    const files = await changeGuides(holder, `decision on ${itemId}`, files => {
         const item = files.items.find(candidate => candidate.id === itemId);
         if (!item || !reviewable(item) || (item.conflictWith && !allowConflict)) return false;
         label = change(item);
         return true;
     });
     const content = label ? `${label}.` : "That proposal has expired or is no longer available for this action.";
-    await interaction.editReply({ content, components: [], embeds: [], allowedMentions: { parse: [] } });
+    const remaining = privateView && files.items.filter(item => reviewable(item)).length;
+    const next = remaining ? [actionRow(new GuideReviewPageButton().getBuilder({ page: 1 }, `Review remaining (${remaining})`))] : [];
+    await interaction.editReply({ content, components: next, embeds: [], allowedMentions: silent });
     await postGuideDigest(holder, Date.now(), true).catch(error => console.error("Guide digest update failed:", error));
 }
 
@@ -173,17 +190,56 @@ async function guard(holder: GuildHolder, interaction: ButtonInteraction | Modal
     return false;
 }
 
+/** Private navigation leaves the shared suggestion and everyone else's place untouched. */
+export async function guideReviewPage(holder: GuildHolder, { page, category }: GuidePage) {
+    const channels = await holder.getRepositoryManager().getChannelReferences();
+    const code = category && scopeCode(category, channels);
+    if (category && !code) return { content: scopeError, embeds: [], components: [], allowedMentions: silent };
+    const files = await readGuides(holder);
+    const pending = files.items.filter(item => reviewable(item) && (!code || appliesTo(item.scope, code)));
+    const nav = new GuideReviewPageButton();
+    const actions = [];
+    const number = Math.min(page, pending.length);
+    if (number > 1) actions.push(nav.getBuilder({ category: code, page: number - 1 }, "Previous"));
+    if (number < pending.length) actions.push(nav.getBuilder({ category: code, page: number + 1 }, "Next"));
+    if (code) actions.push(nav.getBuilder({ page: 1 }, "All suggestions"));
+    const navigation = actions.length ? [actionRow(...actions)] : [];
+    const filter = code ? ` · ${categoryName(code, channels)}` : "";
+    const item = pending[number - 1];
+    if (!item) return {
+        content: `No suggestions awaiting review${filter}. See accepted items with /guide show.`,
+        embeds: [], components: navigation, allowedMentions: silent,
+    };
+    const card = guideReviewMessage(files, item, undefined, channels);
+    return {
+        ...card, content: `Suggestion ${number} of ${pending.length}${filter}`,
+        components: [...card.components, ...navigation],
+    };
+}
+
+export class GuideReviewPageButton implements Button<GuidePage> {
+    readonly customId = pageId("gd-review-page");
+    readonly queuesTarget = true;
+    getID() { return this.customId.id; }
+    getBuilder(request: GuidePage, label: string) { return button(this.customId.write(request), label); }
+    async execute(holder: GuildHolder, interaction: ButtonInteraction, request: GuidePage) {
+        if (!(await guard(holder, interaction))) return;
+        await interaction.deferUpdate();
+        await interaction.editReply(await guideReviewPage(holder, request));
+    }
+}
+
 export class GuideAcceptButton implements Button<string> {
     readonly customId = decide;
     getID() { return this.customId.id; }
-    getBuilder(itemId: string) { return new ButtonBuilder().setCustomId(decide.write(itemId)).setLabel("Accept").setStyle(ButtonStyle.Success); }
+    getBuilder(itemId: string, label = "Accept") { return button(decide.write(itemId), label, ButtonStyle.Success); }
     async execute(holder: GuildHolder, interaction: ButtonInteraction, itemId: string): Promise<void> {
         if (!(await guard(holder, interaction))) return;
         await applyDecision(holder, interaction, itemId, item => {
             item.status = "accepted";
             delete item.expiresAt;
             item.history.push({ at: Date.now(), by: interaction.user.id, action: "accepted" });
-            return "Accepted";
+            return `Accepted for ${scopeLabel(item.scope)}`;
         });
     }
 }
@@ -191,15 +247,17 @@ export class GuideAcceptButton implements Button<string> {
 export class GuideEditButton implements Button<string> {
     readonly customId = editId;
     getID() { return this.customId.id; }
-    getBuilder(itemId: string) { return new ButtonBuilder().setCustomId(editId.write(itemId)).setLabel("Edit").setStyle(ButtonStyle.Secondary); }
+    getBuilder(itemId: string) { return button(editId.write(itemId), "Edit & accept"); }
     async execute(holder: GuildHolder, interaction: ButtonInteraction, itemId: string): Promise<void> {
         if (!(await guard(holder, interaction))) return;
-        const item = (await readGuides(holder)).items.find(candidate => candidate.id === itemId);
+        const files = await readGuides(holder);
+        const item = files.items.find(candidate => candidate.id === itemId);
         if (!item || item.conflictWith || !reviewable(item)) {
             await answerEphemeral(interaction, "That proposal was already decided or has expired.");
             return;
         }
-        await interaction.showModal(new GuideEditModal().getBuilder(item));
+        const channels = await holder.getRepositoryManager().getChannelReferences();
+        await interaction.showModal(new GuideEditModal().getBuilder(item, channels, sourceCategories(files, item)));
     }
 }
 
@@ -223,44 +281,27 @@ export class GuideRejectButton implements Button<string> {
     }
 }
 
-const strengthOptions = GUIDE_STRENGTHS.map(value => {
-    const descriptions = {
-        must: "Essential for this category",
-        should: "Recommended in most cases",
-        consider: "Useful when it applies",
-    };
-    return { value, label: value[0].toUpperCase() + value.slice(1), description: descriptions[value] };
-});
-
-/** Edit, then accept: the maintainer's wording becomes the item. */
+/** Submitting the proposal form accepts the displayed wording and scope together. */
 export class GuideEditModal implements Modal<string> {
     readonly customId = editModalId;
     getID() { return this.customId.id; }
-    getBuilder(item: GuideItem): ModalBuilder {
-        const text = new TextInputBuilder().setCustomId("text").setStyle(TextInputStyle.Paragraph)
-            .setMinLength(10).setMaxLength(500).setValue(editableText(item.text, "The guide item", 500)).setRequired(true);
+    getBuilder(item: GuideItem, channels: readonly ArchiveChannelReference[] = [], sources = new Set<string>()): ModalBuilder {
         return new ModalBuilder().setCustomId(editModalId.write(item.id)).setTitle("Edit and accept")
-            .addLabelComponents(
-                new LabelBuilder().setLabel("Item").setTextInputComponent(text),
-                singleChoice("strength", "Strength", strengthOptions, item.strength),
-            );
+            .addLabelComponents(...guideFields(item, channels, sources));
     }
     async execute(holder: GuildHolder, interaction: ModalSubmitInteraction, itemId: string): Promise<void> {
         if (!(await guard(holder, interaction))) return;
-        const text = interaction.fields.getTextInputValue("text").trim();
-        const value = choiceValue(interaction.fields, "strength")?.toLowerCase();
-        const strength = GUIDE_STRENGTHS.find(option => option === value);
-        if (text.length < 10 || text.length > 500 || !strength) {
-            await answerEphemeral(interaction, "Write 10 to 500 characters and choose a strength.");
-            return;
-        }
+        const edits = readGuideEdits(interaction.fields, await holder.getRepositoryManager().getChannelReferences(), true);
+        if (!edits) return answerEphemeral(interaction, "Write 10 to 500 characters and choose a valid strength, scope and type.");
         await applyDecision(holder, interaction, itemId, item => {
-            item.text = text;
-            item.strength = strength;
+            const before = scopeLabel(item.scope);
+            Object.assign(item, edits(item));
             item.status = "accepted";
             delete item.expiresAt;
-            item.history.push({ at: Date.now(), by: interaction.user.id, action: "edited" }, { at: Date.now(), by: interaction.user.id, action: "accepted" });
-            return "Edited and accepted";
+            const at = Date.now(), by = interaction.user.id;
+            const note = before !== scopeLabel(item.scope) ? `${before} → ${scopeLabel(item.scope)}` : undefined;
+            item.history.push({ at, by, action: "edited", note }, { at, by, action: "accepted" });
+            return `Edited and accepted for ${scopeLabel(item.scope)}`;
         });
     }
 }

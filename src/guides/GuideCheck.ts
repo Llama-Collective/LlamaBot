@@ -1,5 +1,5 @@
 import type { GuideItem, GuideObservation } from "./GuideTypes.js";
-import { GUIDE_KINDS, GUIDE_RUN_INTERVAL_MS, PROPOSAL_LIFETIME_MS, PROPOSALS_PER_CATEGORY } from "./GuideTypes.js";
+import { appliesTo, GUIDE_KINDS, GUIDE_RUN_INTERVAL_MS, PROPOSAL_LIFETIME_MS, PROPOSALS_PER_SCOPE, scopeKey, scopesOverlap } from "./GuideTypes.js";
 
 /**
  * The mechanical rules of the guides (plan §5.5), kept apart from Discord and the model so they can be tested: evidence
@@ -49,7 +49,7 @@ export type ProposalDraft = Pick<GuideItem, "kind" | "text" | "strength" | "scop
 
 /** Why a proposal is refused before it reaches anyone, or null when it may be proposed. */
 export function proposalProblem(draft: ProposalDraft, items: readonly GuideItem[], observations: readonly GuideObservation[]): string | null {
-    const known = new Set(observations.filter(observation => observation.category === draft.scope.category).map(observation => observation.id));
+    const known = new Set(observations.filter(observation => appliesTo(draft.scope, observation.category)).map(observation => observation.id));
     if (draft.evidence.length === 0) return "cites no observations";
     if (draft.evidence.length !== new Set(draft.evidence).size) return "repeats evidence";
     const unknown = draft.evidence.filter(id => !known.has(id));
@@ -62,15 +62,16 @@ export function proposalProblem(draft: ProposalDraft, items: readonly GuideItem[
             return "a test set must name a cited archived fixture";
     }
     if (draft.conflictWith) {
-        const target = items.find(item => item.id === draft.conflictWith && item.status === "accepted" && item.scope.category === draft.scope.category);
-        if (!target) return "conflict does not refer to an accepted item in this category";
+        const target = items.find(item => item.id === draft.conflictWith && item.status === "accepted" &&
+            scopesOverlap(item.scope, draft.scope) && observations.some(row => draft.evidence.includes(row.id) && appliesTo(item.scope, row.category)));
+        if (!target) return "conflict does not refer to an accepted item that applies here";
         if (!draft.evidence.some(id => !target.evidence.includes(id))) return "conflict cites no new evidence";
         if (items.some(item => item.conflictWith === target.id &&
             (item.status === "proposed" || draft.evidence.every(id => item.evidence.includes(id))))) return "already flagged this conflict";
         return null;
     }
     for (const item of items) {
-        if (item.scope.category !== draft.scope.category || item.conflictWith) continue;
+        if (!scopesOverlap(item.scope, draft.scope) || item.conflictWith) continue;
         if (similarity(item.text, draft.text) < SAME_ITEM) continue;
         if (item.status === "accepted" || item.status === "proposed") return `repeats ${item.status} item ${item.id}`;
         if (item.locked) return `would change locked item ${item.id}`;
@@ -90,19 +91,21 @@ export function selectProposals(drafts: readonly ProposalDraft[], items: readonl
     const open = new Map<string, number>();
     for (const item of items) {
         const recent = item.history.some(event => event.action === "proposed" && event.at > now - GUIDE_RUN_INTERVAL_MS);
-        if (item.status === "proposed" || recent) open.set(item.scope.category, (open.get(item.scope.category) ?? 0) + 1);
+        const scope = scopeKey(item.scope);
+        if (item.status === "proposed" || recent) open.set(scope, (open.get(scope) ?? 0) + 1);
     }
     const kept: ProposalDraft[] = [];
     const ranked = drafts.filter(draft => proposalProblem(draft, items, observations) === null)
         .sort((a, b) => Number(!!b.conflictWith) - Number(!!a.conflictWith) ||
-            b.evidence.length - a.evidence.length || Number(b.strength === "must") - Number(a.strength === "must"));
+            b.evidence.length - a.evidence.length || Number(!!b.scope.guild) - Number(!!a.scope.guild) ||
+            Number(b.strength === "must") - Number(a.strength === "must"));
     for (const draft of ranked) {
-        const category = draft.scope.category;
-        const count = open.get(category) ?? 0;
-        if (count >= PROPOSALS_PER_CATEGORY) continue;
-        if (kept.some(other => other.scope.category === category &&
+        const scope = scopeKey(draft.scope);
+        const count = open.get(scope) ?? 0;
+        if (count >= PROPOSALS_PER_SCOPE) continue;
+        if (kept.some(other => scopesOverlap(other.scope, draft.scope) &&
             ((draft.conflictWith && draft.conflictWith === other.conflictWith) || similarity(other.text, draft.text) >= SAME_ITEM))) continue;
-        open.set(category, count + 1);
+        open.set(scope, count + 1);
         kept.push(draft);
     }
     return kept;
@@ -126,19 +129,21 @@ export function proposalExpiry(now: number): number {
     return now + PROPOSAL_LIFETIME_MS;
 }
 
-/** Public guide items stay grouped by category and kind across page boundaries. */
+/** Everything lists each item once. A category includes the shared guide ahead of its local checks. */
 export function acceptedGuideItems(items: readonly GuideItem[], category?: string): GuideItem[] {
     const code = category?.trim().toUpperCase();
-    return items.filter(item => item.status === "accepted" && (!code || item.scope.category.toUpperCase() === code))
-        .sort((a, b) => a.scope.category.localeCompare(b.scope.category) || GUIDE_KINDS.indexOf(a.kind) - GUIDE_KINDS.indexOf(b.kind));
+    return items.filter(item => item.status === "accepted" && (!code || appliesTo(item.scope, code)))
+        .sort((a, b) => Number(!!b.scope.guild) - Number(!!a.scope.guild) ||
+            scopeKey(a.scope).localeCompare(scopeKey(b.scope)) || GUIDE_KINDS.indexOf(a.kind) - GUIDE_KINDS.indexOf(b.kind));
 }
 
 /** The guide people read: one category's accepted items, as Markdown (§5.5.1). */
-export function renderGuide(categoryName: string, items: readonly GuideItem[]): string {
+export function renderGuide(categoryName: string, items: readonly GuideItem[], supplement = false): string {
     const accepted = items.filter(item => item.status === "accepted");
     const titles: Record<GuideItem["kind"], string> = { "test-set": "Test sets", procedure: "Procedures", check: "Checks", pitfall: "Known pitfalls", limit: "What Crea cannot check" };
     const lines = [`# Testing guide: ${categoryName}`, ""];
-    if (accepted.length === 0) lines.push("No accepted items yet.");
+    if (supplement) lines.push("Start with the [whole-server testing guide](./server-wide.md).", "");
+    if (accepted.length === 0) lines.push(supplement ? "No additional checks for this category." : "No accepted items yet.");
     for (const kind of GUIDE_KINDS) {
         const ofKind = accepted.filter(item => item.kind === kind);
         if (ofKind.length === 0) continue;

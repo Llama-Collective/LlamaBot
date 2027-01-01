@@ -359,27 +359,44 @@ For example, a report of a jam when a chest filled up can suggest a check for fu
 outputs. The bot verifies that an excerpt exists. A report alone cannot prove that
 a test passed or failed.
 
-The bot drafts checks, procedures, test sets, pitfalls and limits for each archive
-category. It checks citations and duplicates, then asks the model to check the
-evidence against `/guide charter`. One observation can be enough. Each category
-has three slots shared by pending proposals and those proposed in the last week.
+The bot drafts checks, procedures, test sets, pitfalls and limits. It prefers
+guidance for the **whole server**. A test that depends on the mechanics of a
+particular category can stay specific to that category. For example, checking
+relevant directions can apply anywhere, while a test for a particular type of
+box unloader can stay with those unloaders. Each suggestion keeps its original
+sources regardless of where it applies.
+
+The bot checks citations and duplicates, then asks the model to check both
+the evidence and the proposed scope against `/guide charter`. One observation
+can be enough. Server-wide suggestions share three slots. Each category also
+has three slots for specific suggestions. Pending suggestions and those
+proposed in the past week occupy slots.
 
 Editors, admins and designated guide maintainers can use the digest or
 `/guide review` to read the evidence and decide each item.
 
-- **Accept** adds it to the guide immediately.
-- **Edit** opens the wording and strength. Submitting the form also accepts the item.
+- **Accept for whole server** or **Accept for** a category adds it immediately.
+- **Edit & accept** lets you change the wording, strength, scope and type.
+  Check **Applies to** before submitting. The form also accepts the item.
   Choose **Must** for an essential check, **Should** for a usual recommendation,
   or **Consider** for a check that depends on the design.
-- **Reject** takes one click. Unanswered proposals expire after four weeks.
+- **Reject** takes one click. Each unanswered suggestion shows its local
+  deadline and the time remaining in the 28-day review window.
   Repeating a rejected or expired suggestion requires fresh evidence and an
   explanation. **Dismiss conflict** closes the alert and keeps the accepted item.
 
-`/guide show` lists accepted items across the archive. Use **Previous** and
-**Next** to browse, or `/guide show category:IS` to filter by channel code.
+`/guide show` lists each accepted item once. Use **Previous** and **Next** to
+browse or choose a category with additional checks. A category view includes
+the shared rules first. Use `/guide show category:IS` to see everything that
+applies to IS, or select **Whole server** for just the shared rules.
 Matching items inform future pre-reviews. Even **Must** leaves publication
-decisions to people. Maintainers can use `/guide add` to write an accepted item
-directly.
+decisions to people.
+
+Maintainers can use `/guide add` to write an accepted item directly. Leave
+`category` blank for server-wide guidance. In `/guide show`, choose **Edit an
+accepted item** to update a rule and keep its evidence. To switch to a different
+category, use `/guide edit` and search for the item and category by name.
+The shared rules live in `guides/server-wide.md`. Category pages link to them.
 
 **Archive visibility** matters even when the Discord channel is private. People
 with repository access can read the excerpts in `guides/observations.json` and

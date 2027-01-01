@@ -97,6 +97,21 @@ test('a guide decision commits the item and rendered Markdown together to the lo
     assert.match(await git(remote, 'show', `${revision}:guides/IS.md`), /Check the output chest/);
     const saved = JSON.parse(await git(remote, 'show', `${revision}:guides/items.json`));
     assert.equal(saved[0].history[0].by, 'editor');
+    await changeGuides(holder, 'promote the existing check', files => {
+        files.items[0].scope = { guild: true };
+        files.items[0].history.push({ by: 'editor', action: 'edited', at: 2 });
+        return true;
+    });
+    const updated = (await git(remote, 'rev-parse', manager.getBranchName())).trim();
+    const local = await git(remote, 'show', `${updated}:guides/IS.md`);
+    assert.match(local, /server-wide\.md/);
+    assert.doesNotMatch(local, /Check the output chest/);
+    assert.match(await git(remote, 'show', `${updated}:guides/server-wide.md`), /Check the output chest/);
+    const items = JSON.parse(await git(remote, 'show', `${updated}:guides/items.json`));
+    assert.equal(items.length, 1);
+    assert.equal(items[0].id, 'g-check');
+    assert.equal(items[0].scope.guild, true);
+    assert.equal(items[0].history[0].by, 'editor');
     assert.equal(manager.getLastPushError(), null);
 });
 

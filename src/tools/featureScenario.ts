@@ -21,7 +21,7 @@ import { draftGuideItems } from '../guides/GuideAgent.js';
 import { guideRecord, mineGuideRecord } from '../guides/GuideEvidence.js';
 import { guideReviewMessage } from '../guides/GuideDigest.js';
 import { readGuides } from '../guides/GuideStore.js';
-import type { GuideItem } from '../guides/GuideTypes.js';
+import { appliesTo, type GuideItem } from '../guides/GuideTypes.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
 import { renderPanelSections } from "../submissions/PanelSections.js";
 import { reviewDetails } from "../submissions/sections/ReviewDetails.js";
@@ -324,7 +324,7 @@ async function main(): Promise<void> {
         const preview = { charter: storedGuides.charter, observations: observations ?? [], items: [] };
         const items = current && await draftGuideItems(holder, current.channelRef, preview);
         check('(model) proposed guide items cite only real observations and respect the category limit', !!items?.length && items.length <= 3 &&
-            items.every(item => item.scope.category === current?.channelRef.code && item.evidence.length > 0 &&
+            items.every(item => appliesTo(item.scope, current?.channelRef.code) && item.evidence.length > 0 &&
                 item.evidence.every(id => preview.observations.some(observation => observation.id === id))));
         if (items?.length) {
             const item: GuideItem = { ...items[0], id: 'preview', status: 'proposed', history: [] };

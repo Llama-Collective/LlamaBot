@@ -14,7 +14,7 @@ import { postGuideDigest } from "./GuideDigest.js";
 import { guideRecord, mineGuideRecord, type GuideRecord } from "./GuideEvidence.js";
 import { changeGuides, readGuides } from "./GuideStore.js";
 import { GuideBotState } from "./GuideState.js";
-import { GUIDE_KINDS, GUIDE_RUN_INTERVAL_MS, GUIDE_STRENGTHS, type GuideFiles, type GuideObservation } from "./GuideTypes.js";
+import { appliesTo, GUIDE_KINDS, GUIDE_RUN_INTERVAL_MS, GUIDE_STRENGTHS, scopeLabel, type GuideFiles, type GuideObservation } from "./GuideTypes.js";
 
 /** One job per archive, regardless of whether a maintainer and the weekly task ask at the same time. */
 type GuideResult = { observations: number; proposals: number; incomplete: boolean };
@@ -26,6 +26,7 @@ const PROPOSALS = z.object({
         kind: z.enum(GUIDE_KINDS),
         text: z.string().describe("One or two practical sentences. For a conflict, describe only the contradiction."),
         strength: z.enum(GUIDE_STRENGTHS),
+        appliesTo: z.enum(["server", "category"]).describe("Use server for transferable advice. Only use category if the test relies on a property specific to that category."),
         rationale: z.string().describe("Why, in one sentence, from the observations."),
         evidence: z.array(z.string()).describe("Ids of the supporting observations in this category."),
         newEvidence: z.string().describe("Only for a previously rejected or expired item. What changed? Otherwise empty."),
@@ -36,11 +37,11 @@ const CHARTER_CHECK = z.object({
     supported: z.array(z.number().int()).describe("Zero-based indices of items that meet all charter rules and are supported by the cited observations."),
 });
 
-/** Only the archive's categories and their own evidence reach these two calls. A second pass checks charter and support. */
+/** The source channel determines the evidence, not where the resulting advice applies. */
 export async function draftGuideItems(holder: GuildHolder, channel: ArchiveChannelReference, files: GuideFiles, now = Date.now()): Promise<ProposalDraft[] | null> {
     if (!isFeatureOn(holder, "testingGuides")) return null;
     const code = channel.code;
-    const items = files.items.filter(item => item.scope.category === code);
+    const items = files.items.filter(item => appliesTo(item.scope, code));
     const observations = files.observations.filter(observation => observation.category === code).sort((a, b) => b.at - a.at).slice(0, 50);
     if (!observations.length) return [];
     const context = {
@@ -52,25 +53,26 @@ export async function draftGuideItems(holder: GuildHolder, channel: ArchiveChann
             return `[${row.id}] submission ${row.submissionId} (${label}): ${row.text}`;
         }).join("\n"),
         existing: items.slice(-70).reverse().map(item =>
-            `[${item.id}] ${item.status}${item.locked ? " (locked)" : ""} ${item.text} ${item.reason ?? ""} (evidence ${item.evidence.join(", ")})`).join("\n") || "(none)",
+            `[${item.id}] ${scopeLabel(item.scope)} · ${item.status}${item.locked ? " (locked)" : ""} ${item.text} ${item.reason ?? ""} (evidence ${item.evidence.join(", ")})`).join("\n") || "(none)",
     };
     const answer = await runAgent({
         holder, chargeTo: "guides", schema: PROPOSALS, estimate: 12_000,
-        instructions: "Propose up to three distinct practical tests under the category charter. Cite observations. Separate questions from results. No people, links, repeats or lock changes. Revisit rejected/expired items only with stated new evidence. Flag conflicts by accepted ID. Empty if unsupported.",
+        instructions: "Propose up to three distinct practical tests under the server charter. Prefer server-wide guidance. A source category is evidence, not a restriction. Use category only for a test that depends on that category's mechanics. Retain conditions such as 'if directional'. Cite observations and explain applicability. Separate questions from results. No people, links, repeats or lock changes. Revisit rejected/expired items only with stated new evidence. Flag conflicts by accepted ID. Empty if unsupported.",
         material: context,
     });
     if (!answer || !isFeatureOn(holder, "testingGuides")) return null;
-    const drafts: ProposalDraft[] = answer.proposals.slice(0, 6).map(proposal => ({
+    const drafts: ProposalDraft[] = answer.proposals.slice(0, 3).map(proposal => ({
         kind: proposal.kind, text: proposal.text.trim().slice(0, 500), strength: proposal.strength,
-        scope: { category: code }, rationale: proposal.rationale.trim().slice(0, 500), evidence: proposal.evidence.slice(0, 6),
+        scope: proposal.appliesTo === "server" ? { guild: true } : { category: code },
+        rationale: proposal.rationale.trim().slice(0, 500), evidence: proposal.evidence.slice(0, 6),
         ...(proposal.newEvidence.trim() ? { newEvidence: proposal.newEvidence.trim().slice(0, 300) } : {}),
         ...(proposal.conflictWith ? { conflictWith: proposal.conflictWith } : {}),
     }));
-    const kept = selectProposals(drafts, items, observations, now);
+    const kept = selectProposals(drafts, files.items, observations, now);
     if (!kept.length) return [];
     const checked = await runAgent({
         holder, chargeTo: "guides", schema: CHARTER_CHECK, estimate: 10_000,
-        instructions: "Independently check each test against the charter and citations. Omit uncertainty, invention, names, duplicates, rewrites and locked changes. Only flag conflicts for people to review. No extra evidence threshold.",
+        instructions: "Independently check each test against the charter and citations. A guild-wide check must transfer across categories with its conditions intact. Reject an unjustified generalization. A single source can support transferable guidance. Omit uncertainty, invention, names, duplicates, rewrites and locked changes. Only flag conflicts for people to review. No extra evidence threshold.",
         material: { ...context, proposals: JSON.stringify(kept.map((draft, index) => ({ index, ...draft }))) },
     });
     if (!checked) return null;

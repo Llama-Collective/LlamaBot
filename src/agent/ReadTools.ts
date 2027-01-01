@@ -12,6 +12,7 @@ import { publishedIndex } from "../crea/PublishedIndex.js";
 import { isFeatureOn } from "../features/Features.js";
 import { readGuides } from "../guides/GuideStore.js";
 import { acceptedGuideItems } from "../guides/GuideCheck.js";
+import { scopeLabel } from "../guides/GuideTypes.js";
 import { base64ToInt8Array, generateQueryEmbeddings, type EmbeddingsSearchResult } from "../llm/EmbeddingUtils.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { isOpenStatus } from "../submissions/SubmissionRules.js";
@@ -217,7 +218,7 @@ export async function getGuide(holder: GuildHolder, code?: string, offset = 0): 
     if (!isFeatureOn(holder, "testingGuides")) return "Testing guides are off.";
     const files = await readGuides(holder);
     const items = acceptedGuideItems(files.items, code);
-    const lines = items.map(item => `[${item.id}] ${item.scope.category} · ${item.kind} (${item.strength}, ${item.scope.tags?.join(", ") || "all tags"}, ${item.scope.version || "any version"}): ${item.text}`);
+    const lines = items.map(item => `[${item.id}] ${scopeLabel(item.scope)} · ${item.kind} (${item.strength}, ${item.scope.tags?.join(", ") || "all tags"}, ${item.scope.version || "any version"}): ${item.text}`);
     return textPage(lines.join("\n") || (code ? "No accepted guide items for that category." : "No accepted guide items yet."), offset);
 }
 
@@ -259,7 +260,7 @@ export function readTools(holder: GuildHolder, except?: Snowflake): ToolSet {
             execute: async ({ id, offset }) => id === except ? SELF : getTestingRecord(holder, id, offset),
         }),
         ...(isFeatureOn(holder, "testingGuides") ? { get_guide: tool({
-            description: "Read accepted testing guide items only for one archive channel code. Cite the item id.",
+            description: "Read accepted server-wide and category-specific tests for an archive channel code. Use * for server-wide only. Cite the item id.",
             inputSchema: z.object({ code: z.string().min(1).max(32), offset: OFFSET }),
             execute: async ({ code, offset }) => getGuide(holder, code, offset),
         }) } : {}),

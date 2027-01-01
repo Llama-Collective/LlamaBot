@@ -30,6 +30,19 @@ test("the authors are asked which versions they tested only when the post claims
     assert.match(question.text, /works in 1\.17 and later\. Which versions did you test it in\? Crea tests Java 26\.4\.1 only\./);
 });
 
+test("shared guide checks reach uncategorized drafts while local, tagged and unapproved instructions stay restricted", () => {
+    const checks = [
+        item("all", { scope: { guild: true } }),
+        item("tagged", { scope: { guild: true, tags: ["Tileable"] } }),
+        item("local"), item("pending", { scope: { guild: true }, status: "proposed" }),
+        item("bad", { scope: {} as GuideItem["scope"] }),
+    ];
+    const ids = (category?: string, tags: string[] = []) => guideContext(checks, category, tags).map(check => check.id);
+    assert.deepEqual(ids(), ["all"]);
+    assert.deepEqual(ids("IS"), ["all", "local"]);
+    assert.deepEqual(ids("tg", ["Tileable"]), ["all", "tagged"]);
+});
+
 test("findings are kept short and unique, with known citations only; a duplicate must name its post", () => {
     const findings: Finding[] = [
         { kind: "missing", text: "say the throughput", cite: "a" },

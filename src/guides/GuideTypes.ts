@@ -13,6 +13,40 @@ export const GUIDE_STRENGTHS = ["must", "should", "consider"] as const;
 export type GuideStrength = typeof GUIDE_STRENGTHS[number];
 export type GuideItemStatus = "candidate" | "proposed" | "accepted" | "rejected" | "retired";
 
+/** Older files contain only category. A missing or malformed code never broadens a rule. */
+export type GuideScope = ({ guild: true; category?: never } | { category: string; guild?: never }) &
+    { tags?: string[]; version?: string };
+
+/** Used in filters and form values, never as an archive channel code. */
+export const WHOLE_SERVER = "*";
+export const scopeKey = (scope: GuideScope) => scope.guild ? WHOLE_SERVER : scope.category;
+export const scopeLabel = (scope: GuideScope) => scope.guild ? "Whole server" : scope.category;
+
+/** A draft without a chosen category only gets server-wide checks. */
+export function appliesTo(scope: GuideScope, category?: string): boolean {
+    return scope.guild === true || (!!category && scope.category?.toUpperCase() === category.toUpperCase());
+}
+
+export function scopesOverlap(a: GuideScope, b: GuideScope): boolean {
+    return a.guild === true || b.guild === true || appliesTo(a, b.category);
+}
+
+/** Keep tag and version restrictions when a maintainer changes where a rule applies. */
+export function guideScope(code: string, prior?: GuideScope): GuideScope {
+    const limits = { ...(prior?.tags && { tags: prior.tags }), ...(prior?.version && { version: prior.version }) };
+    return code === WHOLE_SERVER ? { guild: true, ...limits } : { category: code, ...limits };
+}
+
+export const kindLabels: Record<GuideItemKind, string> = {
+    "test-set": "Test set", procedure: "Procedure", check: "Check", pitfall: "Pitfall", limit: "Crea limit",
+};
+export const strengthLabels: Record<GuideStrength, string> = {
+    must: "Must", should: "Should", consider: "Consider",
+};
+export const strengthHelp: Record<GuideStrength, string> = {
+    must: "Essential check", should: "Recommended in most cases", consider: "Useful when it applies",
+};
+
 export type GuideHistoryEntry = {
     at: number;
     /** A person's id, or "agent". */
@@ -26,8 +60,8 @@ export type GuideItem = {
     kind: GuideItemKind;
     text: string;
     strength: GuideStrength;
-    /** The archive channel code it is for (the guide's category), and optionally tags and a version. */
-    scope: { category: string; tags?: string[]; version?: string };
+    /** Applicability is independent of which category supplied the evidence. */
+    scope: GuideScope;
     rationale: string;
     /** Observation ids it rests on. */
     evidence: string[];
@@ -66,15 +100,15 @@ export type GuideFiles = {
 /** The default charter (decision 90: no evidence minimum; maintainers judge each item). */
 export const DEFAULT_CHARTER = [
     "What belongs in this archive's testing guides:",
-    "- checks, procedures, test sets, pitfalls and limits that help someone test a submission of this category;",
+    "- checks, procedures, test sets, pitfalls and limits that help people test submissions across this server or in a specific category;",
     "- no aesthetic preferences;",
     "- no workarounds for a single Minecraft version;",
     "- never name individuals.",
     "There is no minimum of evidence: maintainers judge each item.",
 ].join("\n");
 
-/** At most this many proposals per category per week (decision 91). */
-export const PROPOSALS_PER_CATEGORY = 3;
+/** One shared allowance for server-wide suggestions and one for each specific category. */
+export const PROPOSALS_PER_SCOPE = 3;
 
 /** An unreviewed proposal returns to the candidates after this long. */
 export const PROPOSAL_LIFETIME_MS = 28 * 24 * 60 * 60 * 1000;

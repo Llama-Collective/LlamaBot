@@ -8,7 +8,7 @@ import { ReviewDetailsButton } from "../../submissions/sections/ReviewDetails.js
 import { ImportButton } from "../../conversation/ImportSession.js";
 import { StaffJobsButton } from "../../staff/JobControls.js";
 import { AnnouncementOpenButton } from "../../announce/AnnouncementButton.js";
-import { GuideAcceptButton, GuideEditButton, GuideRejectButton } from "../../guides/GuideDigest.js";
+import { GuideAcceptButton, GuideEditButton, GuideRejectButton, GuideReviewPageButton } from "../../guides/GuideDigest.js";
 import { GuidePageButton } from "../../guides/GuideBrowser.js";
 import { candidateButtons } from "../../candidates/CandidateComponents.js";
 import { PendingActionButton, PendingListButton } from "../../agent/PendingView.js";
@@ -116,6 +116,7 @@ export function getButtons() {
         new EditAuthorsButton(),
         new GuideAcceptButton(),
         new GuidePageButton(),
+        new GuideReviewPageButton(),
         new GuideEditButton(),
         new GuideRejectButton(),
         new AnnouncementOpenButton(),
