@@ -350,9 +350,25 @@ Check the total and press **Save** once for all pages when you’re done. A priv
 progress message shows when the work is queued, which change is being saved
 and how many have finished.
 
-Version indexing preserves the original text. Section and tag corrections go into
+For version suggestions, **Edit version** lets you correct a filter before the
+final save. Section and tag corrections go into
 the draft for the next publish. New dictionary terms still need normal dictionary
 approval. Failed changes stay pending.
+
+### Edit Minecraft versions
+
+Authors and editors can use **More → Minecraft version** or `/review version`
+in the submission thread. This edits the draft’s compatibility text. Keep any
+conditions or limitations that matter to readers.
+
+Editors can use `/review version` inside a published thread, choose a post by
+code with `/review version post:SP007`, or use **Version filter** under Publication
+in the submission tools. These changes update the archive filter immediately
+without changing the post text. Choose an exact version, a minimum, a maximum,
+a range, or **Tested in** for a single test without a compatibility claim.
+Manual filters survive unrelated republishes and cleanup scans. Choose **Use
+post text** to restore automatic indexing. Changing the compatibility text at
+publication also refreshes the filter.
 
 ## Testing guides
 

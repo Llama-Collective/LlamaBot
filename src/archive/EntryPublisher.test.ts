@@ -156,6 +156,15 @@ test("publishing stores only selected images and never copies comment images int
     assert.equal(await fs.readFile(path.join(f.folder, "comments.json"), "utf8"), comments);
     assert.ok(!(await fs.readdir(f.folder)).includes("figures"));
     assert.equal(Object.hasOwn(JSON.parse(await fs.readFile(path.join(f.folder, "data.json"), "utf8")), "figures"), false);
+
+    config.setConfig(GuildConfigs.BOT_FEATURES, ["archiveHealth", "reviewBoard"]);
+    f.data.versionRange = { source: "manual", tested: "26.3" };
+    const before = structuredClone(f.data.records);
+    f.data.records = before;
+    records.description += " Extra details.";
+    assert.deepEqual((await publish()).newEntryData.versionRange, { source: "manual", tested: "26.3" });
+    records.versions = "1.21.4+";
+    assert.deepEqual((await publish()).newEntryData.versionRange, { min: "1.21.4", source: "versions" });
 });
 
 test("a temporary thread lookup failure cannot create a second post or replace archive files", async t => {

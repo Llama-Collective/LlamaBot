@@ -12,10 +12,11 @@ import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import type { Submission } from "../submissions/Submission.js";
 import { HEALTH, healthQueue } from "./ArchiveHealth.js";
 import { tidyKey, type Tidy } from "./HealthRules.js";
-import { entryVersionRange } from "./VersionRange.js";
+import { entryVersionRange, type VersionRange } from "./VersionRange.js";
 
 export const BATCH_SIZE = 5;
-export type TidyChoice = "apply" | "dismiss" | "pending";
+export type TidyChoice = "apply" | "dismiss" | "pending" | { version: VersionRange };
+export const applying = (choice: TidyChoice) => choice === "apply" || typeof choice === "object";
 export type TidyProgress = { completed: number; failed: number } & (
     { stage: "waiting" | "saving" } | { stage: "apply" | "dismiss"; item: Tidy }
 );
@@ -75,18 +76,18 @@ async function editDraft(holder: GuildHolder, change: Extract<Tidy, { kind: "sec
     await submission.statusUpdated();
 }
 
-async function applyChange(holder: GuildHolder, change: Tidy, editor: string) {
+async function applyChange(holder: GuildHolder, change: Tidy, editor: string, override?: VersionRange) {
     if (change.kind === "dictionary") return proposeTerm(holder, change);
     const repo = holder.getRepositoryManager();
     if (change.kind === "version") {
         return repo.withRepoLock(async () => {
             const found = await repo.findEntryBySubmissionId(change.entryId);
             const data = found?.entry.getData();
-            if (!data || !found || data.code !== change.code || data.updatedAt !== change.updatedAt ||
+            if (!data || !found || data.code !== change.code || data.updatedAt !== change.updatedAt || data.versionRange?.source === "manual" ||
                 JSON.stringify(entryVersionRange(data.records)) !== JSON.stringify(change.range)) throw new Error(STALE);
-            data.versionRange = change.range;
+            data.versionRange = override ?? change.range;
             await found.entry.savePrivate();
-            await repo.commitAndPush(`${change.code}: index the stated version range`, found.entry.getDataPath());
+            await repo.commitAndPush(`${change.code}: ${override ? "correct the Minecraft version filter" : "index the stated version range"}`, found.entry.getDataPath());
         });
     }
     const submission = await holder.getSubmissionsManager().getSubmission(change.entryId);
@@ -105,8 +106,11 @@ export async function decideTidiness(
         const state = holder.getBotState();
         const snapshot = state.getConfig(HEALTH);
         if (!isFeatureOn(holder, "archiveHealth") || !snapshot || snapshot.scan !== scan) return "The list changed. Nothing was saved.";
-        if (choices.length !== snapshot.pending.length ||
-            choices.some(choice => !["apply", "dismiss", "pending"].includes(choice))) return "Invalid choices. Nothing was saved.";
+        if (choices.length !== snapshot.pending.length || snapshot.pending.some((item, i) => {
+            const choice = choices[i];
+            return typeof choice === "object" ? item.kind !== "version" || choice?.version?.source !== "manual"
+                : !["apply", "dismiss", "pending"].includes(choice);
+        })) return "Invalid choices. Nothing was saved.";
         const done = new Set<string>();
         const failures: string[] = [];
         let applied = 0, dismissed = 0;
@@ -115,10 +119,10 @@ export async function decideTidiness(
             const choice = choices[index];
             if (choice === "pending") continue;
             if (!isFeatureOn(holder, "archiveHealth")) break;
-            progress?.({ stage: choice, item, ...counts() });
+            progress?.({ stage: choice === "dismiss" ? "dismiss" : "apply", item, ...counts() });
             try {
-                if (choice === "apply") {
-                    await applyChange(holder, item, editor);
+                if (applying(choice)) {
+                    await applyChange(holder, item, editor, typeof choice === "object" ? choice.version : undefined);
                     applied++;
                 } else dismissed++;
                 done.add(tidyKey(item));

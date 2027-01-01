@@ -53,7 +53,7 @@ export type ArchiveEntryData = {
 
     // Archive health (plan §11.9; flag archiveHealth). Written only where it is on; the website ignores what it does
     // not read yet.
-    /** The version range parsed from the post's version section, beside its text (decision 86). */
+    /** The version filter beside the author's text, parsed or explicitly corrected by an editor. */
     versionRange?: VersionRange;
     /** Relations to other entries an editor confirmed (§11.9 B). */
     relations?: { kind: EntryRelationKind; code: string }[];

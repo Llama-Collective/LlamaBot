@@ -3,6 +3,8 @@ import { GuideUpdateModal } from "../../guides/GuideBrowser.js";
 import { GuideCharterModal } from "../../commands/GuideCommand.js";
 import { AiEditModal } from "../../agent/AiEdit.js";
 import { AltTextModal } from "../../health/AltTextView.js";
+import { TidyVersionModal } from "../../health/HealthReview.js";
+import { DraftVersionModal, VersionFilterModal } from "../../health/VersionEditor.js";
 import { ReportModal } from "../../health/ProblemReport.js";
 import { Modal } from "../../interface/Modal.js";
 import { EditRevisionModal } from "./EditRevisionModal.js";
@@ -35,6 +37,9 @@ export function getModals(): Modal[] {
         new GuideCharterModal(),
         new AiEditModal(),
         new AltTextModal(),
+        new TidyVersionModal(),
+        new DraftVersionModal(),
+        new VersionFilterModal(),
         new ReportModal(),
     ];
     return Modals;

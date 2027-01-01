@@ -14,7 +14,7 @@ export type VersionRange = {
     exact?: string;
     /** The version it was built or tested in, which says nothing of others ("Tested in 26.3"). */
     tested?: string;
-    /** The section the text came from. */
+    /** The section the text came from, or "manual" for an editor's explicit filter. */
     source: string;
 };
 
@@ -22,6 +22,28 @@ export type VersionRange = {
 const VERSION = String.raw`(?:1\.\d{1,2}(?:\.\d{1,2})?|[2-9]\d\.\d{1,2}(?:\.\d{1,2})?)`;
 const ANY_VERSION = new RegExp(String.raw`(?<![\d.])${VERSION}(?![\d.]*\d)`, "g");
 const NEGATIVE = /\b(broken|not|except|doesn'?t|does not|won'?t|until|before|below|prior)\b/i;
+
+const SINGLE_VERSION = new RegExp(`^${VERSION}$`);
+
+/** The manual form accepts whole version numbers only. */
+export function manualRange(mode: string, version: string, through: string): VersionRange | null {
+    if (!SINGLE_VERSION.test(version) || (mode !== "range" && through)) return null;
+    if (mode === "range") {
+        if (!SINGLE_VERSION.test(through) || compareVersions(version, through) > 0) return null;
+        return { min: version, max: through, source: "manual" };
+    }
+    if (mode !== "exact" && mode !== "min" && mode !== "max" && mode !== "tested") return null;
+    return { [mode]: version, source: "manual" };
+}
+
+export function versionLabel(range?: VersionRange): string {
+    if (range?.tested) return `tested in ${range.tested}`;
+    if (range?.exact) return `${range.exact} only`;
+    if (range?.min && range.max) return `${range.min} through ${range.max}`;
+    if (range?.min) return `${range.min} or later`;
+    if (range?.max) return `${range.max} or earlier`;
+    return "no version filter";
+}
 
 function versionsIn(text: string): string[] {
     return [...text.matchAll(ANY_VERSION)].map(match => match[0]);
@@ -75,6 +97,11 @@ export function parseVersionRange(text: string, source: string): VersionRange | 
 
 /** The sections that state versions, in the order they are trusted. */
 export const VERSION_SECTIONS = ["versions", "compatibility"] as const;
+
+/** An unrelated edit must not undo an editor's correction on republish. */
+export function sameVersionText(before: Readonly<Record<string, unknown>>, after: Readonly<Record<string, unknown>>) {
+    return VERSION_SECTIONS.every(key => recordText(before[key]) === recordText(after[key]));
+}
 
 /** The range an entry's records state, from the first version section that parses; null when none does. */
 export function entryVersionRange(records: Readonly<Record<string, unknown>>): VersionRange | null {

@@ -4,7 +4,7 @@ import { beginTool, type ToolInteraction, type ToolFields } from "../interaction
 import {
     ActionRowBuilder, StringSelectMenuBuilder, escapeMarkdown,
     type AnySelectMenuInteraction, type ButtonInteraction, type RepliableInteraction,
-    type SlashCommandSubcommandBuilder,
+    type SlashCommandSubcommandBuilder, type ModalSubmitInteraction,
 } from "discord.js";
 import { correctItem } from "../agent/FeedbackDisplay.js";
 import { bare, codec } from "../components/CustomIds.js";
@@ -12,6 +12,7 @@ import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import type { Button } from "../interface/Button.js";
+import type { Modal } from "../interface/Modal.js";
 import type { Menu } from "../interface/Menu.js";
 import { isAdmin, isEditor } from "../permissions/Permissions.js";
 import { isStaff } from "../review/BoardMessage.js";
@@ -20,7 +21,7 @@ import { schedulePanelRedraw } from "../submissions/sections/LastLooked.js";
 import { HEALTH, healthQueue, readHealth, requestHealthScan, scanHealth, type HealthState } from "./ArchiveHealth.js";
 import { ISSUE_NAMES, type IssueKind } from "./HealthRules.js";
 import { BATCH_SIZE } from "./Tidiness.js";
-import { openTidy, previewLegacy, tidyButton, tidyId, updateTidy, type TidyControl } from "./TidyReview.js";
+import { openTidy, previewLegacy, tidyButton, tidyId, tidyVersion, tidyVersionForm, tidyVersionId, updateTidy, type TidyControl } from "./TidyReview.js";
 
 const PER_PAGE = 8;
 const CATEGORIES = Object.keys(ISSUE_NAMES) as IssueKind[];
@@ -221,8 +222,20 @@ export class TidyButton implements Button<TidyControl> {
     getBuilder = tidyButton;
     async execute(holder: GuildHolder, interaction: ButtonInteraction, args: TidyControl) {
         if (!await allowed(holder, interaction, true)) return;
+        if (args.action === "version") return tidyVersion(holder, interaction, args);
         await interaction.deferUpdate();
         if ("scan" in args) return previewLegacy(holder, interaction, args);
         await updateTidy(holder, interaction, args);
+    }
+}
+
+type VersionControl = Exclude<TidyControl, { scan: string }>;
+export class TidyVersionModal implements Modal<VersionControl> {
+    readonly customId = tidyVersionId;
+    getID() { return this.customId.id; }
+    getBuilder = tidyVersionForm;
+    async execute(holder: GuildHolder, interaction: ModalSubmitInteraction, input: VersionControl) {
+        if (!await allowed(holder, interaction, true)) return;
+        await tidyVersion(holder, interaction, input);
     }
 }

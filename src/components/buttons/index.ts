@@ -16,6 +16,7 @@ import { FeedbackActionButton, FeedbackListButton } from "../../agent/FeedbackVi
 import { PreReviewButton } from "../../agent/PreReviewView.js";
 import { BoardDecisionButton } from "../../review/BoardMessage.js";
 import { AltTextButton } from "../../health/AltTextView.js";
+import { DraftVersionButton, VersionFilterButton } from "../../health/VersionEditor.js";
 import { ReportButton } from "../../health/ProblemReport.js";
 import { HealthPageButton, TidyButton } from "../../health/HealthReview.js";
 import { WorkloadPageButton } from "../../review/QueueClaims.js";
@@ -77,6 +78,8 @@ export function getButtons() {
         new SetImagesButton(),
         new RenameButton(),
         new AltTextButton(),
+        new DraftVersionButton(),
+        new VersionFilterButton(),
         new ReportButton(),
         new TidyButton(),
         new HealthPageButton(),

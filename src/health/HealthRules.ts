@@ -4,7 +4,7 @@ import type { ArchiveChannelReference } from "../archive/RepositoryConfigs.js";
 import type { FeedbackItem } from "../submissions/SubmissionState.js";
 import { isAttachmentViewable } from "../utils/attachments/AttachmentKinds.js";
 import { externalLinks, type LinkChecks } from "./LinkChecks.js";
-import { entryVersionRange, recordsText, type VersionRange } from "./VersionRange.js";
+import { entryVersionRange, recordsText, versionLabel, type VersionRange } from "./VersionRange.js";
 
 export const ISSUE_NAMES = {
     report: "Reported problems",
@@ -89,7 +89,9 @@ export function tidyEntry(entry: ArchiveEntryData, sections: readonly string[], 
     const base = { entryId: entry.id, code: entry.code, updatedAt: entry.updatedAt, url: entry.post?.threadURL };
     const changes: Tidy[] = [];
     const range = entryVersionRange(entry.records);
-    if (range && JSON.stringify(range) !== JSON.stringify(entry.versionRange)) changes.push({ ...base, kind: "version", range });
+    if (range && entry.versionRange?.source !== "manual" && JSON.stringify(range) !== JSON.stringify(entry.versionRange)) {
+        changes.push({ ...base, kind: "version", range });
+    }
     for (const from of Object.keys(entry.records)) {
         if (sections.includes(from)) continue;
         const candidates = sections.filter(name => normalized(name) === normalized(from));
@@ -135,10 +137,8 @@ export function tidyText(change: Tidy): string {
     const code = change.url && /^https:\/\/discord\.com\/channels\/\d+\/\d+(?:\/\d+)?$/.test(change.url)
         ? `[${change.code}](<${change.url}>)` : change.code;
     if (change.kind === "version") {
-        const { source, min, max, exact, tested } = change.range;
-        const text = tested ? `tested in ${tested}` : exact ? `${exact} only`
-            : min && max ? `${min} through ${max}` : min ? `${min} or later` : `${max} or earlier`;
-        return `**${code}** · Version filter\nIndex ${source} as **${text}**. The post text stays unchanged.`;
+        const label = change.range.source === "manual" ? "Your version filter" : "Version filter";
+        return `**${code}** · ${label}\nIndex as **${versionLabel(change.range)}**. The post text stays unchanged.`;
     }
     const title = change.kind === "tag" ? "Change tag" : "Rename section";
     return `**${code}** · ${title} in draft\n${escapeMarkdown(change.from)} → ${escapeMarkdown(change.to)}`;

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { ButtonStyle, type AnySelectMenuInteraction, type ButtonInteraction } from "discord.js";
+import { ButtonStyle, ModalBuilder, type AnySelectMenuInteraction, type ButtonInteraction, type ModalSubmitInteraction } from "discord.js";
 import { codec } from "../components/CustomIds.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { answerEphemeral } from "../interaction/Reply.js";
@@ -7,9 +7,11 @@ import { button, buttons, count, page, replacePage } from "../ui/Design.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
 import { readHealth, type HealthState } from "./ArchiveHealth.js";
 import { tidyText } from "./HealthRules.js";
-import { BATCH_SIZE, decideTidiness, type TidyChoice, type TidyProgress } from "./Tidiness.js";
+import { applying, BATCH_SIZE, decideTidiness, type TidyChoice, type TidyProgress } from "./Tidiness.js";
+import { invalidVersion, readVersionFields, versionFields } from "./VersionForm.js";
+import type { VersionRange } from "./VersionRange.js";
 
-const actions = ["apply", "dismiss", "clear", "previous", "next", "save"] as const;
+const actions = ["apply", "dismiss", "clear", "previous", "next", "save", "version"] as const;
 type Action = typeof actions[number];
 type Control = { id: string; revision: number; action: Action; row?: number };
 type Legacy = { scan: string; offset: number; action: "apply" | "dismiss" };
@@ -25,8 +27,8 @@ export const tidyId = codec<TidyControl>("health-batch",
         if (args.length === 3 && (verb === "apply" || verb === "dismiss")) return { scan: id, offset: revision, action: verb };
         const action = actions.find(candidate => candidate === verb);
         if (args.length !== 4 || !action) return null;
-        if (index === "all") return { id, revision, action };
-        if ((action !== "apply" && action !== "dismiss" && action !== "clear") || !/^\d+$/.test(index) || Number(index) >= BATCH_SIZE) return null;
+        if (index === "all") return action === "version" ? null : { id, revision, action };
+        if (!["apply", "dismiss", "clear", "version"].includes(action) || !/^\d+$/.test(index) || Number(index) >= BATCH_SIZE) return null;
         return { id, revision, action, row: Number(index) };
     });
 
@@ -53,14 +55,14 @@ function render(state: HealthState, review: Review, notice?: string) {
         tidyButton({ id, revision, action, row }, label, style);
     const batch = state.pending.slice(offset, offset + BATCH_SIZE);
     const visible = choices.slice(offset, offset + batch.length);
-    const apply = choices.filter(value => value === "apply").length;
+    const apply = choices.filter(applying).length;
     const dismiss = choices.filter(value => value === "dismiss").length;
     const selected = apply + dismiss;
     const pages = Math.ceil(state.pending.length / BATCH_SIZE);
     const controls = [];
     if (batch.length > 1) {
         controls.push(buttons(
-            control("apply", pages > 1 ? "Mark page to apply" : "Mark all to apply").setDisabled(visible.every(value => value === "apply")),
+            control("apply", pages > 1 ? "Mark page to apply" : "Mark all to apply").setDisabled(visible.every(applying)),
             control("dismiss", pages > 1 ? "Mark page to dismiss" : "Mark all to dismiss").setDisabled(visible.every(value => value === "dismiss")),
             control("clear", pages > 1 ? "Clear this page" : "Clear choices").setDisabled(visible.every(value => value === "pending")),
         ));
@@ -77,12 +79,13 @@ function render(state: HealthState, review: Review, notice?: string) {
         description: [notice, pages > 1 ? "Choose Apply or Dismiss as you browse. Save once for all pages when you’re done."
             : "Choose Apply or Dismiss for each suggestion, then save. Leave the rest pending."].filter(Boolean).join("\n\n"),
         sections: batch.map((item, row) => {
-            const applying = visible[row] === "apply", dismissing = visible[row] === "dismiss";
+            const choice = visible[row], active = applying(choice), dismissing = choice === "dismiss";
             return {
-                text: tidyText(item),
+                text: tidyText(item.kind === "version" && typeof choice === "object" ? { ...item, range: choice.version } : item),
                 divide: true,
                 controls: buttons(
-                    control(applying ? "clear" : "apply", applying ? "Undo apply" : "Apply", applying ? ButtonStyle.Success : ButtonStyle.Secondary, row),
+                    control(active ? "clear" : "apply", active ? "Undo apply" : "Apply", active ? ButtonStyle.Success : ButtonStyle.Secondary, row),
+                    ...(item.kind === "version" ? [control("version", "Edit version", ButtonStyle.Secondary, row)] : []),
                     control(dismissing ? "clear" : "dismiss", dismissing ? "Undo dismiss" : "Dismiss", dismissing ? ButtonStyle.Danger : ButtonStyle.Secondary, row),
                 ),
             };
@@ -161,6 +164,50 @@ async function saveChoices(holder: GuildHolder, interaction: ButtonInteraction, 
     }
 }
 
+export const tidyVersionId = codec<Control>("health-version-edit",
+    target => [target.id, String(target.revision), String(target.row)], args => {
+        if (args.length !== 3) return null;
+        const control = tidyId.read([args[0], args[1], "version", args[2]]);
+        return control && "id" in control ? control : null;
+    });
+
+export function tidyVersionForm(input: Control, code: string, range: VersionRange) {
+    return new ModalBuilder().setCustomId(tidyVersionId.write(input))
+        .setTitle(`Edit version · ${code}`).addLabelComponents(...versionFields(range));
+}
+
+/** A modal stages the correction with the other choices. It must belong to this exact preview. */
+export async function tidyVersion(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction, input: Control) {
+    const store = holder.getBot().getTempDataStore();
+    const handle = key(holder, interaction.user.id, input.id);
+    const review: Review | undefined = store.getEntry(handle)?.data;
+    if (!review || input.row === undefined) return answerEphemeral(interaction, "This review expired. Open /review tidy again.");
+    const index = review.offset + input.row;
+    await review.queue.run(async () => {
+        const state = readHealth(holder);
+        const item = state?.pending[index];
+        if (!state || state.scan !== review.scan || item?.kind !== "version" ||
+            review.revision !== input.revision || store.getEntry(handle)?.data !== review) {
+            return answerEphemeral(interaction, "That preview changed. Open Edit version again.");
+        }
+        const choice = review.choices[index];
+        if (interaction.isButton()) {
+            const range = typeof choice === "object" ? choice.version : item.range;
+            await interaction.showModal(tidyVersionForm(input, item.code, range));
+            return;
+        }
+        const version = readVersionFields(interaction.fields);
+        if (!version) return answerEphemeral(interaction, invalidVersion);
+        if (!interaction.isFromMessage()) return answerEphemeral(interaction, "Reopen the cleanup preview.");
+        await interaction.deferUpdate();
+        const updated = { ...review, revision: review.revision + 1, choices: [...review.choices] };
+        updated.choices[index] = { version };
+        await interaction.editReply(await render(state, updated, `Version for ${item.code} marked to apply when you save.`));
+        Object.assign(review, updated);
+        store.addEntry(handle, review, lifetime);
+    });
+}
+
 /** Serialize clicks on one message. Only save the exact preview the editor clicked. */
 export async function updateTidy(holder: GuildHolder, interaction: ButtonInteraction, input: Control) {
     const user = interaction.user.id;
@@ -173,6 +220,7 @@ export async function updateTidy(holder: GuildHolder, interaction: ButtonInterac
         const state = readHealth(holder);
         if (!state) return answerEphemeral(interaction, "Open /review tidy again to refresh the list.");
         const { action, row, revision } = input;
+        if (action === "version") return;
         const { offset, choices } = review;
         const reopen = async (snapshot: HealthState, start: number, notice?: string, preset?: TidyChoice[]) => {
             await interaction.editReply(await openTidy(holder, user, snapshot, start, notice, preset));
@@ -193,6 +241,7 @@ export async function updateTidy(holder: GuildHolder, interaction: ButtonInterac
         if (row !== undefined && offset + row >= choices.length) return answerEphemeral(interaction, "That suggestion is unavailable.");
         const next = choices.map((value, i): TidyChoice => {
             if (i < offset || i >= offset + BATCH_SIZE || (row !== undefined && offset + row !== i)) return value;
+            if (action === "apply" && typeof value === "object") return value;
             return action === "clear" ? "pending" : action;
         });
         const updated = { ...review, revision: review.revision + 1, choices: next };

@@ -4,6 +4,8 @@ import { editorCatchUp } from "../../review/EditorCatchUp.js";
 import { markBoardDirty } from "../../review/BoardMessage.js";
 import { bare } from "../../components/CustomIds.js";
 import { PanelTextButton } from "../../components/buttons/PanelEditButton.js";
+import { isFeatureOn } from "../../features/Features.js";
+import { DraftVersionButton, VersionFilterButton } from "../../health/VersionEditor.js";
 import { SetArchiveChannelButton } from "../../components/buttons/SetArchiveChannelButton.js";
 import { SetAttachmentsButton } from "../../components/buttons/SetAttachmentsButton.js";
 import { SetAuthorsButton } from "../../components/buttons/SetAuthorsButton.js";
@@ -62,7 +64,7 @@ export function setupButtons(submission: Submission) {
     return steps;
 }
 
-type Access = { edit: boolean; publish: boolean; staff: boolean; author: boolean };
+type Access = { edit: boolean; publish: boolean; staff: boolean; author: boolean; editor?: boolean };
 
 /** This private view reuses the original controls. Each click still checks the current role and state. */
 export function reviewDetails(submission: Submission, extras: PanelExtras, access: Access, balance?: TestingCredits | null): Page {
@@ -89,6 +91,8 @@ export function reviewDetails(submission: Submission, extras: PanelExtras, acces
     const steps = editable ? setupButtons(submission) : [];
     const writing = tools(PanelIds.viewButton.write());
     if (editable && draft && core.length) writing.push(new PanelTextButton().getBuilder());
+    const versionTools = isFeatureOn(submission.getGuildHolder(), "archiveHealth");
+    if (editable && draft && versionTools && (access.author || access.editor)) writing.push(new DraftVersionButton().getBuilder());
     group("Draft", writing);
 
     const details = steps.slice(0, 3);
@@ -111,9 +115,9 @@ export function reviewDetails(submission: Submission, extras: PanelExtras, acces
         const line = creditLine(balance);
         group("Optional testing", [], line ? "-# " + line : "", new TestWithCreaButton().getBuilder());
     }
-    if (editable && access.publish && submission.isPublishable()) {
-        group("Publication", [], "", new PublishButton().getBuilder(status === Status.ACCEPTED || status === Status.RETRACTED));
-    }
+    const filters = versionTools && access.editor && status === Status.ACCEPTED ? [new VersionFilterButton().getBuilder()] : [];
+    group("Publication", filters, "", editable && access.publish && submission.isPublishable()
+        ? new PublishButton().getBuilder(status === Status.ACCEPTED || status === Status.RETRACTED) : undefined);
     return {
         title: "Post tools",
         icon: "tools",
@@ -142,6 +146,7 @@ export class ReviewDetailsButton implements Button<void> {
         const access = {
             edit,
             author: isAuthor(interaction, submission),
+            editor: isAdmin(interaction) || isEditor(interaction, holder),
             publish: canPublishSubmission(interaction, submission),
             staff: isAdmin(interaction) || isModerator(interaction) || isEditor(interaction, holder),
         };

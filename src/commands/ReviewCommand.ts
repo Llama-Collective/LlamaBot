@@ -1,12 +1,13 @@
 import { retireQuietPrompts } from "../candidates/UploadPrompt.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
-import { ChatInputCommandInteraction, InteractionContextType, SlashCommandBuilder, SlashCommandSubcommandBuilder } from "discord.js";
+import { type AutocompleteInteraction, ChatInputCommandInteraction, InteractionContextType, SlashCommandBuilder, SlashCommandSubcommandBuilder } from "discord.js";
 import { isFeatureOn, type BotFeature } from "../features/Features.js";
 import { canIllustrate, page as renderPage } from "../ui/Design.js";
 import { briefPage } from "../review/Brief.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { AltTextButton } from "../health/AltTextView.js";
 import { healthCommand, tidyCommand } from "../health/HealthReview.js";
+import { openVersion, versionAutocomplete } from "../health/VersionEditor.js";
 import { editorCommand, capacityCommand } from "../review/AssignmentControls.js";
 import { setDigest } from "../preferences/Preferences.js";
 import { showQueue } from "../review/ReviewQueue.js";
@@ -130,6 +131,13 @@ const alt: ReviewSubcommand = {
     run: (holder, interaction) => new AltTextButton().execute(holder, interaction),
 };
 
+const version: ReviewSubcommand = {
+    name: "version", feature: "archiveHealth",
+    build: sub => sub.setDescription("Edit Minecraft compatibility in this draft or correct a published version filter")
+        .addStringOption(option => option.setName("post").setDescription("Published post name or code for a filter correction (editors)").setAutocomplete(true)),
+    run: (holder, interaction, options) => openVersion(holder, interaction, options.getString("post")?.trim()),
+};
+
 const brief: ReviewSubcommand = {
     name: "brief", feature: "reviewBoard",
     build: sub => sub.setDescription("Get oriented with the review queue, current guides and charter"),
@@ -153,7 +161,7 @@ const brief: ReviewSubcommand = {
 
 // Resolve handlers when the bot builds or dispatches a command, after the module graph has loaded.
 const subcommands = (): readonly ReviewSubcommand[] => [
-    quiet, queue, digest, brief, alt,
+    quiet, queue, digest, brief, alt, version,
     { ...healthCommand, feature: "archiveHealth" },
     { ...tidyCommand, feature: "archiveHealth" },
     { ...editorCommand, feature: "editorAssignments" },
@@ -163,7 +171,7 @@ const subcommands = (): readonly ReviewSubcommand[] => [
 
 export class ReviewCommand implements Command {
     usesThreadQueue(interaction: ChatInputCommandInteraction) {
-        return ["editor", "alt", "quiet"].includes(interaction.options.getSubcommand());
+        return ["editor", "alt", "quiet", "version"].includes(interaction.options.getSubcommand());
     }
 
     getID(): string {
@@ -188,6 +196,11 @@ export class ReviewCommand implements Command {
 
     async execute(guildHolder: GuildHolder, interaction: ChatInputCommandInteraction): Promise<void> {
         return this.run(guildHolder, interaction, interaction.options);
+    }
+
+    async autocomplete(holder: GuildHolder, interaction: AutocompleteInteraction) {
+        if (interaction.options.getSubcommand() !== "version") return interaction.respond([]);
+        return versionAutocomplete(holder, interaction);
     }
 
     async run(guildHolder: GuildHolder, interaction: ToolInteraction, options: ToolFields): Promise<void> {

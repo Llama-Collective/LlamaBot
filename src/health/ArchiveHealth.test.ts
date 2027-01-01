@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { MessageFlags, type ButtonInteraction, type ChatInputCommandInteraction, type StringSelectMenuInteraction } from "discord.js";
+import { MessageFlags, type ButtonInteraction, type ChatInputCommandInteraction, type StringSelectMenuInteraction, type ModalSubmitInteraction, type ModalBuilder } from "discord.js";
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
 import { splitCustomId } from "../components/CustomIds.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { checkedInteraction } from "../interaction/CheckedInteraction.js";
+import { modalFields } from "../testing/ModalFields.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
 import { TempDataStore } from "../utils/TempDataStore.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
@@ -18,7 +19,7 @@ import type { Tidy } from "./HealthRules.js";
 const { HEALTH, healthQueue, readHealth, scanHealth } = await import("./ArchiveHealth.js");
 const { decideTidiness } = await import("./Tidiness.js");
 const { ReviewCommand } = await import("../commands/ReviewCommand.js");
-const { TidyButton, TidyMenu } = await import("./HealthReview.js");
+const { TidyButton, TidyMenu, TidyVersionModal } = await import("./HealthReview.js");
 const { reportProblem } = await import("./ProblemReport.js");
 const { publishedIndex } = await import("../crea/PublishedIndex.js");
 const { ArchiveEntry } = await import("../archive/ArchiveEntry.js");
@@ -145,6 +146,7 @@ async function tidyFixture(t: TestContext, size: number) {
     type Control = { custom_id: string; label: string; disabled?: boolean };
     let screen = "";
     const controls = { beforeEdit: async (_screen: string) => {} };
+    const forms: ModalBuilder[] = [];
     const replies: string[] = [];
     const reply = async (payload: unknown) => { replies.push(JSON.stringify(payload)); };
     const interaction = (user = "editor", admin = true) => checkedInteraction({
@@ -156,6 +158,7 @@ async function tidyFixture(t: TestContext, size: number) {
             this.deferred = true;
         },
         async deferUpdate() { this.deferred = true; },
+        isButton: () => true, showModal: async (form: ModalBuilder) => { forms.push(form); },
         message: { flags: { has: () => false } },
         async editReply(payload: unknown) {
             const next = JSON.stringify(payload);
@@ -184,8 +187,50 @@ async function tidyFixture(t: TestContext, size: number) {
     };
     const oldMenu = async () => new TidyMenu().execute(f.holder,
         Object.assign(interaction(), { values: ["0"] }) as unknown as StringSelectMenuInteraction, { scan: scan.scan, offset: 0 });
-    return { ...f, store, scan, replies, controls, open, find, click, oldMenu, screen: () => screen, snapshot: () => readHealth(f.holder)! };
+    const submitVersion = async (mode: string, version: string, through = "") => {
+        const form = new TidyVersionModal();
+        const input = form.customId.read(splitCustomId(forms.at(-1)!.toJSON().custom_id).args);
+        assert.ok(input);
+        const modal = Object.assign(interaction(), { isButton: () => false, isFromMessage: () => true,
+            fields: modalFields({ mode: [mode], version, through }) });
+        await form.execute(f.holder, modal as unknown as ModalSubmitInteraction, input);
+    };
+    return { ...f, store, scan, replies, controls, open, find, click, oldMenu, forms, submitVersion, screen: () => screen, snapshot: () => readHealth(f.holder)! };
 }
+
+test("a corrected version stays in the cross-page preview until save, survives mark-page and cannot be overwritten by old tidy", async t => {
+    const f = await tidyFixture(t, 6);
+    await f.open();
+    await f.click(f.find("Edit version"));
+    assert.equal(f.forms.length, 1);
+    await f.submitVersion("range", "1.21.10", "1.21.4");
+    assert.match(f.replies.at(-1)!, /both ends in order/);
+    assert.equal(f.commits.length, 0);
+    await f.submitVersion("range", "1.21.4", "1.21.10");
+    assert.match(f.screen(), /Your version filter.*1.21.4 through 1.21.10/);
+    await f.click(f.find("Mark page to apply"));
+    assert.match(f.screen(), /1.21.4 through 1.21.10/);
+    await f.click(f.find("Clear this page"));
+    assert.match(f.screen(), /1.21 or later/);
+    await f.click(f.find("Edit version"));
+    await f.submitVersion("tested", "26.4.1");
+    await f.click(f.find("Next"));
+    await f.submitVersion("exact", "1.19");
+    assert.match(f.replies.at(-1)!, /expired/);
+    await f.click(f.find("Dismiss"));
+    assert.equal(f.commits.length, 0);
+    assert.equal(f.entry.getData().versionRange, undefined);
+    await f.click(f.find("Save 2 choices"));
+    assert.deepEqual(f.entry.getData().versionRange, { source: "manual", tested: "26.4.1" });
+    assert.equal(f.entry.getData().records.versions, "1.21+");
+    assert.equal(f.commits.length, 1);
+    const staleScan = { ...f.scan, scan: "old-suggestion" };
+    f.state.setConfig(HEALTH, staleScan);
+    t.mock.method(console, "error", () => {});
+    assert.match(await decideTidiness(f.holder, "editor", staleScan.scan, ["apply"]), /Still pending/);
+    assert.equal(f.commits.length, 1);
+    assert.equal((await scanHealth(f.holder))?.pending.length, 0);
+});
 
 test("tidy previews independent choices and applies, dismisses and leaves pending in one save", async t => {
     const f = await tidyFixture(t, 6);

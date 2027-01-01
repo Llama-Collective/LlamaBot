@@ -165,7 +165,7 @@ test("a single short prompt leads a live checklist, with completed choices, file
         assert.ok(i >= 0, label);
         return content[i + 1].components?.map((button) => button.label);
     };
-    assert.deepEqual(group("Draft"), ["View post", "Edit text"]);
+    assert.deepEqual(group("Draft"), ["View post", "Edit text", "Minecraft version"]);
     assert.doesNotMatch(JSON.stringify(samples["Post tools"]), /Ask AI to edit|p-draft\|ai/);
     assert.deepEqual(group("Post details"), ["Rename", "Authors", "Channel", "Tags"]);
     assert.match(content.find((item) => item.accessory?.label === "Editor")?.components?.[0].content ?? "", /Review/);
@@ -199,6 +199,7 @@ test("More keeps the current tools in their groups and hides editing controls fr
         "test-with-crea-button",
         "review-editor",
         "health-alt",
+        "version-draft",
     ]) {
         assert.ok(!visitor.includes(id), id);
         assert.ok(controls(all).includes(id), id);

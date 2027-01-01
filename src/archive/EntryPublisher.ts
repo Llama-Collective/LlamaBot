@@ -28,6 +28,7 @@ import { fileLeaf, managedDirectory, mediaPath, safeJoinPath } from "../utils/Sa
 import { copyManagedFile, writeFileAtomic } from "../utils/AtomicFile.js";
 import { isFeatureOn } from "../features/Features.js";
 import { addHealthFields } from "../health/EntryHealth.js";
+import { sameVersionText } from "../health/VersionRange.js";
 
 export interface AddOrUpdateEntryOptions {
     forceNew?: boolean;
@@ -421,6 +422,10 @@ export class EntryPublisher {
         const existingData = existing?.entry.getData();
         if (existingData) {
             newEntryData.archivedAt = entryTimes(existingData).archivedAt ?? newEntryData.archivedAt;
+            if (options.fromSubmission && existingData.versionRange?.source === "manual" &&
+                sameVersionText(existingData.records, newEntryData.records)) {
+                newEntryData.versionRange = existingData.versionRange;
+            }
             if (options.fromSubmission && !isFeatureOn(guildHolder, "archiveHealth")) {
                 // Keep confirmed relations and any version range still backed by the same text.
                 if (existingData.relations) newEntryData.relations = existingData.relations;
