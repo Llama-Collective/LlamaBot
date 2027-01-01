@@ -2,7 +2,16 @@ import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { withScenarioCleanup } = await import("./scenarioKit.js");
+const { assertDemoArchive, TEST_GUILD, withScenarioCleanup } = await import("./scenarioKit.js");
+
+test("live scenarios require both the staging guild and its exact GitHub archive", () => {
+    const demo = "https://github.com/Llama-Collective/demo-archive";
+    for (const url of [demo, demo + ".git", demo + "/"]) assert.doesNotThrow(() => assertDemoArchive(TEST_GUILD, url));
+    assert.throws(() => assertDemoArchive("other", demo), /demo archive/);
+    for (const url of [demo + "-old", demo + "/issue", demo.replace("demo-archive", "other"), demo.replace("github.com", "example.org")]) {
+        assert.throws(() => assertDemoArchive(TEST_GUILD, url), /demo archive/);
+    }
+});
 
 test("a scenario reports its original failure and a cleanup refusal, in order", async () => {
     const events: string[] = [];

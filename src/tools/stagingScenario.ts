@@ -9,9 +9,10 @@
  * People's own actions (clicking menus as a user, other users' messages) cannot be scripted: the bot ignores its own
  * messages. Those stay in the manual scenario list. Run with the staging bot stopped (one gateway session per token):
  *
- *     npx tsx src/tools/stagingScenario.ts <image.png> <device.litematic> [--baseline]
+ *     npx tsx src/tools/stagingScenario.ts <image.png> <device.litematic> [--baseline|--release]
  *
  * With --baseline, temporarily disable the test guild's feature lists for this example, then restore them.
+ * With --release, publish the baseline, restore the guild's features and republish with a different image.
  *
  * It refuses to run unless the whitelist names exactly the test guild, so it can never touch a real archive.
  */
@@ -24,18 +25,22 @@ import { Bot } from '../Bot.js';
 import { GuildConfigs } from '../config/GuildConfigs.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
 import { SubmissionStatus } from '../submissions/SubmissionStatus.js';
+import { checkImagePublication, prepareImageExample } from './imageScenario.js';
 import { assertTestGuildOnly, check, checkRetiredExample, cleanupExample, endorseAsBot, finish, openSubmission, testGuild, waitFor } from './scenarioKit.js';
 
 async function main(): Promise<void> {
     const [imagePath, litematicPath, mode] = process.argv.slice(2);
-    if (!imagePath || !litematicPath) throw new Error('usage: stagingScenario.ts <image.png> <device.litematic>');
+    if (!imagePath || !litematicPath || (mode && !["--baseline", "--release"].includes(mode))) {
+        throw new Error('usage: stagingScenario.ts <image.png> <device.litematic> [--baseline|--release]');
+    }
     await assertTestGuildOnly();
 
     const bot = new Bot();
     await bot.start();
     const holder = await testGuild(bot);
     const guild = holder.getConfigManager();
-    const baseline = mode === "--baseline";
+    const release = mode === "--release";
+    const baseline = mode === "--baseline" || release;
     const previous = [GuildConfigs.BOT_FEATURES, GuildConfigs.CREA_FEATURES].map(key => ({ key, value: guild.getConfig(key) }));
     // Set as soon as the thread exists, so the cleanup below deletes it whatever fails after.
     const made: { thread: ThreadChannel | null } = { thread: null };
@@ -43,13 +48,14 @@ async function main(): Promise<void> {
         if (baseline) for (const { key } of previous) guild.setConfig(key, []);
         const opened = await openSubmission(holder, imagePath, litematicPath, created => { made.thread = created; });
         const submission = opened.submission, config = submission.getConfigManager();
+        const images = release ? await prepareImageExample(submission, opened.thread) : null;
         if (baseline) {
             const manager = submission.getRevisionsManager();
             const first = await manager.getDraft();
             if (!first) throw new Error("Missing draft in baseline");
             const updated = await submission.run(() => saveDraft(submission, {
                 ...first, type: RevisionType.Manual, parentRevision: first.id, timestamp: Date.now(),
-                records: { ...first.records, notes: "Updated baseline example." },
+                records: { ...first.records, ...(images && { description: images.description }), notes: "Updated baseline example." },
             }, { by: bot.client.user!.id, source: "manual" }));
             check("flags off also keep one live draft", JSON.stringify(updated.messageIds) === JSON.stringify(first.messageIds) &&
                 !await manager.getRevisionById(first.id) && config.getConfig(SubmissionConfigs.REVISIONS).length === 1 &&
@@ -72,16 +78,21 @@ async function main(): Promise<void> {
             check("the published post uses the latest edit", data?.records.notes === "Updated baseline example.");
             check('flags off add no health metadata to a new entry', !!data && !data.relations && !data.versionRange);
         }
-        const pushError = (repository as unknown as { getLastPushError?: () => unknown }).getLastPushError?.();
-        check('pushed to the remote', !pushError, pushError ? JSON.stringify(pushError) : '');
+        check('pushed to the remote', !repository.getLastPushError());
         const repoConfig = await fs.readFile(path.join(holder.getGuildFolder(), 'archive', '.git', 'config'), 'utf-8');
         check('no token stored in the repository config', !/x-access-token|ghs_/.test(repoConfig));
+
+        if (images) {
+            for (const { key, value } of previous) guild.setConfig(key, value);
+            await checkImagePublication(submission, images);
+        }
 
         await submission.run(async () => {
             config.setConfig(SubmissionConfigs.RETRACTION_REASON, 'Automated staging scenario');
             await submission.retract();
         });
         check('retracted', config.getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.RETRACTED && !(await repository.findEntryBySubmissionId(submission.getId())));
+        check('retraction pushed to the remote', !repository.getLastPushError());
         await checkRetiredExample(holder, post?.threadId);
 
         const folder = submission.getFolderPath();

@@ -66,6 +66,15 @@ export async function assertTestGuildOnly(): Promise<void> {
     if (JSON.stringify(whitelist.guildIds) !== JSON.stringify([TEST_GUILD])) {
         throw new Error('Refusing to run: the whitelist must name exactly the staging test guild.');
     }
+    const guild = JSON.parse(await fs.readFile(path.join(process.cwd(), 'config', TEST_GUILD, 'config.json'), 'utf8'));
+    assertDemoArchive(guild.guildId, guild.githubRepoUrl);
+}
+
+/** The test bot shares a GitHub App with other archives. Check the configured target before login. */
+export function assertDemoArchive(guild: string, url: string) {
+    if (guild !== TEST_GUILD || !/^https:\/\/github\.com\/Llama-Collective\/demo-archive(?:\.git)?\/?$/i.test(url)) {
+        throw new Error("This scenario requires Llama Collective and its demo archive.");
+    }
 }
 
 /** The test guild's holder, once initialized. */
