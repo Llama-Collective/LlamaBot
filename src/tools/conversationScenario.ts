@@ -13,7 +13,7 @@ import { SetAttachmentsMenu } from "../components/menus/SetAttachmentsMenu.js";
 import { snapshot } from "../conversation/ConversationHistory.js";
 import { makeConversationSubmission } from "../conversation/ConversationSubmission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
-import { check, cleanupExample, TEST_GUILD, waitFor } from "./scenarioKit.js";
+import { check, cleanupExample, TEST_GUILD, waitFor, withScenarioCleanup } from "./scenarioKit.js";
 
 /** Exercise the Discord side of an authorized selection. Both source messages belong to this disposable test run.
  * The gateway deliberately ignores bots, so staff permissions, message selection and refusal are covered locally. */
@@ -59,7 +59,7 @@ export async function checkConversation(holder: GuildHolder, thread: ThreadChann
         if (job.active) job.finish("failed");
     }
     if (receipts()[key]) throw new Error("The staging source already has a submission.");
-    try {
+    await withScenarioCleanup(async () => {
         const created = await makeConversationSubmission(holder, selected);
         const post = created.thread;
         const message = await post.fetchStarterMessage({ force: true });
@@ -106,7 +106,7 @@ export async function checkConversation(holder: GuildHolder, thread: ThreadChann
         check("a repeated conversation request reuses the same Discord post", repeated.reused && repeated.thread.id === post.id);
         check("the source messages and attachments are still intact", (await thread.fetchStarterMessage({ force: true }))?.attachments.size === starter.attachments.size &&
             (await thread.messages.fetch({ message: update.id, force: true })).attachments.size === update.attachments.size);
-    } finally {
+    }, async () => {
         const id = receipts()[key];
         if (id) {
             const post = await holder.getGuild().channels.fetch(id);
@@ -117,5 +117,5 @@ export async function checkConversation(holder: GuildHolder, thread: ThreadChann
                 !receipts()[key] && !await fs.access(folder).then(() => true, () => false), 30_000);
             check("conversation cleanup removed the temporary submission and its receipt", !!gone);
         }
-    }
+    });
 }

@@ -27,6 +27,21 @@ export function check(step: string, ok: boolean, detail = ''): void {
     console.log(`${ok ? 'PASS' : 'FAIL'} ${step}${detail ? `: ${detail}` : ''}`);
 }
 
+/** Always attempt cleanup, preserving both failures if the scenario and its cleanup fail together. */
+export async function withScenarioCleanup(run: () => Promise<void>, cleanup: () => Promise<void>): Promise<void> {
+    try {
+        await run();
+    } catch (error) {
+        try {
+            await cleanup();
+        } catch (cleanupError) {
+            throw new AggregateError([error, cleanupError], "Scenario and cleanup both failed.");
+        }
+        throw error;
+    }
+    await cleanup();
+}
+
 /** Prints the totals and exits: 0 when every check passed. */
 export function finish(): never {
     const failed = checks.filter(entry => !entry.ok);
@@ -166,10 +181,8 @@ export async function fillSubmission(holder: GuildHolder, thread: ThreadChannel,
         config.setConfig(SubmissionConfigs.AUTHORS, [{ type: AuthorType.Unknown, username: 'Scenario Tester' }]);
         config.setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, archiveChannel.id);
         config.setConfig(SubmissionConfigs.TAGS, []);
-        config.setConfig(SubmissionConfigs.IMAGES, images);
-        await submission.processImages();
-        config.setConfig(SubmissionConfigs.ATTACHMENTS, attachments);
-        await submission.processAttachments();
+        await submission.processImages(images);
+        await submission.processAttachments(attachments);
     });
     const storedImage = config.getConfig(SubmissionConfigs.IMAGES)?.[0];
     const storedAttachment = config.getConfig(SubmissionConfigs.ATTACHMENTS)?.find(file => file.name === 'sorter.litematic');
