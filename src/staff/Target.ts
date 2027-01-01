@@ -4,13 +4,17 @@ import { feedbackFor } from "../agent/FeedbackAccess.js";
 import { listOrder, publicFeedback } from "../agent/FeedbackDisplay.js";
 import { pendingFor } from "../agent/PendingStore.js";
 import { getSubmission, getTestingRecord, getThread } from "../agent/ReadTools.js";
+import { codec } from "../components/CustomIds.js";
 import { sessionFileText } from "../crea/SessionAttachment.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { hasEditorRole } from "../permissions/Permissions.js";
 import { assignmentStamp } from "../review/AssignmentRules.js";
+import { packBySize, splitText } from "../review/MessagePacking.js";
 import { submissionTurn } from "../review/TurnSnapshot.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
+import { clip } from "../ui/Design.js";
+import { pageBounds, pageControls } from "../ui/Pagination.js";
 import { admin, canRead } from "./Access.js";
 import { RequestError, rule, type Task } from "./Actions.js";
 
@@ -74,7 +78,15 @@ export function targetName(target: Target) {
     return `**${escapeMarkdown(name).slice(0, 140)}** · <#${channel.id}>`;
 }
 
-export async function targetView(target: Target, task: Task, member: GuildMember, includeNotes = true): Promise<string> {
+const lists = ["sources", "editor", "files", "pending", "feedback"] as const;
+export type StaffList = { action: typeof lists[number]; target: string; page: number };
+export const staffListId = codec<StaffList>("staff-list", input => [input.action, input.target, String(input.page)], args => {
+    const action = lists.find(value => value === args[0]);
+    if (args.length !== 3 || !action || !/^\d{17,20}$/.test(args[1]) || !/^[1-9]\d{0,5}$/.test(args[2])) return null;
+    return { action, target: args[1], page: Number(args[2]) };
+});
+
+export async function targetPage(target: Target, task: Task, member: GuildMember, includeNotes = true) {
     const { submission, channel } = target;
     const holder = submission.getGuildHolder();
     const config = submission.getConfigManager();
@@ -82,37 +94,52 @@ export async function targetView(target: Target, task: Task, member: GuildMember
     const editor = config.getConfig(C.ASSIGNED_EDITOR);
     const assigned = editor ? `Editor <@${editor}>` : "No editor assigned";
     const label = targetName(target);
-    const page = task.page ?? 1;
+    const requested = task.page ?? 1;
+    const plain = (text: string) => ({ text, controls: [] });
+    function show(action: StaffList["action"], { page, pages }: ReturnType<typeof pageBounds>, lines: string[]) {
+        const heading = pages > 1 ? `${label} · Page ${page} of ${pages}` : label;
+        return {
+            text: [heading, ...lines].join("\n"),
+            controls: pageControls(page, pages, number => staffListId.write({ action, target: id, page: number })),
+        };
+    }
+    // Pack long feedback and filenames by length so a page change replaces the whole view.
+    function list(action: StaffList["action"], title: string, rows: string[], size: number) {
+        const budget = 1900 - label.length - title.length;
+        const lines = rows.flatMap(row => splitText(row, budget - 1));
+        const pages = packBySize(lines.map(line => line.length + 1), size, budget);
+        const bounds = pageBounds(pages.length, 1, requested);
+        return show(action, bounds, [title, ...(pages[bounds.start] ?? []).map(index => lines[index])]);
+    }
     switch (task.action) {
-        case "draft": return getSubmission(holder, id);
-        case "discussion": return getThread(holder, id);
+        case "draft": return plain(await getSubmission(holder, id));
+        case "discussion": return plain(await getThread(holder, id));
         case "sources": {
             const origin = config.getConfig(C.CONVERSATION);
-            if (!origin) return "This submission didn’t come from a conversation.";
-            const lines = [label, `${origin.messages.length} original messages · requested by <@${origin.requestedBy}> · page ${page}`];
-            const start = (page - 1) * 12;
+            if (!origin) return plain("This submission didn’t come from a conversation.");
+            const lines = [`${origin.messages.length} original messages · requested by <@${origin.requestedBy}>`];
+            const bounds = pageBounds(origin.messages.length, 12, requested);
             const access = new Map<string, boolean>();
             const evidence = new Set(origin.evidence);
-            for (const [i, messageId] of origin.messages.slice(start, start + 12).entries()) {
+            for (const [i, messageId] of origin.messages.slice(bounds.start, bounds.end).entries()) {
                 const source = origin.messageChannels?.[messageId] ?? origin.channelId;
                 if (!access.has(source)) access.set(source, await canRead(holder, member, source));
                 if (!access.get(source)) { lines.push("• Source unavailable"); continue; }
                 const link = `https://discord.com/channels/${holder.getGuildId()}/${source}/${messageId}`;
-                lines.push(`[Message ${start + i + 1}](<${link}>)${evidence.has(messageId) ? " · cited by draft" : ""}`);
+                lines.push(`[Message ${bounds.start + i + 1}](<${link}>)${evidence.has(messageId) ? " · cited by draft" : ""}`);
             }
-            if (origin.messages.length > start + 12) lines.push(`Use “sources page:${page + 1}” for the next page.`);
-            return lines.join("\n");
+            return show(task.action, bounds, lines);
         }
-        case "testing": return getTestingRecord(holder, id);
+        case "testing": return plain(await getTestingRecord(holder, id));
         case "pending": {
             const pending = pendingFor(submission, member.id, true);
-            return [label, `${pending.length} pending. Open the panel to review or apply them.`,
-                ...pending.slice((page - 1) * 12, page * 12).map(x => `• ${x.kind} · ${escapeMarkdown(x.summary)}`)].join("\n");
+            return list(task.action, `${pending.length} pending. Open the panel to review or apply them.`,
+                pending.map(x => `• ${x.kind} · ${escapeMarkdown(x.summary)}`), 12);
         }
         case "feedback": {
             const items = listOrder(feedbackFor(submission).filter(item => item.state === "open"));
-            return [label, `${items.length} open feedback ${items.length === 1 ? "item" : "items"}`, ...items.slice((page - 1) * 10, page * 10)
-                .map(item => `• ${publicFeedback(item, holder.getGuildId(), id)}`)].join("\n");
+            return list(task.action, `${items.length} open feedback ${items.length === 1 ? "item" : "items"}`,
+                items.map(item => `• ${publicFeedback(item, holder.getGuildId(), id)}`), 10);
         }
         case "files": {
             const uploads = config.getConfig(C.ATTACHMENTS) ?? [];
@@ -121,22 +148,22 @@ export async function targetView(target: Target, task: Task, member: GuildMember
                 ...uploads.map(file => `• ${escapeMarkdown(file.name)} ${sessionFileText(file, true)}`),
                 ...images.map(image => `• ${escapeMarkdown(image.name)} · image`),
             ];
-            return [label, `${uploads.length} attachments · ${images.length} images`, ...lines.slice((page - 1) * 12, page * 12)].join("\n");
+            return list(task.action, `${uploads.length} attachments · ${images.length} images`, lines, 12);
         }
         case "editor": {
             const candidates = await holder.getEditorRotation().candidates(submission, channel);
             const history = config.getConfig(C.EDITOR_HISTORY);
-            return [label, assigned, ...history.slice(-3).reverse().map(item =>
-                `• ${item.action} <t:${Math.floor(item.at / 1000)}:R>${includeNotes && item.note ? " · " + escapeMarkdown(item.note) : ""}`),
-                "**Available editors**", ...candidates.slice((page - 1) * 10, page * 10).map(e =>
-                    `<@${e.id}> · ${e.active} open${e.limit !== null ? " of " + e.limit : ""}${e.interested ? " · follows this category" : ""}`),
-                candidates.length ? "Use “assign” or “hand off” and mention an editor." : "No eligible editor has spare capacity."].join("\n");
+            const title = [assigned, ...history.slice(-3).reverse().map(item =>
+                `• ${item.action} <t:${Math.floor(item.at / 1000)}:R>${includeNotes && item.note ? " · " + clip(escapeMarkdown(item.note), 320) : ""}`),
+                candidates.length ? "**Available editors** · Use “assign” or “hand off” and mention an editor." : "No eligible editor has spare capacity."].join("\n");
+            return list(task.action, title, candidates.map(e =>
+                `<@${e.id}> · ${e.active} open${e.limit !== null ? " of " + e.limit : ""}${e.interested ? " · follows this category" : ""}`), 10);
         }
         case "status": {
             const state = await submissionTurn(submission);
             const panel = config.getConfig(C.STATUS_MESSAGE_ID);
-            return [label, `${config.getConfig(C.STATUS)} · ${assigned}`, state.line,
-                ...state.needs.map(item => "• " + item), panel && `[Open the panel](<${channel.url}/${panel}>)`].filter(Boolean).join("\n");
+            return plain([label, `${config.getConfig(C.STATUS)} · ${assigned}`, state.line,
+                ...state.needs.map(item => "• " + item), panel && `[Open the panel](<${channel.url}/${panel}>)`].filter(Boolean).join("\n"));
         }
         default: throw new RequestError("Choose a submission view.");
     }

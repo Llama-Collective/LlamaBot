@@ -2,7 +2,7 @@ import { FindingFeedbackButton } from "../../crea/FindingFeedback.js";
 import { PickerPageButton } from "./PickerPageButton.js";
 import { ReviewQueueButton } from "../../review/ReviewQueue.js";
 import { SubmissionFilesButton } from "../../submissions/sections/SubmissionFiles.js";
-import { StaffToolButton } from "../../staff/Assistant.js";
+import { StaffListButton, StaffToolButton } from "../../staff/Assistant.js";
 import { StaffHomeButton } from "../../staff/StaffHome.js";
 import { ReviewDetailsButton } from "../../submissions/sections/ReviewDetails.js";
 import { ImportButton } from "../../conversation/ImportSession.js";
@@ -68,6 +68,7 @@ export function getButtons() {
         new StaffJobsButton(),
         new ReviewQueueButton(),
         new StaffToolButton(),
+        new StaffListButton(),
         new StaffHomeButton(),
         new ReviewDetailsButton(),
         new SubmissionFilesButton(),

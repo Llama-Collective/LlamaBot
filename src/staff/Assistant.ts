@@ -31,7 +31,7 @@ import { handleImport } from "../conversation/ImportSession.js";
 import { card, canIllustrate, silent } from "../ui/Design.js";
 import { channelText, publicView, shareable } from "./PublicAnswers.js";
 import { jobsMessage, postJobs } from "./JobControls.js";
-import { basis, resolveTarget, targetView, type Target } from "./Target.js";
+import { basis, resolveTarget, staffListId, targetPage, type StaffList, type Target } from "./Target.js";
 import {
     applyWording,
     archiveOperation,
@@ -439,9 +439,10 @@ async function perform(holder: GuildHolder, interaction: ToolInteraction, ticket
                 return reviewCreaPublish(holder, interaction, target.submission, undefined, verify);
             }
             if (!policy.change) {
-                result = await targetView(target, task, member);
+                const view = await targetPage(target, task, member);
                 job.checkpoint();
                 await verify();
+                return privateText(interaction, view.text, view.controls);
             } else if (task.action === "suggest" && !task.wording) {
                 // The agent takes the target queue itself only when its suggestions are ready.
                 result = await saveSuggestions(target, message, verify, member.id, task.text ?? "");
@@ -459,6 +460,32 @@ async function perform(holder: GuildHolder, interaction: ToolInteraction, ticket
             if (result !== null) await privateText(interaction, result);
         }
     );
+}
+
+/** A shared list opens a private copy. Each click resolves the submission and the viewer's current access. */
+export class StaffListButton implements Button<StaffList> {
+    readonly customId = staffListId;
+    readonly queuesTarget = true;
+    getID() { return this.customId.id; }
+    getBuilder(input: StaffList, label: string) {
+        return new ButtonBuilder().setCustomId(this.customId.write(input)).setLabel(label).setStyle(ButtonStyle.Secondary);
+    }
+    async execute(holder: GuildHolder, interaction: ButtonInteraction, task: StaffList) {
+        if (interaction.message.flags.has(MessageFlags.Ephemeral)) await interaction.deferUpdate();
+        else await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const { user, channelId } = interaction;
+            if (interaction.guildId !== holder.getGuildId()) throw new RequestError(expired);
+            const member = await checkScope(holder, user.id, channelId);
+            checkTask(holder, member, task);
+            const target = await resolveTarget(holder, task, channelId, member);
+            const view = await targetPage(target, task, member);
+            await privateText(interaction, view.text, view.controls);
+        } catch (error) {
+            if (!(error instanceof RequestError)) throw error;
+            await privateText(interaction, error.message);
+        }
+    }
 }
 
 export class StaffToolButton implements Button<string> {

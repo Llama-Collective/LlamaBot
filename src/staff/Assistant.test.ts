@@ -19,7 +19,7 @@ const { LlamaCommand } = await import("../commands/LlamaCommand.js");
 const { GuildEvents } = await import("../guild/GuildEvents.js");
 const { getButtons } = await import("../components/buttons/index.js");
 const { splitCustomId } = await import("../components/CustomIds.js");
-const { StaffToolButton } = await import("./Assistant.js");
+const { StaffListButton, StaffToolButton } = await import("./Assistant.js");
 
 const id = (i: number) => String(1500000000000000000n + BigInt(i));
 const guildId = id(1), actor = id(2), bot = id(3), room = id(4), thread = id(5), forum = id(6), second = id(7);
@@ -128,7 +128,7 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
     };
     const click = async (customId: string, by = actor, override?: string) => {
         const { id: route, args } = splitCustomId(customId);
-        assert.equal(route, button.getID());
+        const list = new StaffListButton();
         const shared = publicMessages.some(event => JSON.stringify(event).includes(customId));
         const interaction = {
             guildId, member, channel: channel(here), channelId: here, user: { ...member.user, id: by },
@@ -141,7 +141,7 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
                 assert.equal(interaction.deferred, false);
                 interaction.deferred = true;
             },
-            deferUpdate: async () => { interaction.deferred = true; },
+            deferUpdate: async () => { if (route === list.getID()) assert.equal(shared, false); interaction.deferred = true; },
             reply: async (reply: InteractionReplyOptions) => { assert.equal(reply.flags, MessageFlags.Ephemeral); answers.push(reply as Reply); },
             followUp: async (reply: InteractionReplyOptions) => { assert.equal(reply.flags, MessageFlags.Ephemeral); answers.push(reply as Reply); },
             editReply: async (reply: Reply | string) => {
@@ -150,7 +150,14 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
                 return { id: id(91) };
             },
         };
-        await button.execute(holder, interaction as unknown as ButtonInteraction, args[0]);
+        if (route === list.getID()) {
+            const task = list.customId.read(args);
+            assert.ok(task);
+            await list.execute(holder, interaction as unknown as ButtonInteraction, task);
+        } else {
+            assert.equal(route, button.getID());
+            await button.execute(holder, interaction as unknown as ButtonInteraction, args[0]);
+        }
         return answers.at(-1)!;
     };
     async function ask(body:string,view="ask") {
@@ -347,6 +354,52 @@ test("the private source view checks every channel in a combined draft and ident
     assert.match(result.content!, /cited by draft/);
     assert.match(result.content!, /Source unavailable/);
     assert.ok(!result.content!.includes(id(111)));
+});
+
+test("staff list buttons open privately and check access again on each page", async () => {
+    const f = fixture();
+    const list = new StaffListButton();
+    assert.ok(getButtons().some(item => item.getID() === list.getID()));
+    for (const args of [["publish", thread, "2"], ["sources", thread, "0"], ["feedback", thread, "3", "4"], ["editor", "?", "1"]]) {
+        assert.equal(list.customId.read(args), null);
+    }
+    const messages = Array.from({ length: 26 }, (_, index) => id(100 + index));
+    f.config.setConfig(C.CONVERSATION, {
+        requestedBy: actor, requestId: id(900), channelId: room, messageChannels: { [id(112)]: id(1111) },
+        messages, evidence: [id(113)], candidates: [], contributors: [], uploads: [],
+    });
+    const reply = await f.direct(`sources ${tag}`);
+    assert.match(reply.content!, /Page 1 of 3/);
+    assert.doesNotMatch(reply.content!, /sources page:|Message 13/);
+    const next = control(reply);
+    const page2 = await f.click(next, second);
+    assert.match(page2.content!, /Page 2 of 3/);
+    assert.match(page2.content!, /Source unavailable/);
+    assert.match(page2.content!, /Message 14.*cited by draft/);
+    assert.doesNotMatch(page2.content!, new RegExp(id(1111)));
+    assert.match((await f.click(control(page2, 1), second)).content!, /Page 3 of 3[\s\S]*Message 26/);
+    assert.equal(f.publicMessages.length, 1);
+    assert.equal(f.publicEdits.length, 0);
+    f.state.allowed = false;
+    assert.match((await f.click(next)).content!, /accessible submission/);
+    f.state.allowed = true;
+    f.member.roles.cache.clear();
+    assert.match((await f.click(next)).content!, /access has changed/);
+});
+
+test("the private staff editor list follows changing availability without asking for a page number", async () => {
+    const f = fixture();
+    const candidates = Array.from({ length: 21 }, (_, i) => ({ id: id(80 + i), active: i, limit: null }));
+    Object.assign(f.holder, { getEditorRotation: () => ({ candidates: async () => candidates }) });
+    const initial = await f.ask(`editor ${tag}`);
+    assert.match(initial.content!, /Page 1 of 3/);
+    const middle = await f.click(control(initial));
+    assert.match(middle.content!, /Page 2 of 3/);
+    candidates.splice(1);
+    const last = await f.click(control(middle, 1));
+    assert.match(last.content!, new RegExp(id(80)));
+    assert.equal(last.components?.length, 0);
+    assert.equal(f.publicMessages.length, 0);
 });
 
 const inspect = (view:string, target:string|null = thread) => ({tool:"inspect_submission",input:{target,view,page:1,before:null}});

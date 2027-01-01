@@ -30,7 +30,7 @@ import { settingsTools } from "../preferences/SettingsTools.js";
 import { mayStop, visibleJobs } from "./JobControls.js";
 import { JobStopped, type Job } from "./Jobs.js";
 import { prepareTarget } from "./Operations.js";
-import { basis, targetView } from "./Target.js";
+import { basis, targetPage } from "./Target.js";
 
 export type ImportPlan = { scanned: Scanned[]; range: ImportRange; grouping: Grouping };
 export type Presentation =
@@ -502,7 +502,7 @@ export class AgentTools {
                         if (view === "discussion") return getThread(holder, key, before);
                         if (view === "draft") return getSubmission(holder, key, (page - 1) * 5936);
                         if (view === "testing") return getTestingRecord(holder, key, (page - 1) * 5936);
-                        const text = await targetView(result, task, ctx.member, !ctx.input.origin);
+                        const { text } = await targetPage(result, task, ctx.member, !ctx.input.origin);
                         if (view === "sources")
                             for (const link of text.matchAll(/discord\.com\/channels\/\d+\/(\d+)\/\d+/g)) await ctx.read(link[1]);
                         return text;

@@ -14,20 +14,21 @@ import { splitText } from "../review/MessagePacking.js";
 import { teamLimits, workloadPage, workloads } from "../review/QueueClaims.js";
 import { boardRows } from "../review/ReviewBoard.js";
 import { queuePage } from "../review/ReviewQueue.js";
-import { canIllustrate, page, silent, type Page } from "../ui/Design.js";
+import { canIllustrate, page, silent, type Controls, type Page } from "../ui/Design.js";
 import { canRead, freshStaff, mayShare } from "./Access.js";
 import { RequestError, type Task } from "./Actions.js";
 import { RESTRICTED } from "./AgentContext.js";
 import { staffHome } from "./StaffHome.js";
-import { targetView, type Target } from "./Target.js";
+import { targetPage, type Target } from "./Target.js";
 
-export async function channelText(message: Message<true>, text: string) {
+export async function channelText(message: Message<true>, text: string, controls: Controls[] = []) {
     let last: string | undefined;
-    for (const content of splitText(text || "No results.")) {
-        if (!content.trim()) continue;
+    const chunks = splitText(text || "No results.").filter(part => part.trim());
+    for (const [i, content] of chunks.entries()) {
         last = (
             await Notifier.reply("command-output", message, {
                 content,
+                ...(i === chunks.length - 1 && controls.length && { components: controls }),
                 allowedMentions: silent,
                 flags: [MessageFlags.SuppressNotifications, MessageFlags.SuppressEmbeds],
             })
@@ -60,14 +61,14 @@ export async function publicView(holder: GuildHolder, message: Message<true>, me
     if (target) {
         if (action === "creaReview") return text("Use /crea publish in the submission to choose timelines.");
         await shareable(holder, member, where, target.channel.id);
-        const result = await targetView(target, task, member, false);
+        const result = await targetPage(target, task, member, false);
         if (!(await freshStaff(holder, member.id))) throw new RequestError(RESTRICTED);
         await shareable(holder, member, where, target.channel.id);
         if (action === "sources") {
-            for (const link of result.matchAll(/discord\.com\/channels\/\d+\/(\d+)\/\d+/g))
+            for (const link of result.text.matchAll(/discord\.com\/channels\/\d+\/(\d+)\/\d+/g))
                 await shareable(holder, member, where, link[1]);
         }
-        return text(result);
+        return channelText(message, result.text, result.controls);
     }
     switch (action) {
         case "help":

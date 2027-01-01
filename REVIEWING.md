@@ -338,7 +338,11 @@ reader's name and report in submission feedback. Staff can review and resolve re
 with `/review health`. Use the filter to switch issue types, then browse with
 **Previous** and **Next**. Longer lists also have **First** and **Last**.
 The same page controls are available on `/review workload` and long lists of
-subscriptions in `/llama settings`. External links are checked gradually. A timeout alone never
+subscriptions in `/llama settings`. The staff assistant also pages through source
+messages, files, open feedback, pending changes and available editors. Clicking
+**Next** on a shared answer opens the next page privately.
+
+External links are checked gradually. A timeout alone never
 marks a link broken. Authors can write or edit image descriptions through the
 submission's **Alt text** control or `/review alt`.
 

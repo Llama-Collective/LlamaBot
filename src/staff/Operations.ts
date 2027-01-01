@@ -4,7 +4,7 @@ import { wordingChange } from "./Wording.js";
 import { retireQuietPrompts } from "../candidates/UploadPrompt.js";
 import type { ToolInteraction } from "../interaction/ToolInput.js";
 import { staffHome } from "./StaffHome.js";
-import { canIllustrate, page } from "../ui/Design.js";
+import { canIllustrate, page, type Controls } from "../ui/Design.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { escapeMarkdown, MessageFlags, type ButtonInteraction, type GuildMember, type Message } from "discord.js";
 import { spendingSummary } from "../agent/AgentBudget.js";
@@ -107,9 +107,9 @@ export function previewChange(task: Task, target?: Target) {
     return lines.join("\n");
 }
 
-export async function privateText(interaction: ToolInteraction, text: string) {
+export async function privateText(interaction: ToolInteraction, text: string, components: Controls[] = []) {
     const chunks = splitIntoChunks(text || "No results.", 1950);
-    await interaction.editReply({ content: chunks.shift() || "No results.", components: [], embeds: [], allowedMentions: noPings });
+    await interaction.editReply({ content: chunks.shift() || "No results.", components, embeds: [], allowedMentions: noPings });
     for (const content of chunks) await interaction.followUp({ content, flags: MessageFlags.Ephemeral, allowedMentions: noPings });
 }
 
