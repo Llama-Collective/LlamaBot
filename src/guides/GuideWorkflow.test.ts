@@ -66,6 +66,10 @@ async function fixture(t: TestContext) {
     };
     const messages: string[] = [], edits: string[] = [], stages: string[] = [];
     const controls = { model: true, deliveryFailure: false, charterPasses: true, duringCall: () => {} };
+    const members = {
+        cache: new Map([["maintainer", { displayName: "River" }]]),
+        fetch: async () => { throw new Error("Member unavailable"); },
+    };
     const staff = {
         id: "staff", isSendable: () => true,
         send: async (options: unknown) => {
@@ -99,7 +103,7 @@ async function fixture(t: TestContext) {
     Object.assign(holder, {
         getGuildFolder: () => folder, getRepositoryManager: () => repo, getBotState: () => state,
         getBot: () => ({ models: { client: () => controls.model ? { model: () => model } : null } }),
-        getGuild: () => ({ channels: { fetch: async () => staff } }),
+        getGuild: () => ({ channels: { fetch: async () => staff }, members }),
         getSubmissionsManager: () => ({ getSubmission: async () => submission, cachedSubmission: () => submission }),
     });
     holder.getConfigManager().setConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID, staff.id);
@@ -138,6 +142,7 @@ test("mining, charter check, delivery and concurrent approvals produce one accep
     await Promise.all([button.execute(holder, f.click(), proposal.id), button.execute(holder, f.click(), proposal.id)]);
     assert.equal(commits.length, 2);
     assert.equal(edits.length, 1);
+    assert.equal(JSON.parse(edits[0]).embeds[0].footer.text, "Accepted by River");
     assert.match(edits[0], /"components":\[\]/);
     assert.ok(f.replies.some(text => text.includes("no longer available")));
     const accepted = await readGuides(holder);
@@ -238,9 +243,21 @@ test("one click rejects the suggestion without a reason and stale clicks cannot 
     assert.equal(saved.history.at(-1)?.by, "maintainer");
     assert.equal(saved.history.at(-1)?.note, undefined);
     assert.equal(f.edits.length, 1);
-    assert.match(f.edits[0], /rejected by maintainer/);
+    assert.equal(JSON.parse(f.edits[0]).embeds[0].footer.text, "Rejected by River");
     assert.deepEqual(JSON.parse(f.edits[0]).components, []);
     assert.deepEqual(guideContext([saved], "IS", []), []);
+});
+
+test("a missing reviewer never exposes a numeric user ID or prevents a guide decision", async t => {
+    const f = await fixture(t);
+    await runGuideAgent(f.holder, now);
+    const [item] = (await readGuides(f.holder)).items;
+    const id = "150000000000000009";
+    const reviewer = Object.assign(f.click(), { user: { id } });
+    await new GuideAcceptButton().execute(f.holder, reviewer, item.id);
+    assert.equal(JSON.parse(f.edits[0]).embeds[0].footer.text, "Accepted by a guide maintainer");
+    assert.ok(!f.edits[0].includes(id));
+    assert.equal((await readGuides(f.holder)).items[0].history.at(-1)?.by, id);
 });
 
 test("dismissing a conflict leaves the accepted guide intact and older open forms still preserve notes", async t => {

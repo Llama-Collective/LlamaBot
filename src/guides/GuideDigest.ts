@@ -84,6 +84,19 @@ export function guideReviewMessage(files: GuideFiles, item: GuideItem, footer?: 
 
 const deliveries = new WeakMap<GuildHolder, WorkQueue>();
 
+/** Discord footers are plain text. Resolve the reviewer without writing display names into the archive. */
+async function decisionFooter(holder: GuildHolder, item: GuideItem): Promise<string> {
+    if (item.status === "candidate" || item.status === "proposed") return "Expired";
+    const action = item.status === "rejected" && item.conflictWith ? "Conflict dismissed"
+        : item.status[0].toUpperCase() + item.status.slice(1);
+    const decision = item.history.findLast(event => event.action === item.status ||
+        (item.status === "accepted" && event.action === "added"));
+    if (!decision || decision.by === "agent") return action;
+    const members = holder.getGuild().members;
+    const reviewer = members.cache.get(decision.by) ?? await members.fetch(decision.by).catch(() => null);
+    return `${action} by ${reviewer?.displayName || "a guide maintainer"}`;
+}
+
 /** A retry sends only unsent items. Update old messages after a decision or expiry, even if made through /guide review. */
 export async function postGuideDigest(holder: GuildHolder, now = Date.now(), decisionsOnly = false): Promise<void> {
     const channelId = holder.getConfigManager().getConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID);
@@ -110,9 +123,7 @@ export async function postGuideDigest(holder: GuildHolder, now = Date.now(), dec
                 messageId = sent.id;
             } else {
                 // Refresh older open cards in place once, keeping their links and decision buttons.
-                const last = item.history.at(-1);
-                const label = open ? undefined : item.status === "candidate" || item.status === "proposed" ? "Expired"
-                    : `${item.status}${last?.by && last.by !== "agent" ? ` by ${last.by}` : ""}`;
+                const label = open ? undefined : await decisionFooter(holder, item);
                 await channel.messages.edit(previous.messageId, await checkedEdit(guideReviewMessage(files, item, label))).catch(error => {
                     if (error?.code !== 10008) throw error;
                 });
