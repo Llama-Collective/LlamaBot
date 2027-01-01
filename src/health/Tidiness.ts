@@ -16,6 +16,9 @@ import { entryVersionRange } from "./VersionRange.js";
 
 export const BATCH_SIZE = 5;
 export type TidyChoice = "apply" | "dismiss" | "pending";
+export type TidyProgress = { completed: number; failed: number } & (
+    { stage: "waiting" | "saving" } | { stage: "apply" | "dismiss"; item: Tidy }
+);
 const STALE = "The entry changed. Refresh archive health before deciding.";
 
 async function proposeTerm(holder: GuildHolder, change: Extract<Tidy, { kind: "dictionary" }>): Promise<void> {
@@ -94,9 +97,11 @@ async function applyChange(holder: GuildHolder, change: Tidy, editor: string) {
 /** Save a page's mixed decisions against one snapshot, leaving untouched and failed rows pending. */
 export async function decideTidiness(
     holder: GuildHolder, editor: string, scan: string, offset: number,
-    choices: readonly TidyChoice[],
+    choices: readonly TidyChoice[], progress?: (step: TidyProgress) => void,
 ): Promise<string> {
-    return healthQueue(holder).run(async () => {
+    const queue = healthQueue(holder);
+    if (queue.inFlight) progress?.({ stage: "waiting", completed: 0, failed: 0 });
+    return queue.run(async () => {
         const state = holder.getBotState();
         const snapshot = state.getConfig(HEALTH);
         if (!isFeatureOn(holder, "archiveHealth") || !snapshot || snapshot.scan !== scan) return "The list changed. Nothing was saved.";
@@ -106,10 +111,12 @@ export async function decideTidiness(
         const done = new Set<string>();
         const failures: string[] = [];
         let applied = 0, dismissed = 0;
+        const counts = () => ({ completed: applied + dismissed + failures.length, failed: failures.length });
         for (const [index, item] of batch.entries()) {
             const choice = choices[index];
             if (choice === "pending") continue;
             if (!isFeatureOn(holder, "archiveHealth")) break;
+            progress?.({ stage: choice, item, ...counts() });
             try {
                 if (choice === "apply") {
                     await applyChange(holder, item, editor);
@@ -122,6 +129,7 @@ export async function decideTidiness(
             }
         }
         if (done.size) {
+            progress?.({ stage: "saving", ...counts() });
             state.setConfig(HEALTH, {
                 ...snapshot, scan: randomUUID(), pending: snapshot.pending.filter(change => !done.has(tidyKey(change))),
                 decided: [...new Set([...snapshot.decided, ...done])],

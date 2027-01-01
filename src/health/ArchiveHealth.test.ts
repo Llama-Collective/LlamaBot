@@ -15,7 +15,7 @@ import { WorkQueue } from "../utils/WorkQueue.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import type { Tidy } from "./HealthRules.js";
 
-const { HEALTH, readHealth, scanHealth } = await import("./ArchiveHealth.js");
+const { HEALTH, healthQueue, readHealth, scanHealth } = await import("./ArchiveHealth.js");
 const { decideTidiness } = await import("./Tidiness.js");
 const { ReviewCommand } = await import("../commands/ReviewCommand.js");
 const { TidyButton, TidyMenu } = await import("./HealthReview.js");
@@ -144,6 +144,7 @@ async function tidyFixture(t: TestContext, size: number) {
     f.state.setConfig(HEALTH, { ...scan, pending });
     type Control = { custom_id: string; label: string; disabled?: boolean };
     let screen = "";
+    const controls = { beforeEdit: async (_screen: string) => {} };
     const replies: string[] = [];
     const reply = async (payload: unknown) => { replies.push(JSON.stringify(payload)); };
     const interaction = (user = "editor", admin = true) => checkedInteraction({
@@ -156,7 +157,11 @@ async function tidyFixture(t: TestContext, size: number) {
         },
         async deferUpdate() { this.deferred = true; },
         message: { flags: { has: () => false } },
-        async editReply(payload: unknown) { screen = JSON.stringify(payload); },
+        async editReply(payload: unknown) {
+            const next = JSON.stringify(payload);
+            await controls.beforeEdit(next);
+            screen = next;
+        },
     });
     const open = async (page = 1) => {
         const command = Object.assign(interaction(), { options: { getSubcommand: () => "tidy", getInteger: () => page } });
@@ -179,7 +184,7 @@ async function tidyFixture(t: TestContext, size: number) {
     };
     const oldMenu = async () => new TidyMenu().execute(f.holder,
         Object.assign(interaction(), { values: ["0"] }) as unknown as StringSelectMenuInteraction, { scan: scan.scan, offset: 0 });
-    return { ...f, store, scan, replies, open, find, click, oldMenu, screen: () => screen, snapshot: () => readHealth(f.holder)! };
+    return { ...f, store, scan, replies, controls, open, find, click, oldMenu, screen: () => screen, snapshot: () => readHealth(f.holder)! };
 }
 
 test("tidy previews independent choices and applies, dismisses and leaves pending in one save", async t => {
@@ -203,6 +208,63 @@ test("tidy previews independent choices and applies, dismisses and leaves pendin
     assert.equal(f.snapshot().decided.length, 2);
     assert.match(f.screen(), /Applied 1 · Dismissed 1/);
     assert.equal(f.find("Save choices").disabled, true);
+});
+
+test("tidy shows queue and per-entry progress before a slow save, then restores controls on the next page", async t => {
+    const f = await tidyFixture(t, 3);
+    await f.open();
+    await f.click(f.find("Apply"));
+    await f.click(f.find("Dismiss", 1));
+    const save = f.find("Save 2 choices");
+    const allowStart = Promise.withResolvers<void>();
+    const allowCommit = Promise.withResolvers<void>();
+    const queue = healthQueue(f.holder).run(() => allowStart.promise);
+    const started = Promise.withResolvers<void>();
+    const repo = f.holder.getRepositoryManager();
+    const push = repo.commitAndPush.bind(repo);
+    t.mock.method(repo, "commitAndPush", async (message: string) => {
+        started.resolve();
+        await allowCommit.promise;
+        return push(message);
+    });
+    const saving = f.click(save);
+    try {
+        await new Promise(resolve => setImmediate(resolve));
+        assert.match(f.screen(), /Waiting for another archive update/);
+        assert.doesNotMatch(f.screen(), /health-batch/);
+        allowStart.resolve();
+        await started.promise;
+        assert.match(f.screen(), /Saving cleanup choices/);
+        assert.match(f.screen(), /0 of 2 processed/);
+        assert.match(f.screen(), /Updating the version filter for \*\*IS001/);
+        assert.match(f.screen(), /Started <t:\d+:R>/);
+        assert.equal(f.commits.length, 0);
+    } finally {
+        allowStart.resolve();
+        allowCommit.resolve();
+        await Promise.all([queue, saving]);
+    }
+    assert.match(f.screen(), /Applied 1 · Dismissed 1/);
+    assert.ok(f.find("Apply"));
+    assert.equal(f.commits.length, 1);
+});
+
+test("a failed progress edit does not interrupt saving or overwrite the final tidy receipt", async t => {
+    const f = await tidyFixture(t, 2);
+    await f.open();
+    await f.click(f.find("Apply"));
+    let failed = 0;
+    f.controls.beforeEdit = async text => {
+        if (text.includes("Saving cleanup choices")) {
+            failed++;
+            throw new Error("Discord temporarily unavailable");
+        }
+    };
+    await f.click(f.find("Save 1 choice"));
+    assert.ok(failed > 0);
+    assert.match(f.screen(), /Applied 1/);
+    assert.doesNotMatch(f.screen(), /Saving cleanup choices/);
+    assert.equal(f.commits.length, 1);
 });
 
 test("tidy supports undo, switching sides, clearing, navigation and dismissing a single suggestion", async t => {

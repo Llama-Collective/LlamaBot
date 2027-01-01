@@ -7,7 +7,7 @@ import { button, buttons, count, page, replacePage } from "../ui/Design.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
 import { readHealth, type HealthState } from "./ArchiveHealth.js";
 import { tidyText } from "./HealthRules.js";
-import { BATCH_SIZE, decideTidiness, type TidyChoice } from "./Tidiness.js";
+import { BATCH_SIZE, decideTidiness, type TidyChoice, type TidyProgress } from "./Tidiness.js";
 
 const actions = ["apply", "dismiss", "clear", "previous", "next", "save"] as const;
 type Action = typeof actions[number];
@@ -118,6 +118,46 @@ export async function previewLegacy(holder: GuildHolder, interaction: ButtonInte
     await interaction.editReply(replacePage(screen, interaction.message));
 }
 
+function progressLine(step: TidyProgress): string {
+    if (!("item" in step)) return step.stage === "waiting" ? "Waiting for another archive update…" : "Saving decisions…";
+    const item = step.item;
+    if (step.stage === "dismiss") return `Dismissing the suggestion for **${item.kind === "dictionary" ? item.term : item.code}**…`;
+    if (item.kind === "dictionary") return `Submitting **${item.term}** for dictionary review…`;
+    if (item.kind === "version") return `Updating the version filter for **${item.code}**…`;
+    return `Updating the ${item.kind === "tag" ? "tags" : "sections"} in the **${item.code}** draft…`;
+}
+
+/** Replace the buttons while working. Slow Discord edits never hold the archive lock or overwrite the final receipt. */
+async function saveChoices(holder: GuildHolder, interaction: ButtonInteraction, review: Review): Promise<string> {
+    const total = review.choices.filter(choice => choice !== "pending").length;
+    const started = Math.floor(Date.now() / 1000);
+    const edits = new WorkQueue();
+    let latest: TidyProgress | undefined;
+    const report = (step: TidyProgress) => {
+        latest = step;
+        void edits.run(async () => {
+            if (step !== latest) return;
+            const failed = step.failed ? ` · ${step.failed} still pending` : "";
+            await interaction.editReply(await page({
+                title: "Saving cleanup choices",
+                context: `${step.completed} of ${total} processed${failed}`,
+                description: progressLine(step),
+                footer: `Started <t:${started}:R>`,
+                tone: "waiting",
+            }));
+        }).catch(() => { /* Progress is best effort. The save and its receipt still run. */ });
+    };
+    try {
+        return await decideTidiness(holder, interaction.user.id, review.scan, review.offset, review.choices, report);
+    } catch (error) {
+        console.error("Could not finish archive cleanup:", error);
+        return "I couldn’t confirm every change. Check the remaining suggestions before trying again.";
+    } finally {
+        latest = undefined;
+        await edits.run(async () => {}); // Finish any in-flight edit before drawing the next interactive page.
+    }
+}
+
 /** Serialize clicks on one message. Only save the exact preview the editor clicked. */
 export async function updateTidy(holder: GuildHolder, interaction: ButtonInteraction, input: Control) {
     const user = interaction.user.id;
@@ -145,7 +185,7 @@ export async function updateTidy(holder: GuildHolder, interaction: ButtonInterac
         }
         if (action === "save") {
             if (choices.every(value => value === "pending")) return answerEphemeral(interaction, "Choose a suggestion first.");
-            const result = await decideTidiness(holder, user, review.scan, offset, choices);
+            const result = await saveChoices(holder, interaction, review);
             return reopen(readHealth(holder) ?? state, offset, result);
         }
         if (row !== undefined && row >= choices.length) return answerEphemeral(interaction, "That suggestion is unavailable.");
