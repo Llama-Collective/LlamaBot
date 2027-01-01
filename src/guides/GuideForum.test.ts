@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { ChannelType, Collection, ComponentType, MessageFlags, PermissionsBitField, PermissionFlagsBits, type ButtonInteraction, type Message, type ModalBuilder, type ModalSubmitInteraction } from "discord.js";
+import { ChannelType, Collection, ComponentType, MessageFlags, PermissionsBitField, PermissionFlagsBits, type ButtonInteraction, type GuildForumTag, type Message, type ModalBuilder, type ModalSubmitInteraction } from "discord.js";
 import { splitCustomId } from "../components/CustomIds.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -47,8 +47,8 @@ async function fixture(t: TestContext) {
     const forum = {
         id: forumId, guildId, parentId: id(7), type: ChannelType.GuildForum,
         permissionsFor: () => new PermissionsBitField(switches.permissions),
-        availableTags: ["Existing", "Pending", "Accepted", "Rejected"].map((name, i) => ({ id: id(50 + i), name, moderated: true })),
-        async setAvailableTags(tags: { name: string; moderated: boolean; id?: string }[]) {
+        availableTags: ["Existing", "Pending", "Accepted", "Rejected"].map((name, i): GuildForumTag => ({ id: id(50 + i), name, moderated: true, emoji: null })),
+        async setAvailableTags(tags: (Omit<GuildForumTag, "id"> & { id?: string })[]) {
             this.availableTags = tags.map((tag, i) => ({ ...tag, id: tag.id ?? id(50 + i) }));
             return this;
         },
@@ -346,6 +346,25 @@ test("a lost forum response keeps the approved decision, then recovers the same 
     assert.equal(f.posts.size, 1);
     assert.equal(JSON.parse(f.cards.at(-1)!).embeds[0].url, `https://discord.com/channels/${guildId}/${f.posts.first()!.id}`);
     assert.equal(f.actions.filter(action => action === "create").length, 1);
+});
+
+test("the forum fills missing tag icons once and preserves existing IDs, custom emoji and unrelated tags", async t => {
+    const f = await fixture(t);
+    const existing = structuredClone(f.forum.availableTags[0]);
+    const custom = { id: id(101), name: null };
+    f.forum.availableTags[1].emoji = custom;
+    const calls = t.mock.method(f.forum, "setAvailableTags");
+    await syncGuideForum(f.holder, true);
+    await syncGuideForum(f.holder, true);
+    assert.equal(calls.mock.calls.length, 1);
+    const [other, pending, accepted, rejected, ...rest] = f.forum.availableTags;
+    assert.deepEqual(other, existing);
+    assert.deepEqual(pending.emoji, custom);
+    assert.equal(accepted.id, id(52));
+    assert.equal(accepted.emoji?.name, "✅");
+    assert.equal(rejected.emoji?.name, "🚫");
+    assert.ok(rest.every(tag => tag.emoji?.name));
+    assert.equal(new Set(rest.map(tag => tag.emoji?.name)).size, 10);
 });
 
 test("existing guide posts gain filters in place, repair missing tags and track edits without losing independent tags", async t => {

@@ -21,7 +21,13 @@ import { kindLabels, scopeKey, strengthHelp, strengthLabels, type GuideItem } fr
 export const forumIds = { review: one("gf-review"), reject: one("gf-reject"), edit: one("gf-edit") };
 const names = { pending: "Pending", accepted: "Accepted", rejected: "Rejected" };
 const scopes = { server: "Whole server", category: "Category only" };
-const labels = [...Object.values(names), ...Object.values(kindLabels), ...Object.values(strengthLabels), ...Object.values(scopes)];
+const tagIcons = new Map([
+    [names.pending, "🕒"], [names.accepted, "✅"], [names.rejected, "🚫"],
+    [kindLabels["test-set"], "🧪"], [kindLabels.procedure, "📋"], [kindLabels.check, "☑️"],
+    [kindLabels.pitfall, "⚠️"], [kindLabels.limit, "🚧"],
+    [strengthLabels.must, "❗"], [strengthLabels.should, "⭐"], [strengthLabels.consider, "💡"],
+    [scopes.server, "🌐"], [scopes.category, "📁"],
+]);
 const queues = new WeakMap<GuildHolder, WorkQueue>();
 export function forumQueue(holder: GuildHolder) {
     const queue = queues.get(holder) ?? new WorkQueue();
@@ -93,10 +99,15 @@ const sameTags = (before: readonly string[] | undefined, after: readonly string[
     before?.length === after.length && after.every(tag => before.includes(tag));
 
 async function ensureTags(forum: ForumChannel) {
-    const missing = labels.filter(name => !forum.availableTags.some(tag => tag.name === name));
-    if (!missing.length) return forum;
-    const tags = checkedForumTags([...forum.availableTags, ...missing.map(name => ({ name, moderated: true }))]);
-    return forum.setAvailableTags(tags, "Add testing guide review tags");
+    const missing = [...tagIcons.keys()].filter(name => !forum.availableTags.some(tag => tag.name === name));
+    // Keep existing tag IDs, order, and any icon the server has already chosen.
+    const existing = forum.availableTags.map(tag => {
+        const name = tagIcons.get(tag.name);
+        return name && !tag.emoji ? { ...tag, emoji: { id: null, name } } : tag;
+    });
+    if (!missing.length && existing.every((tag, index) => tag === forum.availableTags[index])) return forum;
+    const additions = missing.map(name => ({ name, moderated: true, emoji: { id: null, name: tagIcons.get(name)! } }));
+    return forum.setAvailableTags(checkedForumTags([...existing, ...additions]), "Add testing check filters and icons");
 }
 
 async function publishedCard(holder: GuildHolder, item: GuideItem) {
@@ -164,7 +175,7 @@ async function refreshPost(holder: GuildHolder, id: string, post: GuidePost, ite
     const bot = holder.getBot().client.user!.id;
     const forum = source ?? await ensureTags(thread.parent);
     const requested = tagIds(forum, post.status, item);
-    const managed = new Set(forum.availableTags.filter(tag => labels.includes(tag.name)).map(tag => tag.id));
+    const managed = new Set(forum.availableTags.filter(tag => tagIcons.has(tag.name)).map(tag => tag.id));
     const tags = statusTags(requested, thread.appliedTags.filter(id => !managed.has(id)));
     if (requested.length && !tags.includes(requested[0])) throw new Error("No slot for a testing guide status tag.");
     const changeTags = !sameTags(thread.appliedTags, tags);
