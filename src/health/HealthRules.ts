@@ -1,3 +1,4 @@
+import { escapeMarkdown } from "discord.js";
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
 import type { ArchiveChannelReference } from "../archive/RepositoryConfigs.js";
 import type { FeedbackItem } from "../submissions/SubmissionState.js";
@@ -25,7 +26,7 @@ type Change =
     | { kind: "section" | "tag"; from: string; to: string }
     | { kind: "dictionary"; term: string; examples: string[]; definition: string };
 
-export type Tidy = Change & { entryId: string; code: string; updatedAt: number };
+export type Tidy = Change & { entryId: string; code: string; updatedAt: number; url?: string };
 
 export type EntryFacts = {
     entry: ArchiveEntryData;
@@ -85,7 +86,7 @@ function tagGroup(name: string): string {
 
 /** A single unambiguous destination, never overwriting an existing section or inventing a forum tag. */
 export function tidyEntry(entry: ArchiveEntryData, sections: readonly string[], preferredTags: readonly string[], offeredTags: readonly string[]): Tidy[] {
-    const base = { entryId: entry.id, code: entry.code, updatedAt: entry.updatedAt };
+    const base = { entryId: entry.id, code: entry.code, updatedAt: entry.updatedAt, url: entry.post?.threadURL };
     const changes: Tidy[] = [];
     const range = entryVersionRange(entry.records);
     if (range && JSON.stringify(range) !== JSON.stringify(entry.versionRange)) changes.push({ ...base, kind: "version", range });
@@ -128,11 +129,17 @@ export function tidyKey(change: Tidy): string {
 }
 
 export function tidyText(change: Tidy): string {
-    if (change.kind === "dictionary") return `Propose **${change.term}** in the dictionary (${change.examples.join(", ")}) — ${change.definition}`;
-    if (change.kind === "version") {
-        const { source, ...values } = change.range;
-        const text = Object.entries(values).map(([key, version]) => `${key} ${version}`).join(", ");
-        return `**${change.code}** · Index ${source} as ${text}`;
+    if (change.kind === "dictionary") {
+        return `**${change.term}** · Submit for dictionary review\n${escapeMarkdown(change.definition)}\n-# Seen in ${change.examples.join(", ")}`;
     }
-    return `**${change.code}** · ${change.kind} ${change.from} → ${change.to} (next publish)`;
+    const code = change.url && /^https:\/\/discord\.com\/channels\/\d+\/\d+(?:\/\d+)?$/.test(change.url)
+        ? `[${change.code}](<${change.url}>)` : change.code;
+    if (change.kind === "version") {
+        const { source, min, max, exact, tested } = change.range;
+        const text = tested ? `tested in ${tested}` : exact ? `${exact} only`
+            : min && max ? `${min} through ${max}` : min ? `${min} or later` : `${max} or earlier`;
+        return `**${code}** · Version filter\nIndex ${source} as **${text}**. The post text stays unchanged.`;
+    }
+    const title = change.kind === "tag" ? "Change tag" : "Rename section";
+    return `**${code}** · ${title} in draft\n${escapeMarkdown(change.from)} → ${escapeMarkdown(change.to)}`;
 }

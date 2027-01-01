@@ -1,7 +1,7 @@
 import { card, clip, count } from "../ui/Design.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import {
-    ActionRowBuilder, ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, escapeMarkdown,
+    ActionRowBuilder, StringSelectMenuBuilder, escapeMarkdown,
     type AnySelectMenuInteraction, type ButtonInteraction, type RepliableInteraction,
     type SlashCommandSubcommandBuilder,
 } from "discord.js";
@@ -17,8 +17,9 @@ import { isStaff } from "../review/BoardMessage.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { schedulePanelRedraw } from "../submissions/sections/LastLooked.js";
 import { readHealth, requestHealthScan, scanHealth, type HealthState } from "./ArchiveHealth.js";
-import { ISSUE_NAMES, tidyText, type IssueKind } from "./HealthRules.js";
-import { BATCH_SIZE, decideTidiness } from "./Tidiness.js";
+import { ISSUE_NAMES, type IssueKind } from "./HealthRules.js";
+import { BATCH_SIZE } from "./Tidiness.js";
+import { openTidy, previewLegacy, tidyButton, tidyId, updateTidy, type TidyControl } from "./TidyReview.js";
 
 const PER_PAGE = 8;
 const CATEGORIES = Object.keys(ISSUE_NAMES) as IssueKind[];
@@ -113,7 +114,7 @@ export class ResolveReportMenu implements Menu<Page> {
 
 export const tidyCommand = {
     name: "tidy",
-    build: (sub: SlashCommandSubcommandBuilder) => sub.setDescription("Review proposed cleanup in small batches")
+    build: (sub: SlashCommandSubcommandBuilder) => sub.setDescription("Choose which archive cleanup suggestions to apply or dismiss")
         .addIntegerOption(option => option.setName("page").setDescription("Page of suggestions").setMinValue(1)),
     async run(holder: GuildHolder, interaction: ToolInteraction, options: ToolFields) {
         if (!await allowed(holder, interaction, true)) return;
@@ -121,31 +122,13 @@ export const tidyCommand = {
         const state = await load(holder);
         const page = options.getInteger("page") ?? 1;
         const offset = (page - 1) * BATCH_SIZE;
-        const batch = state?.pending.slice(offset, offset + BATCH_SIZE) ?? [];
-        if (!state || !batch.length) {
-            await interaction.editReply(page > 1 ? "No suggestions on that page." : "No cleanup suggestions pending.");
-            return;
-        }
-        const args = { scan: state.scan, offset };
-        const lines = batch.map((change, i) => `${i + 1}. ${tidyText(change)}`);
-        const embed = card("Review archive cleanup","waiting",lines.join("\n\n"))
-            .setFooter({ text: `Page ${page} of ${Math.ceil(state.pending.length / BATCH_SIZE)} · Only an editor can apply these changes` });
-        const menu = new TidyMenu().getBuilder(args, lines);
-        const row = new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu);
-        const buttons = new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new TidyButton().getBuilder(args, true), new TidyButton().getBuilder(args, false),
-        );
-        await interaction.editReply({ embeds: [embed], components: [row, buttons], allowedMentions: { parse: [] } });
+        if (!state) return void await interaction.editReply("Archive health is turned off.");
+        if (page > 1 && offset >= state.pending.length) return void await interaction.editReply("No suggestions on that page.");
+        await interaction.editReply(await openTidy(holder, interaction.user.id, state, offset));
     },
 };
 
-async function decide(holder: GuildHolder, interaction: ButtonInteraction | AnySelectMenuInteraction, args: Page, selected: number[], accept: boolean) {
-    if (!await allowed(holder, interaction, true)) return;
-    await interaction.deferUpdate();
-    const result = await decideTidiness(holder, interaction.user.id, args.scan, args.offset, selected, accept);
-    await interaction.editReply({ content: result, embeds: [], components: [], allowedMentions: { parse: [] } });
-}
-
+/** Menus on existing messages can prepare choices but no longer apply them immediately. */
 export class TidyMenu implements Menu<Page> {
     readonly queuesTarget = true;
     readonly customId = pageCodec("health-tidy");
@@ -155,24 +138,21 @@ export class TidyMenu implements Menu<Page> {
             .setMaxValues(lines.length).addOptions(lines.map((line, i) => ({ label: clip(line.replaceAll("**", ""),100), value: String(i) })));
     }
     async execute(holder: GuildHolder, interaction: AnySelectMenuInteraction, args: Page) {
-        await decide(holder, interaction, args, interaction.values.map(Number), true);
+        if (!await allowed(holder, interaction, true)) return;
+        await interaction.deferUpdate();
+        await previewLegacy(holder, interaction, { ...args, action: "apply" }, interaction.values);
     }
 }
 
-type Batch = Page & { accept: boolean };
-const wholePage = pageCodec("health-batch");
-export class TidyButton implements Button<Batch> {
+export class TidyButton implements Button<TidyControl> {
     readonly queuesTarget = true;
-    readonly customId = codec<Batch>(wholePage.id, value => [value.scan, String(value.offset), value.accept ? "apply" : "dismiss"], args => {
-        const page = wholePage.read(args);
-        return page && (args[2] === "apply" || args[2] === "dismiss") ? { ...page, accept: args[2] === "apply" } : null;
-    });
+    readonly customId = tidyId;
     getID() { return this.customId.id; }
-    getBuilder(page: Page, accept: boolean) {
-        return new ButtonBuilder().setCustomId(this.customId.write({ ...page, accept })).setLabel(accept ? "Apply this page" : "Dismiss this page")
-            .setStyle(accept ? ButtonStyle.Success : ButtonStyle.Secondary);
-    }
-    async execute(holder: GuildHolder, interaction: ButtonInteraction, args: Batch) {
-        await decide(holder, interaction, args, Array.from({ length: BATCH_SIZE }, (_, i) => i), args.accept);
+    getBuilder = tidyButton;
+    async execute(holder: GuildHolder, interaction: ButtonInteraction, args: TidyControl) {
+        if (!await allowed(holder, interaction, true)) return;
+        await interaction.deferUpdate();
+        if ("scan" in args) return previewLegacy(holder, interaction, args);
+        await updateTidy(holder, interaction, args);
     }
 }

@@ -337,9 +337,14 @@ with `/review health`. External links are checked gradually. A timeout alone nev
 marks a link broken. Authors can write or edit image descriptions through the
 submission's **Alt text** control or `/review alt`.
 
-Use `/review tidy` to apply selected changes or decide a page at a time. A version
-backfill keeps the original text. Section and tag corrections go into the draft for
-the next publish. New dictionary terms still need normal dictionary approval.
+Use `/review tidy` to review up to five suggestions at a time. Choose **Apply** or
+**Dismiss** under each one. Leave anything undecided alone. You can undo a choice
+or mark the whole page, then adjust individual rows. **Save** commits the choices
+on that page. Save or clear them before switching pages.
+
+Version indexing preserves the original text. Section and tag corrections go into
+the draft for the next publish. New dictionary terms still need normal dictionary
+approval. Failed changes stay pending.
 
 ## Testing guides
 

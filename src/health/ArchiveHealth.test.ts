@@ -3,15 +3,22 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { MessageFlags, type ButtonInteraction, type ChatInputCommandInteraction, type StringSelectMenuInteraction } from "discord.js";
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
+import { splitCustomId } from "../components/CustomIds.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
+import { checkedInteraction } from "../interaction/CheckedInteraction.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
+import { TempDataStore } from "../utils/TempDataStore.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import type { Tidy } from "./HealthRules.js";
 
 const { HEALTH, readHealth, scanHealth } = await import("./ArchiveHealth.js");
 const { decideTidiness } = await import("./Tidiness.js");
+const { ReviewCommand } = await import("../commands/ReviewCommand.js");
+const { TidyButton, TidyMenu } = await import("./HealthReview.js");
 const { reportProblem } = await import("./ProblemReport.js");
 const { publishedIndex } = await import("../crea/PublishedIndex.js");
 const { ArchiveEntry } = await import("../archive/ArchiveEntry.js");
@@ -25,7 +32,7 @@ async function fixture(t: TestContext) {
     const id = "123456789012345678";
     const entry = new ArchiveEntry({
         id, code: "IS001", name: "Test sorter", tags: [], attachments: [], images: [], updatedAt: 10,
-        post: { threadId: "published", threadURL: "https://discord.com/channels/g/1" }, records: { versions: "1.21+" },
+        post: { threadId: "published", threadURL: "https://discord.com/channels/100/1" }, records: { versions: "1.21+" },
     } as unknown as ArchiveEntryData, folder);
     const state = new ConfigManager(path.join(folder, "bot_state.json"));
     const config = new ConfigManager(path.join(folder, "submission.json"));
@@ -103,7 +110,7 @@ test("a batch decision applies once across simultaneous editors, preserves text 
     const snapshot = (await scanHealth(holder))!;
     assert.equal(snapshot.pending[0].kind, "version");
     assert.equal(entry.getData().versionRange, undefined);
-    const decisions = await Promise.all(["editor1", "editor2"].map(by => decideTidiness(holder, by, snapshot.scan, 0, [0], true)));
+    const decisions = await Promise.all(["editor1", "editor2"].map(by => decideTidiness(holder, by, snapshot.scan, 0, ["apply"])));
     assert.equal(decisions.filter(text => text.includes("Applied 1")).length, 1);
     assert.equal(commits.length, 1);
     assert.equal(state.getConfig(HEALTH)?.pending.length, 0);
@@ -118,10 +125,157 @@ test("a changed post cannot be tidied from a stale view", async t => {
     const snapshot = (await scanHealth(holder))!;
     entry.getData().updatedAt++;
     t.mock.method(console, "error", () => {});
-    const result = await decideTidiness(holder, "editor", snapshot.scan, 0, [0], true);
+    const result = await decideTidiness(holder, "editor", snapshot.scan, 0, ["apply"]);
     assert.match(result, /Still pending/);
     assert.equal(commits.length, 0);
     assert.equal(state.getConfig(HEALTH)?.pending.length, 1);
+});
+
+async function tidyFixture(t: TestContext, size: number) {
+    const f = await fixture(t);
+    const store = new TempDataStore();
+    t.after(() => { if (store.intervalId) clearInterval(store.intervalId); });
+    Object.assign(f.holder, { getBot: () => ({ getTempDataStore: () => store }) });
+    const scan = (await scanHealth(f.holder))!;
+    const pending: Tidy[] = [scan.pending[0]];
+    for (let i = 1; i < size; i++) {
+        pending.push({ kind: "tag", from: "Functional", to: "Tested & Functional", updatedAt: 10, entryId: String(i), code: `IS00${i+1}` });
+    }
+    f.state.setConfig(HEALTH, { ...scan, pending });
+    type Control = { custom_id: string; label: string; disabled?: boolean };
+    let screen = "";
+    const replies: string[] = [];
+    const reply = async (payload: unknown) => { replies.push(JSON.stringify(payload)); };
+    const interaction = (user = "editor", admin = true) => checkedInteraction({
+        attachmentSizeLimit: 8192, member: { roles: { cache: new Map() } }, user: { id: user },
+        inGuild: () => true, inCachedGuild: () => true, memberPermissions: { has: () => admin },
+        deferred: false, replied: false, reply, followUp: reply,
+        async deferReply(options: { flags: number }) {
+            assert.equal(options.flags, MessageFlags.Ephemeral);
+            this.deferred = true;
+        },
+        async deferUpdate() { this.deferred = true; },
+        message: { flags: { has: () => false } },
+        async editReply(payload: unknown) { screen = JSON.stringify(payload); },
+    });
+    const open = async (page = 1) => {
+        const command = Object.assign(interaction(), { options: { getSubcommand: () => "tidy", getInteger: () => page } });
+        await new ReviewCommand().execute(f.holder, command as unknown as ChatInputCommandInteraction);
+        assert.equal(JSON.parse(screen).flags, MessageFlags.IsComponentsV2);
+    };
+    const button = new TidyButton();
+    const find = (label: string, index = 0): Control => {
+        const rows = JSON.parse(screen).components[0].components as { components?: Control[] }[];
+        const control = rows.flatMap(row => row.components ?? []).filter(item => item.label === label)[index];
+        assert.ok(control, `Missing ${label} ${index} in ${screen}`);
+        return control;
+    };
+    const click = async (control: Control, user = "editor", admin = true) => {
+        const { id, args } = splitCustomId(control.custom_id);
+        assert.equal(id, button.getID());
+        const input = button.customId.read(args);
+        assert.ok(input);
+        await button.execute(f.holder, interaction(user, admin) as unknown as ButtonInteraction, input);
+    };
+    const oldMenu = async () => new TidyMenu().execute(f.holder,
+        Object.assign(interaction(), { values: ["0"] }) as unknown as StringSelectMenuInteraction, { scan: scan.scan, offset: 0 });
+    return { ...f, store, scan, replies, open, find, click, oldMenu, screen: () => screen, snapshot: () => readHealth(f.holder)! };
+}
+
+test("tidy previews independent choices and applies, dismisses and leaves pending in one save", async t => {
+    const f = await tidyFixture(t, 6);
+    await f.open();
+    assert.match(f.screen(), /Page 1 of 2/);
+    assert.ok(f.screen().includes("[IS001](<https://discord.com/channels/100/1>)"));
+    assert.match(f.screen(), /1.21 or later/);
+    assert.equal(f.find("Save choices").disabled, true);
+    const first = f.find("Apply"), second = f.find("Dismiss", 1);
+    await Promise.all([f.click(first), f.click(second)]);
+    assert.match(f.screen(), /1 to apply · 1 to dismiss · 3 left pending/);
+    assert.ok(f.find("Undo apply") && f.find("Undo dismiss"));
+    assert.equal(f.find("Next").disabled, true);
+    assert.equal(f.snapshot().scan, f.scan.scan);
+    assert.equal(f.commits.length, 0);
+    const save = f.find("Save 2 choices");
+    await Promise.all([f.click(save), f.click(save)]);
+    assert.equal(f.commits.length, 1);
+    assert.deepEqual(f.snapshot().pending.map(item => item.code), ["IS003", "IS004", "IS005", "IS006"]);
+    assert.equal(f.snapshot().decided.length, 2);
+    assert.match(f.screen(), /Applied 1 · Dismissed 1/);
+    assert.equal(f.find("Save choices").disabled, true);
+});
+
+test("tidy supports undo, switching sides, clearing, navigation and dismissing a single suggestion", async t => {
+    const f = await tidyFixture(t, 6);
+    await f.open();
+    await f.click(f.find("Apply", 2));
+    await f.click(f.find("Dismiss", 2));
+    assert.match(f.screen(), /0 to apply · 1 to dismiss/);
+    await f.click(f.find("Undo dismiss"));
+    assert.equal(f.find("Save choices").disabled, true);
+    await f.click(f.find("Mark all to dismiss"));
+    assert.ok(f.find("Save 5 choices"));
+    await f.click(f.find("Clear choices"));
+    await f.click(f.find("Next"));
+    assert.match(f.screen(), /Page 2 of 2/);
+    assert.doesNotMatch(f.screen(), /Mark all/);
+    await f.click(f.find("Previous"));
+    await f.click(f.find("Next"));
+    await f.click(f.find("Dismiss"));
+    await f.click(f.find("Save 1 choice"));
+    assert.match(f.screen(), /Page 1 of 1/);
+    assert.doesNotMatch(f.screen(), /IS006/);
+    assert.equal(f.snapshot().pending.length, 5);
+    assert.equal(f.commits.length, 0);
+});
+
+test("tidy guards private previews, changed choices, stale scans and expired buttons", async t => {
+    const f = await tidyFixture(t, 3);
+    await f.open();
+    await f.click(f.find("Apply"));
+    const save = f.find("Save 1 choice");
+    await f.click(save, "other-editor");
+    assert.match(f.replies.at(-1)!, /expired/);
+    await f.click(save, "editor", false);
+    assert.match(f.replies.at(-1)!, /Editors and admins/);
+    await f.click(f.find("Dismiss", 1));
+    await f.click(save);
+    assert.match(f.replies.at(-1)!, /choices changed/);
+    const changed = f.find("Save 2 choices");
+    f.state.setConfig(HEALTH, { ...f.snapshot(), scan: "new", pending: f.snapshot().pending.slice(1) });
+    await f.click(changed);
+    assert.match(f.screen(), /list changed/);
+    assert.equal(f.find("Save choices").disabled, true);
+    for (const entry of f.store.entries.values()) entry.expiresAt = Date.now();
+    await f.click(f.find("Dismiss"));
+    assert.match(f.replies.at(-1)!, /expired/);
+    assert.equal(f.commits.length, 0);
+    assert.deepEqual(f.snapshot().decided, []);
+});
+
+test("an older tidy menu or batch button must be previewed before saving", async t => {
+    const f = await tidyFixture(t, 2);
+    await f.oldMenu();
+    assert.match(f.screen(), /1 to apply · 0 to dismiss/);
+    await f.click({ custom_id: `health-batch|${f.scan.scan}|0|dismiss`, label: "Dismiss this page" });
+    assert.match(f.screen(), /0 to apply · 2 to dismiss/);
+    assert.deepEqual(f.snapshot().decided, []);
+    await f.click(f.find("Save 2 choices"));
+    assert.match(f.screen(), /No cleanup suggestions pending/);
+    assert.equal(f.commits.length, 0);
+});
+
+test("a failed tidy change stays pending beside an untouched item after other choices succeed", async t => {
+    const f = await tidyFixture(t, 3);
+    await f.open();
+    await f.click(f.find("Apply"));
+    await f.click(f.find("Dismiss", 1));
+    f.entry.getData().updatedAt++;
+    t.mock.method(console, "error", () => {});
+    await f.click(f.find("Save 2 choices"));
+    assert.match(f.screen(), /Dismissed 1.*Still pending.*IS001/);
+    assert.deepEqual(f.snapshot().pending.map(item => item.code), ["IS001", "IS003"]);
+    assert.equal(f.commits.length, 0);
 });
 
 test("an editor indexing versions keeps existing metadata and the author's full version text", async t => {

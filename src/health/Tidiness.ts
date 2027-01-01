@@ -15,6 +15,7 @@ import { tidyKey, type Tidy } from "./HealthRules.js";
 import { entryVersionRange } from "./VersionRange.js";
 
 export const BATCH_SIZE = 5;
+export type TidyChoice = "apply" | "dismiss" | "pending";
 const STALE = "The entry changed. Refresh archive health before deciding.";
 
 async function proposeTerm(holder: GuildHolder, change: Extract<Tidy, { kind: "dictionary" }>): Promise<void> {
@@ -90,37 +91,45 @@ async function applyChange(holder: GuildHolder, change: Tidy, editor: string) {
     return submission.run(() => editDraft(holder, change, submission, editor));
 }
 
-/** One screenful or selected rows. Keep any failed items for the editor, even when others succeeded. */
+/** Save a page's mixed decisions against one snapshot, leaving untouched and failed rows pending. */
 export async function decideTidiness(
     holder: GuildHolder, editor: string, scan: string, offset: number,
-    selection: readonly number[], accept: boolean,
+    choices: readonly TidyChoice[],
 ): Promise<string> {
     return healthQueue(holder).run(async () => {
         const state = holder.getBotState();
         const snapshot = state.getConfig(HEALTH);
-        if (!isFeatureOn(holder, "archiveHealth") || !snapshot || snapshot.scan !== scan) return "The list changed. Open /review tidy again.";
+        if (!isFeatureOn(holder, "archiveHealth") || !snapshot || snapshot.scan !== scan) return "The list changed. Nothing was saved.";
         const batch = snapshot.pending.slice(offset, offset + BATCH_SIZE);
-        const items = batch.filter((_, index) => selection.includes(index));
-        if (!items.length) return "No items selected.";
+        if (!Number.isSafeInteger(offset) || offset < 0 || offset % BATCH_SIZE || choices.length !== batch.length ||
+            choices.some(choice => !["apply", "dismiss", "pending"].includes(choice))) return "Invalid choices. Nothing was saved.";
         const done = new Set<string>();
         const failures: string[] = [];
-        for (const item of items) {
+        let applied = 0, dismissed = 0;
+        for (const [index, item] of batch.entries()) {
+            const choice = choices[index];
+            if (choice === "pending") continue;
             if (!isFeatureOn(holder, "archiveHealth")) break;
             try {
-                if (accept) await applyChange(holder, item, editor);
+                if (choice === "apply") {
+                    await applyChange(holder, item, editor);
+                    applied++;
+                } else dismissed++;
                 done.add(tidyKey(item));
             } catch (error) {
                 console.error(`Could not apply archive cleanup for ${item.code}:`, error instanceof Error ? error.message : "unknown error");
-                failures.push(item.code || "dictionary");
+                failures.push(item.kind === "dictionary" ? item.term : item.code);
             }
         }
-        state.setConfig(HEALTH, {
-            ...snapshot, scan: randomUUID(), pending: snapshot.pending.filter(change => !done.has(tidyKey(change))),
-            decided: [...new Set([...snapshot.decided, ...done])],
-        });
-        await state.saveConfig();
-        markBoardDirty(holder);
-        const outcome = `${accept ? "Applied" : "Dismissed"} ${done.size} of ${items.length}.`;
-        return failures.length ? `${outcome} Still pending: ${failures.join(", ")}. Check the current entry and refresh the list.` : outcome;
+        if (done.size) {
+            state.setConfig(HEALTH, {
+                ...snapshot, scan: randomUUID(), pending: snapshot.pending.filter(change => !done.has(tidyKey(change))),
+                decided: [...new Set([...snapshot.decided, ...done])],
+            });
+            await state.saveConfig();
+            markBoardDirty(holder);
+        }
+        const outcome = [applied && `Applied ${applied}`, dismissed && `Dismissed ${dismissed}`].filter(Boolean).join(" · ") || "Nothing saved";
+        return failures.length ? `${outcome}. Still pending — ${failures.join(", ")}. Check the current entry and refresh the list.` : outcome + ".";
     });
 }
