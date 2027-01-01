@@ -324,7 +324,7 @@ export class Submission {
 
     /** Whether nothing is in progress on it (work, AI responses), so it may be dropped or deleted. */
     public canDiscard(): boolean {
-        if (this.work.inFlight > 0 || this.revisions.isUpdating || this.publishing.inProgress) {
+        if (this.work.inFlight > 0 || this.config.isSaving || this.revisions.isUpdating || this.publishing.inProgress) {
             return false; // Work on it is in progress: dropping it now would lose that work's changes.
         }
         if (this.extraction.isInProgress()) {

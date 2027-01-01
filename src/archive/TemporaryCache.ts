@@ -1,49 +1,36 @@
-
 export const Empty = Symbol("Empty");
 
 export class TemporaryCache<T> {
     private cache: T | typeof Empty = Empty;
     private timeoutHandle: NodeJS.Timeout | null = null;
-    private durationMs: number;
-    private loadFunction: () => Promise<T>;
     private loadingPromise: Promise<T> | null = null;
 
-    constructor(durationMs: number, loadFunction: () => Promise<T>) {
-        this.durationMs = durationMs;
-        this.loadFunction = loadFunction;
-    }
+    constructor(private readonly durationMs: number, private readonly loadFunction: () => Promise<T>) {}
 
     public async get(): Promise<T> {
-        this.resetTimeout();
         if (this.cache !== Empty) {
+            this.resetTimeout();
             return this.cache;
         }
+        if (this.loadingPromise) return this.loadingPromise;
 
-        if (this.loadingPromise !== null) {
-            await this.loadingPromise;
-            this.resetTimeout();
-            if (this.cache !== Empty) {
-                return this.cache;
-            } else {
-                return this.get(); // Retry getting the cache
-            }
-        }
-
-        this.loadingPromise = this.loadFunction();
-        const promise = this.loadingPromise;
-        const result = await this.loadingPromise;
-
-        if (this.loadingPromise === promise) {
+        // An explicit set or clear can supersede a slow read. All its waiters
+        // follow the new value, and a failed current read can be retried.
+        const pending: Promise<T> = this.loadFunction().then(value => {
+            if (this.loadingPromise !== pending) return this.get();
+            this.set(value);
+            return value;
+        }, error => {
+            if (this.loadingPromise !== pending) return this.get();
             this.loadingPromise = null;
-            this.cache = result;
-            this.resetTimeout();
-            return result;
-        } else {
-            return this.get(); // Retry getting the cache
-        }
+            throw error;
+        });
+        this.loadingPromise = pending;
+        return pending;
     }
 
     public set(value: T): void {
+        this.loadingPromise = null;
         this.cache = value;
         this.resetTimeout();
     }
@@ -58,11 +45,7 @@ export class TemporaryCache<T> {
     }
 
     private resetTimeout(): void {
-        if (this.timeoutHandle) {
-            clearTimeout(this.timeoutHandle);
-        }
-        this.timeoutHandle = setTimeout(() => {
-            this.clear();
-        }, this.durationMs).unref(); // Expiring an in-memory value should never hold up a shutdown.
+        if (this.timeoutHandle) clearTimeout(this.timeoutHandle);
+        this.timeoutHandle = setTimeout(() => this.clear(), this.durationMs).unref();
     }
 }

@@ -119,3 +119,43 @@ test('an atomic write keeps the replaced file\'s permissions', async () => {
     await writeFileAtomic(path.join(dir, 'p.json'), 'new');
     assert.equal((await fs.stat('p.json')).mode & 0o777, 0o640);
 });
+
+test('undoing a change while its save is pending still writes the restored value', async () => {
+    const manager = await new ConfigManager('undo.json').loadConfig();
+    manager.setConfig(NAME, 'original');
+    await manager.saveConfigOrThrow();
+    manager.setConfig(NAME, 'temporary');
+    const first = manager.saveConfigOrThrow();
+    manager.setConfig(NAME, 'original');
+    const second = manager.saveConfigOrThrow();
+    await Promise.all([first, second]);
+    assert.equal(JSON.parse(await read('undo.json')).name, 'original');
+    assert.equal(manager.needsSave(), false);
+});
+
+test('removing the last setting while creating the file does not leave it on disk', async () => {
+    const manager = await new ConfigManager('empty.json').loadConfig();
+    manager.setConfig(NAME, 'temporary');
+    const first = manager.saveConfigOrThrow();
+    manager.deleteConfig(NAME);
+    await Promise.all([first, manager.saveConfigOrThrow()]);
+    assert.deepEqual(JSON.parse(await read('empty.json')), {});
+    assert.equal(manager.needsSave(), false);
+});
+
+test('concurrent saves of identical data share one write and recover from write failure', async () => {
+    const manager = await new ConfigManager('queued.json').loadConfig();
+    let writes = 0;
+    manager.setChangeListener(() => { writes++; });
+    manager.setConfig(NAME, 'one');
+    await fs.mkdir('queued.json');
+    const failed = await Promise.allSettled([manager.saveConfigOrThrow(), manager.saveConfigOrThrow()]);
+    assert.ok(failed.every(save => save.status === 'rejected'));
+    assert.equal(manager.isSaving, false);
+    assert.equal(manager.needsSave(), true);
+    await fs.rmdir('queued.json');
+    await Promise.all([manager.saveConfigOrThrow(), manager.saveConfigOrThrow()]);
+    assert.equal(writes, 1);
+    assert.equal(manager.isSaving, false);
+    assert.equal(manager.needsSave(), false);
+});

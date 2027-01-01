@@ -59,6 +59,14 @@ export class ConfigManager {
     /** The text on disk as last read or written, or null when there is no file. */
     private onDisk: string | null = null;
 
+    /** Atomic writes already run in order. Compare against the last queued
+     * snapshot too, so undoing an in-flight edit cannot skip the undo. */
+    private pending?: { text: string; write: Promise<void> };
+
+    public get isSaving(): boolean {
+        return !!this.pending;
+    }
+
     /** Why the file could not be read, when it could not: saves are then refused. */
     private unreadable: string | null = null;
 
@@ -128,9 +136,9 @@ export class ConfigManager {
     /** The text a save would write, or null when a save would write nothing. */
     private pendingText(): string | null {
         if (this.unreadable !== null) return null;
-        if (this.onDisk === null && this.configMap.size === 0) return null; // Nothing set and no file: create none.
+        if (!this.pending && this.onDisk === null && this.configMap.size === 0) return null; // Nothing set and no file: create none.
         const text = JSON.stringify(Object.fromEntries(this.configMap), null, 2);
-        return text === this.onDisk ? null : text;
+        return !this.pending && text === this.onDisk ? null : text;
     }
 
     /** Whether the document differs from the file, so a save would write it. */
@@ -164,9 +172,15 @@ export class ConfigManager {
         if (this.unreadable !== null) throw new Error(`The file ${this.unreadable}.`);
         const text = this.pendingText();
         if (text === null) return;
-        await writeFileAtomic(this.configFilePath, text);
-        this.onDisk = text;
-        this.changeListener?.();
+        if (this.pending?.text === text) return this.pending.write;
+        const write = writeFileAtomic(this.configFilePath, text).then(() => {
+            this.onDisk = text;
+            if (this.pending?.write === write) this.changeListener?.();
+        }).finally(() => {
+            if (this.pending?.write === write) this.pending = undefined;
+        });
+        this.pending = { text, write };
+        return write;
     }
 
     /**

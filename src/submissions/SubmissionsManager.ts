@@ -2,14 +2,14 @@ import { Snowflake } from "discord.js";
 import { Submission } from "./Submission.js";
 import fs from "fs/promises";
 import { GuildHolder } from "../GuildHolder.js";
-import { fileLeaf, managedDirectory, safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
+import { fileLeaf, managedDirectory, managedFile, safeJoinPath, safeWorkspacePath } from "../utils/SafePath.js";
 import { removeDraftFiles } from "../crea/TestingFolder.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { SubmissionStatus } from "./SubmissionStatus.js";
 
 export class SubmissionsManager {
     private submissions: Map<Snowflake, Submission>;
-    private submissionPromises: Map<Snowflake, Promise<void>>;
+    private submissionPromises = new Map<Snowflake, Promise<Submission | null>>();
     private makingPromises = new Map<Snowflake, Promise<Submission>>();
     private readonly deletedThreads = new Set<Snowflake>();
     private readonly deletingThreads = new Set<Snowflake>();
@@ -18,7 +18,6 @@ export class SubmissionsManager {
 
     constructor(guildHolder: GuildHolder, storagePath: string) {
         this.submissions = new Map();
-        this.submissionPromises = new Map();
         this.guildHolder = guildHolder;
         this.storagePath = safeWorkspacePath(storagePath);
     }
@@ -37,17 +36,21 @@ export class SubmissionsManager {
      * new thread) get the same submission, and only one reports created, so it is initialized once.
      */
     async getOrMakeSubmission(id: Snowflake): Promise<{ submission: Submission, created: boolean }> {
-        const existing = await this.getSubmission(id)
-        if (existing) return { submission: existing, created: false }
-        const making = this.makingPromises.get(id)
-        if (making) return { submission: await making, created: false }
+        const existing = await this.getSubmission(id);
+        if (this.deletedThreads.has(id)) throw new Error("The submission thread was deleted.");
+        if (existing) return { submission: existing, created: false };
+        const making = this.makingPromises.get(id) ?? this.submissions.get(id);
+        if (making) return { submission: await making, created: false };
 
         const promise = (async () => {
             const folderPath = safeJoinPath(this.storagePath, fileLeaf(id))
-            await managedDirectory(folderPath)
-            const submission = new Submission(this.guildHolder, id, folderPath)
-            this.submissions.set(id, submission)
-            return submission
+            await managedDirectory(folderPath);
+            if (await managedFile(safeJoinPath(folderPath, "submission.json"))) {
+                throw new Error("Cannot initialize over an existing submission.");
+            }
+            const submission = new Submission(this.guildHolder, id, folderPath);
+            this.submissions.set(id, submission);
+            return submission;
         })()
         this.makingPromises.set(id, promise)
         try {
@@ -70,7 +73,7 @@ export class SubmissionsManager {
         if (this.deletingThreads.has(id)) return;
         this.deletingThreads.add(id);
         try {
-            const submission = await (this.makingPromises.get(id) ?? this.getSubmission(id));
+            const submission = await this.lookup(id);
             if (submission && !submission.canDiscard()) return;
             if (submission && submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) !== SubmissionStatus.ACCEPTED) {
                 this.forgetSubmission(id);
@@ -88,70 +91,58 @@ export class SubmissionsManager {
     }
 
 
-    /**
-     * Retrieves a submission by its ID.
-     * @param id The ID of the submission to retrieve.
-     * @returns 
-     */
+    /** A deleted thread may still be draining a save. Only cleanup may load it. */
     async getSubmission(id: Snowflake): Promise<Submission | null> {
-        if (this.submissions.has(id)) {
-            const submission = this.submissions.get(id) as Submission
-            submission.updateLastAccessed();
-            return submission
-        }
+        if (this.deletedThreads.has(id)) return null;
+        const sub = await this.lookup(id);
+        return this.deletedThreads.has(id) || sub?.isDiscarded() ? null : sub;
+    }
 
-        if (this.submissionPromises.has(id)) {
-            // If a promise is already in progress, wait for it
-            const existingPromise = this.submissionPromises.get(id);
-            if (existingPromise) {
-                await existingPromise.catch(() => { });
-            }
-            return this.submissions.get(id) || null;
+    /** Register the read before the first filesystem await. Concurrent callers
+     * must share the config and the queue, even on a cold cache. */
+    private async lookup(id: Snowflake): Promise<Submission | null> {
+        const cached = this.submissions.get(id);
+        if (cached) {
+            cached.updateLastAccessed();
+            return cached;
         }
+        const pending = this.makingPromises.get(id) ?? this.submissionPromises.get(id);
+        if (pending) return pending;
 
-        // Check file system
-        const folderPath = safeJoinPath(this.storagePath, fileLeaf(id))
-        // check if folder exists
+        const loading = this.loadSubmission(id);
+        this.submissionPromises.set(id, loading);
         try {
-            await managedDirectory(folderPath, false)
-            await fs.access(safeJoinPath(folderPath, 'submission.json'))
-        } catch (e) {
-            return null
+            return await loading;
+        } finally {
+            this.submissionPromises.delete(id);
         }
+    }
 
-        // Load submission from path
-        const submission = new Submission(this.guildHolder, id, folderPath)
-        const promise = (async () => {
-            try {
-                await submission.load();
-                this.submissions.set(id, submission);
-
-                if (this.submissions.size > 10) {
-                    const junkableSubmissions = Array.from(this.submissions.values()).filter(v => v.canJunk());
-                    if (junkableSubmissions.length > 0) {
-                        const oldestSubmission = junkableSubmissions.reduce((oldest, current) => {
-                            return current.lastAccessed < oldest.lastAccessed ? current : oldest
-                        });
-                        await oldestSubmission.save();
-                        this.submissions.delete(oldestSubmission.getId());
-                    }
-                }
-            } catch (e) {
-                console.error('Error loading submission:', e);
-            } finally {
-                // Always clear pending-load state to avoid permanently stuck IDs.
-                this.submissionPromises.delete(id);
-            }
-        })();
-
-        this.submissionPromises.set(id, promise);
+    private async loadSubmission(id: Snowflake): Promise<Submission | null> {
+        const folderPath = safeJoinPath(this.storagePath, fileLeaf(id));
         try {
-            await promise;
-            return this.submissions.get(id) || null;
-        } catch (e) {
-            console.error('Error loading submission:', e)
-            return null
+            await managedDirectory(folderPath, false);
+            await fs.access(safeJoinPath(folderPath, "submission.json"));
+        } catch {
+            return null;
         }
+        const submission = new Submission(this.guildHolder, id, folderPath);
+        await submission.load();
+        this.submissions.set(id, submission);
+        if (this.submissions.size > 10) this.evictOldest(submission);
+        return submission;
+    }
+
+    private evictOldest(submission: Submission): void {
+        // This is a soft bound. An eleventh caller still needs its submission
+        // when the other ten have pending work. Only clean, idle entries can go.
+        let oldest: Submission | undefined;
+        for (const other of this.submissions.values()) {
+            if (other !== submission && (!oldest || other.lastAccessed < oldest.lastAccessed) && other.canJunk()) {
+                oldest = other;
+            }
+        }
+        if (oldest) this.submissions.delete(oldest.getId());
     }
 
     public async getSubmissionsList(): Promise<Snowflake[]> {
@@ -190,19 +181,8 @@ export class SubmissionsManager {
         const now = Date.now()
         const threshold = 1000 * 60 * 60 * 24 // 1 day
 
-        const submissionsToDelete = []
-        for (const [forumThreadId, submission] of this.submissions.entries()) {
-            if (now - submission.lastAccessed > threshold && submission.canJunk()) {
-                submissionsToDelete.push(forumThreadId)
-            }
-        }
-
-        for (const forumThreadId of submissionsToDelete) {
-            const submission = this.submissions.get(forumThreadId)
-            if (submission) {
-                await submission.save()
-                this.submissions.delete(forumThreadId)
-            }
+        for (const [id, submission] of this.submissions) {
+            if (now - submission.lastAccessed > threshold && submission.canJunk()) this.submissions.delete(id);
         }
     }
 
