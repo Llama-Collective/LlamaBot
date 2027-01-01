@@ -329,7 +329,7 @@ test("a cross-channel publish posts exactly one receipt in the target. A multi-e
     assert.match(denied.content!, /single submission/);
     assert.equal(f.state.retracted, 0);
     const retraction = await f.direct(`retract ${tag} reason: Missing part`);
-    assert.match(screenText(retraction), /ten minutes/);
+    assert.match(screenText(retraction), /3 archive retractions every 5 minutes/);
     await f.click(control(retraction));
     assert.equal(f.state.retracted, 1);
     assert.equal(f.config.getConfig(C.RETRACTION_REASON), "Missing part");

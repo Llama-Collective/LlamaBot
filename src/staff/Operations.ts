@@ -1,4 +1,5 @@
 import { applyEdit } from "../agent/ApplyPending.js";
+import { RETRACTION_RULE } from "../support/RemovalLimits.js";
 import { wordingChange } from "./Wording.js";
 import { retireQuietPrompts } from "../candidates/UploadPrompt.js";
 import type { ToolInteraction } from "../interaction/ToolInput.js";
@@ -94,7 +95,7 @@ export function previewChange(task: Task, target?: Target) {
         if (task.user) lines.push(`New editor · <@${task.user}>. They may receive a notification.`);
         if (action === "publish") lines.push(task.silent ? "Commit the current draft and post a receipt in its thread." :
             "Commit the current draft, update the public archive and announce it according to the server settings.");
-        if (action === "retract") lines.push("Remove this entry from the archive and retire its Discord post. The discussion and submission remain. One retraction per server every ten minutes.");
+        if (action === "retract") lines.push(`Remove this entry from the archive and retire its Discord post. The discussion and submission remain. ${RETRACTION_RULE}`);
         if (action === "reject") lines.push("This is permanent. The author would need to start a new submission.");
         if (action === "clear") lines.push(`Remove ${config.getConfig(C.ENDORSERS).length} endorsements from this draft.`);
         if (action === "suggest") lines.push("Prepare proposed edits only. Review each change in the submission panel.");

@@ -8,7 +8,10 @@ import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 /** Shared by every staff account, including administrators, across channels and restarts. */
 export const MESSAGE_LIMIT = 30;
-export const REMOVAL_WINDOW = 10 * 60_000;
+export const MESSAGE_WINDOW = 10 * 60_000;
+export const RETRACTION_LIMIT = 3;
+export const RETRACTION_WINDOW = 5 * 60_000;
+export const RETRACTION_RULE = `This server allows up to ${RETRACTION_LIMIT} archive retractions every ${RETRACTION_WINDOW / 60_000} minutes.`;
 export class RemovalDenied extends Error {}
 
 /**
@@ -17,10 +20,11 @@ export class RemovalDenied extends Error {}
  * outcome stays blocked until an operator has inspected the stale lock. Chat commands cannot reset it.
  */
 async function reserve<T>(holder: GuildHolder, kind: "messages" | "retraction", count: number, work: () => Promise<T>): Promise<T> {
-    const cap = kind === "messages" ? MESSAGE_LIMIT : 1;
+    const cap = kind === "messages" ? MESSAGE_LIMIT : RETRACTION_LIMIT;
+    const windowMs = kind === "messages" ? MESSAGE_WINDOW : RETRACTION_WINDOW;
     const rule = kind === "messages"
-        ? `Staff can delete up to ${cap} messages every 10 minutes across this server.`
-        : "This server allows one archive retraction every 10 minutes.";
+        ? `Staff can delete up to ${cap} messages every ${windowMs / 60_000} minutes across this server.`
+        : RETRACTION_RULE;
     if (!Number.isSafeInteger(count) || count < 1 || count > cap) throw new RemovalDenied(rule);
     const file = path.join(holder.getGuildFolder(), `removal-${kind}.json`);
     const lock = file + ".lock";
@@ -43,7 +47,7 @@ async function reserve<T>(holder: GuildHolder, kind: "messages" | "retraction", 
                 throw new Error("Invalid removal ledger");
             }
             const now = Date.now();
-            previous = ledger.filter(at => now - at < REMOVAL_WINDOW);
+            previous = ledger.filter(at => now - at < windowMs);
             if (previous.length + count > cap) throw new RemovalDenied(rule + " Try again later.");
             // A failed or ambiguous API call consumes its reservation too.
             await writeFileAtomic(file, JSON.stringify([...previous, ...Array(count).fill(now)]));

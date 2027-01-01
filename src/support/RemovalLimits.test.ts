@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { ChatInputCommandInteraction, ForumThreadChannel, Message } from "discord.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
-import { guardedRetraction, removeMessages, RemovalDenied, REMOVAL_WINDOW, MESSAGE_LIMIT, retireOutput } from "./RemovalLimits.js";
+import { guardedRetraction, removeMessages, RemovalDenied, MESSAGE_WINDOW, MESSAGE_LIMIT, RETRACTION_LIMIT, RETRACTION_WINDOW, retireOutput } from "./RemovalLimits.js";
 
 const { BulkDeleteCommand } = await import("../commands/BulkDeleteCommand.js");
 const { AntiSpamSystem } = await import("./AntiSpamSystem.js");
@@ -35,7 +35,7 @@ test("the deletion limit is shared across channels and holders, cannot truncate 
     assert.equal(await removeMessages(f.fresh(), [f.message("7", "other")]), 1);
     await assert.rejects(removeMessages(f.holder, [f.message("8")]), RemovalDenied);
     assert.equal(f.deleted.length, MESSAGE_LIMIT);
-    t.mock.timers.enable({ apis: ["Date"], now: Date.now() + REMOVAL_WINDOW + 1000 });
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() + MESSAGE_WINDOW + 1000 });
     assert.equal(await removeMessages(f.fresh(), [f.message("9")]), 1);
 });
 
@@ -99,20 +99,59 @@ test("automatic spam cleanup affects only this server's recent messages by the d
     assert.deepEqual(await fs.readdir(f.dir), []);
 });
 
-test("retractions fail promptly during a change, after restart and after a failed request, independently of deletions", async t => {
+test("three retractions per server roll off individually after five minutes, independently of message deletions", async t => {
     const f = await fixture(t);
+    const other = await fixture(t);
+    const now = Date.now();
+    t.mock.timers.enable({ apis: ["Date"], now });
+    assert.equal(RETRACTION_LIMIT, 3);
+    assert.equal(RETRACTION_WINDOW, 300_000);
+    assert.equal(MESSAGE_WINDOW, 600_000);
+    await removeMessages(f.holder, Array.from({ length: MESSAGE_LIMIT }, (_, i) => f.message(String(i))));
+    let changes = 0;
+    const retract = () => guardedRetraction(f.fresh(), async () => ++changes);
+    assert.equal(await retract(), 1);
+    t.mock.timers.tick(60_000);
+    assert.equal(await retract(), 2);
+    t.mock.timers.tick(60_000);
+    assert.equal(await retract(), 3);
+    await assert.rejects(retract(), /3 archive retractions every 5 minutes/);
+    assert.equal(await guardedRetraction(other.holder, async () => "other server"), "other server");
+    t.mock.timers.tick(179_999);
+    await assert.rejects(retract(), RemovalDenied);
+    t.mock.timers.tick(1);
+    assert.equal(await retract(), 4);
+    await assert.rejects(retract(), RemovalDenied);
+    await assert.rejects(removeMessages(f.fresh(), [f.message("more")]), /10 minutes/);
+    t.mock.timers.tick(60_000);
+    assert.equal(await retract(), 5);
+    t.mock.timers.tick(240_000);
+    assert.equal(await removeMessages(f.fresh(), [f.message("more")]), 1);
+});
+
+test("retractions keep a prior reservation across restarts, block overlapping work and count failed attempts", async t => {
+    const f = await fixture(t);
+    const now = Date.now();
+    t.mock.timers.enable({ apis: ["Date"], now });
+    const file = path.join(f.dir, "removal-retraction.json");
+    await fs.writeFile(file, JSON.stringify([now - 1000]));
     let changes = 0;
     await guardedRetraction(f.holder, async () => {
         changes++;
         await assert.rejects(guardedRetraction(f.fresh(), async () => changes++), /active/);
         assert.equal(await removeMessages(f.holder, [f.message("x")]), 1);
+        t.mock.timers.tick(500);
     });
-    await assert.rejects(guardedRetraction(f.fresh(), async () => changes++), /10 minutes/);
-    assert.equal(changes, 1);
-    t.mock.timers.enable({ apis: ["Date"], now: Date.now() + REMOVAL_WINDOW + 1000 });
     await assert.rejects(guardedRetraction(f.fresh(), async () => { throw new Error("Git error"); }), /Git error/);
-    await assert.rejects(guardedRetraction(f.fresh(), async () => changes++), /10 minutes/);
+    await assert.rejects(guardedRetraction(f.fresh(), async () => changes++), /5 minutes/);
+    assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), [now - 1000, now + 500, now + 500]);
     assert.equal(changes, 1);
+    t.mock.timers.tick(RETRACTION_WINDOW - 500);
+    await guardedRetraction(f.fresh(), async () => changes++);
+    await assert.rejects(guardedRetraction(f.fresh(), async () => changes++), RemovalDenied);
+    t.mock.timers.tick(500);
+    await guardedRetraction(f.fresh(), async () => changes++);
+    assert.equal(changes, 3);
 });
 
 test("a slow change that loses its completion record stays locked even after the original reservation expires", async t => {
@@ -121,7 +160,7 @@ test("a slow change that loses its completion record stays locked even after the
     const log = t.mock.method(console, "error", () => {});
     t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
     const result = await guardedRetraction(f.holder, async () => {
-        t.mock.timers.tick(REMOVAL_WINDOW + 1);
+        t.mock.timers.tick(RETRACTION_WINDOW + 1);
         // Simulate a write failure after Git has already committed the change.
         await fs.rename(ledger, ledger + ".before");
         await fs.mkdir(ledger);
@@ -144,9 +183,11 @@ test("a Discord deletion never removes an archive entry. Repository retraction r
         { getSubmissionIDByPostID: async () => "id" } as never, { has: () => false } as never);
     for (let i = 0; i < 20; i++) await removal.handlePostThreadDelete({ id: String(i) } as ForumThreadChannel);
     assert.equal(writes, 0);
-    await assert.rejects(removal.retractSubmission({} as never, "test"), /Simulated stop/);
+    for (let i = 0; i < RETRACTION_LIMIT; i++) {
+        await assert.rejects(removal.retractSubmission({} as never, "test"), /Simulated stop/);
+    }
     await assert.rejects(removal.retractSubmission({} as never, "test"), RemovalDenied);
-    assert.equal(writes, 1);
+    assert.equal(writes, RETRACTION_LIMIT);
 });
 
 test("deleteconvo rejects the entire selection above the cap and reads only the marked range", async t => {

@@ -159,8 +159,10 @@ each one you want to adjust. Other members cannot change your settings.
 
 ## Removal limits
 
-All staff and admins share a rolling ten-minute allowance per server of
-**30 deleted messages and one retraction**. It survives a restart.
+All staff and admins share two independent limits per server. They can
+retract **3 archive entries in any 5 minutes** and delete **30 messages in
+any 10 minutes**. Each action counts from when it finishes. Both limits
+survive a restart.
 `/deleteconvo` refuses the whole selection if it exceeds the remaining allowance,
 even when you mark bot messages. A failed Discord request can still consume its
 reservation. Verified moves have their own safeguards below.
