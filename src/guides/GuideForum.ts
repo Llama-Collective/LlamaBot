@@ -235,7 +235,9 @@ export function guideThreadDeleted(holder: GuildHolder, thread: AnyThreadChannel
     if (thread.guildId !== holder.getGuildId() || !thread.parentId || thread.parentId !== guideForumId(holder)) return;
     return forumQueue(holder).run(async () => {
         const record = Object.entries(guidePosts(holder)).find(([, post]) => post.thread === thread.id && post.forum === thread.parentId);
-        if (record) await rememberPost(holder, record[0], { ...record[1], removed: true });
+        if (!record) return false;
+        await rememberPost(holder, record[0], { ...record[1], removed: true });
+        return record[1].status === "accepted";
     });
 }
 

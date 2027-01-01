@@ -15,7 +15,7 @@ import { Notifier } from "../notify/Notifier.js";
 import { decisionFooter, isGuideMaintainer } from "./GuideAccess.js";
 import { categoryName, guideFields, pageId, readGuideEdits, scopeCode, scopeError, sourceCategories, type GuidePage } from "./GuideFields.js";
 import { GuideBotState } from "./GuideState.js";
-import { visibleGuideForum, guidePosts, syncGuideForum } from "./GuideForum.js";
+import { forumAddress, visibleGuideForum, guidePosts, syncGuideForum } from "./GuideForum.js";
 import { changeGuides, readGuides } from "./GuideStore.js";
 import { appliesTo, kindLabels, scopeKey, scopeLabel, strengthHelp, strengthLabels, type GuideFiles, type GuideItem } from "./GuideTypes.js";
 
@@ -72,7 +72,11 @@ export function reviewable(item: GuideItem, now = Date.now()): boolean {
     return item.status === "proposed" && (item.expiresAt === undefined || item.expiresAt > now);
 }
 
-export function guideReviewMessage(files: GuideFiles, item: GuideItem, footer?: string, channels: readonly ArchiveChannelReference[] = []) {
+function forumButton(url: string) {
+    return new ButtonBuilder().setStyle(ButtonStyle.Link).setLabel("View forum post").setURL(url);
+}
+
+export function guideReviewMessage(files: GuideFiles, item: GuideItem, footer?: string, channels: readonly ArchiveChannelReference[] = [], forumURL?: string) {
     const lines = item.evidence.map(id => {
         const observation = files.observations.find(candidate => candidate.id === id);
         if (!observation) return "- Source no longer available.";
@@ -87,9 +91,12 @@ export function guideReviewMessage(files: GuideFiles, item: GuideItem, footer?: 
         const current = files.items.find(candidate => candidate.id === item.conflictWith);
         lines.unshift(`**Possible conflict with ${item.conflictWith}** — ${current?.text ?? "See the accepted guide."}\nThe accepted item stays in place. A maintainer can retire it separately.`);
     }
+    const embed = itemEmbed(item, lines.join("\n") || "(none)", channels, footer);
+    const link = item.status === "accepted" && forumURL;
+    if (link) embed.setURL(link);
     return {
-        embeds: [itemEmbed(item, lines.join("\n") || "(none)", channels, footer)],
-        components: footer ? [] : [buttons(item)],
+        embeds: [embed],
+        components: link ? [actionRow(forumButton(link))] : footer ? [] : [buttons(item)],
         allowedMentions: { parse: [] as never[] },
     };
 }
@@ -113,7 +120,7 @@ export async function postGuideDigest(holder: GuildHolder, now = Date.now(), dec
             const here = previous?.channelId === channelId;
             if (reviewable(item, now)) return !decisionsOnly && (!here || previous.layout !== DIGEST_LAYOUT);
             return here && (item.status !== "accepted" || previous.layout !== DIGEST_LAYOUT ||
-                previous.acceptedVersion !== item.history.length);
+                previous.acceptedVersion !== item.history.length || previous.forumURL !== forumAddress(holder, item.id));
         });
         if (!due.length) return;
         const channel = await holder.getGuild().channels.fetch(channelId);
@@ -124,6 +131,7 @@ export async function postGuideDigest(holder: GuildHolder, now = Date.now(), dec
             const previous = read().digest[item.id];
             const open = reviewable(item, now);
             const posted = previous?.channelId === channel.id;
+            const forumURL = item.status === "accepted" ? forumAddress(holder, item.id) : undefined;
             let messageId: string | undefined;
             if (!posted) {
                 const sent = await Notifier.send("digest", channel, guideReviewMessage(files, item, undefined, channels));
@@ -132,7 +140,7 @@ export async function postGuideDigest(holder: GuildHolder, now = Date.now(), dec
                 // Refresh older open cards in place once, keeping their links and decision buttons.
                 const label = open ? undefined : await decisionFooter(holder, item);
                 try {
-                    await channel.messages.edit(previous.messageId, await checkedEdit(guideReviewMessage(files, item, label, channels)));
+                    await channel.messages.edit(previous.messageId, await checkedEdit(guideReviewMessage(files, item, label, channels, forumURL)));
                     if (open || item.status === "accepted") messageId = previous.messageId;
                 } catch (error) {
                     if ((error as { code?: number })?.code !== 10008) throw error;
@@ -141,7 +149,7 @@ export async function postGuideDigest(holder: GuildHolder, now = Date.now(), dec
             const updated = read();
             if (messageId) updated.digest[item.id] = {
                 channelId: channel.id, messageId, layout: DIGEST_LAYOUT,
-                ...(item.status === "accepted" && { acceptedVersion: item.history.length }),
+                ...(item.status === "accepted" && { acceptedVersion: item.history.length, forumURL }),
             };
             else delete updated.digest[item.id];
             state.setConfig(GuideBotState.GUIDES, updated);
@@ -150,12 +158,11 @@ export async function postGuideDigest(holder: GuildHolder, now = Date.now(), dec
     });
 }
 
-/** One unavailable destination cannot block the other. Both are reconciled at startup. */
+/** Create the accepted thread before linking the staff card. Still record the decision if
+ * the forum is unavailable. A later sync adds the link without reposting either message. */
 export async function updateGuideMessages(holder: GuildHolder) {
-    await Promise.all([
-        postGuideDigest(holder, Date.now(), true).catch(error => console.error("Guide digest update failed:", error)),
-        syncGuideForum(holder).catch(error => console.error("Guide forum update failed:", error)),
-    ]);
+    await syncGuideForum(holder).catch(error => console.error("Guide forum update failed:", error));
+    await postGuideDigest(holder, Date.now(), true).catch(error => console.error("Guide digest update failed:", error));
 }
 
 async function applyDecision(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction, itemId: string,
@@ -173,8 +180,15 @@ async function applyDecision(holder: GuildHolder, interaction: ButtonInteraction
     const content = label ? `${label}.` : "That proposal has expired or is no longer available for this action.";
     const remaining = privateView && files.items.filter(item => reviewable(item)).length;
     const next = remaining ? [actionRow(new GuideReviewPageButton().getBuilder({ page: 1 }, `Review remaining (${remaining})`))] : [];
-    await interaction.editReply({ content, components: next, embeds: [], allowedMentions: silent });
-    await updateGuideMessages(holder);
+    try {
+        await interaction.editReply({ content, components: next, embeds: [], allowedMentions: silent });
+    } finally {
+        await updateGuideMessages(holder);
+    }
+    const url = label && forumAddress(holder, itemId);
+    if (url && await visibleGuideForum(holder, interaction)) {
+        await interaction.editReply({ content, components: [actionRow(forumButton(url)), ...next], embeds: [], allowedMentions: silent });
+    }
 }
 
 async function guard(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction): Promise<boolean> {

@@ -1,5 +1,6 @@
 import { editMessage } from "../ui/Outbound.js";
 import { syncGuideForum } from "../guides/GuideForum.js";
+import { postGuideDigest } from "../guides/GuideDigest.js";
 import { JobStopped } from "../staff/Jobs.js";
 import { SlashCommandBuilder, ChatInputCommandInteraction, PermissionFlagsBits, InteractionContextType, ChannelType, ActionRowBuilder, MessageFlags, escapeMarkdown } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
@@ -369,6 +370,8 @@ export class Mwa implements Command {
         if (outcome.ok && setting.name === "guideforumchannel") {
             await syncGuideForum(guildHolder).catch(() =>
                 answerEphemeral(interaction, "I couldn't update the guide forum. Check my permissions to post and manage forum tags."));
+            await postGuideDigest(guildHolder, Date.now(), true).catch(() =>
+                answerEphemeral(interaction, "I couldn't refresh the discussion links on the guide suggestions."));
         }
         if (outcome.ok && setting.name === "reviewboardchannel") {
             const channelId = guildHolder.getConfigManager().getConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID);

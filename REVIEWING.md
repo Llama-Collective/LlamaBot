@@ -422,8 +422,10 @@ proposed in the past week occupy slots.
 
 Editors, admins and designated guide maintainers can use the digest or
 `/guide review` to read the evidence and decide each item. Bot suggestions
-reach the member forum only after acceptance. The staff card stays in its
-original channel with the decision and evidence.
+reach the forum only after acceptance. The new thread opens with **Accepted**
+and its type, strength and scope tags. The original staff card keeps the
+decision and evidence. Its title and **View forum post** button link to the
+accepted check.
 
 - **Accept for whole server** or **Accept for** a category adds it immediately.
 - **Edit & accept** lets you change the wording, strength, scope and type.

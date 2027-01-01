@@ -13,6 +13,7 @@ import { markBoardDirty } from "../review/BoardMessage.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { isFeatureOn } from "../features/Features.js";
 import { guideThreadDeleted, isGuideThread, receiveGuideProposal } from "../guides/GuideForum.js";
+import { postGuideDigest } from "../guides/GuideDigest.js";
 import { conversationRequest } from "../conversation/ConversationRules.js";
 import { forgetConversationThread, handleConversationRequest } from "../conversation/ConversationSubmission.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -267,7 +268,9 @@ export class GuildEvents {
     // id, guild_id, parent_id, type
     public async handleThreadDelete(thread: AnyThreadChannel) {
         this.services.antiNuke.handleThreadDelete(thread).catch(e => console.error('Error handling thread delete:', e));
-        await guideThreadDeleted(this.guildHolder, thread);
+        if (await guideThreadDeleted(this.guildHolder, thread)) {
+            await postGuideDigest(this.guildHolder, Date.now(), true).catch(() => console.warn("Could not remove a deleted guide link."));
+        }
 
         // Handle message inside archived post
         if (this.isArchiveChannel(thread.parentId)) {

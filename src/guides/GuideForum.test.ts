@@ -16,7 +16,8 @@ import type { GuideItem } from "./GuideTypes.js";
 const { guidePosts, receiveGuideProposal, syncGuideForum, forumAddress, guideThreadDeleted } = await import("./GuideForum.js");
 const { ForumReviewButton, ForumRejectButton, ForumAcceptModal, ForumEditButton } = await import("./GuideForumControls.js");
 const { guidePage } = await import("./GuideBrowser.js");
-const { guideReviewPage, GuideAcceptButton } = await import("./GuideDigest.js");
+const { guideReviewPage, GuideAcceptButton, postGuideDigest, updateGuideMessages } = await import("./GuideDigest.js");
+const { GuideBotState } = await import("./GuideState.js");
 const { changeGuides, readGuides } = await import("./GuideStore.js");
 
 const id = (n: number) => String(1550000000000000000n + BigInt(n));
@@ -108,8 +109,17 @@ async function fixture(t: TestContext) {
         posts.set(threadId, thread);
         return thread;
     }
+    const cards: string[] = [];
+    const digest = {
+        id: id(8), isSendable: () => true,
+        send: async (value: object) => { cards.push(JSON.stringify(value)); return { id: id(9) }; },
+        messages: { edit: async (message: string, value: object) => {
+            assert.equal(message, id(9));
+            cards.push(JSON.stringify(value));
+        } },
+    };
     const guild = {
-        channels: { fetch: async (channel: string) => channel === forumId ? forum : posts.get(channel) },
+        channels: { fetch: async (channel: string) => channel === forumId ? forum : channel === digest.id ? digest : posts.get(channel) },
         members: { cache: new Map([[moderator, { displayName: "Sky" }]]), fetch: async () => null },
     };
     Object.assign(holder, { getGuildFolder: () => root, getBotState: () => state, getGuild: () => guild,
@@ -134,7 +144,7 @@ async function fixture(t: TestContext) {
     };
     const rendered = (message: Message) => (message as unknown as { rendered: string }).rendered;
     const labels = (thread: ReturnType<typeof makeThread>) => thread.appliedTags.map(value => forum.availableTags.find(tag => tag.id === value)?.name);
-    return { holder, state, posts, forum, tags, labels, actions, commits, replies, forms, makeThread, click, review, submit, switches, rendered };
+    return { holder, state, posts, forum, tags, labels, actions, commits, replies, forms, makeThread, click, review, submit, switches, rendered, digest, cards };
 }
 
 test("member proposals stay out of Git until an authorized acceptance, then keep their original post and discussion", async t => {
@@ -274,6 +284,68 @@ test("staff proposals stay private and only the accepted instruction reaches the
     assert.deepEqual(thread.appliedTags, []);
     assert.match(f.rendered(thread.values.first()!), /Retired testing check/);
     assert.equal(forumAddress(f.holder, suggestion.id), undefined);
+});
+
+test("accept creates a tagged post before linking the original staff embed and restores the link on older cards", async t => {
+    const f = await fixture(t);
+    f.holder.getConfigManager().setConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID, f.digest.id);
+    const suggestion = approved({ status: "proposed", history: [], expiresAt: Date.now() + 100_000 });
+    await changeGuides(f.holder, "seed", files => { files.items.push(suggestion); return true; });
+    await postGuideDigest(f.holder);
+    assert.equal(f.cards.length, 1);
+    assert.doesNotMatch(f.cards[0], /View forum post|discord.com\/channels/);
+    assert.equal(f.posts.size, 0);
+    const press = { ...f.click(f.makeThread(true)), message: undefined } as unknown as ButtonInteraction;
+    await new GuideAcceptButton().execute(f.holder, press, suggestion.id);
+    const thread = f.posts.last()!;
+    const url = `https://discord.com/channels/${guildId}/${thread.id}`;
+    assert.deepEqual(f.labels(thread), ["Accepted", "Check", "Should", "Whole server"]);
+    assert.equal(f.cards.length, 2);
+    const check = () => {
+        const card = JSON.parse(f.cards.at(-1)!);
+        assert.equal(card.embeds[0].url, url);
+        assert.equal(card.embeds[0].footer.text, "Accepted by Sky");
+        assert.equal(card.components[0].components[0].label, "View forum post");
+        assert.equal(card.components[0].components[0].url, url);
+        assert.doesNotMatch(JSON.stringify(card.components), /custom_id/);
+    };
+    check();
+    const receipt = f.state.getConfig(GuideBotState.GUIDES)!.digest[suggestion.id];
+    assert.equal(receipt.messageId, id(9));
+    assert.equal(receipt.forumURL, url);
+    await updateGuideMessages(f.holder);
+    assert.equal(f.cards.length, 2);
+    delete receipt.forumURL;
+    await updateGuideMessages(f.holder);
+    assert.equal(f.cards.length, 3);
+    check();
+    assert.deepEqual(f.actions, ["create"]);
+    assert.ok(await guideThreadDeleted(f.holder, thread as never));
+    await postGuideDigest(f.holder, Date.now(), true);
+    assert.doesNotMatch(f.cards.at(-1)!, /View forum post|discord.com\/channels/);
+    assert.deepEqual(JSON.parse(f.cards.at(-1)!).components, []);
+    assert.equal(f.commits.length, 1);
+});
+
+test("a lost forum response keeps the approved decision, then recovers the same discussion link", async t => {
+    const f = await fixture(t);
+    f.holder.getConfigManager().setConfig(GuildConfigs.GUIDE_DIGEST_CHANNEL_ID, f.digest.id);
+    await changeGuides(f.holder, "seed", files => {
+        files.items.push(approved({ status: "proposed", history: [] }));
+        return true;
+    });
+    await postGuideDigest(f.holder);
+    await changeGuides(f.holder, "approve", files => { files.items[0] = approved(); return true; });
+    f.switches.failCreate = true;
+    t.mock.method(console, "error", () => {});
+    await updateGuideMessages(f.holder);
+    assert.match(f.cards.at(-1)!, /Accepted by Sky/);
+    assert.doesNotMatch(f.cards.at(-1)!, /View forum post/);
+    f.switches.failCreate = false;
+    await updateGuideMessages(f.holder);
+    assert.equal(f.posts.size, 1);
+    assert.equal(JSON.parse(f.cards.at(-1)!).embeds[0].url, `https://discord.com/channels/${guildId}/${f.posts.first()!.id}`);
+    assert.equal(f.actions.filter(action => action === "create").length, 1);
 });
 
 test("existing guide posts gain filters in place, repair missing tags and track edits without losing independent tags", async t => {
