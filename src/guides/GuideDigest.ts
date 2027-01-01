@@ -20,7 +20,7 @@ import { GUIDE_STRENGTHS, type GuideFiles, type GuideItem } from "./GuideTypes.j
 
 /**
  * The weekly guide digest (decision 91): one message per proposed item in the guide digest channel, with Accept, Edit
- * and Reject (with a reason), one press each, the evidence one click away. A decision edits the message to say who
+ * and Reject, with the evidence alongside the item. A decision edits the message to say who
  * decided what; the items and the rendered guide are committed to the archive repository.
  */
 
@@ -45,7 +45,7 @@ function buttons(item: GuideItem): ActionRowBuilder<ButtonBuilder> {
     const itemId = item.id;
     if (item.conflictWith) {
         return new ActionRowBuilder<ButtonBuilder>().addComponents(
-            new ButtonBuilder().setCustomId(rejectId.write(itemId)).setLabel("Dismiss conflict with a reason").setStyle(ButtonStyle.Secondary));
+            new ButtonBuilder().setCustomId(rejectId.write(itemId)).setLabel("Dismiss conflict").setStyle(ButtonStyle.Secondary));
     }
     return new ActionRowBuilder<ButtonBuilder>().addComponents(
         new ButtonBuilder().setCustomId(decide.write(itemId)).setLabel("Accept").setStyle(ButtonStyle.Success),
@@ -184,13 +184,23 @@ export class GuideEditButton implements Button<string> {
     }
 }
 
+function rejectProposal(holder: GuildHolder, interaction: ButtonInteraction | ModalSubmitInteraction, itemId: string, note?: string) {
+    return applyDecision(holder, interaction, itemId, item => {
+        item.status = "rejected";
+        if (note) item.reason = note;
+        delete item.expiresAt;
+        item.history.push({ at: Date.now(), by: interaction.user.id, action: "rejected", ...(note ? { note } : {}) });
+        return item.conflictWith ? "Conflict dismissed" : "Rejected";
+    }, true);
+}
+
 export class GuideRejectButton implements Button<string> {
     readonly customId = rejectId;
     getID() { return this.customId.id; }
     getBuilder(itemId: string) { return new ButtonBuilder().setCustomId(rejectId.write(itemId)).setLabel("Reject").setStyle(ButtonStyle.Danger); }
     async execute(holder: GuildHolder, interaction: ButtonInteraction, itemId: string): Promise<void> {
         if (!(await guard(holder, interaction))) return;
-        await interaction.showModal(new GuideRejectModal().getBuilder(itemId));
+        await rejectProposal(holder, interaction, itemId);
     }
 }
 
@@ -236,24 +246,16 @@ export class GuideEditModal implements Modal<string> {
     }
 }
 
-/** Rejected with a reason, which the agent is given as a standing negative example (§5.5.4). */
+/** Honor notes submitted from a rejection form that was already open before the one-click button. */
 export class GuideRejectModal implements Modal<string> {
     readonly customId = rejectModalId;
     getID() { return this.customId.id; }
     getBuilder(itemId: string): ModalBuilder {
-        const reason = new TextInputBuilder().setCustomId("reason").setStyle(TextInputStyle.Paragraph).setMaxLength(300).setRequired(true);
-        return new ModalBuilder().setCustomId(rejectModalId.write(itemId)).setTitle("Reject").addLabelComponents(new LabelBuilder().setLabel("Why").setTextInputComponent(reason));
+        const reason = new TextInputBuilder().setCustomId("reason").setStyle(TextInputStyle.Paragraph).setMaxLength(300).setRequired(false);
+        return new ModalBuilder().setCustomId(rejectModalId.write(itemId)).setTitle("Reject").addLabelComponents(new LabelBuilder().setLabel("Note (optional)").setTextInputComponent(reason));
     }
     async execute(holder: GuildHolder, interaction: ModalSubmitInteraction, itemId: string): Promise<void> {
         if (!(await guard(holder, interaction))) return;
-        const reason = interaction.fields.getTextInputValue("reason").trim();
-        if (!reason) return answerEphemeral(interaction, "Give a reason before rejecting an item.");
-        await applyDecision(holder, interaction, itemId, item => {
-            item.status = "rejected";
-            item.reason = reason;
-            delete item.expiresAt;
-            item.history.push({ at: Date.now(), by: interaction.user.id, action: "rejected", note: reason });
-            return item.conflictWith ? "Conflict dismissed" : "Rejected";
-        }, true);
+        await rejectProposal(holder, interaction, itemId, interaction.fields.getTextInputValue("reason").trim());
     }
 }

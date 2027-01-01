@@ -362,9 +362,9 @@ Editors, admins and designated guide maintainers can use the digest or
 - **Edit** opens the wording and strength. Submitting the form also accepts the item.
   Choose **Must** for an essential check, **Should** for a usual recommendation,
   or **Consider** for a check that depends on the design.
-- **Reject** records a reason. Unanswered proposals expire after four weeks.
+- **Reject** takes one click. Unanswered proposals expire after four weeks.
   Repeating a rejected or expired suggestion requires fresh evidence and an
-  explanation. A conflict leaves the accepted item in place.
+  explanation. **Dismiss conflict** closes the alert and keeps the accepted item.
 
 `/guide show category:IS` shows the accepted guide. Matching items inform future
 pre-reviews. Even **Must** leaves publication decisions to people. Maintainers can
@@ -372,7 +372,7 @@ also use `/guide add` to write an accepted item directly.
 
 **Archive visibility** matters even when the Discord channel is private. People
 with repository access can read the excerpts in `guides/observations.json` and
-the proposals, decisions and rejection reasons in `guides/items.json`.
+the proposals, decisions and any existing notes in `guides/items.json`.
 
 ## Set up an archive
 

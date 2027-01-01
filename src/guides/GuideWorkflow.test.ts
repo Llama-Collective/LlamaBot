@@ -20,7 +20,7 @@ const { SubmissionConfigs } = await import("../submissions/SubmissionConfigs.js"
 const { checkedObservations, guideRecord } = await import("./GuideEvidence.js");
 const { changeGuides, readGuides } = await import("./GuideStore.js");
 const { guideAgentIfDue, runGuideAgent } = await import("./GuideAgent.js");
-const { GuideAcceptButton, GuideEditButton, GuideEditModal, guideReviewMessage, postGuideDigest } = await import("./GuideDigest.js");
+const { GuideAcceptButton, GuideEditButton, GuideEditModal, GuideRejectButton, GuideRejectModal, guideReviewMessage, postGuideDigest } = await import("./GuideDigest.js");
 const { GuideCommand } = await import("../commands/GuideCommand.js");
 const { guideContext } = await import("../agent/PreReviewRules.js");
 
@@ -218,6 +218,49 @@ test("editing a proposal preselects its strength and accepts the new choice with
     assert.match(f.edits[0], /"components":\[\]/);
     assert.match(guideContext([accepted], "IS", [])[0].line, /check, must/);
     assert.ok((await fs.readFile(path.join(f.folder, "archive", "guides", "IS.md"), "utf8")).includes(`**must**: ${text}`));
+});
+
+test("one click rejects the suggestion without a reason and stale clicks cannot change the decision", async t => {
+    const f = await fixture(t);
+    await runGuideAgent(f.holder, now);
+    const [item] = (await readGuides(f.holder)).items;
+    const reject = new GuideRejectButton();
+    await reject.execute(f.holder, f.click(false), item.id);
+    assert.equal(f.commits.length, 1);
+    await reject.execute(f.holder, f.click(), item.id);
+    await new GuideAcceptButton().execute(f.holder, f.click(), item.id);
+    const [saved] = (await readGuides(f.holder)).items;
+    assert.equal(f.commits.length, 2);
+    assert.equal(saved.status, "rejected");
+    assert.equal(saved.expiresAt, undefined);
+    assert.equal(saved.reason, undefined);
+    assert.equal(saved.history.at(-1)?.action, "rejected");
+    assert.equal(saved.history.at(-1)?.by, "maintainer");
+    assert.equal(saved.history.at(-1)?.note, undefined);
+    assert.equal(f.edits.length, 1);
+    assert.match(f.edits[0], /rejected by maintainer/);
+    assert.deepEqual(JSON.parse(f.edits[0]).components, []);
+    assert.deepEqual(guideContext([saved], "IS", []), []);
+});
+
+test("dismissing a conflict leaves the accepted guide intact and older open forms still preserve notes", async t => {
+    const f = await fixture(t);
+    await runGuideAgent(f.holder, now);
+    const [item] = (await readGuides(f.holder)).items;
+    const current = { ...item, id: "current", status: "accepted" as const };
+    const conflict = { ...item, id: "conflict", conflictWith: current.id };
+    const files = await changeGuides(f.holder, "seed", files => { files.items.push(current, conflict); return true; });
+    const control = guideReviewMessage(files, conflict).components[0].components[0];
+    assert.ok("label" in control.data && control.data.label === "Dismiss conflict");
+    await new GuideRejectButton().execute(f.holder, f.click(), conflict.id);
+    await new GuideRejectModal().execute(f.holder, {
+        ...f.click(), fields: modalFields({ reason: "Only applies to this design." }),
+    } as unknown as ModalSubmitInteraction, item.id);
+    const [rejected, accepted, dismissed] = (await readGuides(f.holder)).items;
+    assert.equal(rejected.history.at(-1)?.note, "Only applies to this design.");
+    assert.deepEqual(accepted, current);
+    assert.equal(dismissed.status, "rejected");
+    assert.equal(dismissed.reason, undefined);
 });
 
 test("a guide form opened with a text strength still accepts a valid choice", async t => {
