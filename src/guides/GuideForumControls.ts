@@ -113,9 +113,9 @@ export class ForumAcceptModal implements Modal<Target> {
         if (!strength || !kind || text.length < 10 || text.length > 500 || /<[@#]|@everyone|@here/i.test(text)) {
             return answerEphemeral(interaction, "Choose the strength and type, and write 10 to 500 characters without mentions.");
         }
-        if (category?.type !== ComponentType.ChannelSelect || category.values.length > 1) return answerEphemeral(interaction, "Choose one archive forum or leave it blank.");
+        if (category?.type !== ComponentType.ChannelSelect || (category.values?.length ?? 0) > 1) return answerEphemeral(interaction, "Choose one archive forum or leave it blank.");
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const [channel] = category.values;
+        const [channel] = category.values ?? [];
         const result = await forumQueue(holder).run(async () => {
             const pending = await proposal(holder, interaction, id);
             if (!pending || stamp(pending.source) !== version) return stale;

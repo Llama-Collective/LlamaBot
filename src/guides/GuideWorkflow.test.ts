@@ -140,15 +140,15 @@ test("mining, charter check, delivery and concurrent approvals produce one accep
     assert.doesNotMatch(JSON.stringify(guideReviewMessage(pending, proposal, "Expired")), /<t:/);
     assert.doesNotMatch(JSON.stringify(guideReviewMessage(pending, { ...proposal, expiresAt: undefined })), /Expires|<t:/);
     assert.deepEqual(guideContext(pending.items, "IS", []), []);
-    assert.equal(commits.length, 1);
+    assert.equal(commits.length, 0);
     await guideAgentIfDue(holder, now + 100);
     assert.equal(messages.length, 1);
     assert.equal(stages.length, 3);
     const button = new GuideAcceptButton();
     await button.execute(holder, f.click(false), proposal.id);
-    assert.equal(commits.length, 1);
+    assert.equal(commits.length, 0);
     await Promise.all([button.execute(holder, f.click(), proposal.id), button.execute(holder, f.click(), proposal.id)]);
-    assert.equal(commits.length, 2);
+    assert.equal(commits.length, 1);
     assert.equal(edits.length, 1);
     assert.equal(JSON.parse(edits[0]).embeds[0].footer.text, "Accepted by River");
     assert.doesNotMatch(edits[0], /Expires|<t:/);
@@ -181,7 +181,7 @@ test("older open suggestions get the clearer title once, in place, without anoth
     assert.equal(JSON.parse(f.edits[0]).embeds[0].title, "Testing Guide Suggestion");
     assert.match(f.edits[0], /gd-e/);
     assert.equal(f.state.getConfig(GuideBotState.GUIDES)?.digest[id].messageId, messageId);
-    assert.equal(f.commits.length, 1);
+    assert.equal(f.commits.length, 0);
 });
 
 test("only the unmodified original charter adopts the new whole-server wording", async t => {
@@ -197,7 +197,8 @@ test("only the unmodified original charter adopts the new whole-server wording",
     await fs.writeFile(pathToCharter, custom);
     await changeGuides(f.holder, "save other changes", () => true);
     assert.equal((await readGuides(f.holder)).charter, custom);
-    assert.equal(await fs.readFile(pathToCharter, "utf8"), custom + "\n");
+    assert.equal(await fs.readFile(pathToCharter, "utf8"), custom);
+    assert.equal(f.commits.length, 0);
 });
 
 test("an agent can propose transferable guidance without losing the category of the evidence", async t => {
@@ -224,7 +225,7 @@ test("an agent can propose transferable guidance without losing the category of 
         ...f.click(), fields: modalFields({ text: advice, strength: ["should"], scope: [value], kind: ["procedure"] }),
     } as unknown as ModalSubmitInteraction, item.id);
     await submit("unknown");
-    assert.equal(f.commits.length, 1);
+    assert.equal(f.commits.length, 0);
     await submit("IS");
     const saved = (await readGuides(f.holder)).items[0];
     assert.equal(saved.kind, "procedure");
@@ -268,7 +269,7 @@ test("changing an accepted scope keeps its ID, evidence and approval, updates it
     await submit("*", false);
     await submit("missing");
     await submit("IS");
-    assert.equal(f.commits.length, 2);
+    assert.equal(f.commits.length, 1);
     await submit("*");
     assert.match(f.replies.at(-1)!, /Saved.*Whole server/);
     await submit("IS");
@@ -279,7 +280,7 @@ test("changing an accepted scope keeps its ID, evidence and approval, updates it
     assert.deepEqual(saved.evidence, original.evidence);
     assert.deepEqual(saved.history.slice(0, -1), original.history);
     assert.equal(guideContext([saved], "TG", [])[0].id, item.id);
-    assert.equal(f.commits.length, 3);
+    assert.equal(f.commits.length, 2);
     await postGuideDigest(f.holder);
     assert.equal(f.messages.length, 1);
     assert.equal(f.edits.length, 2);
@@ -320,12 +321,12 @@ test("editing a proposal preselects its strength and accepts the new choice with
     } as unknown as ModalSubmitInteraction, item.id);
     await submit(["must"], false);
     for (const invalid of [[], ["always"], ["must", "should"]]) await submit(invalid);
-    assert.equal(f.commits.length, 1);
+    assert.equal(f.commits.length, 0);
     assert.equal(f.edits.length, 0);
     await submit(["must"]);
     await submit(["consider"]); // A second maintainer still had the old form open.
     const [accepted] = (await readGuides(f.holder)).items;
-    assert.equal(f.commits.length, 2);
+    assert.equal(f.commits.length, 1);
     assert.equal(accepted.status, "accepted");
     assert.equal(accepted.strength, "must");
     assert.equal(accepted.text, text);
@@ -344,12 +345,14 @@ test("one click rejects the suggestion without a reason and stale clicks cannot 
     const [item] = (await readGuides(f.holder)).items;
     const reject = new GuideRejectButton();
     await reject.execute(f.holder, f.click(false), item.id);
-    assert.equal(f.commits.length, 1);
+    assert.equal(f.commits.length, 0);
     await reject.execute(f.holder, f.click(), item.id);
     await new GuideAcceptButton().execute(f.holder, f.click(), item.id);
     const [saved] = (await readGuides(f.holder)).items;
-    assert.equal(f.commits.length, 2);
+    assert.equal(f.commits.length, 0);
     assert.equal(saved.status, "rejected");
+    await assert.rejects(fs.access(path.join(f.folder, "archive", "guides")), { code: "ENOENT" });
+    assert.equal((await fs.stat(path.join(f.folder, "guide-review.json"))).mode & 0o777, 0o600);
     assert.equal(saved.expiresAt, undefined);
     assert.equal(saved.reason, undefined);
     assert.equal(saved.history.at(-1)?.action, "rejected");
@@ -418,11 +421,11 @@ test("an unavailable model leaves evidence eligible for a retry and a failed cha
     assert.equal(f.messages.length, 0);
 });
 
-test("a delivery failure retries the same committed proposal without drafting more or sending twice", async t => {
+test("a delivery failure retries the same saved proposal without drafting more or sending twice", async t => {
     const f = await fixture(t);
     f.controls.deliveryFailure = true;
     await assert.rejects(runGuideAgent(f.holder, now), /offline/);
-    assert.equal(f.commits.length, 1);
+    assert.equal(f.commits.length, 0);
     f.controls.deliveryFailure = false;
     await Promise.all([guideAgentIfDue(f.holder, now + 100), postGuideDigest(f.holder)]);
     assert.equal(f.messages.length, 1);
@@ -452,12 +455,12 @@ test("a stale or foreign record, a fabricated quotation and an expired button ca
     const files = await readGuides(f.holder);
     assert.equal(guideReviewMessage(files, conflict).components[0].components.length, 1);
     assert.ok(files.items.every(item => item.status === "proposed"));
-    assert.equal(f.commits.length, 1);
+    assert.equal(f.commits.length, 0);
     f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, []);
     await button.execute(f.holder, f.click(), conflict.id);
     assert.match(f.replies.at(-1)!, /turned off/);
     await runGuideAgent(f.holder);
-    assert.equal(f.commits.length, 1);
+    assert.equal(f.commits.length, 0);
 });
 
 test("a maintainer can review privately without a digest channel and cannot invent a category", async t => {
@@ -474,7 +477,7 @@ test("a maintainer can review privately without a digest channel and cannot inve
     assert.match(f.replies.at(-1)!, /gd-a/);
     await command.execute(f.holder, action("add", "other"));
     assert.match(f.replies.at(-1)!, /archive channel code/);
-    assert.equal(f.commits.length, 1);
+    assert.equal(f.commits.length, 0);
 });
 
 test("/guide show browses all accepted items, preserves category filters and keeps unapproved records private", async t => {

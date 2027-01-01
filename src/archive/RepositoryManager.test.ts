@@ -115,6 +115,74 @@ test('a guide decision commits the item and rendered Markdown together to the lo
     assert.equal(manager.getLastPushError(), null);
 });
 
+test('guide migration keeps staff history outside Git and publishes only accepted checks and their evidence', async (t) => {
+    const { root, manager, remote, archive } = await setup();
+    await manager.init();
+    const { changeGuides, readGuides, syncPublishedGuides } = await import('../guides/GuideStore.js');
+    const { fakeGuild } = await import('../testing/FakeGuild.js');
+    const holder = fakeGuild(['testingGuides']);
+    Object.assign(holder, { getRepositoryManager: () => manager, getGuildFolder: () => path.join(root, 'guild') });
+    const dir = path.join(archive, 'guides');
+    const statuses = ['proposed', 'rejected', 'accepted', 'candidate', 'retired'] as const;
+    const observations = statuses.map((id, i) => ({
+        id: 'o-' + id, text: 'Evidence for ' + id, at: i, category: 'IS', submissionId: String(i), cites: [{ timeline: i }],
+    }));
+    const items = statuses.map((status, i) => ({
+        id: 'g-' + status, status, kind: 'check', text: 'Instruction for ' + status, scope: { category: status === 'accepted' ? 'IS' : 'SECRET' },
+        strength: 'must', rationale: 'Rationale for ' + status, history: [], evidence: [observations[i].id],
+    }));
+    items[1].evidence.push(observations[2].id); // Shared evidence stays available to both records.
+    await fs.mkdir(dir);
+    await fs.writeFile(path.join(dir, 'items.json'), JSON.stringify(items));
+    await fs.writeFile(path.join(dir, 'observations.json'), JSON.stringify(observations));
+    await fs.writeFile(path.join(dir, 'charter.md'), 'Custom charter\n');
+    await manager.withRepoLock(() => manager.commitAndPush('Legacy guides', dir));
+    const branch = manager.getBranchName();
+    const head = () => git(remote, 'rev-parse', branch);
+    const published = async (name: string) => JSON.parse(await git(remote, 'show', `${branch}:guides/${name}.json`));
+    const legacy = await head();
+    const file = path.join(root, 'guild', 'guide-review.json');
+    // Failure before saving the private copy must leave every original intact.
+    await fs.mkdir(file);
+    await assert.rejects(syncPublishedGuides(holder));
+    assert.equal(await head(), legacy);
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, 'items.json'), 'utf8')), items);
+    await fs.rmdir(file);
+    // Simulate a restart between replacing the public files and committing them.
+    const write = t.mock.method(manager, 'commitAndPush', async () => { throw new Error('commit interrupted'); });
+    await assert.rejects(syncPublishedGuides(holder), /commit interrupted/);
+    assert.equal(await head(), legacy);
+    assert.deepEqual(await readGuides(holder), { items, observations, charter: 'Custom charter' });
+    write.mock.restore();
+    await syncPublishedGuides(holder);
+    const migrated = await head();
+    assert.notEqual(migrated, legacy);
+    assert.deepEqual(await published('items'), [items[2]]);
+    assert.deepEqual(await published('observations'), [observations[2]]);
+    assert.deepEqual(await readGuides(holder), { items, observations, charter: 'Custom charter' });
+    assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
+    assert.equal(JSON.parse(await fs.readFile(file, 'utf8')).publish, undefined);
+    assert.doesNotMatch(await git(remote, 'ls-tree', '-r', '--name-only', branch), /guide-review|SECRET/);
+    assert.doesNotMatch(await git(remote, 'show', `${branch}:guides/IS.md`), /proposed|rejected|candidate|retired/);
+    await syncPublishedGuides(holder);
+    await changeGuides(holder, 'private rejection', files => {
+        files.items[0].status = 'rejected';
+        files.items[0].reason = 'Confidential explanation';
+        return true;
+    });
+    assert.equal(await head(), migrated);
+    assert.equal((await readGuides(holder)).items[0].reason, 'Confidential explanation');
+    await changeGuides(holder, 'retire a check', files => {
+        files.items[2].status = 'retired';
+        return true;
+    });
+    assert.deepEqual(await published('items'), []);
+    assert.deepEqual(await published('observations'), []);
+    assert.doesNotMatch(await git(remote, 'show', `${branch}:guides/IS.md`), /Instruction for/);
+    assert.deepEqual((await readGuides(holder)).observations, observations);
+    assert.equal((await git(archive, 'status', '--porcelain', '--', 'guides')).trim(), '');
+});
+
 test('a failed push is recorded redacted, logged once, and retried by the next transaction', async (t) => {
     const { remote, archive, manager } = await setup();
     await manager.init();

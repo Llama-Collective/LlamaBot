@@ -3,8 +3,8 @@ import type { Snowflake } from "discord.js";
 /**
  * Testing guides (plan §5.4–5.5, decisions 24, 25, 89–92; flag testingGuides): a separate system, made of items rather
  * than prose. The agent mines observations from accepted submissions and proposes items; only people accept them, and
- * only accepted items appear in the guide. Items, observations and the charter are files in the archive repository
- * (`guides/`), so Git keeps their history; a guide release is a commit.
+ * only accepted items appear in the guide. Git tracks the charter, accepted checks and their cited observations.
+ * Other observations and decisions live in the guild's private review file.
  */
 
 export const GUIDE_KINDS = ["test-set", "procedure", "check", "pitfall", "limit"] as const;
@@ -90,7 +90,7 @@ export type GuideObservation = {
     cites: { feedbackId?: string; revisionId?: Snowflake; timeline?: number; reviewId?: string; postCode?: string; section?: string }[];
 };
 
-/** The guides of one archive as stored in its repository. */
+/** The complete in-memory record for an archive, including unpublished reviews. */
 export type GuideFiles = {
     items: GuideItem[];
     observations: GuideObservation[];

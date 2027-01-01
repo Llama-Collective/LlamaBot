@@ -440,9 +440,12 @@ accepted item** to update a rule and keep its evidence. To switch to a different
 category, use `/guide edit` and search for the item and category by name.
 The shared rules live in `guides/server-wide.md`. Category pages link to them.
 
-**Archive visibility** matters even when the Discord channel is private. People
-with repository access can read the excerpts in `guides/observations.json` and
-the proposals, decisions and any existing notes in `guides/items.json`.
+**What appears on GitHub?** The archive publishes accepted items in
+`guides/items.json` and only the excerpts they cite in `guides/observations.json`.
+The bot keeps other evidence and review decisions outside the checkout in
+`config/<guild>/guide-review.json`. Retiring an item removes it from the current
+archive. Earlier commits keep their original contents, including any proposals
+saved by older versions. Member proposals remain visible in the Discord forum.
 
 ## Set up an archive
 

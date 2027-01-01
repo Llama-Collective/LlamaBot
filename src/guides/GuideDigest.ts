@@ -21,8 +21,8 @@ import { appliesTo, kindLabels, scopeKey, scopeLabel, strengthHelp, strengthLabe
 
 /**
  * The weekly guide digest (decision 91): one message per proposed item in the guide digest channel, with Accept, Edit
- * and Reject, with the evidence alongside the item. A decision edits the message to say who
- * decided what; the items and the rendered guide are committed to the archive repository.
+ * and Reject, with the evidence alongside the item. A decision updates the message in place.
+ * Only accepted items and their evidence reach the archive repository.
  */
 
 const decide = codec<string>("gd-a", id => [id], args => args[0] ?? null);
