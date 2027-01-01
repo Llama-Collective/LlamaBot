@@ -1,3 +1,6 @@
+import type { ConfigManager } from "../config/ConfigManager.js";
+import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import type { Tag } from "../submissions/Tag.js";
 import type { GuildForumTag } from "discord.js";
 import { checkText, MAX_APPLIED_TAGS, MAX_FORUM_TAGS, MAX_TAG_NAME, requireLimit } from "../ui/DiscordLimits.js";
 
@@ -29,4 +32,47 @@ export const DICTIONARY_STATUS_TAGS: GuildForumTag[] = [
 export function mergeForumTags<T extends { name: string }>(required: readonly T[], available: readonly T[]): T[] {
     const others = available.filter(tag => !required.some(t => t.name === tag.name));
     return checkedForumTags(required.map(t => available.find(tag => tag.name === t.name) || t).concat(others));
+}
+
+export const staleTags = "The tags changed. Reopen the tag picker and choose again.";
+
+/** Resolve all choices against this forum. Existing moderated tags still use a slot when kept automatically. */
+export function submissionTags(
+    available: readonly Pick<GuildForumTag, "id" | "name" | "moderated">[],
+    current: readonly Tag[], requested: readonly string[], canModerate: boolean,
+) {
+    const offered = new Map(available.map(tag => [tag.id, tag]));
+    const ids = new Set(requested);
+    for (const id of ids) {
+        const tag = offered.get(id);
+        if (!tag) return { ok: false as const, message: staleTags };
+        if (tag.moderated && !canModerate && !current.some(other => other.id === id)) {
+            return { ok: false as const, message: `Only editors can add ${tag.name}.` };
+        }
+    }
+    if (!canModerate) {
+        for (const tag of current) if (offered.get(tag.id)?.moderated) ids.add(tag.id);
+    }
+    if (ids.size > MAX_APPLIED_TAGS) {
+        return { ok: false as const, message: "Choose at most five tags, including any existing moderated tags." };
+    }
+    const tags = [...ids].map(id => ({ id, name: offered.get(id)!.name }));
+    const added = tags.filter(tag => !current.some(other => other.id === tag.id)).map(tag => tag.name);
+    const removed = current.filter(tag => !ids.has(tag.id)).map(tag => tag.name);
+    return { ok: true as const, tags, added, removed };
+}
+
+/** A tag ID belongs to one forum. Update both settings before any reply or autosave can intervene. */
+export function moveSubmissionTags(config: ConfigManager, channelId: string, available: readonly Tag[]): string[] {
+    const current = config.getConfig(SubmissionConfigs.TAGS);
+    const dropped: string[] = [];
+    const moved: Tag[] = [];
+    for (const tag of current ?? []) {
+        const match = available.find(other => other.name === tag.name);
+        if (match) moved.push({ id: match.id, name: match.name });
+        else dropped.push(tag.name);
+    }
+    config.setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, channelId);
+    if (current?.length) config.setConfig(SubmissionConfigs.TAGS, moved);
+    return dropped;
 }

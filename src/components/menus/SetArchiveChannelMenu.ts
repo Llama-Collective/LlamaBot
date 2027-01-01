@@ -1,3 +1,4 @@
+import { moveSubmissionTags } from "../../guild/ForumTags.js";
 import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { buttons } from "../../ui/Design.js";
 import { choiceMenu, menuDestination, optionText } from "./PickerPages.js";
@@ -91,45 +92,24 @@ export class SetArchiveChannelMenu implements Menu {
             return;
         }
 
+        const config = submission.getConfigManager();
+        if (config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID) !== currentChannel) {
+            await interaction.reply({ content: "The destination changed. Reopen the channel picker.", flags: MessageFlags.Ephemeral });
+            return;
+        }
         const save = prepareReviewEdit(submission, interaction.user.id, "Channel");
-        submission.getConfigManager().setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, newChannel);
-        const topic = channel.topic || '';
-        const { description } = getCodeAndDescriptionFromTopic(topic);
-
-        if (!currentChannel) {
-            await interaction.reply(editReceipt(guildHolder, `<@${interaction.user.id}> set archive channel to <#${newChannel}>: ${description}`));
-        } else {
-            await interaction.reply(editReceipt(guildHolder, `<@${interaction.user.id}> changed archive channel from <#${currentChannel}> to <#${newChannel}>: ${description}`))
-        }
-
-        // Migrate tags
-        const tags = submission.getConfigManager().getConfig(SubmissionConfigs.TAGS);
-        if (tags !== null && tags.length > 0) {
-            const availableTags = channel.availableTags;
-            const migratedTags = [];
-            const removedTags = [];
-            for (const tag of tags) {
-                const newTag = availableTags.find(t => t.name === tag.name);
-                if (newTag) {
-                    migratedTags.push(newTag);
-                } else {
-                    removedTags.push(tag);
-                }
+        const dropped = moveSubmissionTags(config, newChannel, channel.availableTags);
+        const { description } = getCodeAndDescriptionFromTopic(channel.topic || "");
+        const change = currentChannel ? `changed archive channel from <#${currentChannel}>` : "set archive channel";
+        try {
+            await interaction.reply(editReceipt(guildHolder, `<@${interaction.user.id}> ${change} to <#${newChannel}>.${description ? "\n" + description : ""}`));
+            if (dropped.length) {
+                await interaction.followUp(editReceipt(guildHolder, `Removed ${dropped.join(", ")} because the new channel doesn't have those tags.`));
             }
-
-            submission.getConfigManager().setConfig(SubmissionConfigs.TAGS, migratedTags.map(t => {
-                return {
-                    name: t.name,
-                    id: t.id
-                }
-            }));
-
-            if (removedTags.length) {
-                await interaction.followUp(editReceipt(guildHolder, `Not all tags were migrated, the following tags were removed because they are not available in the new channel: ${removedTags.map(o => o.name).join(', ')}`))
-            }
+        } finally {
+            await save();
+            await submission.statusUpdated();
         }
-        await save();
-        await submission.statusUpdated();
 
         if (!currentChannel) {
             await SetTagsMenu.sendTagsMenu(submission, interaction);

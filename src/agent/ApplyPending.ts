@@ -1,3 +1,4 @@
+import { moveSubmissionTags, staleTags, submissionTags } from "../guild/ForumTags.js";
 import { prepareReviewEdit } from "../review/ReviewChange.js";
 import { ChannelType, type ForumChannel, type GuildForumTag, type Interaction, type Snowflake } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -11,7 +12,6 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import type { PendingChange, RevisionSource } from "../submissions/SubmissionState.js";
 import { openChecklist } from "./PendingStore.js";
-import type { Tag } from "../submissions/Tag.js";
 import { reclassifyAuthors } from "../utils/AuthorLookup.js";
 import { getAuthorKey } from "../utils/AuthorUtils.js";
 import type { StyleInfo, SubmissionRecords } from "../utils/MarkdownUtils.js";
@@ -69,11 +69,19 @@ async function applyChecklist(interaction: Interaction, submission: Submission, 
         if (result.ok) done.push("channel"); else problems.push(result.message);
     }
     if (change.tags) {
-        const channel = await forum(holder, config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID));
+        const channelId = config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
+        const channel = await forum(holder, channelId);
         if (!channel) problems.push("Tags were not set: the archive channel was not found.");
-        else {
-            setTags(interaction, submission, channel, change.tags.map(tag => tag.id));
-            done.push("tags");
+        else if (channelId !== config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID) ||
+            config.getConfig(SubmissionConfigs.TAGS) !== null ||
+            change.tags.some(tag => !channel.availableTags.some(offered => offered.id === tag.id && offered.name === tag.name))) {
+            problems.push(staleTags);
+        } else {
+            const result = submissionTags(channel.availableTags, [], change.tags.map(tag => tag.id), canSetPrivilegedTags(interaction, submission));
+            if (result.ok) {
+                config.setConfig(SubmissionConfigs.TAGS, result.tags);
+                done.push("tags");
+            } else problems.push(result.message);
         }
     }
     if (change.imageIds || change.attachmentIds) {
@@ -123,38 +131,24 @@ async function applyAuthors(submission: Submission, add: readonly Author[], remo
     return { ok: true, message: "Authors updated." };
 }
 
-/**
- * The tags set as the tags menu sets them: only tags the archive channel offers; without canSetPrivilegedTags,
- * privileged tags are neither added nor removed.
- */
-function setTags(interaction: Interaction, submission: Submission, channel: ForumChannel, wanted: readonly string[]): { added: string[]; removed: string[] } {
-    const config = submission.getConfigManager();
-    const current = config.getConfig(SubmissionConfigs.TAGS) ?? [];
-    const ids = new Set(wanted.filter(id => channel.availableTags.some(tag => tag.id === id)));
-    if (!canSetPrivilegedTags(interaction, submission)) {
-        const privileged = new Set(channel.availableTags.filter(tag => tag.moderated).map(tag => tag.id));
-        for (const id of privileged) ids.delete(id);
-        for (const tag of current) if (privileged.has(tag.id)) ids.add(tag.id);
-    }
-    const tags: Tag[] = [...ids].map(id => ({ id, name: channel.availableTags.find(tag => tag.id === id)?.name ?? current.find(tag => tag.id === id)?.name ?? "Unknown Tag" }));
-    const added = tags.filter(tag => !current.some(other => other.id === tag.id)).map(tag => tag.name);
-    const removed = current.filter(tag => !ids.has(tag.id)).map(tag => tag.name);
-    config.setConfig(SubmissionConfigs.TAGS, tags);
-    return { added, removed };
-}
-
 async function applyTagChange(interaction: Interaction, submission: Submission, add: readonly string[], remove: readonly string[]): Promise<{ ok: boolean; message: string }> {
     const config = submission.getConfigManager();
-    const channel = await forum(submission.getGuildHolder(), config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID));
+    const channelId = config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID);
+    const channel = await forum(submission.getGuildHolder(), channelId);
     if (!channel) return { ok: false, message: "Set the archive channel first." };
+    if (channelId !== config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID)) return { ok: false, message: staleTags };
     const touched = [...add, ...remove].map(id => channel.availableTags.find(tag => tag.id === id)).filter((tag): tag is GuildForumTag => tag !== undefined);
     if (touched.some(tag => tag.moderated) && !canSetPrivilegedTags(interaction, submission)) {
         return { ok: false, message: `Only editors can change ${touched.filter(tag => tag.moderated).map(tag => tag.name).join(", ")}.` };
     }
-    const current = (config.getConfig(SubmissionConfigs.TAGS) ?? []).map(tag => tag.id);
+    const tags = config.getConfig(SubmissionConfigs.TAGS) ?? [];
+    const current = tags.map(tag => tag.id);
     const wanted = [...current.filter(id => !remove.includes(id)), ...add.filter(id => !current.includes(id))];
+    const result = submissionTags(channel.availableTags, tags, wanted, canSetPrivilegedTags(interaction, submission));
+    if (!result.ok) return result;
+    const { added, removed } = result;
     const save = prepareReviewEdit(submission, interaction.user.id, "Tags");
-    const { added, removed } = setTags(interaction, submission, channel, wanted);
+    config.setConfig(SubmissionConfigs.TAGS, result.tags);
     await save();
     await submission.statusUpdated();
     submission.checkReview().catch(error => console.error("Failed to check the review:", error));
@@ -170,17 +164,7 @@ async function applyChannel(submission: Submission, channelId: Snowflake, by?: S
     if (!channel) return { ok: false, message: "That archive channel was not found." };
     const config = submission.getConfigManager();
     const save = by ? prepareReviewEdit(submission, by, "Channel") : null;
-    config.setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, channelId);
-    const tags = config.getConfig(SubmissionConfigs.TAGS);
-    const dropped: string[] = [];
-    if (tags !== null && tags.length > 0) {
-        const moved: Tag[] = [];
-        for (const tag of tags) {
-            const same = channel.availableTags.find(other => other.name === tag.name);
-            if (same) moved.push({ name: same.name, id: same.id }); else dropped.push(tag.name);
-        }
-        config.setConfig(SubmissionConfigs.TAGS, moved);
-    }
+    const dropped = moveSubmissionTags(config, channelId, channel.availableTags);
     if (save) {
         await save();
         await submission.statusUpdated();
