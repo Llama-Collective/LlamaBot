@@ -1,7 +1,7 @@
 import { JobStopped } from "../staff/Jobs.js";
 // import got from "got";
 import { LLMRequest } from "./LLMRequest.js";
-import { LLMResponseFuture as LLMResponseFuture } from "./LLMResponseFuture.js";
+import { LLMResponseFuture } from "./LLMResponseFuture.js";
 import { LLMRequestAndPromise } from "./LLMRequestAndPromise.js";
 import { LLMResponse } from "./LLMResponse.js";
 import { Bot } from "../Bot.js";
@@ -65,7 +65,7 @@ export class LLMQueue {
 
             // If the queue is empty, process the request immediately
             if (this._llmQueue.length === 1) {
-                return this.processNextRequest();
+                void this.processNextRequest();
             }
         });
 
@@ -105,8 +105,9 @@ export class LLMQueue {
             if (request.request.ownsJob) request.request.job?.finish();
             // Resolve the promise with the response
             request.resolve(response);
-        } catch (error: any) {
-            const failure = request.request.job?.signal.aborted ? new JobStopped() : error;
+        } catch (error) {
+            const failure = request.request.job?.signal.aborted ? new JobStopped() :
+                error instanceof Error ? error : new Error("Extraction failed", { cause: error });
             if (request.request.ownsJob) request.request.job?.finish("failed");
             request.reject(failure);
             if (!(failure instanceof JobStopped)) console.error("Error processing LLM request:", failure.message);
@@ -114,7 +115,7 @@ export class LLMQueue {
             this._processing = false;
             // If there are more requests in the queue, process the next one
             if (this._llmQueue.length > 0) {
-                this.processNextRequest();
+                void this.processNextRequest();
             }
         }
     }

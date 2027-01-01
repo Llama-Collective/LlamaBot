@@ -163,3 +163,33 @@ test("a staff retry keeps its parent job through the model and draft write", asy
     });
     assert.equal(listJobs(holder).length, 0);
 });
+
+test("a cancelled extraction is safe to inspect after it has already settled", async () => {
+    const queue = new LLMQueue({} as Bot);
+    const prompt = { validateInput: () => true, generatePrompt: () => "title" };
+    const job = new Job(fakeGuild(), { kind: "First draft" });
+    Object.assign(queue, { processRequest: async () => { job.stop(); throw new JobStopped(); } });
+    const result = queue.addRequest(new LLMRequest(1, prompt, {}, job));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(result.getStatus(), LLMResponseStatus.Cancelled);
+    await assert.rejects(result.getResponse(), JobStopped);
+});
+
+test("late and concurrent readers receive the same extraction failure and the queue keeps running", async t => {
+    const queue = new LLMQueue({} as Bot);
+    const prompt = { validateInput: () => true, generatePrompt: () => "title" };
+    let attempted = false;
+    t.mock.method(console, "error", () => {});
+    Object.assign(queue, { processRequest: async () => {
+        if (!attempted) { attempted = true; throw null; }
+        return { result: { description: "second" } };
+    } });
+    const first = queue.addRequest(new LLMRequest(1, prompt, {}));
+    const second = queue.addRequest(new LLMRequest(1, prompt, {}));
+    const failures = await Promise.allSettled([first.getResponse(), first.getResponse()]);
+    assert.equal((await second.getResponse()).result.description, "second");
+    assert.ok(first.getError() instanceof Error);
+    assert.ok(failures.every(f => f.status === "rejected" && f.reason === first.getError()));
+    await assert.rejects(first.getResponse(), error => error === first.getError());
+    assert.equal(first.getStatus(), LLMResponseStatus.Error);
+});
