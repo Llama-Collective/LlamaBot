@@ -32,175 +32,80 @@ export type PersistentIndexEntry = {
     main_image_path: string | null;
 }
 
+/**
+ * Public persistent.idx v1. Archive Downloader and the archive site both read the header
+ * and dates big-endian, lengths and references little-endian, and channels until EOF.
+ * Extensions belong in data.json or sidecars. A truncated length misaligns every later entry.
+ */
 export function serializePersistentIndex(index: PersistentIndex): ArrayBuffer {
-    const bufferParts = [];
-
-    const textEncoder = new TextEncoder();
-
-    // first part: version and updated_at
-    const header = new ArrayBuffer(10);
-    const headerView = new DataView(header);
-    headerView.setUint16(0, 1); // version
-    headerView.setBigUint64(2, BigInt(index.updated_at));
-    bufferParts.push(header);
-
-    // second part: all_tags
-    const allTagsCount = new Uint16Array([index.all_tags.length]);
-    bufferParts.push(allTagsCount.buffer);
-    for (const tag of index.all_tags) {
-        const tagBytes = textEncoder.encode(tag);
-        const tagLength = new Uint16Array([tagBytes.length]);
-        bufferParts.push(tagLength.buffer);
-        bufferParts.push(tagBytes.buffer);
+    const parts: Uint8Array[] = [];
+    const encoder = new TextEncoder();
+    function bytes(length: number) {
+        const part = new Uint8Array(length);
+        parts.push(part);
+        return new DataView(part.buffer);
+    }
+    function length16(n: number) {
+        if (!Number.isInteger(n) || n < 0 || n > 0xffff) throw new RangeError(`persistent.idx v1 cannot represent length ${n}`);
+        bytes(2).setUint16(0, n, true);
+    }
+    function text(value: string) {
+        const encoded = encoder.encode(value);
+        length16(encoded.length);
+        parts.push(encoded);
+    }
+    function references(values: readonly number[], table: readonly string[]) {
+        length16(values.length);
+        const refs = bytes(2 * values.length);
+        for (const [at, value] of values.entries()) {
+            if (!Number.isInteger(value) || value < 0 || value >= table.length)
+                throw new RangeError(`persistent.idx v1 reference ${value} is outside its table`);
+            refs.setUint16(2 * at, value, true);
+        }
+    }
+    function timestamp(value: number) {
+        if (!Number.isSafeInteger(value) || value < 0) throw new RangeError("persistent.idx v1 requires epoch milliseconds");
+        bytes(8).setBigUint64(0, BigInt(value), false);
     }
 
-    // third part: all_authors
-    const allAuthorsCount = new Uint16Array([index.all_authors.length]);
-    bufferParts.push(allAuthorsCount.buffer);
-    for (const author of index.all_authors) {
-        const authorBytes = textEncoder.encode(author);
-        const authorLength = new Uint16Array([authorBytes.length]);
-        bufferParts.push(authorLength.buffer);
-        bufferParts.push(authorBytes.buffer);
+    bytes(2).setUint16(0, 1, false);
+    timestamp(index.updated_at);
+    for (const table of [index.all_tags, index.all_authors, index.all_categories]) {
+        length16(table.length);
+        for (const item of table) text(item);
     }
-
-    // fourth part: all_categories
-    const allCategoriesCount = new Uint16Array([index.all_categories.length]);
-    bufferParts.push(allCategoriesCount.buffer);
-    for (const category of index.all_categories) {
-        const categoryBytes = textEncoder.encode(category);
-        const categoryLength = new Uint16Array([categoryBytes.length]);
-        bufferParts.push(categoryLength.buffer);
-        bufferParts.push(categoryBytes.buffer);
-    }
-
-    // Schema styles (just json)
-    const schemaStylesJson = JSON.stringify(index.schemaStyles);
-    const schemaStylesBytes = textEncoder.encode(schemaStylesJson);
-    const schemaStylesLength = new Uint32Array([schemaStylesBytes.length]);
-    bufferParts.push(schemaStylesLength.buffer);
-    bufferParts.push(schemaStylesBytes.buffer);
-
-    // Channels
+    const styles = encoder.encode(JSON.stringify(index.schemaStyles));
+    bytes(4).setUint32(0, styles.length, true);
+    parts.push(styles);
     for (const channel of index.channels) {
-        // Code
-        const codeBytes = textEncoder.encode(channel.code);
-        const codeLength = new Uint16Array([codeBytes.length]);
-        bufferParts.push(codeLength.buffer);
-        bufferParts.push(codeBytes.buffer);
-
-        // Name
-        const nameBytes = textEncoder.encode(channel.name);
-        const nameLength = new Uint16Array([nameBytes.length]);
-        bufferParts.push(nameLength.buffer);
-        bufferParts.push(nameBytes.buffer);
-
-        // Description
-        const descBytes = textEncoder.encode(channel.description);
-        const descLength = new Uint16Array([descBytes.length]);
-        bufferParts.push(descLength.buffer);
-        bufferParts.push(descBytes.buffer);
-
-        // Category
-        const categoryBuffer = new Uint16Array([channel.category]);
-        bufferParts.push(categoryBuffer.buffer);
-
-        // Tags
-        const tagsArray = new Uint16Array(channel.tags.length);
-        channel.tags.forEach((tagIndex, i) => {
-            tagsArray[i] = tagIndex;
-        });
-        const tagsLength = new Uint16Array([channel.tags.length]);
-        bufferParts.push(tagsLength.buffer);
-        bufferParts.push(tagsArray.buffer);
-
-        // Path
-        const pathBytes = textEncoder.encode(channel.path);
-        const pathLength = new Uint16Array([pathBytes.length]);
-        bufferParts.push(pathLength.buffer);
-        bufferParts.push(pathBytes.buffer);
-
-        // Entries
-        const entriesCount = new Uint32Array([channel.entries.length]);
-        bufferParts.push(entriesCount.buffer);
+        text(channel.code);
+        text(channel.name);
+        text(channel.description);
+        if (channel.category >= index.all_categories.length) throw new RangeError("persistent.idx v1 category outside its table");
+        length16(channel.category);
+        references(channel.tags, index.all_tags);
+        text(channel.path);
+        bytes(4).setUint32(0, channel.entries.length, true);
         for (const entry of channel.entries) {
-            // ID
-            const idBytes = textEncoder.encode(entry.id);
-            const idLength = new Uint16Array([idBytes.length]);
-            bufferParts.push(idLength.buffer);
-            bufferParts.push(idBytes.buffer);
-
-            // Codes
-            const entryCodeBytes = textEncoder.encode(entry.codes.join(','));
-            const entryCodeLength = new Uint16Array([entryCodeBytes.length]);
-            bufferParts.push(entryCodeLength.buffer);
-            bufferParts.push(entryCodeBytes.buffer);
-
-            // Name
-            const entryNameBytes = textEncoder.encode(entry.name);
-            const entryNameLength = new Uint16Array([entryNameBytes.length]);
-            bufferParts.push(entryNameLength.buffer);
-            bufferParts.push(entryNameBytes.buffer);
-
-            // Authors
-            const authorsArray = new Uint16Array(entry.authors.length);
-            entry.authors.forEach((authorIndex, i) => {
-                authorsArray[i] = authorIndex;
-            });
-            const authorsLength = new Uint16Array([entry.authors.length]);
-            bufferParts.push(authorsLength.buffer);
-            bufferParts.push(authorsArray.buffer);
-
-            // Tags
-            const entryTagsArray = new Uint16Array(entry.tags.length);
-            entry.tags.forEach((tagIndex, i) => {
-                entryTagsArray[i] = tagIndex;
-            });
-            const entryTagsLength = new Uint16Array([entry.tags.length]);
-            bufferParts.push(entryTagsLength.buffer);
-            bufferParts.push(entryTagsArray.buffer);
-
-            // updated_at
-            const updatedAtBuffer = new ArrayBuffer(8);
-            const updatedAtView = new DataView(updatedAtBuffer);
-            updatedAtView.setBigUint64(0, BigInt(entry.updated_at));
-            bufferParts.push(updatedAtBuffer);
-
-            // archived_at
-            const archivedAtBuffer = new ArrayBuffer(8);
-            const archivedAtView = new DataView(archivedAtBuffer);
-            archivedAtView.setBigUint64(0, BigInt(entry.archived_at));
-            bufferParts.push(archivedAtBuffer);
-
-            // Path
-            const entryPathBytes = textEncoder.encode(entry.path);
-            const entryPathLength = new Uint16Array([entryPathBytes.length]);
-            bufferParts.push(entryPathLength.buffer);
-            bufferParts.push(entryPathBytes.buffer);
-
-            // Main image path
-            if (entry.main_image_path) {
-                const mainImagePathBytes = textEncoder.encode(entry.main_image_path);
-                const mainImagePathLength = new Uint16Array([mainImagePathBytes.length]);
-                bufferParts.push(mainImagePathLength.buffer);
-                bufferParts.push(mainImagePathBytes.buffer);
-            } else {
-                const mainImagePathLength = new Uint16Array([0]);
-                bufferParts.push(mainImagePathLength.buffer);
-            }
+            text(entry.id);
+            text(entry.codes.join(","));
+            text(entry.name);
+            references(entry.authors, index.all_authors);
+            references(entry.tags, index.all_tags);
+            timestamp(entry.updated_at);
+            timestamp(entry.archived_at);
+            text(entry.path);
+            text(entry.main_image_path ?? "");
         }
     }
 
-    // Combine all parts into a single ArrayBuffer
-    const totalLength = bufferParts.reduce((sum, part) => sum + part.byteLength, 0);
-    const combinedBuffer = new Uint8Array(totalLength);
+    const result = new Uint8Array(parts.reduce((length, part) => length + part.byteLength, 0));
     let offset = 0;
-    for (const part of bufferParts) {
-        combinedBuffer.set(new Uint8Array(part), offset);
+    for (const part of parts) {
+        result.set(part, offset);
         offset += part.byteLength;
     }
-
-    return combinedBuffer.buffer;
+    return result.buffer;
 }
 
 export function deserializePersistentIndex(buffer: ArrayBuffer): PersistentIndex {

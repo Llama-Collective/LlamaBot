@@ -3,16 +3,19 @@ import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { isAdmin, replyEphemeral } from "../../utils/Util.js";
 import { GuildConfigs } from "../../config/GuildConfigs.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class SetHelperRoleMenu implements Menu {
+    readonly customId = CustomIds.setHelperRoleMenu;
+
     getID(): string {
-        return "set-helper-role-menu";
+        return this.customId.id;
     }
 
     async getBuilder(guildHolder: GuildHolder): Promise<RoleSelectMenuBuilder> {
         const currentRole = guildHolder.getConfigManager().getConfig(GuildConfigs.HELPER_ROLE_ID);
         return new RoleSelectMenuBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setMinValues(0)
             .setMaxValues(1)
             .setPlaceholder('Select helper role')

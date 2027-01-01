@@ -1,8 +1,10 @@
+import { color } from "../ui/Colors.js";
 import { GuildAuditLogsEntry, GuildMember, PartialGuildMember, Message, AuditLogEvent, Snowflake, User, PartialUser, GuildTextBasedChannel, Guild, EmbedBuilder, PartialMessage } from "discord.js";
 import { Role } from "discord.js";
 import { AnyThreadChannel } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
+import { Notifier } from "../notify/Notifier.js";
 
 export class AntiNukeManager {
 
@@ -102,9 +104,9 @@ export class AntiNukeManager {
                         { name: 'Executor', value: `${entry.executor.tag} (${entry.executor.id})`, inline: true },
                         { name: 'Bot', value: `${botMember.user.tag} (${botMember.user.id})`, inline: true },
                     )
-                    .setColor('Red')
+                    .setColor(color.warning)
                     .setTimestamp();
-                logChannel.send({ embeds: [embed] }).catch(() => null);
+                Notifier.send('moderation', logChannel, { embeds: [embed] }).catch(() => null);
             }
         } else if (entry.action === AuditLogEvent.MemberBanAdd || entry.action === AuditLogEvent.MemberKick) {
             this.restrictedActionLog.push(Date.now());
@@ -130,9 +132,9 @@ export class AntiNukeManager {
                                 { name: 'Executor', value: `${entry.executor.tag} (${entry.executor.id})`, inline: true },
                                 { name: 'Action', value: entry.action === AuditLogEvent.MemberBanAdd ? 'Ban' : 'Kick', inline: true },
                             )
-                            .setColor('Red')
+                            .setColor(color.warning)
                             .setTimestamp();
-                        logChannel.send({ embeds: [embed] }).catch(() => null);
+                        Notifier.send('moderation', logChannel, { embeds: [embed] }).catch(() => null);
                     }
                 }
             }

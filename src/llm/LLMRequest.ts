@@ -1,3 +1,4 @@
+import type { Job } from "../staff/Jobs.js";
 import { JSONSchema7 } from "json-schema";
 import { Prompt } from "./prompts/Prompt.js";
 
@@ -29,7 +30,7 @@ export class LLMRequest {
      * @param priority The priority of the request. Higher numbers indicate higher priority.
      * @param prompt The prompt for the LLM request.
      */
-    constructor(priority: number, prompt: Prompt, schema: JSONSchema7) {
+    constructor(priority: number, prompt: Prompt, schema: JSONSchema7, readonly job?: Job, readonly ownsJob = true) {
         this._priority = priority;
         this._prompt = prompt;
         this._schema = schema;

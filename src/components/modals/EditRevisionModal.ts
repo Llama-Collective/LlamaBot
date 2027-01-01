@@ -1,96 +1,98 @@
-import { ActionRowBuilder, LabelBuilder, ModalBuilder, ModalSubmitInteraction, Snowflake, TextInputBuilder, TextInputStyle } from "discord.js";
+import { splitText } from "../../review/MessagePacking.js";
+import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, Snowflake, TextInputBuilder, TextInputStyle } from "discord.js";
+import { DraftChanged } from "../../submissions/RevisionManager.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { Revision, RevisionType } from "../../submissions/Revision.js";
-import { canEditSubmission, replyEphemeral, splitIntoChunks } from "../../utils/Util.js";
-import { RevisionEmbed } from "../../embed/RevisionEmbed.js";
+import { canEditSubmission, replyEphemeral } from "../../utils/Util.js";
+import { saveDraft } from "../../submissions/RevisionPosting.js";
 import { markdownMatchSchema, schemaToMarkdownTemplate } from "../../utils/MarkdownUtils.js";
 import { FixErrorsButton } from "../buttons/FixErrorsButton.js";
 import { tagReferencesInSubmissionRecords } from "../../utils/ReferenceUtils.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
+
+type Continuation = {
+    kind: "draft-part"; revision: string; before: string; remaining: string; owner?: string;
+};
+
+export function draftInputs(text: string) {
+    // Leave room for edits. A modal has up to five fields, each at most 4,000 characters.
+    const chunks = splitText(text,3900);
+    const shown = chunks.slice(0,5);
+    if (!shown.length) shown.push("");
+    if (shown.length === 1 || shown.length < 5 && shown.at(-1)!.length > 3000) shown.push("");
+    return {shown, remaining:chunks.slice(5).join("")};
+}
 
 export class EditRevisionModal implements Modal {
+    readonly customId = CustomIds.editRevisionModal;
+
     getID(): string {
-        return "edit-revision-modal";
+        return this.customId.id;
     }
 
     getBuilder(guildHolder: GuildHolder, revision: Revision, storedID?: Snowflake): ModalBuilder {
+        const store = guildHolder.getBot().getTempDataStore();
+        const stored: Continuation | string | undefined = storedID ? store.getEntry(storedID)?.data : undefined;
+        const resume = stored && typeof stored !== "string" && stored.kind === "draft-part" && stored.revision === revision.id ? stored : null;
+        const preset = resume?.remaining ?? (typeof stored === "string" ? stored :
+            schemaToMarkdownTemplate(guildHolder.getSchema(), guildHolder.getSchemaStyles(), revision.records, revision.styles, true));
+        const {shown, remaining} = draftInputs(preset);
+        let key = "";
+        if (remaining || resume) {
+            key = store.getNewId();
+            const context: Continuation = {kind:"draft-part", revision:revision.id, before:resume?.before ?? "", remaining, owner:resume?.owner};
+            store.addEntry(key, context, 60*60_000);
+        }
         const modal = new ModalBuilder()
-            .setCustomId(this.getID() + '|' + revision.id)
-            .setTitle('Edit Submission')
-
-        const descriptionInput = new TextInputBuilder()
-            .setCustomId('input1')
-            .setStyle(TextInputStyle.Paragraph)
-            .setPlaceholder('Formatted text for the submission.')
-            .setRequired(true)
-
-        const descriptionLabel = new LabelBuilder()
-            .setLabel('Markdown Text:')
-            .setTextInputComponent(descriptionInput);
-
-        const descriptionInput2 = new TextInputBuilder()
-            .setCustomId('input2')
-            .setStyle(TextInputStyle.Paragraph)
-            .setPlaceholder('If the text is too long, you can continue it here.')
-            .setRequired(false)
-
-        const descriptionLabel2 = new LabelBuilder()
-            .setLabel('Markdown Text Continued:')
-            .setTextInputComponent(descriptionInput2);
-
-        let preset = '';
-        if (storedID) {
-            const tempData = guildHolder.getBot().getTempDataStore().getEntry(storedID);
-            if (tempData) {
-               preset = tempData.data;
-            }
+            .setCustomId(this.customId.write([revision.id,shown.length,key].join(":")))
+            .setTitle(remaining ? "Edit draft · More follows" : resume ? "Edit draft · Last part" : "Edit draft");
+        for (const [i, value] of shown.entries()) {
+            const label = !value ? "Continue here if needed" : shown.length > 1 ? `Markdown · ${i+1} of ${shown.length}` : "Markdown";
+            const field = new TextInputBuilder().setCustomId(`input${i+1}`).setStyle(TextInputStyle.Paragraph)
+                .setMaxLength(4000).setRequired(i === 0 && shown.length === 2 && !shown[1]);
+            if (value) field.setValue(value);
+            modal.addLabelComponents(new LabelBuilder().setLabel(label).setTextInputComponent(field));
         }
-
-        if (preset.length === 0) {
-            preset = schemaToMarkdownTemplate(guildHolder.getSchema(), guildHolder.getSchemaStyles(), revision.records, revision.styles, true);
-        }
-
-        const split = splitIntoChunks(preset, 4000);
-        if (split.length > 1) {
-            descriptionInput.setValue(split[0]);
-            descriptionInput2.setValue(split[1]);
-        } else {
-            descriptionInput.setValue(preset);
-        }
-
-        modal.addLabelComponents(descriptionLabel, descriptionLabel2);
         return modal
     }
 
-    async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, revisionId: Snowflake): Promise<void> {
-        const submissionId = interaction.channelId
-        if (!submissionId) {
-            replyEphemeral(interaction, 'Submission ID not found')
-            return
-        }
+    async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, action: Snowflake): Promise<void> {
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
+        const [revisionId, count, key] = action.split(":");
+        // Legacy dialogs used two fields with an implicit newline between them.
+        const parts = Array.from({length: /^[1-5]$/.test(count) ? Number(count) : 2},(_,i) =>
+            interaction.fields.getTextInputValue(`input${i+1}`));
+        const edited = count ? parts.join("") : parts.filter(Boolean).join("\n");
+        const store = key ? guildHolder.getBot().getTempDataStore() : undefined;
+        const context: Continuation | undefined = key ? store?.getEntry(key)?.data : undefined;
+        if (key && (context?.kind !== "draft-part" || context.revision !== revisionId ||
+            context.owner && context.owner !== interaction.user.id)) {
+            await interaction.reply({content:"This editing session expired. Your latest input is attached. The draft is unchanged.",
+                flags: MessageFlags.Ephemeral, files:[new AttachmentBuilder(Buffer.from(edited), { name:"unsaved-part.md" })]});
+            return;
         }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
+        const input = (context?.before ?? "") + edited;
+        const unsaved = () => new AttachmentBuilder(Buffer.from(input), { name: "unsaved-draft.md" });
+        const revision = await submission.getRevisionsManager().getRevisionById(revisionId);
+        if (!revision) {
+            await interaction.reply({ content: new DraftChanged().message, flags: MessageFlags.Ephemeral, files: [unsaved()] });
             return;
         }
 
-        const revision = await submission.getRevisionsManager().getRevisionById(revisionId)
-        if (!revision) {
-            replyEphemeral(interaction, 'Revision not found')
-            return
+        if (context?.remaining && store) {
+            const id = store.getNewId();
+            store.addEntry(id, {...context,owner:interaction.user.id,before:input},60*60_000);
+            const next = new FixErrorsButton().getBuilder(revision,id).setLabel("Continue editing");
+            await interaction.reply({
+                content: "Your edits are held for one hour. Finish the remaining text to save the draft.",
+                flags: MessageFlags.Ephemeral, components:[new ActionRowBuilder<ButtonBuilder>().addComponents(next)],
+            });
+            return;
         }
-
-        const input1 = interaction.fields.getTextInputValue('input1');
-        const input2 = interaction.fields.getTextInputValue('input2');
-        const input = input1 + (input2 ? '\n' + input2 : ''); 
 
         let result;
 
@@ -103,48 +105,28 @@ export class EditRevisionModal implements Modal {
             guildHolder.getBot().getTempDataStore().addEntry(tempid, input, 60 * 60 * 1000); // Store for 1 hour
             const fixErrorsButton = new FixErrorsButton().getBuilder(revision, tempid);
             const row = new ActionRowBuilder().addComponents(fixErrorsButton);
-            replyEphemeral(interaction, `Invalid input: ${error.message}`, {
+            await replyEphemeral(interaction, `Invalid input: ${error.message}`, {
                 components: [row]
             });
             return;
         }
-     
 
-        const newRevisionData: Revision = {
-            id: "",
-            messageIds: [],
-            type: RevisionType.Manual,
-            parentRevision: revision.id,
-            timestamp: Date.now(),
-            records: result.records,
-            styles: result.styles,
-            references: []
-        }
 
-        const isCurrent = true; // submission.getRevisionsManager().isRevisionCurrent(revision.id);
-      
-        await interaction.reply({
-            content: `<@${interaction.user.id}> Manually edited the submission${isCurrent ? ' and set it as current' : ''}`
-        })
-
-        if (!interaction.channel?.isSendable()) {
-            replyEphemeral(interaction, 'Cannot send messages in this channel');
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        try {
+            const references = await tagReferencesInSubmissionRecords(result.records, revision.references, guildHolder, submission.getId())
+                .catch(() => revision.references);
+            await saveDraft(submission, {
+                type: RevisionType.Manual, parentRevision: revision.id, timestamp: Date.now(),
+                records: result.records, styles: result.styles, references,
+            }, { by: interaction.user.id, source: "manual" });
+        } catch (error) {
+            if (!(error instanceof DraftChanged)) console.error("Draft edit failed:", error);
+            const content = error instanceof DraftChanged ? error.message : "Could not save the draft. Your unsaved text is attached.";
+            await interaction.editReply({ content, files: [unsaved()] });
             return;
         }
-
-        newRevisionData.references = await tagReferencesInSubmissionRecords(newRevisionData.records, revision.references, guildHolder, submission.getId()).catch(e =>{
-            console.error("Failed to tag references:", e)
-            return [];
-        })
-
-        const messages = await RevisionEmbed.sendRevisionMessages(interaction.channel, submission, newRevisionData, isCurrent);
-      
-        newRevisionData.id = messages[messages.length - 1].id; // Use the last message ID as the revision ID
-        newRevisionData.messageIds = messages.map(m => m.id);
-        await submission.getRevisionsManager().createRevision(newRevisionData);
-        if (isCurrent) {
-            await submission.getRevisionsManager().setCurrentRevision(newRevisionData.id, false);
-        }
-        submission.statusUpdated();
+        await interaction.editReply({ content: "Draft updated." });
+        await submission.statusUpdated();
     }
 }

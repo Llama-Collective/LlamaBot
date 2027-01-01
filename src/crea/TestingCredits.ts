@@ -1,0 +1,87 @@
+import { GuildConfigs } from "../config/GuildConfigs.js";
+import type { GuildHolder } from "../GuildHolder.js";
+import type { Submission } from "../submissions/Submission.js";
+import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
+import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import { sendToCrea } from "./CreaClient.js";
+import { enabledCreaFeatures } from "./CreaFeatures.js";
+import { signMessage } from "./CreaGrant.js";
+
+/** Crea owns the ledger. Never persist amounts in a draft, post, grant or submission config. */
+export type TestingCredits =
+    | { state: "open"; submission: number }
+    | { state: "frozen" | "closed" | "disabled" };
+
+export function testingEnabled(holder: GuildHolder): boolean {
+    return enabledCreaFeatures(holder.getConfigManager().getConfig(GuildConfigs.CREA_FEATURES)).includes("testWithCrea")
+        && !!holder.getBot().getCreaGrantKey();
+}
+
+export function creditsOf(answer: unknown): TestingCredits | null {
+    if (!answer || typeof answer !== "object") return null;
+    const { state, submission } = answer as Record<string, unknown>;
+    if (state === "frozen" || state === "closed" || state === "disabled") return { state };
+    if (state !== "open" || typeof submission !== "number" || !Number.isFinite(submission) ||
+        submission < 0 || submission > Number.MAX_SAFE_INTEGER) return null;
+    return { state, submission };
+}
+
+/** Show the same submission pool to every tester, independent of which account funds their calls. */
+export function creditLine(credits: TestingCredits | null | undefined): string {
+    if (credits === undefined) return "";
+    if (!credits) return "Balance unavailable";
+    if (credits.state !== "open") {
+        if (credits.state === "frozen") return "AI spending paused";
+        if (credits.state === "closed") return "Testing closed";
+        return "No AI budget configured";
+    }
+    const n = credits.submission;
+    const amount = n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+    return `${amount} credit${amount === "1" ? "" : "s"} left`;
+}
+
+type Entry = {
+    value?: TestingCredits | null;
+    until: number;
+    pending?: Promise<TestingCredits | null | undefined>;
+};
+const caches = new WeakMap<GuildHolder, Map<string, Entry>>();
+const snowflake = /^\d{17,20}$/;
+
+export function cachedTestingCredits(submission: Submission): TestingCredits | null | undefined {
+    const entry = caches.get(submission.getGuildHolder())?.get(submission.getId());
+    return entry?.value;
+}
+
+/** Coalesce panel renders and clicks. The first Discord response never waits for the network.
+ * A staff adjustment supersedes any lookup started before Crea applied the change. */
+export function refreshTestingCredits(submission: Submission, force = false): Promise<TestingCredits | null | undefined> {
+    const holder = submission.getGuildHolder();
+    if (!testingEnabled(holder) || submission.getConfigManager().getConfig(C.STATUS) === SubmissionStatus.REJECTED
+        || !submission.getRevisionsManager().getCurrentRevision()) return Promise.resolve(undefined);
+    const archive = holder.getGuildId(), id = submission.getId(), key = holder.getBot().getCreaGrantKey();
+    if (key?.asymmetricKeyType !== "ed25519" || !snowflake.test(archive) || !snowflake.test(id)) return Promise.resolve(undefined);
+    const cache = caches.get(holder) ?? new Map<string, Entry>();
+    caches.set(holder, cache);
+    const previous = cache.get(id);
+    if (!force && previous?.pending) return previous.pending;
+    if (!force && previous && previous.until > Date.now()) return Promise.resolve(previous.value);
+    const entry: Entry = { until: 0, value: force ? undefined : previous?.value };
+    cache.delete(id);
+    if (cache.size >= 256) cache.delete(cache.keys().next().value!);
+    cache.set(id, entry);
+    entry.pending = (async () => {
+        let value: TestingCredits | null;
+        try {
+            value = creditsOf(await sendToCrea(signMessage({ archive, kind: "balance", submission: id }, key), 1500));
+        } catch {
+            value = null;
+        }
+        if (cache.get(id) !== entry) return cache.get(id)?.value;
+        entry.value = value;
+        entry.until = Date.now() + (value ? 30_000 : 10_000);
+        entry.pending = undefined;
+        return value;
+    })();
+    return entry.pending;
+}

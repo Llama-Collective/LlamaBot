@@ -1,7 +1,12 @@
 import { Snowflake } from "discord.js";
 import { Author } from "./Author.js";
 import { WorldMetadata } from "../utils/WDLUtils.js";
+import type { CreaSessionMetadata } from "../crea/SessionAttachment.js";
 
+
+export function selectionLimit(images: boolean): number {
+    return images ? 5 : 10;
+}
 
 export enum AttachmentSource {
     DirectUpload = "DirectUpload",
@@ -55,6 +60,9 @@ export type Attachment = BaseAttachment & {
 
     wdls?: WorldMetadata[],
 
+    /** One per saved session in this upload. Independent of the shared Test with Crea record. */
+    creaSessions?: CreaSessionMetadata[],
+
     // For youtube links
     youtube?: {
         title: string, // Video title
@@ -69,6 +77,9 @@ export type Attachment = BaseAttachment & {
 }
 
 export type AttachmentAskDescriptionData = {
+    submissionId: Snowflake;
+    previous: BaseAttachment[] | null;
+    mode: "choose" | "edit";
     areImages: boolean;
     toAsk: Attachment[];
     toSet: Attachment[];

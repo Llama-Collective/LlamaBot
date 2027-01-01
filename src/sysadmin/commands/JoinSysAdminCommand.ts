@@ -1,3 +1,4 @@
+import { Notifier } from "../../notify/Notifier.js";
 import { ChannelType, Guild, GuildBasedChannel, Message, NewsChannel, PermissionFlagsBits, StageChannel, TextChannel, VoiceChannel } from "discord.js";
 import { SysAdminCommand } from "../SysAdminCommand.js";
 import { SysAdminCommandContext } from "../SysAdminCommandContext.js";
@@ -9,23 +10,23 @@ export class JoinSysAdminCommand implements SysAdminCommand {
     public async execute(context: SysAdminCommandContext, message: Message, args: string[]): Promise<void> {
         const guildId = args[0];
         if (!guildId || !isValidSnowflake(guildId)) {
-            await message.reply("Usage: `/join <guild_id>`");
+            await Notifier.reply("command-output", message, "Usage: `/join <guild_id>`");
             return;
         }
 
         const guild = getConnectedGuild(context.client, guildId);
         if (!guild) {
-            await message.reply(`Guild ${guildId} is not connected to the bot.`);
+            await Notifier.reply("command-output", message, `Guild ${guildId} is not connected to the bot.`);
             return;
         }
 
         try {
             const inviteUrl = await this.getInviteUrl(guild);
-            await message.reply(`Invite for ${guild.name} (${guild.id}):\n${inviteUrl}`);
+            await Notifier.reply("command-output", message, `Invite for ${guild.name} (${guild.id}):\n${inviteUrl}`);
         } catch (error) {
             const errorMessage = getErrorMessage(error);
             console.error(`Error running /join for guild ${guild.id}:`, error);
-            await message.reply(`Failed to get invite for ${guild.name} (${guild.id}): ${errorMessage}`);
+            await Notifier.reply("command-output", message, `Failed to get invite for ${guild.name} (${guild.id}): ${errorMessage}`);
         }
     }
 

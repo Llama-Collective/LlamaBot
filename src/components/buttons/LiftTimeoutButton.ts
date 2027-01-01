@@ -2,15 +2,18 @@ import { ButtonBuilder, ButtonInteraction, ButtonStyle, Snowflake } from "discor
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { isModerator, replyEphemeral } from "../../utils/Util.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class LiftTimeoutButton implements Button {
+    readonly customId = CustomIds.liftTimeoutButton;
+
     getID(): string {
-        return "lift-timeout-button";
+        return this.customId.id;
     }
 
     getBuilder(userId: Snowflake): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(`${this.getID()}|${userId}`)
+            .setCustomId(this.customId.write(userId))
             .setLabel('Un-timeout user')
             .setStyle(ButtonStyle.Secondary);
     }

@@ -1,36 +1,31 @@
 import { ButtonBuilder, ButtonInteraction, ButtonStyle, MessageFlags } from "discord.js";
+import { editReceipt } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { canEditSubmission, getAuthorsString, reclassifyAuthors, replyEphemeral } from "../../utils/Util.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { Author, AuthorType } from "../../submissions/Author.js";
 import { SetArchiveCategoryMenu } from "../menus/SetArchiveCategoryMenu.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class ConfirmAuthorsButton implements Button {
+    readonly customId = CustomIds.confirmAuthorsButton;
+
     getID(): string {
-        return "confirm-authors-button";
+        return this.customId.id;
     }
 
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setLabel('This is correct')
             .setStyle(ButtonStyle.Primary)
     }
 
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found');
-            return;
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         if (submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) !== null) {
             replyEphemeral(interaction, 'Authors have already been set for this submission.');
@@ -50,16 +45,16 @@ export class ConfirmAuthorsButton implements Button {
         }
 
         if (str.length) {
-            await interaction.reply({
+            await interaction.reply(editReceipt(guildHolder, {
                 content: `<@${interaction.user.id}> ${str.join(' and ')} to authors`,
                 flags: [MessageFlags.SuppressNotifications]
-            });
+            }));
             await submission.statusUpdated()
         } else {
-            await interaction.reply({
+            await interaction.reply(editReceipt(guildHolder, {
                 content: `<@${interaction.user.id}> set zero authors`,
                 flags: [MessageFlags.SuppressNotifications]
-            });
+            }));
         }
         // const blacklist = guildHolder.getConfigManager().getConfig(GuildConfigs.BLACKLISTED_USERS);
         // const blacklistedAuthors = blacklist.filter(entry => {

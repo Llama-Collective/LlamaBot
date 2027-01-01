@@ -1,24 +1,29 @@
+import { defaultIds } from "./PickerPages.js";
 import { ChannelSelectMenuBuilder, ChannelType, Snowflake, StringSelectMenuInteraction } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { isAdmin, replyEphemeral } from "../../utils/Util.js";
 import { GuildConfigs } from "../../config/GuildConfigs.js";
+import { CustomIds } from "../CustomIds.js";
+import { acknowledgeSilently } from "../../interaction/Reply.js";
 
 export class SetArchiveCategoriesMenu implements Menu {
+    readonly customId = CustomIds.setArchiveCategoriesMenu;
+
     getID(): string {
-        return "set-archive-categories";
+        return this.customId.id;
     }
 
     async getBuilder(guildHolder: GuildHolder, currentCategories: Snowflake[]): Promise<ChannelSelectMenuBuilder> {
         const channels = await guildHolder.getGuild().channels.fetch()
         const categoryChannels = channels.filter(channel => channel && channel.type === ChannelType.GuildCategory)
         return new ChannelSelectMenuBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setMinValues(0)
-            .setMaxValues(Math.min(categoryChannels.size, 25))
+            .setMaxValues(Math.max(1, Math.min(categoryChannels.size, 25)))
             .setPlaceholder('Select archive categories')
             .setChannelTypes(ChannelType.GuildCategory)
-            .setDefaultChannels(currentCategories)
+            .setDefaultChannels(defaultIds(currentCategories, id => categoryChannels.has(id)))
     }
     
     async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction): Promise<void> {
@@ -45,6 +50,8 @@ export class SetArchiveCategoriesMenu implements Menu {
 
         if (str.length) {
             interaction.reply(`<@${interaction.user.id}> ${str.join(' and ')} to archive categories`)
+        } else {
+            await acknowledgeSilently(interaction); // nothing changed, nothing to say
         }
 
     }

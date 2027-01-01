@@ -1,97 +1,87 @@
-import { Snowflake } from 'discord.js';
-import fs from 'fs/promises';
-import { safeWorkspacePath } from '../utils/SafePath.js';
+import { Snowflake } from "discord.js";
+import fs from "fs/promises";
+import { safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
+import { WorkQueue } from "../utils/WorkQueue.js";
 export type UserSubscriptions = Record<Snowflake, Snowflake[]>;
 
 export class UserSubscriptionManager {
+    private readonly changes = new WorkQueue();
     constructor(private filePath: string) {
         this.filePath = safeWorkspacePath(filePath);
     }
 
     async getSubscriptions(): Promise<UserSubscriptions> {
         try {
-            const data = await fs.readFile(this.filePath, 'utf-8');
+            const data = await fs.readFile(this.filePath, "utf-8");
             const parsed = JSON.parse(data);
+            if (
+                parsed === null ||
+                typeof parsed !== "object" ||
+                Array.isArray(parsed) ||
+                !Object.values(parsed).every((ids) => Array.isArray(ids) && ids.every((id) => typeof id === "string"))
+            ) {
+                throw new Error("Unreadable subscription list.");
+            }
             return parsed as UserSubscriptions;
-        } catch {
-            return {};
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+            throw error;
         }
     }
 
     async saveSubscriptions(subscriptions: UserSubscriptions): Promise<void> {
-        try {
-            await fs.writeFile(this.filePath, JSON.stringify(subscriptions, null, 2), 'utf-8');
-        } catch (err) {
-            console.error('Failed to save subscriptions:', err);
-        }
+        await writeFileAtomic(this.filePath, JSON.stringify(subscriptions, null, 2));
     }
 
     async getSubscribersForChannel(channelId: Snowflake): Promise<Snowflake[]> {
-        const subs = await this.getSubscriptions();
-        return subs[channelId] ?? [];
+        try {
+            return (await this.getSubscriptions())[channelId] ?? [];
+        } catch {
+            console.warn("Skipping subscriber mentions because the subscription list could not be read.");
+            return [];
+        }
     }
 
     async subscribeUserTo(userId: Snowflake, channelIds: Snowflake[]): Promise<number> {
-        const subs = await this.getSubscriptions();
-        let subscribedCount = 0;
-
-        for (const channelId of channelIds) {
-            if (!subs[channelId]) {
-                subs[channelId] = [];
-            }
-            if (!subs[channelId].includes(userId)) {
-                subs[channelId].push(userId);
-                subscribedCount++;
-            }
-        }
-        if (subscribedCount > 0) {
-            await this.saveSubscriptions(subs);
-        }
-        return subscribedCount;
+        return this.update(userId, channelIds, true);
     }
 
     async unsubscribeUserFrom(userId: Snowflake, channelIds: Snowflake[]): Promise<number> {
-        const subs = await this.getSubscriptions();
-        let unsubscribedCount = 0;
-
-        for (const channelId of channelIds) {
-            if (subs[channelId]) {
-                const before = subs[channelId].length;
-                subs[channelId] = subs[channelId].filter(id => id !== userId);
-                const after = subs[channelId].length;
-
-                if (before !== after) {
-                    unsubscribedCount++;
-                }
-
-                if (subs[channelId].length === 0) {
-                    delete subs[channelId];
-                }
-            }
-        }
-        if (unsubscribedCount > 0) {
-            await this.saveSubscriptions(subs);
-        }
-        return unsubscribedCount;
+        return this.update(userId, channelIds, false);
     }
 
     async unsubscribeUserFromAll(userId: Snowflake): Promise<number> {
+        return this.update(userId, null, false);
+    }
+
+    async channelsFor(userId: Snowflake): Promise<string[]> {
         const subs = await this.getSubscriptions();
-        let unsubscribedCount = 0;
+        return Object.keys(subs)
+            .filter((id) => subs[id].includes(userId))
+            .sort();
+    }
 
-        for (const channelId in subs) {
-            if (subs[channelId].includes(userId)) {
-                subs[channelId] = subs[channelId].filter(id => id !== userId);
-                unsubscribedCount++;
-
-                if (subs[channelId].length === 0) {
-                    delete subs[channelId];
-                }
+    /** All callers share one read/modify/write queue. Revalidate the preview inside that queue. */
+    async update(userId: Snowflake, channelIds: Snowflake[] | null, enabled: boolean, expected?: readonly string[]) {
+        return this.changes.run(async () => {
+            const subs = await this.getSubscriptions();
+            const ids = channelIds ?? Object.keys(subs);
+            if (expected) {
+                const current = ids.filter((id) => subs[id]?.includes(userId)).sort();
+                if (JSON.stringify(current) !== JSON.stringify(expected)) throw new Error("Subscriptions changed.");
             }
-        }
-        if (unsubscribedCount > 0) {
-            await this.saveSubscriptions(subs);
-        }
-        return unsubscribedCount;
+            let count = 0;
+            for (const id of new Set(ids)) {
+                const members = subs[id] ?? [];
+                if (members.includes(userId) === enabled) continue;
+                const next = enabled ? [...members, userId] : members.filter((member) => member !== userId);
+                if (next.length) subs[id] = next;
+                else delete subs[id];
+                count++;
+            }
+            if (count) await this.saveSubscriptions(subs);
+            return count;
+        });
     }
 }

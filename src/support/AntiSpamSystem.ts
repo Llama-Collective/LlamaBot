@@ -1,4 +1,5 @@
-import { ActionRowBuilder, Attachment, ButtonBuilder, ButtonInteraction, EmbedBuilder, GuildTextBasedChannel, Message, MessageFlags, Snowflake, TextBasedChannel } from "discord.js";
+import { color } from "../ui/Colors.js";
+import { ActionRowBuilder, Attachment, ButtonBuilder, ButtonInteraction, EmbedBuilder, Message, MessageFlags, Snowflake } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { NotABotButton } from "../components/buttons/NotABotButton.js";
@@ -6,6 +7,7 @@ import { BanUserButton } from "../components/buttons/BanUserButton.js";
 import { LiftTimeoutButton } from "../components/buttons/LiftTimeoutButton.js";
 import { AttachmentsState, UserData } from "./UserData.js";
 import { replyEphemeral, truncateStringWithEllipsis } from "../utils/Util.js";
+import { Notifier } from "../notify/Notifier.js";
 
  
 const RENEW_WINDOW_MS = 15 * 24 * 60 * 60 * 1000; // 15 days - if user sends a message after verifying butbefore expiry and within this window, renew their verification without requiring them to click the button again.
@@ -87,52 +89,14 @@ export class AntiSpamSystem {
         }
     }
 
-    private async deleteMessageWithRetry(message: Message, context: string): Promise<boolean> {
-        for (let attempt = 1; attempt <= 2; attempt++) {
-            try {
-                await message.delete();
-                return true;
-            } catch (error) {
-                if (attempt === 2) {
-                    console.error(`Failed to delete message ${message.id} (${context}) after retry:`, error);
-                }
-            }
-        }
-
-        return false;
-    }
-
-    private async deleteMessageByRefWithRetry(channel: TextBasedChannel, messageId: Snowflake, context: string): Promise<Message | null> {
-        const msg = await channel.messages.fetch(messageId).catch(() => null);
-        if (!msg) {
-            return null;
-        }
-
-        await this.deleteMessageWithRetry(msg, context);
-        return msg;
-    }
-
-    private async bulkDeleteWithFallback(channel: GuildTextBasedChannel, messageIds: Snowflake[], context: string): Promise<number> {
-        if (messageIds.length === 0) {
-            return 0;
-        }
-
-        try {
-            const deleted = await channel.bulkDelete(messageIds, true);
-            return deleted.size;
-        } catch (error) {
-            console.error(`Bulk delete failed in ${context}, retrying individually:`, error);
-        }
-
-        let deletedCount = 0;
-        for (const messageId of messageIds) {
-            const deletedMessage = await this.deleteMessageByRefWithRetry(channel, messageId, `${context} fallback`);
-            if (deletedMessage) {
-                deletedCount++;
-            }
-        }
-
-        return deletedCount;
+    /** Only the spam detector calls this, for its own prompts or the account it is processing. */
+    private async removeIfAllowed(message: Message, context: string, authorId = this.guildHolder.getBot().client.user?.id): Promise<boolean> {
+        if (!authorId || message.guildId !== this.guildHolder.getGuildId() || message.author.id !== authorId ||
+            message.id === message.channelId || message.pinned || message.hasThread || message.webhookId || message.system) return false;
+        return message.delete().then(() => true, () => {
+            console.warn("Skipped message removal in", context);
+            return false;
+        });
     }
 
     /**
@@ -181,7 +145,7 @@ export class AntiSpamSystem {
         }
 
         const embed = new EmbedBuilder()
-            .setColor(0xFFFF00)
+            .setColor(color.waiting)
             .setTitle(`Spam Check!`)
             .setDescription(description)
             .setFooter({ text: `You MUST click the button below or you will be timed out!` });
@@ -190,7 +154,7 @@ export class AntiSpamSystem {
             .addComponents(new NotABotButton().getBuilder(message.author.id));
 
         try {
-            const warningMsg = await message.reply({ embeds: [embed], components: [row as any] });
+            const warningMsg = await Notifier.reply('moderation', message, { embeds: [embed], components: [row as any] });
             pendingUser.messageRefs.add(this.getMessageRef(warningMsg));
             pendingUser.warningURL = warningMsg.url;
 
@@ -236,7 +200,7 @@ export class AntiSpamSystem {
                 const guild = this.guildHolder.getGuild();
                 const channel = await guild.channels.fetch(pendingUser.channelId).catch(() => null);
                 if (channel?.isSendable()) {
-                    const followUpMessage = await channel.send({
+                    const followUpMessage = await Notifier.send('moderation', channel, {
                         content: `⚠️ <@${userId}>, you still have not verified that you're not a bot. **You have 2 minutes remaining before you are timed out.** Click the button in the ${pendingUser.warningURL ? `[original warning message](${pendingUser.warningURL})` : 'previous message'} to verify now!`,
                     });
 
@@ -247,7 +211,7 @@ export class AntiSpamSystem {
                         currentPendingUser.messageRefs.add(this.getMessageRef(followUpMessage));
                         currentPendingUser.followUpMessageId = followUpMessage.id;
                     } else {
-                        await this.deleteMessageWithRetry(followUpMessage, 'spam check follow-up cleanup');
+                        await this.removeIfAllowed(followUpMessage, 'spam check follow-up cleanup');
                     }
                 }
             }
@@ -308,7 +272,7 @@ export class AntiSpamSystem {
         });
 
         if (interaction.user.id === userID) {
-            await this.deleteMessageWithRetry(interaction.message as Message, 'verification prompt cleanup');
+            await this.removeIfAllowed(interaction.message as Message, 'verification prompt cleanup');
         }
 
         if (pendingUser && pendingUser.followUpMessageId) {
@@ -317,7 +281,7 @@ export class AntiSpamSystem {
             if (channel?.isTextBased()) {
                 const followUpMsg = await channel.messages.fetch(pendingUser.followUpMessageId).catch(() => null);
                 if (followUpMsg) {
-                    await this.deleteMessageWithRetry(followUpMsg, 'verification follow-up cleanup');
+                    await this.removeIfAllowed(followUpMsg, 'verification follow-up cleanup');
                 }
             }
         }
@@ -374,7 +338,11 @@ export class AntiSpamSystem {
                 }
 
                 const msg = await channel.messages.fetch(messageId).catch(() => null);
-                if (!msg) {
+                if (!msg || msg.guildId !== this.guildHolder.getGuildId() || msg.channelId !== channelId || msg.id !== messageId) {
+                    continue;
+                }
+                if (msg.author.id !== userData.id) {
+                    await this.removeIfAllowed(msg, 'spam warning cleanup');
                     continue;
                 }
 
@@ -385,12 +353,12 @@ export class AntiSpamSystem {
                     };
 
                     const modChannel = this.guildHolder.getConfigManager().getConfig(GuildConfigs.MOD_LOG_CHANNEL_ID);
-                    if (modChannel && msg.forward) {
-                        await msg.forward(modChannel).catch(() => null);
+                    if (modChannel) {
+                        await Notifier.forward('moderation', msg, modChannel).catch(() => null);
                     }
                 }
 
-                await this.deleteMessageWithRetry(msg, 'spam timeout cleanup');
+                await this.removeIfAllowed(msg, 'spam timeout cleanup', userData.id);
             }
 
             userData.messagesToDeleteOnTimeout = [];
@@ -410,13 +378,13 @@ export class AntiSpamSystem {
                 ? `Tried to timeout <@${userData.id}> for multi-channel message spam, but I do not have permission to timeout them.`
                 : `Tried to timeout <@${userData.id}> for link/attachment spam, but I do not have permission to timeout them.`;
             const embed = new EmbedBuilder()
-                .setColor(0xFF0000)
+                .setColor(color.warning)
                 .setTitle(`Failed to Timeout!`)
                 .setDescription(failDescription);
 
             const modChannel = await guild.channels.fetch(this.guildHolder.getConfigManager().getConfig(GuildConfigs.MOD_LOG_CHANNEL_ID)).catch(() => null);
             if (modChannel && modChannel.isSendable()) {
-                await modChannel.send({ embeds: [embed], components: [actionRow as any], flags: [MessageFlags.SuppressNotifications] });
+                await Notifier.send('moderation', modChannel, { embeds: [embed], components: [actionRow as any], flags: [MessageFlags.SuppressNotifications] });
             }
             return;
         }
@@ -441,13 +409,13 @@ export class AntiSpamSystem {
             ? 'User Timed Out for Multi-Channel Spam!'
             : 'User Timed Out for Spam!';
         const embed = new EmbedBuilder()
-            .setColor(0xFF0000)
+            .setColor(color.warning)
             .setTitle(embedTitle)
-            .setDescription(text.join('\n'));
+            .setDescription(truncateStringWithEllipsis(text.join('\n'), 4096));
 
         const modChannel = await guild.channels.fetch(this.guildHolder.getConfigManager().getConfig(GuildConfigs.MOD_LOG_CHANNEL_ID)).catch(() => null);
         if (modChannel && modChannel.isSendable()) {
-            await modChannel.send({ embeds: [embed], components: [actionRow as any], flags: [MessageFlags.SuppressNotifications] });
+            await Notifier.send('moderation', modChannel, { embeds: [embed], components: [actionRow as any], flags: [MessageFlags.SuppressNotifications] });
         }
     }
 
@@ -494,7 +462,7 @@ export class AntiSpamSystem {
                 return false;
             }
 
-            await this.deleteMessageWithRetry(message, 'multichannel spam cleanup');
+            await this.removeIfAllowed(message, 'multichannel spam cleanup', message.author.id);
 
             if (pendingSpamUser.state === 'timing_out') {
                 return true;
@@ -539,7 +507,7 @@ export class AntiSpamSystem {
                 return false;
             }
 
-            await this.deleteMessageWithRetry(message, 'pending spam cleanup');
+            await this.removeIfAllowed(message, 'pending spam cleanup', message.author.id);
 
             if (pendingSpamUser.state === 'timing_out') {
                 return true;
@@ -570,7 +538,7 @@ export class AntiSpamSystem {
         if (userData.attachmentsAllowedState === AttachmentsState.WARNED) {
             const pendingUser = this.getOrCreatePendingSpamUser(message.author.id);
             pendingUser.messageRefs.add(this.getMessageRef(message));
-            await this.deleteMessageWithRetry(message, 'warned spam cleanup');
+            await this.removeIfAllowed(message, 'warned spam cleanup', userData.id);
             await this.timeoutUserForSpam(userData);
             return true;
         }
@@ -582,7 +550,8 @@ export class AntiSpamSystem {
 
     public async handleHoneypotMessage(message: Message): Promise<boolean> {
         const honeypotChannelId = this.guildHolder.getConfigManager().getConfig(GuildConfigs.HONEYPOT_CHANNEL_ID);
-        if (!honeypotChannelId || message.channel.id !== honeypotChannelId) {
+        if (!honeypotChannelId || message.channel.id !== honeypotChannelId || message.guildId !== this.guildHolder.getGuildId() ||
+            message.author.bot || message.webhookId || message.system) {
             return false;
         }
 
@@ -596,12 +565,12 @@ export class AntiSpamSystem {
         try {
             if (!member.manageable) {
                 const embed = new EmbedBuilder()
-                    .setColor(0xFF0000)
+                    .setColor(color.warning)
                     .setTitle(`Honeypot Triggered!`)
                     .setDescription(`Unfortunately, <@${message.author.id}> is immune to honeypot timeouts because I cannot manage their role.`)
                     .setFooter({ text: `This is a honeypot channel to catch spammers.` });
                 if (message.channel.isSendable()) {
-                    await message.channel.send({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+                    await Notifier.send('moderation', message.channel, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
                 }
                 return true;
             }
@@ -612,38 +581,37 @@ export class AntiSpamSystem {
             } catch (e: any) {
                 console.error(e);
                 const embed = new EmbedBuilder()
-                    .setColor(0xFF0000)
+                    .setColor(color.warning)
                     .setTitle(`Honeypot Triggered!`)
                     .setDescription(`Unfortunately, <@${message.author.id}> is immune to honeypot because I do not have permission to timeout them.`)
                     .setFooter({ text: `This is a honeypot channel to catch spammers.` });
                 if (message.channel.isSendable()) {
-                    await message.channel.send({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+                    await Notifier.send('moderation', message.channel, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
                 }
                 return true;
             }
 
-            await this.deleteMessageWithRetry(message, 'honeypot trigger');
-
-            let deletedMessages = 1;
-            await guild.channels.cache.reduce(async (acc, channel) => {
-                await acc;
-                if (channel.isTextBased() && !channel.isThread()) {
-                    const fetchedMessages = await channel.messages.fetch({ limit: 100 });
-                    const userMessages = fetchedMessages.filter(m => m.author.id === message.author.id && m.createdAt > new Date(Date.now() - 60 * 60 * 1000));
-                    const messagesToDelete = userMessages.map(m => m.id);
-                    if (messagesToDelete.length > 0) {
-                        deletedMessages += await this.bulkDeleteWithFallback(channel, messagesToDelete, `honeypot cleanup in channel ${channel.id}`);
+            let deletedMessages = Number(await this.removeIfAllowed(message, 'honeypot trigger', message.author.id));
+            // Only recent messages from the member who triggered the timeout.
+            if (deletedMessages) {
+                for (const channel of guild.channels.cache.values()) {
+                    if (!channel.isTextBased() || channel.isThread()) continue;
+                    const fetched = await channel.messages.fetch({ limit: 100, cache: false }).catch(() => null);
+                    if (!fetched) continue;
+                    for (const candidate of fetched.values()) {
+                        if (candidate.id !== message.id && candidate.createdTimestamp > Date.now() - 60 * 60_000 &&
+                            await this.removeIfAllowed(candidate, 'honeypot cleanup', message.author.id)) deletedMessages++;
                     }
                 }
-            }, Promise.resolve()).catch(console.error);
+            }
 
             const embed = new EmbedBuilder()
-                .setColor(0xFF0000)
+                .setColor(color.warning)
                 .setTitle(`Honeypot Triggered!`)
                 .setDescription(`Timed out <@${message.author.id}> for sending a message in the honeypot channel and deleted ${deletedMessages} of their messages in the past hour.`)
                 .setFooter({ text: `This is a honeypot channel to catch spammers.` });
             if (message.channel.isSendable()) {
-                await message.channel.send({ embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
+                await Notifier.send('moderation', message.channel, { embeds: [embed], flags: [MessageFlags.SuppressNotifications] });
             }
         } catch (e: any) {
             console.error(`Failed to timeout member ${message.author.id} in guild ${guild.name}:`, e);

@@ -19,4 +19,7 @@ export interface ContextMenuCommand {
      * Executes the command action.
      */
     execute(guildHolder: GuildHolder, interaction: ContextMenuCommandInteraction): Promise<void>;
+
+    /** Whether the guild gets the command at all (default: yes): a command behind a feature flag (decision 103). */
+    isAvailable?(guildHolder: GuildHolder): boolean;
 }

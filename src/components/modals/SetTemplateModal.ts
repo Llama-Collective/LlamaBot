@@ -1,3 +1,4 @@
+import { editableText } from "../../ui/DiscordLimits.js";
 import { LabelBuilder, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
@@ -5,21 +6,24 @@ import { isAdmin, replyEphemeral } from "../../utils/Util.js";
 import { markdownToSchema, schemaToMarkdownTemplate } from "../../utils/MarkdownUtils.js";
 import { TemplateEmbed } from "../../embed/TemplateEmbed.js";
 import { RepositoryConfigs } from "../../archive/RepositoryConfigs.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class SetTemplateModal implements Modal {
+    readonly customId = CustomIds.setTemplateModal;
+
     getID(): string {
-        return "set-template-modal";
+        return this.customId.id;
     }
 
     getBuilder(guildHolder: GuildHolder): ModalBuilder {
         const modal = new ModalBuilder()
-            .setCustomId(this.getID())
+            .setCustomId(this.customId.write())
             .setTitle('Set Post Template');
 
         const descriptionInput = new TextInputBuilder()
             .setCustomId('input')
             .setStyle(TextInputStyle.Paragraph)
-            .setValue(schemaToMarkdownTemplate(guildHolder.getSchema(), guildHolder.getSchemaStyles(), undefined, undefined, true))
+            .setValue(editableText(schemaToMarkdownTemplate(guildHolder.getSchema(), guildHolder.getSchemaStyles(), undefined, undefined, true), "The template"))
             .setRequired(true)
 
         const descriptionLabel = new LabelBuilder()

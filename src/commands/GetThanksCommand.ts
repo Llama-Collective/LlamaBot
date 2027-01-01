@@ -1,3 +1,4 @@
+import { editMessage } from "../ui/Outbound.js";
 import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextType, MessageFlags } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
@@ -57,7 +58,7 @@ export class GetThanksCommand implements Command {
             }
         }
 
-        await origMessage.edit({
+        await editMessage(origMessage, {
             content: truncateStringWithEllipsis(message, 2000),
         });
 

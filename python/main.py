@@ -31,6 +31,12 @@ import gc
 
 BASE_DIR = Path(__file__).resolve().parent
 
+# Request limits for /embed. The bot sends at most 1000 texts per request (the private fact base's batches) and
+# texts of a few KB (an archive post's markdown); the models read only their first 512 tokens. These limits are
+# twice and far above that, and stop one request from tying up the model and memory.
+MAX_EMBED_TEXTS = 2000
+MAX_EMBED_TEXT_CHARS = 200_000
+
 # ---------------------------------------------------------------------------
 # Concurrency guard – single global lock
 # ---------------------------------------------------------------------------
@@ -167,6 +173,12 @@ class EmbedResponse(BaseModel):
 
 @app.post("/embed", response_model=EmbedResponse, status_code=200)
 def embed(req: EmbedRequest, request: Request):
+    if len(req.texts) > MAX_EMBED_TEXTS:
+        raise HTTPException(status_code=413, detail=f"Too many texts: {len(req.texts)} (at most {MAX_EMBED_TEXTS} per request)")
+    for index, text in enumerate(req.texts):
+        if len(text) > MAX_EMBED_TEXT_CHARS:
+            raise HTTPException(status_code=413, detail=f"Text {index} is too long: {len(text)} characters (at most {MAX_EMBED_TEXT_CHARS})")
+
     with _MODEL_LOCK:
         # Ensure the appropriate model is initialised
         if req.model_type == "document":

@@ -1,6 +1,7 @@
 import { TemporaryCache } from "../archive/TemporaryCache.js";
 import fs from "fs/promises";
 import { safeWorkspacePath } from "../utils/SafePath.js";
+import { writeFileAtomic } from "../utils/AtomicFile.js";
 
 export class AliasManager {
 
@@ -35,7 +36,7 @@ export class AliasManager {
         for (const [alias, actual] of aliases.entries()) {
             obj[alias] = actual;
         }
-        await fs.writeFile(this.filePath, JSON.stringify(obj, null, 2), 'utf-8');
+        await writeFileAtomic(this.filePath, JSON.stringify(obj, null, 2));
     }
 
     public async setAlias(alias: string, actual: string): Promise<void> {

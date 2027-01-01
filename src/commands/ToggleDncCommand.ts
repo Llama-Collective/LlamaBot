@@ -2,6 +2,7 @@ import { SlashCommandBuilder, ChatInputCommandInteraction, InteractionContextTyp
 import { GuildHolder } from "../GuildHolder.js";
 import { Command } from "../interface/Command.js";
 import { replyEphemeral } from "../utils/Util.js";
+import { togglePreference } from "../preferences/Preferences.js";
 
 export class ToggleDncCommand implements Command {
     getID(): string {
@@ -21,15 +22,8 @@ export class ToggleDncCommand implements Command {
             return;
         }
 
-        const userData = await guildHolder.getUserManager().getOrCreateUserData(
-            interaction.user.id,
-            interaction.user.username,
-        );
-
-        userData.doNotContact = !userData.doNotContact;
-        await guildHolder.getUserManager().saveUserData(userData);
-
-        const status = userData.doNotContact ? 'disabled' : 'enabled';
+        const enabled=await togglePreference(guildHolder,interaction.user.id,interaction.user.username,"contact");
+        const status = enabled ? 'enabled' : 'disabled';
         await interaction.reply({
             content: `Automatic contact has been ${status}. Use this command again if you change your mind.`,
             flags: [MessageFlags.Ephemeral],

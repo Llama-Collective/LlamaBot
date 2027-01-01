@@ -1,29 +1,38 @@
+import { positionFields, positionUnavailable, selectedPosition } from "../../ui/ModalChoices.js";
+import { prepareReviewEdit } from "../../review/ReviewChange.js";
+import { editableText } from "../../ui/DiscordLimits.js";
+import { authorControl, authorIndex } from "../AuthorControls.js";
 import { LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
+import { postActivity } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
-import { areAuthorsSame, canEditSubmission, getAuthorKey, getAuthorName, getAuthorsString, getDiscordAuthorsFromIDs, reclassifyAuthors, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
+import { areAuthorsSame, canEditSubmission, getAuthorName, getAuthorsString, getDiscordAuthorsFromIDs, reclassifyAuthors, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
 import { AllAuthorPropertiesAccessor, Author, AuthorType } from "../../submissions/Author.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { SetAuthorsMenu } from "../menus/SetAuthorsMenu.js";
 import { SetArchiveCategoryMenu } from "../menus/SetArchiveCategoryMenu.js";
 import { EditAuthorsButton } from "../buttons/EditAuthorsButton.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class AuthorModal implements Modal {
+    readonly customId = CustomIds.authorModal;
+
     getID(): string {
-        return "author-modal";
+        return this.customId.id;
     }
 
-    getBuilder(authorNumber: number, author?: Author): ModalBuilder {
+    getBuilder(authorNumber: number, author?: Author, total = authorNumber): ModalBuilder {
         const modal = new ModalBuilder()
-            .setCustomId(this.getID() + '|' + (author ? getAuthorKey(author).substring(0, 50) : '')) // In case something goes wrong with the author name, we don't want it to exceed Discord's limits
-            .setTitle(truncateStringWithEllipsis(author ? `Edit Author: ${getAuthorName(author)}` : `Add Author`, 80))
+            .setCustomId(this.customId.write(author ? authorControl(author) : ''))
+            .setTitle(truncateStringWithEllipsis(author ? `Edit Author: ${getAuthorName(author)}` : `Add Author`, 45))
 
         const authorAllFields = author as (AllAuthorPropertiesAccessor | undefined);
         const userIDInput = new TextInputBuilder()
             .setCustomId('idInput')
             .setPlaceholder('Discord User ID is preferred')
             .setStyle(TextInputStyle.Short)
-            .setValue(author?.type === AuthorType.Unknown ? authorAllFields?.username || '' : authorAllFields?.id || '')
+            .setValue(editableText(author?.type === AuthorType.Unknown ? authorAllFields?.username || '' : authorAllFields?.id || '', "Author name"))
             .setRequired(true)
 
         const userIDLabel = new LabelBuilder()
@@ -35,7 +44,7 @@ export class AuthorModal implements Modal {
             .setCustomId('urlInput')
             .setPlaceholder('e.g. https://reddit.com/u/username')
             .setStyle(TextInputStyle.Short)
-            .setValue(author?.url || '')
+            .setValue(editableText(author?.url || '', "Author URL"))
             .setRequired(false)
 
         const urlLabel = new LabelBuilder()
@@ -46,7 +55,7 @@ export class AuthorModal implements Modal {
             .setCustomId('reasonInput')
             .setPlaceholder('e.g. "for emotional support"')
             .setStyle(TextInputStyle.Paragraph)
-            .setValue(author?.reason || '')
+            .setValue(editableText(author?.reason || '', "Credit note"))
             .setRequired(false)
 
         const reasonLabel = new LabelBuilder()
@@ -75,52 +84,24 @@ export class AuthorModal implements Modal {
             .setLabel('Display this author on the by line?')
             .setStringSelectMenuComponent(shouldDisplay);
 
-        const orderInput = new TextInputBuilder()
-            .setCustomId('orderInput')
-            .setPlaceholder('Lower numbers are displayed first.')
-            .setStyle(TextInputStyle.Short)
-            .setValue(authorNumber.toString())
-            .setRequired(true)
-
-        const orderLabel = new LabelBuilder()
-            .setLabel('Author ordinal:')
-            .setTextInputComponent(orderInput);
-
-
         modal.addLabelComponents(
             userIDLabel,
             urlLabel,
             reasonLabel,
             shouldDisplayLabel,
-            orderLabel
+            ...positionFields(authorNumber, total, "Position in credits")
         );
 
         return modal
     }
 
     async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, key: string): Promise<void> {
-        const submissionId = interaction.channelId
-        if (!submissionId) {
-            replyEphemeral(interaction, 'Submission ID not found')
-            return
-        }
-
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         const isFirstTime = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) === null;
-        let authors = submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) ?? await submission.getPotentialAuthorsFromMessageContent() ?? [];
-        const existingAuthorIndex = authors.findIndex(a => getAuthorKey(a).substring(0, 50) === key);
+        let authors = [...(submission.getConfigManager().getConfig(SubmissionConfigs.AUTHORS) ?? await submission.getPotentialAuthorsFromMessageContent() ?? [])];
+        const existingAuthorIndex = authorIndex(authors, key);
         const existingAuthor = existingAuthorIndex !== -1 ? authors[existingAuthorIndex] : null;
         if (key.length && !existingAuthor) {
             replyEphemeral(interaction, 'Author not found');
@@ -131,7 +112,8 @@ export class AuthorModal implements Modal {
         const reason = interaction.fields.getTextInputValue('reasonInput') || undefined;
         const shouldDisplay = interaction.fields.getStringSelectValues('shouldDisplay')[0] === 'yes';
         const url = interaction.fields.getTextInputValue('urlInput') || undefined;
-        const orderValue = parseInt(interaction.fields.getTextInputValue('orderInput')) || 0;
+        const position = selectedPosition(interaction.fields, authors.length + (existingAuthor ? 0 : 1));
+        if (!position) return void await replyEphemeral(interaction, positionUnavailable);
 
         if (!userId) {
             replyEphemeral(interaction, 'Please provide either a Discord User ID or a name.');
@@ -183,47 +165,23 @@ export class AuthorModal implements Modal {
             return;
         }
 
-        if (existingAuthor) {
-            newAuthor = {
-                ...existingAuthor,
-                ...newAuthor,
-            }
-
-            // remove old author from the list
-            authors.splice(existingAuthorIndex, 1);
-        }
-
-        // insert the new/edited author into the list based on the provided order
-        let newIndex: number;
-        if (orderValue <= 1) {
-            authors.unshift(newAuthor);
-            newIndex = 0;
-        } else if (orderValue > authors.length) {
-            authors.push(newAuthor);
-            newIndex = authors.length - 1;
-        } else {
-            authors.splice(orderValue - 1, 0, newAuthor);
-            newIndex = orderValue - 1;
-        }
+        if (existingAuthor) authors.splice(existingAuthorIndex, 1);
+        const newIndex = position - 1;
+        authors.splice(newIndex, 0, newAuthor);
 
         await interaction.deferUpdate();
 
         authors = await reclassifyAuthors(guildHolder, authors);
 
+        const save = prepareReviewEdit(submission, interaction.user.id, "Credits");
         submission.getConfigManager().setConfig(SubmissionConfigs.AUTHORS, authors);
+        await save();
 
         const channel = await submission.getSubmissionChannel();
         if (!channel) {
             replyEphemeral(interaction, 'Submission channel not found. Please try again later.');
             return;
         }
-        // channel.send({
-        //     content: `<@${interaction.user.id}> edited author: ${getAuthorsString([newAuthor])}${newAuthor.reason ? ` with reason: ${newAuthor.reason}` : ''}`,
-        //     flags: MessageFlags.SuppressNotifications
-        // });
-
-        // make changelog
-
         if (existingAuthor) {
             const changes = [];
             if (existingAuthorIndex !== newIndex) {
@@ -245,7 +203,7 @@ export class AuthorModal implements Modal {
                 changes.push(`Display on by line: ${existingAuthor.dontDisplay ? 'no' : 'yes'} -> ${newAuthor.dontDisplay ? 'no' : 'yes'}`);
             }
 
-            channel.send({
+            postActivity(guildHolder, interaction, channel, {
                 content: truncateStringWithEllipsis(`<@${interaction.user.id}> edited author: ${getAuthorsString([newAuthor])}\nChanges:\n${changes.join('\n')}`, 2000),
                 flags: MessageFlags.SuppressNotifications,
                 allowedMentions: { parse: [] },
@@ -255,9 +213,10 @@ export class AuthorModal implements Modal {
                 await new EditAuthorsButton().sendAuthorEditButtons(submission, interaction);
             }
         } else {
-            channel.send({
+            postActivity(guildHolder, interaction, channel, {
                 content: `<@${interaction.user.id}> added author: ${getAuthorsString([newAuthor])}${newAuthor.reason ? ` with reason: ${newAuthor.reason}` : ''}`,
                 flags: MessageFlags.SuppressNotifications,
+                allowedMentions: { parse: [] },
             });
             await SetAuthorsMenu.sendAuthorsMenuAndButton(submission, interaction, true);
         }

@@ -1,103 +1,88 @@
+import { positionFields, positionUnavailable, selectedPosition } from "../../ui/ModalChoices.js";
+import { advanceSelection, currentSelectionTask, selection, staleSelection } from "../menus/FileSelection.js";
+import { prepareReviewEdit } from "../../review/ReviewChange.js";
+import { editableText } from "../../ui/DiscordLimits.js";
+import { embedImageUrl } from "../../crea/PreviewImage.js";
+import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, Snowflake, TextInputBuilder, TextInputStyle } from "discord.js";
+import { postActivity } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { canEditSubmission, deepClone, escapeDiscordString, replyEphemeral, truncateFileName, truncateStringWithEllipsis } from "../../utils/Util.js";
-import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
-import { AttachmentAskDescriptionData, BaseAttachment } from "../../submissions/Attachment.js";
 import { SetDescriptionButton } from "../buttons/SetDescriptionButton.js";
 import { SkipDescriptionButton } from "../buttons/SkipDescriptionButton.js";
 import { SetAttachmentsMenu } from "../menus/SetAttachmentsMenu.js";
 import { SetImagesMenu } from "../menus/SetImagesMenu.js";
-import { changeAttachmentName, changeImageName, getAttachmentDescriptionForMenus, getFileExtension, getFileNameWithoutExtension, isAttachmentImage } from "../../utils/AttachmentUtils.js";
+import { getAttachmentDescriptionForMenus, editedFileName, getFileNameWithoutExtension, isAttachmentImage } from "../../utils/AttachmentUtils.js";
 import { EditInfoMultipleButton } from "../buttons/EditInfoMultipleButton.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds, type AttachmentInfoArgs } from "../CustomIds.js";
 
 export class AttachmentInfoModal implements Modal {
+    readonly customId = CustomIds.attachmentInfoModal;
+
     getID(): string {
-        return "att-info-mdl";
+        return this.customId.id;
     }
 
-    getBuilder(ordinal: number, attachmentName: string, attachmentDescription: string, isImage: boolean, id: Snowflake, taskID: string): ModalBuilder {
+    getBuilder(ordinal: number, attachmentName: string, attachmentDescription: string, isImage: boolean, id: Snowflake, taskID: string, total: number): ModalBuilder {
 
         const modal = new ModalBuilder()
-            .setCustomId(this.getID() + '|' + (isImage ? 'i' : 'a') + '|' + id + '|' + taskID)
+            .setCustomId(this.customId.write({ isImage, attachmentId: id, taskId: taskID }))
             .setTitle(truncateStringWithEllipsis(`Info for ${attachmentName}`, 45))
 
         const nameInput = new TextInputBuilder()
             .setCustomId('nameInput')
             .setPlaceholder('Attachment Name')
-            .setMaxLength(100)
-            .setValue(getFileNameWithoutExtension(attachmentName))
+            .setMaxLength(Math.min(4000, Math.max(100, getFileNameWithoutExtension(attachmentName).length)))
+            .setValue(editableText(getFileNameWithoutExtension(attachmentName), "The filename"))
             .setStyle(TextInputStyle.Short)
             .setRequired(true);
 
         const nameLabel = new LabelBuilder()
-            .setLabel('Attachment Name:')
+            .setLabel('Name')
             .setTextInputComponent(nameInput);
 
         const descriptionInput = new TextInputBuilder()
             .setCustomId('descriptionInput')
             .setPlaceholder('Optional description')
-            .setMaxLength(300)
-            .setValue(attachmentDescription)
+            .setMaxLength(Math.min(4000, Math.max(300, attachmentDescription.length)))
+            .setValue(editableText(attachmentDescription, "The description"))
             .setStyle(TextInputStyle.Paragraph)
             .setRequired(false);
 
         const descriptionLabel = new LabelBuilder()
-            .setLabel('Attachment Description:')
+            .setLabel('Description')
             .setTextInputComponent(descriptionInput);
-
-        const orderInput = new TextInputBuilder()
-            .setCustomId('orderInput')
-            .setPlaceholder('Lower numbers are displayed first.')
-            .setStyle(TextInputStyle.Short)
-            .setValue(ordinal.toString())
-            .setRequired(true)
-
-        const orderLabel = new LabelBuilder()
-            .setLabel('Ordinal:')
-            .setTextInputComponent(orderInput);
-
 
         modal.addLabelComponents(
             nameLabel,
             descriptionLabel,
-            orderLabel
+            ...positionFields(ordinal, total)
         );
 
         return modal
     }
 
-    async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, type: string, id: Snowflake, taskID: string): Promise<void> {
+    async execute(guildHolder: GuildHolder, interaction: ModalSubmitInteraction, { isImage, attachmentId: id, taskId: taskID }: AttachmentInfoArgs): Promise<void> {
 
-        const submissionId = interaction.channelId
-        if (!submissionId) {
-            replyEphemeral(interaction, 'Submission ID not found')
-            return
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(submissionId)
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found')
-            return
-        }
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return;
-        }
-
-        const isImage = type === 'i';
         const processing = isImage ? submission.imagesProcessing : submission.attachmentsProcessing;
         if (processing) {
             replyEphemeral(interaction, `${isImage ? 'Images' : 'Attachments'} are currently being processed. Please wait until they are done.`);
             return;
         }
 
-        const taskData = taskID.length > 0 ? await guildHolder.getBot().getTempDataStore().getEntry(taskID) : null;
-        const attachmentSetTaskData = taskData ? taskData.data as AttachmentAskDescriptionData : null;
-        const currentAttachments: BaseAttachment[] = submission.getConfigManager().getConfig(isImage ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS) || [];
+        const task = taskID ? currentSelectionTask(submission, isImage, taskID, id) : null;
+        if (taskID && !task) {
+            await replyEphemeral(interaction, staleSelection);
+            return;
+        }
+        const attachmentSetTaskData = task?.mode === "choose" ? task : null;
+        const selected = selection(submission, isImage) ?? [];
+        const currentAttachments = selected.map(file => ({...file}));
         const toSetAttachments = attachmentSetTaskData ? attachmentSetTaskData.toSet : currentAttachments;
         let foundAttachmentIndex: number = -1;
         let foundAttachment = null;
@@ -114,8 +99,8 @@ export class AttachmentInfoModal implements Modal {
 
         const name = interaction.fields.getTextInputValue('nameInput');
         const description = (interaction.fields.getTextInputValue('descriptionInput') || '').replace(/\n/g, ' ').trim();
-        const ordinal = parseInt(interaction.fields.getTextInputValue('orderInput')) || 0;
-        const ordinalClamped = Math.min(Math.max(1, ordinal), toSetAttachments.length + 1);
+        const ordinal = selectedPosition(interaction.fields, toSetAttachments.length);
+        if (!ordinal) return void await replyEphemeral(interaction, positionUnavailable);
         if (description.length > 300) {
             replyEphemeral(interaction, 'Description cannot exceed 300 characters!');
             return;
@@ -126,31 +111,36 @@ export class AttachmentInfoModal implements Modal {
             return;
         }
 
-        const oldFileNameWithoutExt = getFileNameWithoutExtension(foundAttachment.name);
-        const oldFileExtension = getFileExtension(foundAttachment.name);
+        const newName = editedFileName(foundAttachment.name, name);
+        const renamed = newName !== foundAttachment.name;
 
-        if (oldFileNameWithoutExt === name && foundAttachment.description === description && ordinalClamped === foundAttachmentIndex + 1) {
+        if (!renamed && (foundAttachment.description ?? "") === description && ordinal === foundAttachmentIndex + 1) {
             replyEphemeral(interaction, 'No changes were made to the attachment info.');
             return;
         }
 
+        if (!attachmentSetTaskData) {
+            if (interaction.isFromMessage()) await interaction.deferUpdate();
+            if (selected !== selection(submission, isImage) || (taskID && !currentSelectionTask(submission, isImage, taskID, id))) {
+                await replyEphemeral(interaction, staleSelection);
+                return;
+            }
+        }
+        const save = prepareReviewEdit(submission, interaction.user.id, isImage ? "Images" : "Files");
         const oldFile = deepClone(foundAttachment);
-        foundAttachment.name = oldFileExtension ? `${name}.${oldFileExtension}` : name;
+        foundAttachment.name = newName;
         foundAttachment.description = description;
 
         // update ordinal
-        if (ordinalClamped !== foundAttachmentIndex + 1) {
+        if (attachmentSetTaskData && ordinal !== foundAttachmentIndex + 1) {
             // move the attachment in the array
-            const arrayToModify = attachmentSetTaskData ? attachmentSetTaskData.toSet : currentAttachments;
+            const arrayToModify = attachmentSetTaskData.toSet;
             arrayToModify.splice(foundAttachmentIndex, 1);
-            arrayToModify.splice(ordinalClamped - 1, 0, foundAttachment);
+            arrayToModify.splice(ordinal - 1, 0, foundAttachment);
         }
 
         if (attachmentSetTaskData) {
-            // update the task data as well
-            if (attachmentSetTaskData.toAsk.includes(foundAttachment)) {
-                attachmentSetTaskData.toAsk.splice(attachmentSetTaskData.toAsk.indexOf(foundAttachment), 1);
-            }
+            attachmentSetTaskData.toAsk.shift();
 
             // are any left?
             if (attachmentSetTaskData.toAsk.length > 0) {
@@ -161,13 +151,13 @@ export class AttachmentInfoModal implements Modal {
                 const row = new ActionRowBuilder().addComponents(askButton, skipButton);
 
 
-                const embed = new EmbedBuilder();
+                const embed = new EmbedBuilder().setColor(color.sand);
 
                 embed.setTitle(truncateFileName(escapeDiscordString(nextAttachment.name), 256))
-                    .setDescription(getAttachmentDescriptionForMenus(nextAttachment) || 'No description');
+                    .setDescription(clip(getAttachmentDescriptionForMenus(nextAttachment) || 'No description',4096));
 
                 if (isAttachmentImage(nextAttachment)) {
-                    embed.setThumbnail(nextAttachment.url);
+                    embed.setThumbnail(embedImageUrl(nextAttachment.url) ?? null);
                 }
 
                 if (interaction.isFromMessage()) {
@@ -177,52 +167,44 @@ export class AttachmentInfoModal implements Modal {
                         components: [row as any],
                         embeds: [embed]
                     });
+                    advanceSelection(submission, taskID, id, attachmentSetTaskData);
                 }
             } else {
                 // all done, set attachments
                 await interaction.deferUpdate();
-                guildHolder.getBot().getTempDataStore().removeEntry(taskID);
+                if (!advanceSelection(submission, taskID, id, attachmentSetTaskData)) {
+                    await replyEphemeral(interaction, staleSelection);
+                    return;
+                }
                 if (isImage) {
                     await SetImagesMenu.setAndReply(submission, interaction, attachmentSetTaskData.toSet);
                 } else {
                     await SetAttachmentsMenu.setAttachmentsAndSetResponse(submission, attachmentSetTaskData.toSet, interaction);
                 }
             }
-        } else if (currentAttachments.includes(foundAttachment)) {
-            if (isImage) {
-                submission.getConfigManager().setConfig(SubmissionConfigs.IMAGES, currentAttachments);
-            } else {
-                submission.getConfigManager().setConfig(SubmissionConfigs.ATTACHMENTS, currentAttachments);
-            }
-
-            if (oldFileNameWithoutExt !== name) {
-                // rename the file on disk
-                if (isImage) {
-                    await changeImageName(submission.getProcessedImagesFolder(), oldFile, foundAttachment);
-                } else {
-                    await changeAttachmentName(submission.getAttachmentFolder(), oldFile, foundAttachment);
-                }
-            }
-
-            await submission.save();
+        } else {
+            await submission.editFileInfo(isImage, selected[foundAttachmentIndex], foundAttachment, ordinal - 1);
+            await save();
+            if (taskID) guildHolder.getBot().getTempDataStore().removeEntry(taskID);
+            await submission.statusUpdated();
 
             if (interaction.isFromMessage()) {
                 await (new EditInfoMultipleButton()).sendAttachmentEditButtons(submission, isImage, interaction);
             }
 
             const message = [`<@${interaction.user.id}> updated info for ${isImage ? 'image' : 'attachment'} **${escapeDiscordString(foundAttachment.name)}**:`];
-            if (oldFileNameWithoutExt !== name) {
+            if (renamed) {
                 message.push(`- Name changed: ${escapeDiscordString(oldFile.name)} → ${escapeDiscordString(foundAttachment.name)}`);
             }
             if (oldFile.description !== description) {
                 message.push(`- Description ${description.length > 0 ? `set to: ${description}` : 'removed'}`);
             }
-            if (ordinalClamped !== foundAttachmentIndex + 1) {
-                message.push(`- Moved from position ${foundAttachmentIndex + 1} to ${ordinalClamped}`);
+            if (ordinal !== foundAttachmentIndex + 1) {
+                message.push(`- Moved from position ${foundAttachmentIndex + 1} to ${ordinal}`);
             }
 
             if (interaction.channel && interaction.channel.isSendable()) {
-                await interaction.channel.send({
+                await postActivity(guildHolder, interaction, interaction.channel, {
                     content: truncateStringWithEllipsis(message.join('\n'), 2000),
                     flags: [MessageFlags.SuppressNotifications, MessageFlags.SuppressEmbeds],
                     allowedMentions: { parse: [] }

@@ -1,26 +1,29 @@
-import { StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
+import { choiceMenu, menuDestination, optionText } from "./PickerPages.js";
+import { ActionRowBuilder, StringSelectMenuBuilder, StringSelectMenuInteraction, StringSelectMenuOptionBuilder } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Menu } from "../../interface/Menu.js";
 import { isAdmin, replyEphemeral } from "../../utils/Util.js";
 import { GlobalTagModal } from "../modals/GlobalTagModal.js";
+import { CustomIds, type GlobalTagSelectArgs } from "../CustomIds.js";
 
 export class GlobalTagSelectMenu implements Menu {
+    readonly customId = CustomIds.globalTagSelectMenu;
+
     getID(): string {
-        return "global-tag-select";
+        return this.customId.id;
     }
 
-    async getBuilder(guildHolder: GuildHolder, action: 'edit' | 'remove', deleteTag: boolean = true): Promise<StringSelectMenuBuilder> {
+    async getBuilder(guildHolder: GuildHolder, action: 'edit' | 'remove', deleteTag: boolean = true, page = 0): Promise<StringSelectMenuBuilder> {
         guildHolder.beginGlobalTagQueue();
         const tags = guildHolder.getGlobalTagSnapshot();
-        const deleteSuffix = action === 'remove' ? `|${deleteTag ? 'delete' : 'keep'}` : '';
-        return new StringSelectMenuBuilder()
-            .setCustomId(`${this.getID()}|${action}${deleteSuffix}`)
+        const menu = new StringSelectMenuBuilder()
+            .setCustomId(this.customId.write({ action, deleteTag }))
             .setMinValues(1)
             .setMaxValues(1)
-            .setPlaceholder('Select a global tag')
-            .addOptions(tags.map(tag => {
+            .setPlaceholder('Select a global tag');
+        return choiceMenu(menu, tags, tag => {
                 const option = new StringSelectMenuOptionBuilder()
-                    .setLabel(tag.name)
+                    .setLabel(optionText(tag.name))
                     .setValue(tag.name);
 
                 if (tag.emoji) {
@@ -32,10 +35,10 @@ export class GlobalTagSelectMenu implements Menu {
                 }
 
                 return option;
-            }));
+        }, page);
     }
 
-    async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction, action: string, deleteMode?: string): Promise<void> {
+    async execute(guildHolder: GuildHolder, interaction: StringSelectMenuInteraction, { action, deleteTag }: GlobalTagSelectArgs): Promise<void> {
         if (!isAdmin(interaction)) {
             replyEphemeral(interaction, 'You do not have permission to manage global tags.');
             return;
@@ -43,6 +46,12 @@ export class GlobalTagSelectMenu implements Menu {
 
         guildHolder.beginGlobalTagQueue();
         const tagName = interaction.values[0];
+        const destination = menuDestination(tagName);
+        if (destination && (action === "edit" || action === "remove")) {
+            const menu = await this.getBuilder(guildHolder, action, deleteTag, destination.page);
+            await interaction.update({ components: [new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu)] });
+            return;
+        }
         const tags = guildHolder.getGlobalTagSnapshot();
         const tagIndex = tags.findIndex(tag => tag.name === tagName);
         if (tagIndex === -1) {
@@ -51,7 +60,6 @@ export class GlobalTagSelectMenu implements Menu {
         }
 
         if (action === 'remove') {
-            const deleteTag = deleteMode !== 'keep'; // default to deleting for legacy custom IDs
             const removedTag = tags[tagIndex];
             try {
                 guildHolder.queueGlobalTagRemove(removedTag.name, deleteTag);

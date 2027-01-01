@@ -1,35 +1,29 @@
 import { ButtonBuilder, ButtonInteraction, ButtonStyle } from "discord.js";
+import { editReceipt } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { canEditSubmission, replyEphemeral } from "../../utils/Util.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
+import { withSubmission } from "../../interaction/SubmissionGuard.js";
+import { CustomIds } from "../CustomIds.js";
 
 export class SkipAttachmentsButton implements Button {
+    readonly customId = CustomIds.skipAttachmentsButton;
+
     getID(): string {
-        return "skip-attachments-button";
+        return this.customId.id;
     }
 
     getBuilder(): ButtonBuilder {
         return new ButtonBuilder()
-            .setCustomId(this.getID())
-            .setLabel('Skip Attachments')
+            .setCustomId(this.customId.write())
+            .setLabel('No files')
             .setStyle(ButtonStyle.Danger);
     }
 
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(interaction.channelId);
-        if (!submission) {
-            replyEphemeral(interaction, 'Submission not found');
-            return;
-        }
-
-
-        if (
-            !canEditSubmission(interaction, submission)
-        ) {
-            replyEphemeral(interaction, 'You do not have permission to use this!')
-            return
-        }
+        const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
+        if (!submission) return;
 
         if (submission.attachmentsProcessing) {
             replyEphemeral(interaction, 'Attachments are currently being processed. Please wait until they are done.');
@@ -42,9 +36,9 @@ export class SkipAttachmentsButton implements Button {
             return;
         } else {
             submission.getConfigManager().setConfig(SubmissionConfigs.ATTACHMENTS, []);
-            await interaction.reply({
+            await interaction.reply(editReceipt(guildHolder, {
                 content: `<@${interaction.user.id}> skipped setting other attachments for this submission. You can still add attachments later.`,
-            });
+            }));
         }
 
         await submission.statusUpdated();
