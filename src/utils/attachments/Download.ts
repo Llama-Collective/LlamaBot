@@ -78,9 +78,8 @@ export async function refreshAttachments(
         return [];
     }
 
-    const attachmentObjects: { url: string }[] = attachmentURLs.map(url => ({ url }));
-    const expiringAttachments = attachmentObjects.filter(obj => {
-        const url = obj.url;
+    const refreshed = new Map<string, string>();
+    const expiringAttachments = [...new Set(attachmentURLs)].filter(url => {
         if (!url) return false; // No URL provided
 
         // Check if discord cdn (supports both cdn.discordapp.com and media.discordapp.net)
@@ -102,31 +101,26 @@ export async function refreshAttachments(
         try {
             const result = await bot.client.rest.post('/attachments/refresh-urls', {
                 body: {
-                    attachment_urls: expiringAttachments.map(a => a.url)
+                    attachment_urls: expiringAttachments
                 },
             }) as RefreshUrlsResponse;
             if (!result || !result.refreshed_urls || !Array.isArray(result.refreshed_urls)) {
                 throw new Error('Invalid response from attachment refresh API');
             }
 
-            result.refreshed_urls.forEach((data: { original: string, refreshed: string }) => {
-                if (!data.original || !data.refreshed) {
-                    console.warn(`Invalid data received for attachment refresh: ${JSON.stringify(data)}`);
-                    return;
+            for (const data of result.refreshed_urls) {
+                if (typeof data?.original !== "string" || typeof data.refreshed !== "string" || !data.refreshed) {
+                    console.warn("Invalid data received for attachment refresh.");
+                    continue;
                 }
-                const index = attachmentObjects.findIndex(obj => obj.url === data.original);
-                if (index !== -1) {
-                    attachmentObjects[index].url = data.refreshed;
-                } else {
-                    console.warn(`Original URL ${data.original} not found in attachment objects.`);
-                }
-            });
+                if (expiringAttachments.includes(data.original)) refreshed.set(data.original, data.refreshed);
+            }
         } catch (error: any) {
             console.error(`Failed to refresh attachment URLs: ${error.message}`);
             throw new Error(`Failed to refresh attachment URLs, try reuploading the files directly to the thread. Error: ${error.message}`);
         }
     }
-    return attachmentObjects.map(obj => obj.url);
+    return attachmentURLs.map(url => refreshed.get(url) ?? url);
 }
 
 /** Refresh only downloads that need the network. Finish every write before
