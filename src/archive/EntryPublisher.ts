@@ -1,7 +1,8 @@
+import { withOpenThread } from "../guild/ThreadArchive.js";
 import { MAX_APPLIED_TAGS, MAX_THREAD_NAME } from "../ui/DiscordLimits.js";
 import { retireOutput } from "../support/RemovalLimits.js";
 import fs from "fs/promises";
-import { ChannelType, ForumLayoutType, GuildTextBasedChannel, MessageFlags, Snowflake } from "discord.js";
+import { ChannelType, ForumLayoutType, GuildTextBasedChannel, MessageFlags, RESTJSONErrorCodes, Snowflake } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { ArchiveChannel, ArchiveEntryReference } from "./ArchiveChannel.js";
 import { ArchiveEntry, ArchiveEntryData, entryHistory, entryTimes } from "./ArchiveEntry.js";
@@ -20,7 +21,7 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { PublishCommitMessage } from "../submissions/Publish.js";
 import { analyzeAttachments, deduplicateAttachmentNames, getFileKey, splitFileName } from "../utils/AttachmentUtils.js";
 import { ReferenceType, tagReferencesInAcknowledgements, tagReferencesInSubmissionRecords } from "../utils/ReferenceUtils.js";
-import { deepClone, escapeString, generateCommitMessage, hasAttachmentNameChanged, mergeTwoArraysUnique, reclassifyAuthors, splitCode, truncateStringWithEllipsis } from "../utils/Util.js";
+import { deepClone, escapeString, generateCommitMessage, mergeTwoArraysUnique, reclassifyAuthors, splitCode, truncateStringWithEllipsis } from "../utils/Util.js";
 import { fileLeaf, managedDirectory, mediaPath, safeJoinPath } from "../utils/SafePath.js";
 import { copyManagedFile, writeFileAtomic } from "../utils/AtomicFile.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -34,6 +35,8 @@ export interface AddOrUpdateEntryOptions {
     forceAttachmentUpload?: boolean;
     /** Provided only for a publish from a submission. Maintenance rewrites reuse the entry's existing copies. */
     preparedFigures?: PreparedFigures | null;
+    /** The submission transaction retires its old upload once the replacement is committed. */
+    deferUploadRetirement?: boolean;
 }
 
 /** Puts files into the entry's folder before it is saved (a submission's images and attachments, or nothing). */
@@ -52,6 +55,43 @@ export function updateSubmissionFromEntryData(submission: Submission, entryData?
     const pastReservedCodes = submissionConfig.getConfig(SubmissionConfigs.RESERVED_CODES);
     const mergedCodes = mergeTwoArraysUnique(pastReservedCodes, history.codes);
     submissionConfig.setConfig(SubmissionConfigs.RESERVED_CODES, mergedCodes);
+}
+
+/** Only a confirmed deletion authorizes a replacement. A network or API failure must leave the post alone. */
+async function existingDiscordItem<T>(lookup: Promise<T | null>, missing: RESTJSONErrorCodes): Promise<T | null> {
+    try {
+        const item = await lookup;
+        if (!item) throw new Error("Discord could not confirm whether the previous post still exists.");
+        return item;
+    } catch (error) {
+        if ((error as { code?: number } | null)?.code === missing) return null;
+        throw error;
+    }
+}
+
+function sameUploads(previous: ArchiveEntryData, next: ArchiveEntryData): boolean {
+    // Order affects which files fit in the one upload message. Optimization can change bytes in place.
+    const files = previous.attachments.filter(file => file.canDownload);
+    const wanted = next.attachments.filter(file => file.canDownload);
+    return previous.code === next.code && files.length === wanted.length && files.every((file, i) => {
+        const other = wanted[i];
+        return file.id === other.id && file.name === other.name && file.hash === other.hash &&
+            file.size === other.size && file.description === other.description;
+    });
+}
+
+async function retirePreviousUpload(holder: GuildHolder, channel: GuildTextBasedChannel, update: EntryUpdate) {
+    const old = update.oldEntryData?.post?.uploadMessageId;
+    if (!old || old === update.newEntryData.post?.uploadMessageId) return;
+    try {
+        const message = await existingDiscordItem(channel.messages.fetch(old), RESTJSONErrorCodes.UnknownMessage);
+        if (!message) return;
+        const retire = () => retireOutput(holder, message, "This upload has been superseded.");
+        if (channel.isThread()) await withOpenThread(channel, retire);
+        else await retire();
+    } catch (error) {
+        console.warn("Could not retire the superseded archive upload:", error);
+    }
 }
 
 /** Publishes and republishes entries: their files in the repository and their post in the archive forum. */
@@ -153,7 +193,7 @@ export class EntryPublisher {
                 throw new Error("Submission draft not found");
             }
 
-            submissionChannel = await submission.getSubmissionChannel();
+            submissionChannel = await submission.getSubmissionChannel(true);
             if (!submissionChannel) {
                 throw new Error("Submission channel not found");
             }
@@ -234,6 +274,7 @@ export class EntryPublisher {
                 forceNew,
                 reprocessImages,
                 preparedFigures: figures,
+                deferUploadRetirement: true,
             }, async (entryData, imageFolder, attachmentFolder) => {
                 // remove all images and attachments that exist in the folder.
 
@@ -299,6 +340,7 @@ export class EntryPublisher {
             }
 
             await this.repo.commitAndPush(commitMessage);
+            await retirePreviousUpload(this.guildHolder, submissionChannel, result);
             const old = oldEntryData?.post, current = newEntryData.post;
             if (old?.threadId && current?.threadId && old.threadId !== current.threadId) {
                 const guild = this.guildHolder.getGuild();
@@ -418,7 +460,26 @@ export class EntryPublisher {
             }
         }
 
+        const existingData = existing?.entry.getData();
+        const previousPost = existingData?.post;
         let wasArchived = false;
+        if (previousPost && isSameChannel && !forceNew) {
+            newEntryData.post = deepClone(previousPost);
+        } else if (previousPost) {
+            // The replacement must be working and committed before we retire the old post.
+            newEntryData.post = { forumId: archiveChannelId, threadId: "", threadURL: "", continuingMessageIds: [], uploadMessageId: "" };
+            const old = await guildHolder.getGuild().channels.fetch(previousPost.threadId).catch(() => null);
+            wasArchived = !!old?.isThread() && !!old.archived;
+        }
+
+        // Verify known Discord destinations before moving or replacing any archive files.
+        const post = newEntryData.post;
+        let thread = post.threadId ? await existingDiscordItem(
+            archiveChannelDiscord.threads.fetch(post.threadId, { force: true }), RESTJSONErrorCodes.UnknownChannel) : null;
+        const canReuse = !forceAttachmentUpload && existingData && sameUploads(existingData, newEntryData);
+        let uploadMessage = canReuse && previousPost?.uploadMessageId ? await existingDiscordItem(
+            uploadChannel.messages.fetch(previousPost.uploadMessageId), RESTJSONErrorCodes.UnknownMessage) : null;
+
         if (existing) {
             const existingFolder = safeJoinPath(existing.channel.getFolderPath(), fileLeaf(existing.entryRef.path));
             await managedDirectory(existingFolder, false);
@@ -434,28 +495,6 @@ export class EntryPublisher {
                 await git.add(existing.channel.getDataPath());
 
             }
-            const post = existing.entry.getData().post;
-            if (post && isSameChannel && !forceNew) {
-                newEntryData.post = deepClone(post);
-            } else if (post) {
-                // The replacement must be working and committed before we retire the old post.
-                newEntryData.post = { forumId: archiveChannelId, threadId: "", threadURL: "", continuingMessageIds: [], uploadMessageId: "" };
-                const old = await guildHolder.getGuild().channels.fetch(post.threadId).catch(() => null);
-                wasArchived = !!old?.isThread() && !!old.archived;
-            }
-        }
-
-        if (existing) {
-            const existingData = existing.entry.getData();
-            if (forceAttachmentUpload || hasAttachmentNameChanged(existingData.attachments, newEntryData.attachments) || existingData.code !== newEntryData.code) {
-                newEntryData.post.uploadMessageId = '';
-            } else if (existingData.post) {
-                newEntryData.post.uploadMessageId = existingData.post.uploadMessageId;
-            } else {
-                newEntryData.post.uploadMessageId = '';
-            }
-        } else {
-            newEntryData.post.uploadMessageId = '';
         }
 
         await managedDirectory(entryFolderPath);
@@ -471,7 +510,7 @@ export class EntryPublisher {
             await reportStatus('Reanalyzing attachments');
             const previousNames = newEntryData.attachments.map(file => file.name);
             await analyzeAttachments(newEntryData.attachments, entryFolderPath);
-            if (newEntryData.attachments.some((file, i) => file.name !== previousNames[i])) newEntryData.post.uploadMessageId = '';
+            if (newEntryData.attachments.some((file, i) => file.name !== previousNames[i])) uploadMessage = null;
         }
 
         if (existing && isSameChannel) {
@@ -481,53 +520,15 @@ export class EntryPublisher {
             archiveChannel.getData().entries.push(entryRef);
         }
 
-        let thread;
-        if (newEntryData.post && newEntryData.post.threadId) {
-            thread = await archiveChannelDiscord.threads.fetch(newEntryData.post.threadId).catch(() => null);
-            // unarchive the thread if it exists
-            if (thread && thread.archived) {
-                await thread.setArchived(false);
-                wasArchived = true;
-            }
-        }
-
-        // First, upload attachments
         const entryPathPart = `${archiveChannelRef.path}/${entryRef.path}`;
-
         const attachmentUpload = await PostEmbed.createAttachmentUpload(entryFolderPath, newEntryData);
-
-        const hasUploadAttachments = attachmentUpload.files.length > 0;
-        let uploadMessage = null;
-        if (newEntryData.post && newEntryData.post.uploadMessageId && hasUploadAttachments) {
-            uploadMessage = await uploadChannel.messages.fetch(newEntryData.post.uploadMessageId).catch(() => null);
-        }
-
-        let uploadArchived = false;
-        if (!uploadMessage && hasUploadAttachments) {
+        if (!attachmentUpload.files.length) uploadMessage = null;
+        else if (!uploadMessage) {
             await reportStatus('Uploading attachments...');
-
-            if (uploadChannel.isThread() && uploadChannel.archived) {
-                uploadArchived = true;
-                await uploadChannel.setArchived(false);
-            }
-
-            uploadMessage = await Notifier.send('publish', uploadChannel, {
-                content: attachmentUpload.content,
-                files: attachmentUpload.files,
-            });
-            newEntryData.post.uploadMessageId = uploadMessage.id;
+            const send = () => Notifier.send('publish', uploadChannel, attachmentUpload);
+            uploadMessage = uploadChannel.isThread() ? await withOpenThread(uploadChannel, send) : await send();
         }
-
-        // Remove old attachment message
-        const postData = existing ? existing.entry.getData().post : null;
-        if (postData && postData.uploadMessageId && postData.uploadMessageId !== newEntryData.post.uploadMessageId) {
-            const oldUploadMessage = await uploadChannel.messages.fetch(postData.uploadMessageId).catch(() => null);
-            if (oldUploadMessage) {
-                await retireOutput(guildHolder, oldUploadMessage, "This upload has been superseded.").catch((e) => {
-                    console.error("Failed to delete old upload message:", e);
-                });
-            }
-        }
+        post.uploadMessageId = uploadMessage?.id ?? "";
 
         // get comments
         const commentsFile = getCommentsFilePath(entryFolderPath);
@@ -578,58 +579,46 @@ export class EntryPublisher {
                 appliedTags,
             })
             wasThreadCreated = true;
-        } else {
-            await thread.setAppliedTags(appliedTags);
+        } else if (thread.archived) {
+            await thread.setArchived(false);
+            wasArchived = true;
         }
 
-        // check if images changed
-        const existingData = existing ? existing.entry.getData() : null;
-        let imagesChanged = wasThreadCreated || reprocessImages;
+        try {
+            if (!wasThreadCreated) await thread.setAppliedTags(appliedTags);
+            const imagesChanged = wasThreadCreated || reprocessImages || (existingData && (
+                existingData.images.length !== newEntryData.images.length ||
+                existingData.images.some((image, index) => {
+                    const next = newEntryData.images[index];
+                    return getFileKey(image) !== getFileKey(next) || image.hash !== next.hash ||
+                        (image.alt ?? image.description) !== (next.alt ?? next.description);
+                })
+            ));
 
-        if (!imagesChanged && existingData) {
-            const existingImages = existingData.images.map(i => getFileKey(i) + "|" + (i.alt ?? i.description));
-            const newImages = newEntryData.images.map(i => getFileKey(i) + "|" + (i.alt ?? i.description));
-            if (existingImages.length !== newImages.length) {
-                imagesChanged = true;
-            } else {
-                for (let i = 0; i < existingImages.length; i++) {
-                    if (existingImages[i] !== newImages[i]) {
-                        imagesChanged = true;
-                        break;
-                    }
-                }
+            if (imagesChanged) {
+                await reportStatus('Setting thread images...');
+                await setThreadImages(this.guildHolder, this.folderPath, thread, newEntryData, entryPathPart, messageChunks[0], archiveChannelDiscord.defaultForumLayout === ForumLayoutType.GalleryView);
             }
-        }
 
-        if (imagesChanged) {
-            await reportStatus('Setting thread images...');
-            await setThreadImages(this.guildHolder, this.folderPath, thread, newEntryData, entryPathPart, messageChunks[0], archiveChannelDiscord.defaultForumLayout === ForumLayoutType.GalleryView);
-        }
+            newEntryData.post.threadId = thread.id;
+            newEntryData.post.threadURL = thread.url;
 
-        newEntryData.post.threadId = thread.id;
-        newEntryData.post.threadURL = thread.url;
+            const previous = entryHistory(existingData), current = entryHistory(newEntryData);
+            newEntryData.pastPostThreadIds = mergeTwoArraysUnique(previous.threads, current.threads);
+            newEntryData.reservedCodes = mergeTwoArraysUnique(previous.codes, current.codes);
 
-        const previous = entryHistory(existingData), current = entryHistory(newEntryData);
-        newEntryData.pastPostThreadIds = mergeTwoArraysUnique(previous.threads, current.threads);
-        newEntryData.reservedCodes = mergeTwoArraysUnique(previous.codes, current.codes);
+            if (postName !== thread.name) await thread.edit({name:postName});
 
-        if (postName !== thread.name) await thread.edit({name:postName});
+            newEntryData.post.continuingMessageIds = await writeThreadMessages(guildHolder, thread, messageChunks, newEntryData.post.continuingMessageIds || [], reportStatus);
 
-        newEntryData.post.continuingMessageIds = await writeThreadMessages(guildHolder, thread, messageChunks, newEntryData.post.continuingMessageIds || [], reportStatus);
-
-        if (wasThreadCreated) { // check if there are comments to post
-            await postCommentsToThread(this.guildHolder, thread, comments, entryFolderPath, reportStatus, async () => {
-                await writeFileAtomic(commentsFile, JSON.stringify(comments, null, 2));
-                await git.add(commentsFile);
-            });
-        }
-
-        if (wasArchived) {
-            await thread.setArchived(true, 'Thread was previously archived');
-        }
-
-        if (uploadArchived && uploadChannel.isThread()) {
-            await uploadChannel.setArchived(true, 'Upload thread was previously archived');
+            if (wasThreadCreated) { // check if there are comments to post
+                await postCommentsToThread(this.guildHolder, thread, comments, entryFolderPath, reportStatus, async () => {
+                    await writeFileAtomic(commentsFile, JSON.stringify(comments, null, 2));
+                    await git.add(commentsFile);
+                });
+            }
+        } finally {
+            if (wasArchived) await thread.setArchived(true, 'Thread was previously archived');
         }
 
         await reportStatus('Saving data in repository...');
@@ -669,10 +658,11 @@ export class EntryPublisher {
             });
         }
 
-        return {
-            oldEntryData: existing ? existing.entry.getData() : undefined,
-            newEntryData: entry.getData()
-        }
+        const result = { oldEntryData: existingData, newEntryData: entry.getData() };
+        // A submission publish retires the previous upload after its own commit. Maintenance
+        // callers stage many entries in one transaction and can now use the saved replacement.
+        if (!options.deferUploadRetirement) await retirePreviousUpload(guildHolder, uploadChannel, result);
+        return result;
     }
 
     /**

@@ -132,6 +132,12 @@ async function ownChunk(thread: ForumThreadChannel, id: string): Promise<Message
     return message && !message.webhookId && message.author.id === thread.client.user.id && message.id !== thread.id ? message : null;
 }
 
+async function postStarter(thread: ForumThreadChannel) {
+    const message = await thread.fetchStarterMessage();
+    if (!message || message.author.id !== thread.client.user.id || message.webhookId) throw new Error("Missing bot post.");
+    return message;
+}
+
 /** Replaces the starter message's images (and its text with the first chunk). */
 export async function setThreadImages(
     guildHolder: GuildHolder,
@@ -146,15 +152,13 @@ export async function setThreadImages(
 
     try {
         const files = await PostEmbed.createImageFiles(entryData, archiveFolderPath, temp_dir, entryPathPart, isGalleryView);
-        const initialMessage = await thread.fetchStarterMessage().catch(() => null);
-        if (initialMessage) {
-            await editMessage(initialMessage, {
-                content: firstChunk.content,
-                attachments: [],
-                files: files.files,
-                allowedMentions: { parse: [] }
-            });
-        }
+        const initialMessage = await postStarter(thread);
+        await editMessage(initialMessage, {
+            content: firstChunk.content,
+            attachments: [],
+            files: files.files,
+            allowedMentions: { parse: [] }
+        });
     } finally {
         await fs.rm(temp_dir, { recursive: true, force: true }).catch(() => { });
     }
@@ -168,10 +172,8 @@ export async function writeThreadMessages(
     existingContinuingMessageIds: string[],
     reportStatus: ReportStatus,
 ): Promise<string[]> {
-    const initial = await thread.fetchStarterMessage();
-    if (!initial || initial.author.id !== thread.client.user.id || initial.webhookId || !messageChunks.length) {
-        throw new Error("Missing bot post or archive content.");
-    }
+    const initial = await postStarter(thread);
+    if (!messageChunks.length) throw new Error("Missing archive content.");
     await reportStatus("Updating thread contents...");
     const existing: Message[] = [];
     for (const id of new Set(existingContinuingMessageIds)) {
