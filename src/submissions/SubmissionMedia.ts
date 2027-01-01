@@ -4,6 +4,9 @@ import { getAllAttachments } from "../utils/attachments/AttachmentSources.js";
 import { processImages } from "../utils/attachments/Images.js";
 import { safeJoinPath } from "../utils/SafePath.js";
 import type { Attachment, BaseAttachment } from "./Attachment.js";
+import type { Image } from "./Image.js";
+import type { Config } from "../config/ConfigManager.js";
+import { pruneMedia } from "../utils/attachments/MediaFiles.js";
 import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { getDiscordAuthorsFromIDs } from "../utils/AuthorLookup.js";
@@ -39,44 +42,62 @@ export class SubmissionMedia {
         });
     }
 
-    public async processImages() {
-        if (this.imagesProcessing) {
-            console.error('Images are already being processed');
-            return;
+    /** The autosave loop must only see finished selections. Process copies
+     * because analysis mutates paths, filenames and other cached metadata. */
+    private async select<T extends BaseAttachment>(
+        key: Config<T[] | null>, proposed: T[] | undefined, folder: string, prepare: (files: T[], previous: T[] | null) => Promise<void>,
+    ): Promise<T[]> {
+        if (this.submission.publishingInProgress) throw new Error("Wait for publication to finish before changing files.");
+        const config = this.submission.getConfigManager();
+        const previous = config.getConfig(key);
+        const wasSet = config.isConfigSet(key);
+        const files = structuredClone(proposed ?? previous ?? []);
+        await prepare(files, previous);
+        if (config.getConfig(key) !== previous) throw new Error("The selection changed. Open the picker again.");
+        config.setConfig(key, files);
+        try {
+            await this.submission.save(true);
+        } catch (error) {
+            if (config.getConfig(key) === files) {
+                if (wasSet) config.setConfig(key, previous);
+                else config.deleteConfig(key);
+            }
+            throw error;
         }
+        // The old files must remain usable until submission.json has been replaced.
+        await pruneMedia(folder, files).catch(error => console.warn("Could not clean up unused media:", error));
+        return files;
+    }
+
+    public async processImages(proposed?: Image[]): Promise<Image[]> {
+        if (this.imagesProcessing) throw new Error("Images are already being processed.");
         this.imagesProcessing = true;
         try {
-            const config = this.submission.getConfigManager();
-            const images = config.getConfig(SubmissionConfigs.IMAGES) || [];
-            const processedFolder = this.submission.getProcessedImagesFolder();
-            const downloadFolder = safeJoinPath(this.submission.getFolderPath(), 'downloaded_images');
-            await processImages(images, downloadFolder, processedFolder, this.submission.getGuildHolder().getBot());
-            config.setConfig(SubmissionConfigs.IMAGES, images);
+            const folder = this.submission.getProcessedImagesFolder();
+            const downloads = safeJoinPath(this.submission.getFolderPath(), "downloaded_images");
+            return await this.select(SubmissionConfigs.IMAGES, proposed, folder, async images => {
+                await processImages(images, downloads, folder, this.submission.getGuildHolder().getBot(), false);
+            });
+        } finally {
             this.imagesProcessing = false;
-        } catch (error: any) {
-            this.imagesProcessing = false;
-            console.error('Error processing images:', error.message);
-            throw error;
         }
     }
 
-    public async processAttachments() {
-        if (this.attachmentsProcessing) {
-            console.error('Attachments are already being processed');
-            return;
-        }
+    public async processAttachments(proposed?: Attachment[], onOptimize?: () => Promise<void>): Promise<Attachment[]> {
+        if (this.attachmentsProcessing) throw new Error("Attachments are already being processed.");
         this.attachmentsProcessing = true;
         try {
-            const config = this.submission.getConfigManager();
-            const attachments = config.getConfig(SubmissionConfigs.ATTACHMENTS) || [];
-            const attachmentsFolder = this.submission.getAttachmentFolder();
-            await processAttachments(attachments, attachmentsFolder, this.submission.getGuildHolder().getBot());
-            config.setConfig(SubmissionConfigs.ATTACHMENTS, attachments);
+            const folder = this.submission.getAttachmentFolder();
+            return await this.select(SubmissionConfigs.ATTACHMENTS, proposed, folder, async (files, previous) => {
+                const retained = new Set(previous?.flatMap(file => file.path ? [file.path] : []));
+                await processAttachments(files, folder, this.submission.getGuildHolder().getBot(), false, retained);
+                if (proposed && files.some(canOptimizeWorld)) {
+                    await onOptimize?.();
+                    await optimizeAttachments(files, folder, this.submission.getTempFolder(), async () => {});
+                }
+            });
+        } finally {
             this.attachmentsProcessing = false;
-        } catch (error: any) {
-            this.attachmentsProcessing = false;
-            console.error('Error processing attachments:', error.message);
-            throw error;
         }
     }
 

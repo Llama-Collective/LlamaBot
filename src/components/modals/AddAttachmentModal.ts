@@ -137,7 +137,7 @@ export class AddAttachmentModal implements Modal {
             textAttachments[0].description = description;
         }
 
-        const attachmentObj: Attachment = !uploadedAttachment ? textAttachments[0] : {
+        let attachmentObj: Attachment = !uploadedAttachment ? textAttachments[0] : {
             id: uploadedAttachment.id,
             name: uploadedAttachment.name,
             size: uploadedAttachment.size,
@@ -203,39 +203,9 @@ export class AddAttachmentModal implements Modal {
         const ordinalClamped = Math.min(Math.max(1, ordinal), currentAttachments.length + 1);
         currentAttachments.splice(ordinalClamped - 1, 0, attachmentObj);
 
-
-        submission.getConfigManager().setConfig(SubmissionConfigs.ATTACHMENTS, currentAttachments);
-
-        try {
-            await submission.processAttachments()
-        } catch (error: any) {
-            console.error('Error processing attachments:', error)
-            await interaction.editReply({
-                content: 'Failed to process attachments: ' + error.message,
-                flags: MessageFlags.SuppressEmbeds
-            });
-            return;
-        }
-
-         if (submission.shouldOptimizeAttachments()) {
-            await interaction.editReply({
-                content: 'Optimizing WDLs, this may take a while...',
-                embeds: [],
-                components: [],
-                files: [],
-            }).catch(() => { });
-            try {
-                await submission.optimizeAttachments()
-            } catch (error: any) {
-                console.error('Error optimizing attachments:', error)
-                await interaction.editReply({
-                    content: 'Failed to optimize attachments: ' + error.message,
-                    flags: MessageFlags.SuppressEmbeds
-                });
-                return;
-            }
-        }
-
+        const processed = await SetAttachmentsMenu.processSelection(submission, currentAttachments, interaction);
+        if (!processed) return;
+        attachmentObj = processed[ordinalClamped - 1];
         await save();
 
         await SetAttachmentsMenu.sendAttachmentsMenuAndButton(submission, interaction, true);

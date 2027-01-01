@@ -7,6 +7,7 @@ import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { AuthorType } from "../submissions/Author.js";
 import type { Submission } from "../submissions/Submission.js";
+import type { Attachment } from "../submissions/Attachment.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
 import { splitCustomId } from "../components/CustomIds.js";
 import { CandidateIds } from "./CandidateIds.js";
@@ -62,8 +63,10 @@ function fixture() {
         getSubmissionChannel: async () => thread,
         statusUpdated: refresh,
         save: async () => {},
-        processAttachments: async () => {},
-        shouldOptimizeAttachments: () => false,
+        processAttachments: async (files: Attachment[]) => {
+            cfg.setConfig(C.ATTACHMENTS, files);
+            return files;
+        },
         checkReview: async () => {},
         getRevisionsManager: () => ({ getCurrentRevision: () => null }),
     } as unknown as Submission;

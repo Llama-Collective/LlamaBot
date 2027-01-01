@@ -8,8 +8,9 @@ import { managedDirectory, managedFile, mediaPath, privateDirectory, safeJoinPat
 import { formatSize } from '../StringUtils.js'
 import { optimizeWorldsInZip } from '../WDLUtils.js'
 import { analyzeAttachments, checkedUploadName } from './AttachmentAnalysis.js'
-import { downloadToFile, DownloadTooLargeError, refreshAttachments } from './Download.js'
+import { downloadBatch, downloadToFile, DownloadTooLargeError } from './Download.js'
 import { getFileKey, sessionFileName } from './FileNames.js'
+import { pruneMedia } from './MediaFiles.js'
 import { canOptimizeWorld, isAttachmentZip } from './AttachmentKinds.js'
 
 /** A submission's attachment files: downloading and analyzing them, renaming them, and optimizing world downloads. */
@@ -65,66 +66,47 @@ export async function changeAttachmentName(attachments_folder: string, oldAttach
     }
 }
 
-export async function processAttachments(attachments: Attachment[], attachments_folder: string, bot: Bot, remove_old: boolean = true): Promise<Attachment[]> {
+export async function processAttachments(
+    attachments: Attachment[], attachments_folder: string, bot: Bot, removeOld = true, retained?: ReadonlySet<string>,
+): Promise<Attachment[]> {
     await managedDirectory(attachments_folder);
+    const missing: Attachment[] = [];
     for (const file of attachments) {
-        if (file.path && file.canDownload) await managedFile(mediaPath(attachments_folder, file.path));
-    }
-
-    // Discord still reports the original .zip on a later fetch. Reuse the identified file with this same upload id.
-    for (const attachment of attachments) {
-        if (!attachment.canDownload || attachment.path || !isAttachmentZip(attachment)) continue;
-        const normalized = getFileKey({ ...attachment, name: sessionFileName(attachment.name) });
-        if (normalized !== getFileKey(attachment) && await managedFile(mediaPath(attachments_folder, normalized))) {
-            attachment.path = normalized;
-        }
-    }
-    // Remove attachments that are already processed but not in the current list
-    if (remove_old) {
-        const existingFiles = (await fs.readdir(attachments_folder, { withFileTypes: true }))
-            .filter(item => item.isFile() && !item.name.startsWith('.')).map(item => item.name);
-        await Promise.all(existingFiles.map(async file => {
-            // check if the file is in the attachments list
-            const fileKey = file.toLowerCase();
-            if (!attachments.some(attachment => getFileKey(attachment) === fileKey || attachment.path?.toLowerCase() === fileKey)) {
-                const filePath = safeJoinPath(attachments_folder, file);
-                try {
-                    await fs.unlink(filePath);
-                } catch (err) {
-                    console.error(`Failed to remove file ${filePath}:`, err);
-                }
+        if (!file.canDownload) continue;
+        if (file.path && await managedFile(mediaPath(attachments_folder, file.path))) continue;
+        const key = getFileKey(file);
+        // Discord may still use the original .zip name after a session was identified.
+        if (isAttachmentZip(file)) {
+            const normalized = getFileKey({ ...file, name: sessionFileName(file.name) });
+            if (normalized !== key && await managedFile(mediaPath(attachments_folder, normalized))) {
+                file.path = normalized;
+                continue;
             }
-        }));
+        }
+        if (await managedFile(mediaPath(attachments_folder, key))) file.path = key;
+        else missing.push(file);
     }
 
-    const attachmentURLs = attachments.map(a => a.url);
-    const attachmentURLsRefreshed = await refreshAttachments(attachmentURLs, bot);
-
-    // Process each attachment
-    await Promise.all(attachments.map(async (attachment, index) => {
-        const key = getFileKey(attachment);
-        if (attachment.canDownload && !attachment.path) {
-            const attachmentPath = mediaPath(attachments_folder, key);
-
-            // If the attachment already exists, skip download
-            if (!await managedFile(attachmentPath)) {
-                try {
-                    attachment.hash = await downloadToFile(attachmentURLsRefreshed[index], attachmentPath, attachment.size || undefined);
-                } catch (error) {
-                    if (error instanceof DownloadTooLargeError) {
-                        throw new Error(`Attachment ${attachment.name} is larger than the ${formatSize(error.maxBytes)} download limit.`);
-                    }
-                    throw new Error(`Failed to download attachment ${attachment.name} at ${attachmentURLsRefreshed[index]}, try reuploading the file directly to the thread.`);
-                }
+    await downloadBatch(missing, bot, async (file, url) => {
+        const key = getFileKey(file);
+        try {
+            file.hash = await downloadToFile(url, mediaPath(attachments_folder, key), file.unoptimizedSize || file.size || undefined);
+        } catch (error) {
+            if (error instanceof DownloadTooLargeError) {
+                throw new Error(`Attachment ${file.name} is larger than the ${formatSize(error.maxBytes)} download limit.`);
             }
-            // A cached file (for example when the picker is opened a second time) also needs analysis.
-            attachment.path = key;
+            throw new Error(`Failed to download attachment ${file.name}, try reuploading the file directly to the thread.`);
         }
-    }));
+        file.path = key;
+        if (file.unoptimizedSize) {
+            file.size = file.unoptimizedSize;
+            delete file.unoptimizedSize;
+        }
+        if (file.wdl) delete file.wdl.optimized;
+    });
 
-    // Analyze attachments
-    await analyzeAttachments(attachments, attachments_folder);
-
+    await analyzeAttachments(attachments, attachments_folder, retained);
+    if (removeOld) await pruneMedia(attachments_folder, attachments);
     return attachments;
 }
 

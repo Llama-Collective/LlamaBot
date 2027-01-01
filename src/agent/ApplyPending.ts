@@ -2,9 +2,7 @@ import { prepareReviewEdit } from "../review/ReviewChange.js";
 import { ChannelType, type ForumChannel, type GuildForumTag, type Interaction, type Snowflake } from "discord.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { canEditSubmission, canSetPrivilegedTags } from "../permissions/Permissions.js";
-import type { Attachment, BaseAttachment } from "../submissions/Attachment.js";
 import type { Author } from "../submissions/Author.js";
-import type { Image } from "../submissions/Image.js";
 import { RevisionType } from "../submissions/Revision.js";
 import { DraftChanged } from "../submissions/RevisionManager.js";
 import { saveDraft, type NewRevision } from "../submissions/RevisionPosting.js";
@@ -80,28 +78,23 @@ async function applyChecklist(interaction: Interaction, submission: Submission, 
     }
     if (change.imageIds || change.attachmentIds) {
         submission.clearAttachmentsCache();
-        const found = await submission.getAttachments().catch(() => [] as BaseAttachment[]);
-        const pick = <T extends BaseAttachment>(ids: readonly string[], current: readonly T[]): T[] =>
-            ids.map(id => current.find(file => file.id === id) ?? found.find(file => file.id === id) as T | undefined).filter((file): file is T => !!file);
-        if (change.imageIds) {
-            const images = pick<Image>(change.imageIds, config.getConfig(SubmissionConfigs.IMAGES) ?? []);
-            config.setConfig(SubmissionConfigs.IMAGES, images);
-            try {
-                await submission.processImages();
-                done.push("images");
-            } catch (error) {
-                problems.push(`Images could not be processed: ${error instanceof Error ? error.message : error}`);
+        const found = await submission.getAttachments().catch(() => null);
+        if (!found) problems.push("Could not read the uploads. Try again in the picker.");
+        for (const [kind, ids] of [["images", change.imageIds], ["attachments", change.attachmentIds]] as const) {
+            if (!found || !ids?.length) continue;
+            const key = kind === "images" ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS;
+            if (config.getConfig(key) !== null) continue;
+            const files = ids.map(id => found.find(file => file.id === id)).filter(file => !!file);
+            if (files.length !== ids.length) {
+                problems.push(`Some suggested ${kind} are no longer available. Choose them in the picker.`);
+                continue;
             }
-        }
-        if (change.attachmentIds) {
-            const attachments = pick<Attachment>(change.attachmentIds, config.getConfig(SubmissionConfigs.ATTACHMENTS) ?? []);
-            config.setConfig(SubmissionConfigs.ATTACHMENTS, attachments);
             try {
-                await submission.processAttachments();
-                if (submission.shouldOptimizeAttachments()) await submission.optimizeAttachments();
-                done.push("attachments");
+                if (kind === "images") await submission.processImages(files);
+                else await submission.processAttachments(files);
+                done.push(kind);
             } catch (error) {
-                problems.push(`Attachments could not be processed: ${error instanceof Error ? error.message : error}`);
+                problems.push(`Could not process ${kind}: ${error instanceof Error ? error.message : error}`);
             }
         }
     }

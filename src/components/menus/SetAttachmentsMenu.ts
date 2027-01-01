@@ -133,6 +133,22 @@ export class SetAttachmentsMenu implements Menu {
         }
     }
 
+    public static async processSelection(submission: Submission, files: Attachment[],
+        interaction: StringSelectMenuInteraction | ModalSubmitInteraction | ButtonInteraction) {
+        try {
+            return await submission.processAttachments(files, async () => {
+                await interaction.editReply({ content: "Optimizing WDLs, this may take a while..." }).catch(() => {});
+            });
+        } catch (error) {
+            console.error("Error processing attachments:", error);
+            await interaction.editReply({
+                content: "Failed to process attachments: " + (error instanceof Error ? error.message : String(error)),
+                flags: MessageFlags.SuppressEmbeds,
+            });
+            return null;
+        }
+    }
+
     public static async setAttachmentsAndSetResponse(submission: Submission, newAttachments: Attachment[], interaction: StringSelectMenuInteraction | ModalSubmitInteraction | ButtonInteraction): Promise<void> {
         await interaction.editReply({
             content: 'Processing attachments...',
@@ -142,39 +158,8 @@ export class SetAttachmentsMenu implements Menu {
         }).catch(() => { });
 
         const save = prepareReviewEdit(submission, interaction.user.id, "Files");
-        submission.getConfigManager().setConfig(SubmissionConfigs.ATTACHMENTS, newAttachments);
-        try {
-            await submission.processAttachments()
-        } catch (error: any) {
-            console.error('Error processing attachments:', error)
-            await interaction.editReply({
-                content: 'Failed to process attachments: ' + error.message,
-                flags: MessageFlags.SuppressEmbeds
-            });
-            return;
-        }
-
-        if (submission.shouldOptimizeAttachments()) {
-            await interaction.editReply({
-                content: 'Optimizing WDLs, this may take a while...',
-                embeds: [],
-                components: [],
-                files: [],
-            }).catch(() => { });
-            try {
-                await submission.optimizeAttachments()
-            } catch (error: any) {
-                console.error('Error optimizing attachments:', error)
-                await interaction.editReply({
-                    content: 'Failed to optimize attachments: ' + error.message,
-                    flags: MessageFlags.SuppressEmbeds
-                });
-                return;
-            }
-        }
-
-        const newAttachmentsProcessed = submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? [];
-
+        const newAttachmentsProcessed = await this.processSelection(submission, newAttachments, interaction);
+        if (!newAttachmentsProcessed) return;
         await save();
 
         const rows: ActionRowBuilder<any>[] = [];

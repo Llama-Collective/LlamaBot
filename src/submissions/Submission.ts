@@ -5,6 +5,7 @@ import { GuildHolder } from "../GuildHolder.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { Attachment, BaseAttachment } from "./Attachment.js";
+import type { Image } from "./Image.js";
 import { RevisionManager } from "./RevisionManager.js";
 import { DiscordAuthor } from "./Author.js";
 import { PublishCommitMessage } from "./Publish.js";
@@ -169,12 +170,12 @@ export class Submission {
         return this.media.attachmentsProcessing;
     }
 
-    public processImages(): Promise<void> {
-        return this.media.processImages();
+    public processImages(proposed?: Image[]): Promise<Image[]> {
+        return this.media.processImages(proposed);
     }
 
-    public processAttachments(): Promise<void> {
-        return this.media.processAttachments();
+    public processAttachments(proposed?: Attachment[], onOptimize?: () => Promise<void>): Promise<Attachment[]> {
+        return this.media.processAttachments(proposed, onOptimize);
     }
 
     public shouldOptimizeAttachments(): boolean {

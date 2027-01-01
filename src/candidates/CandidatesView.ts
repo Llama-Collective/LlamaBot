@@ -235,37 +235,24 @@ export async function adoptCandidate(interaction: CandidateInteraction, submissi
     }
 
     const save = prepareReviewEdit(submission, interaction.user.id, images ? "Images" : "Files");
-    const failure = await setFiles(submission, images, result.list).catch((error: unknown) => error instanceof Error ? error.message : String(error));
-    if (failure) {
-        // Processing deleted the replaced file from disk; it is downloaded again with the list put back.
-        const restored = before.map(existing => existing.id === result.replaced?.id ? { ...existing, path: undefined, hash: undefined } : existing);
-        await setFiles(submission, images, restored).catch(error => console.error("Failed to restore the post's files:", error));
-        await submission.save();
+    let chosen: Attachment;
+    try {
+        const processed = images ? await submission.processImages(result.list) : await submission.processAttachments(result.list);
+        chosen = processed.find(item => item.id === file.id)!;
+    } catch (error) {
+        const failure = error instanceof Error ? error.message : String(error);
         await redraw(interaction, submission, where, `Could not use ${escapeDiscordString(candidate.name)}: ${failure}`);
         return;
     }
 
-    const confirmed = isAttachmentZip(file) ? { ...candidate, name: file.name, kind: postFileKind(file), summary: zipSummary(file) } : candidate;
+    const confirmed = isAttachmentZip(chosen) ? { ...candidate, name: chosen.name, kind: postFileKind(chosen), summary: zipSummary(chosen) } : candidate;
     await saveCandidate(submission, decided(confirmed, "adopted", interaction.user.id, Date.now(), result.replaced?.name), save);
     await submission.statusUpdated().catch(error => console.error("Failed to redraw the panel:", error));
     submission.checkReview().catch(error => console.error("Failed to check the submission's review:", error));
     const done = result.replaced
-        ? `Replaced ${escapeDiscordString(result.replaced.name)} with ${escapeDiscordString(file.name)}.`
-        : `Added ${escapeDiscordString(file.name)} to the post.`;
+        ? `Replaced ${escapeDiscordString(result.replaced.name)} with ${escapeDiscordString(chosen.name)}.`
+        : `Added ${escapeDiscordString(chosen.name)} to the post.`;
     await redraw(interaction, submission, where, done);
-}
-
-/** Sets the post's images or attachments and processes them as the pickers do (worlds are optimized too). */
-async function setFiles(submission: Submission, images: boolean, list: (Attachment | Image)[]): Promise<void> {
-    const config = submission.getConfigManager();
-    if (images) {
-        config.setConfig(SubmissionConfigs.IMAGES, list as Image[]);
-        await submission.processImages();
-        return;
-    }
-    config.setConfig(SubmissionConfigs.ATTACHMENTS, list as Attachment[]);
-    await submission.processAttachments();
-    if (submission.shouldOptimizeAttachments()) await submission.optimizeAttachments();
 }
 
 /** Add: the candidate beside the post's files. */

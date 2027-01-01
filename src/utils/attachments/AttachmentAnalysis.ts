@@ -6,6 +6,7 @@ import sharp from 'sharp'
 import type { Attachment } from '../../submissions/Attachment.js'
 import { MCMeta } from '../MCMeta.js'
 import { managedFile, mediaPath } from '../SafePath.js'
+import { copyManagedFile } from '../AtomicFile.js'
 import { WorkQueue } from '../WorkQueue.js'
 import { escapeString } from '../StringUtils.js'
 import { getFileKey, sessionFileName, uniqueFileName } from './FileNames.js'
@@ -62,7 +63,7 @@ export async function analyzeYoutube(attachment: Attachment) {
     }
 }
 
-export async function analyzeAttachments(attachments: Attachment[], attachments_folder: string): Promise<Attachment[]> {
+export async function analyzeAttachments(attachments: Attachment[], attachments_folder: string, retained?: ReadonlySet<string>): Promise<Attachment[]> {
     const mcMeta = new MCMeta();
     if (attachments.some(file => file.canDownload && file.path && (isAttachmentLitematic(file) || isAttachmentSchematic(file)))) {
         await mcMeta.fetchVersionData();
@@ -86,7 +87,7 @@ export async function analyzeAttachments(attachments: Attachment[], attachments_
                 if (attachment.creaSessions?.length) {
                     try {
                         // Two files in an entry can normalize to the same compound filename.
-                        await sessionRenames.run(() => alignSessionFile(attachment, attachments_folder));
+                        await sessionRenames.run(() => alignSessionFile(attachment, attachments_folder, retained));
                     } catch (error) {
                         // Keep the old cache key usable on a filesystem failure.
                         attachment.name = previous;
@@ -163,7 +164,7 @@ function compareSemver(a: string, b: string): number {
 }
 
 /** The managed copy changes name, never the original URL. Reanalysis also handles paths inside an archive entry. */
-async function alignSessionFile(file: Attachment, folder: string): Promise<void> {
+async function alignSessionFile(file: Attachment, folder: string, retained?: ReadonlySet<string>): Promise<void> {
     if (!file.path) return;
     const old = mediaPath(folder, file.path, true);
     const directory = path.dirname(file.path);
@@ -177,7 +178,11 @@ async function alignSessionFile(file: Attachment, folder: string): Promise<void>
     }
     const destination = mediaPath(folder, next, true);
     await managedFile(destination);
-    if (old !== destination) await fs.rename(old, destination);
+    if (old !== destination) {
+        // A live submission can still point at the legacy name until the next save.
+        if (retained?.has(file.path)) await copyManagedFile(old, destination);
+        else await fs.rename(old, destination);
+    }
     file.path = next;
     file.name = name;
 }

@@ -128,3 +128,14 @@ export async function refreshAttachments(
     }
     return attachmentObjects.map(obj => obj.url);
 }
+
+/** Refresh only downloads that need the network. Finish every write before
+ * returning a failure so a retry never competes with the previous batch. */
+export async function downloadBatch<T extends { url: string }>(
+    files: readonly T[], bot: Bot, download: (file: T, url: string) => Promise<void>,
+): Promise<void> {
+    const urls = await refreshAttachments(files.map(file => file.url), bot);
+    const results = await Promise.allSettled(files.map((file, i) => download(file, urls[i])));
+    const failed = results.find(result => result.status === "rejected");
+    if (failed) throw failed.reason;
+}

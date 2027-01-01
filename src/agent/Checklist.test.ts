@@ -92,3 +92,27 @@ test("the checklist model receives the detected Crea filename and metadata only 
     assert.match(line.summary, /Light.*1 timeline.*tick 3/);
     assert.equal(JSON.parse(checklistFileLine({ ...source, id: "different" }, metadata)).summary, undefined);
 });
+
+test("a missing suggested upload leaves the choice open instead of confirming an empty list", async () => {
+    const { submission, change, config } = fixture();
+    const actor = { user: { id: "poster" }, member: {}, inGuild: () => true,
+        inCachedGuild: () => true, memberPermissions: { has: () => true } } as unknown as Interaction;
+    config.setConfig(C.AUTHORS, []);
+    config.setConfig(C.ARCHIVE_CHANNEL_ID, "two");
+    config.setConfig(C.TAGS, []);
+    Object.assign(submission, {
+        clearAttachmentsCache: () => {}, statusUpdated: async () => {}, save: async () => {}, checkReview: async () => {},
+    });
+    const result = await applyPending(actor, submission, change);
+    assert.equal(result.ok, false);
+    assert.match(result.message, /no longer available/);
+    assert.equal(config.getConfig(C.ATTACHMENTS), null);
+    assert.equal(config.getConfig(C.IMAGES), null);
+    assert.equal(pendingFor(submission, "poster", false).length, 1);
+    Object.assign(submission, { getAttachments: async () => { throw new Error("offline"); } });
+    const offline = await applyPending(actor, submission, change);
+    assert.equal(offline.ok, false);
+    assert.match(offline.message, /Could not read the uploads/);
+    assert.equal(config.getConfig(C.ATTACHMENTS), null);
+    assert.equal(config.getConfig(C.IMAGES), null);
+});

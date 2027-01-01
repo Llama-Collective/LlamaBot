@@ -168,10 +168,8 @@ export class SetImagesMenu implements Menu {
 
         const isFirstTime = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) === null;
         const save = prepareReviewEdit(submission, interaction.user.id, "Images");
-        submission.getConfigManager().setConfig(SubmissionConfigs.IMAGES, newImages);
-
         try {
-            await submission.processImages();
+            newImages = await submission.processImages(newImages);
         } catch (error: any) {
             console.error('Error processing image:', error.message)
             await interaction.editReply('Error processing image: ' + error.message);

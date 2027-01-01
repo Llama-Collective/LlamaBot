@@ -17,6 +17,7 @@ export class SubmissionPublishing {
         if (this.publishLock) {
             throw new Error('Publish is already in progress');
         }
+        if (this.submission.imagesProcessing || this.submission.attachmentsProcessing) throw new Error("Wait for the files to finish processing.");
         if (this.submission.getRevisionsManager().isUpdating) throw new Error("Wait for the current draft edit to finish.");
         const submission = this.submission;
         const guildHolder = submission.getGuildHolder();

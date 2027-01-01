@@ -365,6 +365,8 @@ test("publication and saves cannot interleave, even if an interaction outwaits t
     const publish = f.submission.publish();
     assert.equal(f.submission.canDiscard(), false);
     await assert.rejects(edit(f.submission, current.id, "Too early"), /publication/);
+    await assert.rejects(f.submission.processImages([]), /publication/);
+    await assert.rejects(f.submission.processAttachments([]), /publication/);
     release();
     await assert.rejects(publish, /simulated publish/);
     assert.deepEqual(await f.manager.getDraft(), current);

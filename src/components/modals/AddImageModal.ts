@@ -105,7 +105,7 @@ export class AddImageModal implements Modal {
             return;
         }
 
-        const imageObj: BaseAttachment = {
+        let imageObj: BaseAttachment = {
             id: uploadedAttachment.id,
             name: uploadedAttachment.name,
             url: uploadedAttachment.url,
@@ -173,13 +173,13 @@ export class AddImageModal implements Modal {
         const currentImages = [...(submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) ?? [])];
         const ordinalClamped = Math.min(Math.max(1, ordinal), currentImages.length + 1);
         currentImages.splice(ordinalClamped - 1, 0, imageObj);
-        submission.getConfigManager().setConfig(SubmissionConfigs.IMAGES, currentImages);
 
         try {
-            await submission.processImages();
+            const processed = await submission.processImages(currentImages);
+            imageObj = processed[ordinalClamped - 1];
         } catch (error: any) {
             console.error('Error processing image:', error.message)
-            interaction.editReply('Error processing image: ' + error.message);
+            await interaction.editReply('Error processing image: ' + error.message);
             return
         }
 

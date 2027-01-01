@@ -8,8 +8,9 @@ import { managedDirectory, managedFile, mediaPath, privateDirectory, safeJoinPat
 import { writeFileAtomic } from '../AtomicFile.js'
 import { WorkQueue } from '../WorkQueue.js'
 import { formatSize } from '../StringUtils.js'
-import { downloadToFile, DownloadTooLargeError, refreshAttachments } from './Download.js'
+import { downloadBatch, downloadToFile, DownloadTooLargeError } from './Download.js'
 import { getFileKey } from './FileNames.js'
+import { pruneMedia } from './MediaFiles.js'
 
 /** Submission images: downloading and optimizing them, renaming their files, and sizing them for Discord posts. */
 
@@ -63,42 +64,23 @@ async function resizeImage(path: string, processedPath: string) {
     };
 }
 
-export async function processImages(images: Image[], download_folder: string, processed_folder: string, bot: Bot): Promise<Image[]> {
+export async function processImages(images: Image[], download_folder: string, processed_folder: string, bot: Bot, removeOld = true): Promise<Image[]> {
     await managedDirectory(processed_folder);
 
-    // Remove images that are already processed but not in the current list
-    const existingFiles = (await fs.readdir(processed_folder, { withFileTypes: true }))
-        .filter(item => item.isFile() && !item.name.startsWith('.')).map(item => item.name);
-    await Promise.all(existingFiles.map(async file => {
-        // check if the file is in the images list
-        const fileKey = file.toLowerCase();
-        if (!images.some(image => getFileKey(image, 'png') === fileKey)) {
-            const filePath = safeJoinPath(processed_folder, file);
-            try {
-                await fs.unlink(filePath);
-            } catch (err) {
-                console.error(`Failed to remove file ${filePath}:`, err);
-            }
-        }
-    }));
+    const missing: Image[] = [];
+    for (const image of images) {
+        const key = getFileKey(image, 'png');
+        if (await managedFile(mediaPath(processed_folder, key))) image.path = key;
+        else missing.push(image);
+    }
 
-    const imageURLs = images.map(image => image.url);
-    const refreshedURLs = await refreshAttachments(imageURLs, bot);
-
-    await Promise.all(images.map(async (image, i) => {
+    await downloadBatch(missing, bot, async (image, url) => {
         const processedKey = getFileKey(image, 'png');
         const processedPath = mediaPath(processed_folder, processedKey);
-        // If the processed image already exists, skip processing
-        if (await managedFile(processedPath)) {
-            // set path though
-            image.path = processedKey;
-            return;
-        }
-
         const scratch = await privateDirectory(download_folder, 'image-');
         const downloadPath = safeJoinPath(scratch, 'input');
         try {
-            await downloadToFile(refreshedURLs[i], downloadPath, 64 * 1024 * 1024);
+            await downloadToFile(url, downloadPath, 64 * 1024 * 1024);
             const metadata = await optimizeImage(downloadPath, processedPath);
             image.width = metadata.width;
             image.height = metadata.height;
@@ -114,9 +96,9 @@ export async function processImages(images: Image[], download_folder: string, pr
         } finally {
             await fs.rm(scratch, { recursive: true, force: true });
         }
-    }));
+    });
+    if (removeOld) await pruneMedia(processed_folder, images);
     return images;
-
 }
 
 export async function processImageForDiscord(file_path: string, temp_dir: string, num_images: number, image_idx: number, isGalleryView: boolean): Promise<string> {
