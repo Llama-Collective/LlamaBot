@@ -49,7 +49,7 @@ export class Submission {
         this.id = id;
         this.folderPath = safeWorkspacePath(folderPath);
         this.config = new ConfigManager(safeJoinPath(this.folderPath, 'submission.json'));
-        this.config.setChangeListener(() => this.recheckTestFiles());
+        this.config.setChangeListener(() => this.testSelection(), selection => this.recheckTestFiles(selection));
         this.revisions = new RevisionManager(this, safeJoinPath(this.folderPath, 'revisions'));
 
         this.extraction = new SubmissionExtraction(this);
@@ -277,9 +277,8 @@ export class Submission {
             .map(file => [file?.id, file?.hash, file?.name]).sort());
     }
 
-    private recheckTestFiles() {
+    private recheckTestFiles(selection: string | undefined) {
         if (this.discarded) return;
-        const selection = this.testSelection();
         const previous = this.savedSelection;
         this.savedSelection = selection;
         if (previous === undefined || selection === undefined || previous === selection) return;

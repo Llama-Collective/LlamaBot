@@ -498,3 +498,80 @@ test("expanding record history does not repost or rewrite legacy evidence cards"
     assert.equal(cfg.getConfig(C.CREA_FINDINGS_SEEN)?.length, 21);
     assert.deepEqual(cfg.getConfig(C.CREA_FINDING_NOTICES)[key(at)], oldCard);
 });
+
+test("a burst of refreshes during a failed read gets one fresh follow-up request", async t => {
+    const { holder, submission, cfg } = fixture();
+    Object.assign(submission, { run: withoutPanelRedraw(), save: async () => {} });
+    const respond = Promise.withResolvers<Response>();
+    let reads = 0;
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const data = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
+        if (data.kind === "balance") return Response.json(shared);
+        if (++reads === 1) return respond.promise;
+        return Response.json({ recordId: "A".repeat(22), summary: { people: 1, conversations: 1, lastActivity: 100 } });
+    });
+    const first = refreshCreaRecord(holder, room, true);
+    const queued = Promise.allSettled(Array.from({ length: 8 }, () => refreshCreaRecord(holder, room, true)));
+    respond.resolve(Response.json({ error: "unavailable" }, { status: 503 }));
+    await assert.rejects(first, /temporarily unavailable/);
+    assert.ok((await queued).every(result => result.status === "fulfilled"));
+    assert.equal(reads, 2);
+    assert.equal(cfg.getConfig(C.CREA_RECORD)?.lastActivity, 100);
+});
+
+test("a burst of forced reads shares the snapshot requested after the active lookup", async t => {
+    const { readCreaRecord } = await import("./CreaRecord.js");
+    const { holder } = fixture();
+    let reads = 0;
+    t.mock.method(globalThis, "fetch", async () => Response.json({
+        recordId: "A".repeat(22), summary: { people: 1, conversations: 1, lastActivity: ++reads },
+    }));
+    const current = readCreaRecord(holder, room);
+    const follow = Promise.all(Array.from({ length: 5 }, () => readCreaRecord(holder, room, true)));
+    assert.equal((await current)?.lastActivity, 1);
+    assert.deepEqual((await follow).map(result => result?.lastActivity), [2, 2, 2, 2, 2]);
+    assert.equal(reads, 2);
+});
+
+test("an unavailable record cannot stall a change batch, and retries skip closed submissions", async t => {
+    const { watchCreaRecordsIfDue } = await import("./CreaRecord.js");
+    await import("../review/OpenSubmissions.js");
+    const { holder, submission, cfg } = fixture();
+    const other = "150000000000000003", cursor = "A".repeat(16) + ":3";
+    let now = Date.now(), recovered = false;
+    t.mock.method(Date, "now", () => now);
+    const reads: string[] = [], polls: string[] = [];
+    const closed = new ConfigManager("closed-never-written.json");
+    closed.setConfig(C.STATUS, SubmissionStatus.ACCEPTED);
+    Object.assign(submission, { run: withoutPanelRedraw(), save: async () => {} });
+    Object.assign(holder, { getSubmissionsManager: () => ({ getSubmission: async (id: string) => {
+        if (id === other && recovered) return { getConfigManager: () => closed };
+        return submission;
+    } }) });
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const data = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
+        if (data.kind === "recordChanges") {
+            polls.push(data.cursor);
+            return Response.json({ cursor, reset: false, submissions: data.cursor ? [] : [room, author, other] });
+        }
+        if (data.kind === "balance") return Response.json(shared);
+        reads.push(data.submission);
+        if (data.submission === room && !recovered) return Response.json({}, {status: 503});
+        return Response.json({ recordId: "A".repeat(22), summary: { people: 1, conversations: 1, lastActivity: reads.length } });
+    });
+    const tick = async () => {
+        now += 31_000;
+        watchCreaRecordsIfDue(holder);
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    await tick();
+    await tick();
+    assert.deepEqual(reads, [room, author]);
+    recovered = true;
+    await tick();
+    await tick();
+    assert.deepEqual(reads, [room, author, room]);
+    assert.equal(polls[0], "");
+    assert.equal(polls[1], cursor);
+    assert.equal(cfg.getConfig(C.CREA_RECORD)?.lastActivity, 3);
+});

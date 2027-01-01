@@ -32,7 +32,7 @@ export function currentCounts(record: { counts?: FindingCounts; files?: readonly
     selected?: readonly Pick<import("../submissions/Attachment.js").BaseAttachment, "id" | "name" | "hash">[] | null) {
     const counts = findingCounts(record.counts);
     if (!counts) return;
-    if (compareTestFiles(record.files, selected)?.some((file, i) => file.changed !== record.files?.[i]?.changed)) return;
+    if (compareTestFiles(record.files, selected)?.some((file, i) => !!file.changed !== !!record.files?.[i]?.changed)) return;
     return counts;
 }
 

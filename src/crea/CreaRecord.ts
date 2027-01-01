@@ -153,7 +153,7 @@ export async function fetchCreaRecord(archive: string, submission: string, key: 
     return state;
 }
 
-type Entry = { until: number; pending?: Promise<Snapshot | null>; value?: Snapshot | null };
+type Entry = { until: number; pending?: Promise<Snapshot | null>; followUp?: Promise<Snapshot | null>; value?: Snapshot | null };
 const caches = new WeakMap<GuildHolder, Map<string, Entry>>();
 
 export function cachedFinding(submission: Submission, record: CreaRecordState): CreaFinding | undefined {
@@ -178,7 +178,10 @@ export function readCreaRecord(holder: GuildHolder, id: string, force = false): 
     const cache = caches.get(holder) ?? new Map<string, Entry>();
     caches.set(holder, cache);
     const existing = cache.get(id);
-    if (existing?.pending) return force ? existing.pending.then(() => readCreaRecord(holder, id, true)) : existing.pending;
+    if (existing?.pending) {
+        if (!force) return existing.pending;
+        return existing.followUp ??= existing.pending.then(() => readCreaRecord(holder, id, true));
+    }
     if (!force && existing && existing.until > Date.now()) return Promise.resolve(existing.value ?? null);
     const entry: Entry = { until: 0, value: existing?.value };
     cache.delete(id);
@@ -193,13 +196,19 @@ export function readCreaRecord(holder: GuildHolder, id: string, force = false): 
     return entry.pending;
 }
 
-const refreshes = new WeakMap<GuildHolder, Map<string, Promise<void>>>();
+type Refresh = { pending: Promise<void>; followUp?: Promise<void> };
+const refreshes = new WeakMap<GuildHolder, Map<string, Refresh>>();
 const displayed = new WeakMap<Submission, CreaFinding>();
 export function refreshCreaRecord(holder: GuildHolder, id: string, force = false): Promise<void> {
-    const running = refreshes.get(holder) ?? new Map<string, Promise<void>>();
+    const running = refreshes.get(holder) ?? new Map<string, Refresh>();
     refreshes.set(holder, running);
     const current = running.get(id);
-    if (current) return force ? current.then(() => refreshCreaRecord(holder, id, true)) : current;
+    if (current) {
+        if (!force) return current.pending;
+        // A file edit needs a snapshot newer than the request in flight, even when that request fails.
+        const again = () => refreshCreaRecord(holder, id, true);
+        return current.followUp ??= current.pending.then(again, again);
+    }
     const task = (async () => {
         const snapshot = await readCreaRecord(holder, id, force);
         if (!snapshot) {
@@ -249,7 +258,7 @@ export function refreshCreaRecord(holder: GuildHolder, id: string, force = false
         console.warn(`Could not update the Crea testing record for submission ${id}.`);
     })
         .finally(() => running.delete(id));
-    running.set(id, task);
+    running.set(id, { pending: task });
     return task;
 }
 
@@ -357,7 +366,12 @@ async function announceFindings(submission: Submission, summary: CreaRecordState
     }
 }
 
-type ChangeWatch = { cursor: string; due: number; running: boolean; pending: string[]; next: string };
+type Change = { id: string; reset: boolean };
+type ChangeWatch = {
+    cursor: string; due: number; running: boolean;
+    pending: Change[];
+    retry: Map<string, { due: number; reset: boolean }>;
+};
 const watches = new WeakMap<GuildHolder, ChangeWatch>();
 
 /** One signed long poll per archive. Cursor loss recovers panels after server or bot restarts. */
@@ -365,7 +379,7 @@ export function watchCreaRecordsIfDue(holder: GuildHolder): void {
     if (!testingEnabled(holder)) return;
     const key = holder.getBot().getCreaGrantKey();
     if (key?.asymmetricKeyType !== "ed25519") return;
-    const state = watches.get(holder) ?? { cursor: "", due: 0, running: false, pending: [], next: "" };
+    const state: ChangeWatch = watches.get(holder) ?? { cursor: "", due: 0, running: false, pending: [], retry: new Map() };
     watches.set(holder, state);
     if (state.running || Date.now() < state.due) return;
     state.running = true;
@@ -378,24 +392,32 @@ export function watchCreaRecordsIfDue(holder: GuildHolder): void {
             if (!testingEnabled(holder)) return;
             const { openSubmissions } = await import("../review/OpenSubmissions.js");
             const ids = result.reset ? (await openSubmissions(holder)).map(entry => entry.id) : result.submissions;
-            for (const id of ids) {
-                const submission = await holder.getSubmissionsManager().getSubmission(id);
-                if (!submission || !isOpenStatus(submission.getConfigManager().getConfig(SubmissionConfigs.STATUS))) continue;
-                const config = submission.getConfigManager();
-                if (result.reset && !config.getConfig(SubmissionConfigs.CREA_RECORD) && !Object.keys(config.getConfig(SubmissionConfigs.CREA_AVATARS)).length) continue;
-                state.pending.push(id);
+            const changes = new Map<string, boolean>();
+            for (const id of ids) changes.set(id, result.reset);
+            // Failed records can rejoin a later batch without blocking this one or the next poll.
+            for (const [id, retry] of state.retry) {
+                if (retry.due > Date.now() && !changes.has(id)) continue;
+                changes.set(id, (changes.get(id) ?? true) && retry.reset);
+                state.retry.delete(id);
             }
-            state.next = result.cursor;
+            state.pending = [...changes].map(([id, reset]) => ({ id, reset }));
+            state.cursor = result.cursor;
         }
-        // Advance through a burst without retrying earlier successful updates on rate limits.
+        // Recheck eligibility when each item reaches the front. A burst can take several minutes.
         while (state.pending.length && testingEnabled(holder)) {
-            await refreshCreaRecord(holder, state.pending[0]!, true);
-            state.pending.shift();
-            if (state.pending.length) {
-                state.due = Date.now() + 5_000;
-                return;
+            const { id, reset } = state.pending.shift()!;
+            try {
+                const submission = await holder.getSubmissionsManager().getSubmission(id);
+                if (!submission) continue;
+                const config = submission.getConfigManager();
+                if (!isOpenStatus(config.getConfig(SubmissionConfigs.STATUS))) continue;
+                if (reset && !config.getConfig(SubmissionConfigs.CREA_RECORD) && !Object.keys(config.getConfig(SubmissionConfigs.CREA_AVATARS)).length) continue;
+                await refreshCreaRecord(holder, id, true);
+            } catch {
+                state.retry.set(id, { due: Date.now() + 30_000, reset });
             }
+            state.due = Date.now() + 5_000;
+            return;
         }
-        if (!state.pending.length) state.cursor = state.next;
     })().catch(() => { state.due = Date.now() + 30_000; }).finally(() => { state.running = false; });
 }

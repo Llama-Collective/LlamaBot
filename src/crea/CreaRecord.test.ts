@@ -213,3 +213,14 @@ test("only current failed findings get feedback and only a known branch gets a d
         assert.deepEqual((await links(disabled)).map(b => "label" in b && b.label), ["Open in Crea"]);
     }
 });
+
+test("matching files retain finding totals when an older record omits the optional change flag", async () => {
+    const { currentCounts } = await import("./FindingOverview.js");
+    const file = { id: "123", name: "lamp.schem", hash: "e".repeat(64) };
+    const record = { files: [file], counts: totals };
+    assert.deepEqual(currentCounts(record, [file]), totals);
+    assert.deepEqual(currentCounts(record, [{ ...file, name: "renamed.schem" }]), totals);
+    assert.equal(currentCounts(record, []), undefined);
+    assert.equal(currentCounts(record, [{ ...file, hash: "c".repeat(64) }]), undefined);
+    assert.equal(currentCounts({ ...record, files: [{ ...file, changed: true }] }, [file]), undefined);
+});

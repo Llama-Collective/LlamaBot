@@ -159,3 +159,16 @@ test('concurrent saves of identical data share one write and recover from write 
     assert.equal(manager.isSaving, false);
     assert.equal(manager.needsSave(), false);
 });
+
+test('save listeners receive the values that reached disk even during a later unsaved edit', async () => {
+    const manager = await new ConfigManager('observer.json').loadConfig();
+    const seen: string[] = [];
+    manager.setChangeListener(() => manager.getConfig(NAME), value => seen.push(value));
+    manager.setConfig(NAME, 'first');
+    const saving = manager.saveConfigOrThrow();
+    manager.setConfig(NAME, 'second');
+    await saving;
+    assert.deepEqual(seen, ['first']);
+    await manager.saveConfigOrThrow();
+    assert.deepEqual(seen, ['first', 'second']);
+});

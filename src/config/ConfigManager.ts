@@ -49,7 +49,7 @@ export class Config<T> {
  * catches values changed through an object returned by getConfig.
  */
 export class ConfigManager {
-    private changeListener?: () => void;
+    private captureChange?: () => () => void;
 
     /** The document's entries, in file order. Values are kept as stored, including ones no Config accepts. */
     private configMap = new Map<string, unknown>();
@@ -77,8 +77,14 @@ export class ConfigManager {
         this.configFilePath = safeWorkspacePath(filePath);
     }
 
-    public setChangeListener(listener: () => void): void {
-        this.changeListener = listener;
+    /** Capture an immutable value alongside the serialized document, then notify only on a successful write. */
+    public setChangeListener(listener: () => void): void;
+    public setChangeListener<T>(capture: () => T, listener: (saved: T) => void): void;
+    public setChangeListener<T>(capture: () => T, listener?: (saved: T) => void): void {
+        this.captureChange = listener ? () => {
+            const saved = capture();
+            return () => listener(saved);
+        } : () => capture;
     }
 
     /** Why the file could not be read, or null if it was read (or did not exist). */
@@ -173,9 +179,10 @@ export class ConfigManager {
         const text = this.pendingText();
         if (text === null) return;
         if (this.pending?.text === text) return this.pending.write;
+        const notify = this.captureChange?.();
         const write = writeFileAtomic(this.configFilePath, text).then(() => {
             this.onDisk = text;
-            if (this.pending?.write === write) this.changeListener?.();
+            notify?.();
         }).finally(() => {
             if (this.pending?.write === write) this.pending = undefined;
         });
