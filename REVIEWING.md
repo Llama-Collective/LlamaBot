@@ -213,6 +213,10 @@ Use **More → Edit text** on the panel. **More** also has **Rename**, **Change 
 **Since you looked** under Review highlights the edits,
 new files and feedback. You can review an AI edit before accepting it.
 
+You can link to an image in the description. To display it in the archive,
+select it under **More → Change images** too. A Discord link on its own can
+expire. Images posted in archive comments stay with those comments.
+
 Saving updates the same draft. If it spans several dialogs, choose
 **Continue editing** until you reach the last part. The intermediate text
 is temporary and expires after one hour.

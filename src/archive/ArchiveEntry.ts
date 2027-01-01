@@ -57,8 +57,6 @@ export type ArchiveEntryData = {
     versionRange?: VersionRange;
     /** Relations to other entries an editor confirmed (§11.9 B). */
     relations?: { kind: EntryRelationKind; code: string }[];
-    /** Figures linked from the text (Discord CDN links, which expire), stored in the entry's folder (§11.9 D). */
-    figures?: { url: string; path: string }[];
 }
 
 /** The oldest entries used one timestamp for publication and edits. */
@@ -134,7 +132,6 @@ export class ArchiveEntry {
             num_comments: this.data.num_comments,
             versionRange: this.data.versionRange,
             relations: this.data.relations,
-            figures: this.data.figures,
         };
 
         // Metadata-only edits retain legacy fields. Never put a Discord-only Crea

@@ -70,7 +70,7 @@ async function main(): Promise<void> {
         if (baseline) {
             const data = found?.entry.getData();
             check("the published post uses the latest edit", data?.records.notes === "Updated baseline example.");
-            check('flags off add no health metadata to a new entry', !!data && !data.figures && !data.relations && !data.versionRange);
+            check('flags off add no health metadata to a new entry', !!data && !data.relations && !data.versionRange);
         }
         const pushError = (repository as unknown as { getLastPushError?: () => unknown }).getLastPushError?.();
         check('pushed to the remote', !pushError, pushError ? JSON.stringify(pushError) : '');

@@ -2,14 +2,12 @@ import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
 import type { ArchiveChannelReference } from "../archive/RepositoryConfigs.js";
 import type { FeedbackItem } from "../submissions/SubmissionState.js";
 import { isAttachmentViewable } from "../utils/attachments/AttachmentKinds.js";
-import { cdnLinks, recordsText } from "./Figures.js";
 import { externalLinks, type LinkChecks } from "./LinkChecks.js";
-import { entryVersionRange, type VersionRange } from "./VersionRange.js";
+import { entryVersionRange, recordsText, type VersionRange } from "./VersionRange.js";
 
 export const ISSUE_NAMES = {
     report: "Reported problems",
     dead: "Broken links",
-    cdn: "Unsaved Discord figures",
     missing: "Possible missing files",
     broken: "Broken designs",
     untested: "Untested designs",
@@ -59,8 +57,6 @@ export function inspectEntry(facts: EntryFacts, checks: LinkChecks, release: { s
         if (report.state === "open") issues.push({ ...base, kind: "report", detail: report.text, reportId: report.id, at: report.at });
     }
     const text = entryText(facts);
-    const unsaved = cdnLinks(text).filter(link => !entry.figures?.some(figure => figure.url === link.url));
-    if (unsaved.length) issues.push({ ...base, kind: "cdn", detail: unsaved.map(link => link.fileName).join(", ").slice(0, 180) });
     for (const link of externalLinks(text)) {
         if (checks[link]?.misses >= 2) issues.push({ ...base, kind: "dead", detail: link.slice(0, 200) });
     }

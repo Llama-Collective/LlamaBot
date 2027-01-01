@@ -17,7 +17,7 @@ import { groupingHint, importRange } from "../conversation/ImportRequests.js";
 import { scanHistory, unchanged, type ImportRange } from "../conversation/ImportHistory.js";
 import { groupPosts, type Grouping, type Scanned } from "../conversation/ImportPlan.js";
 import { allFeatures, isFeatureOn } from "../features/Features.js";
-import { HEALTH } from "../health/ArchiveHealth.js";
+import { readHealth } from "../health/ArchiveHealth.js";
 import { collectRows } from "../review/BoardRows.js";
 import { boardRows } from "../review/ReviewBoard.js";
 import { teamLimits, workloads } from "../review/QueueClaims.js";
@@ -341,7 +341,7 @@ export class AgentTools {
                         const forum = holder.getSubmissionsChannelId();
                         if (!forum) throw new RequestError("Set up a submissions forum first.");
                         await ctx.read(forum);
-                        const health = holder.getBotState().getConfig(HEALTH);
+                        const health = readHealth(holder);
                         return health
                             ? {
                                   entries: health.entries,

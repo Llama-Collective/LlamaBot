@@ -5,7 +5,7 @@ import { BotStateConfigs } from "../features/BotState.js";
 import { isFeatureOn, allFeatures } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { readGuides } from "../guides/GuideStore.js";
-import { HEALTH } from "../health/ArchiveHealth.js";
+import { readHealth } from "../health/ArchiveHealth.js";
 import { Notifier } from "../notify/Notifier.js";
 import { hasEditorRole } from "../permissions/Permissions.js";
 import { collectRows } from "../review/BoardRows.js";
@@ -114,7 +114,7 @@ export async function publicView(holder: GuildHolder, message: Message<true>, me
     if (!forum) throw new RequestError("No submissions forum is configured.");
     await shareable(holder, member, where, forum);
     if (action === "health" || action === "scan") {
-        const snapshot = holder.getBotState().getConfig(HEALTH);
+        const snapshot = readHealth(holder);
         return text(
             snapshot
                 ? `${snapshot.issues.length} open issues across ${snapshot.entries} entries. Use /review health to inspect them.`

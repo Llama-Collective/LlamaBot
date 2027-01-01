@@ -9,7 +9,7 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { onRevisionPosted } from "../submissions/SubmissionHooks.js";
 import type { EntryRelationKind, StaffSuggestion } from "../submissions/SubmissionState.js";
 import { RELATION_LABEL, relationMentions, type RelationMention } from "./EntryHealth.js";
-import { recordsText } from "./Figures.js";
+import { recordsText } from "./VersionRange.js";
 
 /** A revision may finish loading its references after a later revision was posted. Only propose for the current one. */
 export async function suggestRelations(submission: Submission, revision: Revision, similar: readonly RelationMention[] = []): Promise<void> {

@@ -28,17 +28,14 @@ import { fileLeaf, managedDirectory, mediaPath, safeJoinPath } from "../utils/Sa
 import { copyManagedFile, writeFileAtomic } from "../utils/AtomicFile.js";
 import { isFeatureOn } from "../features/Features.js";
 import { addHealthFields } from "../health/EntryHealth.js";
-import { prepareFigures, saveFigures, type PreparedFigures } from "../health/Figures.js";
 
 export interface AddOrUpdateEntryOptions {
     forceNew?: boolean;
     reprocessImages?: boolean;
     reanalyzeAttachments?: boolean;
     forceAttachmentUpload?: boolean;
-    /** Provided only for a publish from a submission. Maintenance rewrites reuse the entry's existing copies. */
-    preparedFigures?: PreparedFigures | null;
-    /** The submission transaction retires its old upload once the replacement is committed. */
-    deferUploadRetirement?: boolean;
+    /** A submission rebuilds metadata from the draft and retires uploads after its own commit. */
+    fromSubmission?: boolean;
 }
 
 /** Puts files into the entry's folder before it is saved (a submission's images and attachments, or nothing). */
@@ -119,10 +116,6 @@ export class EntryPublisher {
             throw new Error("Archive channel reference not found");
         }
 
-        const figures = await prepareFigures(submission).catch(error => {
-            console.warn(`Could not collect figures for ${submission.getId()}:`, error instanceof Error ? error.message : "unknown error");
-            return null;
-        });
         return this.repo.withRepoLock(async () => {
             let submissionChannel: GuildTextBasedChannel | null = null;
             let entryData: ArchiveEntryData | null = null;
@@ -259,8 +252,7 @@ export class EntryPublisher {
             const result = await this.addOrUpdateEntryFromData(entryData, archiveChannelId, {
                 forceNew,
                 reprocessImages,
-                preparedFigures: figures,
-                deferUploadRetirement: true,
+                fromSubmission: true,
             }, async (entryData, imageFolder, attachmentFolder) => {
                 // remove all images and attachments that exist in the folder.
 
@@ -338,8 +330,6 @@ export class EntryPublisher {
                 }
             }
             return result;
-        }).finally(async () => {
-            if (figures) await fs.rm(figures.folder, { recursive: true, force: true }).catch(error => console.warn("Figure cleanup failed:", error));
         });
     }
 
@@ -428,9 +418,16 @@ export class EntryPublisher {
             path: `${newEntryData.code}_${escapeString(newEntryData.name).replace(/\.+$/, '')}`,
         }
 
-        if (existing) {
-            const prior = existing.entry.getData();
-            newEntryData.archivedAt = entryTimes(prior).archivedAt ?? newEntryData.archivedAt;
+        const existingData = existing?.entry.getData();
+        if (existingData) {
+            newEntryData.archivedAt = entryTimes(existingData).archivedAt ?? newEntryData.archivedAt;
+            if (options.fromSubmission && !isFeatureOn(guildHolder, "archiveHealth")) {
+                // Keep confirmed relations and any version range still backed by the same text.
+                if (existingData.relations) newEntryData.relations = existingData.relations;
+                if (existingData.versionRange && JSON.stringify(existingData.records) === JSON.stringify(newEntryData.records)) {
+                    newEntryData.versionRange = existingData.versionRange;
+                }
+            }
         }
 
         await managedDirectory(channelPath, false);
@@ -446,7 +443,6 @@ export class EntryPublisher {
             }
         }
 
-        const existingData = existing?.entry.getData();
         const previousPost = existingData?.post;
         let wasArchived = false;
         if (previousPost && isSameChannel && !forceNew) {
@@ -528,19 +524,6 @@ export class EntryPublisher {
         }
 
         newEntryData.num_comments = comments.length;
-        if (options.preparedFigures !== undefined) {
-            const previous = existing?.entry.getData();
-            if (isFeatureOn(this.guildHolder, "archiveHealth")) {
-                await saveFigures(newEntryData, entryFolderPath, previous?.figures, options.preparedFigures, comments);
-            } else if (previous) {
-                // Switching a feature off must preserve the archive's confirmed links and local files.
-                if (previous.relations) newEntryData.relations = previous.relations;
-                if (previous.figures) newEntryData.figures = previous.figures;
-                if (previous.versionRange && JSON.stringify(previous.records) === JSON.stringify(newEntryData.records)) {
-                    newEntryData.versionRange = previous.versionRange;
-                }
-            }
-        }
 
         const branchName = this.repo.getBranchName();
 
@@ -640,7 +623,7 @@ export class EntryPublisher {
         const result = { oldEntryData: existingData, newEntryData: entry.getData() };
         // A submission publish retires the previous upload after its own commit. Maintenance
         // callers stage many entries in one transaction and can now use the saved replacement.
-        if (!options.deferUploadRetirement) await retirePreviousUpload(guildHolder, uploadChannel, result);
+        if (!options.fromSubmission) await retirePreviousUpload(guildHolder, uploadChannel, result);
         return result;
     }
 

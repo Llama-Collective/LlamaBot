@@ -4,7 +4,8 @@ import { transformOutputWithReferencesForGithub } from "../utils/ReferenceUtils.
 import { escapeDiscordString, escapeString, getAuthorName } from "../utils/Util.js";
 import { ArchiveComment } from "./ArchiveComments.js";
 import { ArchiveEntryData } from "./ArchiveEntry.js";
-import { localFigures } from "../health/Figures.js";
+import { imageLinks } from "./ImageLinks.js";
+import { isAttachmentImage } from "../utils/attachments/AttachmentKinds.js";
 import { relationLines } from "../health/EntryHealth.js";
 import { sessionDescription, sessionFileText } from "../crea/SessionAttachment.js";
 
@@ -74,7 +75,7 @@ export function makeEntryReadMe(
 
     const post = postToMarkdown(entryData.records, entryData.styles || {}, schemaStyles);
     const transformed = transformOutputWithReferencesForGithub(post, entryData.references);
-    text.push(`${localFigures(transformed, entryData.figures)}\n`);
+    text.push(`${imageLinks(transformed, entryData.images, "images")}\n`);
     for (const line of relationLines(entryData)) text.push(`\n${line}\n`);
 
 
@@ -105,7 +106,7 @@ export function makeEntryReadMe(
         text.push(`\n## Comments\n`);
         comments.forEach(comment => {
             text.push(`\n### ${getAuthorName(comment.sender)} (${new Date(comment.timestamp).toLocaleDateString()})\n`);
-            text.push(`${localFigures(comment.content, entryData.figures)}\n`);
+            text.push(`${imageLinks(comment.content, comment.attachments.filter(isAttachmentImage), "comments_attachments")}\n`);
 
             const imageAttachments = comment.attachments.filter(attachment => attachment.contentType.startsWith('image/'));
             if (imageAttachments.length > 0) {

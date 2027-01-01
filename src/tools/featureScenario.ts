@@ -15,7 +15,6 @@ import { GuildConfigs } from '../config/GuildConfigs.js';
 import { BotStateConfigs } from '../features/BotState.js';
 import { featureOn, type BotFeature } from '../features/Features.js';
 import { confirmAltText, imageFields, imageVersion } from '../health/AltText.js';
-import { cdnLinks } from '../health/Figures.js';
 import { reportProblem } from '../health/ProblemReport.js';
 import { scanHealth } from '../health/ArchiveHealth.js';
 import { draftGuideItems } from '../guides/GuideAgent.js';
@@ -240,21 +239,21 @@ async function main(): Promise<void> {
         const after2 = await botMessages(thread, botId);
         check('closed DMs: one short line names the person', how === 'thread' && !!action && after2.some(message => message.id === action.messageId), `${how} ${action?.state ?? 'none'}`);
 
-        // L9: review the image, link a Discord figure in the post, and exercise publication with a version span.
+        // L9: review and link the selected image, then publish with a version span.
         const fields = imageFields(submission);
         check('the newly processed image has a blank alt text field', fields.length === 1 && fields[0].text === '');
         const images = sconfig.getConfig(SubmissionConfigs.IMAGES) ?? [];
         const altText = 'An icon for the automated staging example.';
         check('the author can edit and confirm alt text', confirmAltText(submission, imageVersion(images), [altText]));
-        const imageUrl = (await thread.fetchStarterMessage())?.attachments.find(file => file.name === 'preview.png')?.url;
-        if (!imageUrl) throw new Error('No staging figure URL.');
+        const imageUrl = images[0]?.url;
+        if (!imageUrl) throw new Error('No selected image URL.');
         const revision = await submission.getRevisionsManager().getRevisionById(submission.getRevisionsManager().getCurrentRevision()!.id);
         if (!revision) throw new Error('No staging draft.');
         await submission.run(() => saveDraft(submission, {
             type: RevisionType.Manual, parentRevision: revision.id, timestamp: Date.now(),
-            records: { ...revision.records, versions: '1.21+', notes: `See the [figure](${imageUrl}).` },
+            records: { ...revision.records, versions: '1.21+', notes: `See the [preview](${imageUrl}).` },
             styles: revision.styles, references: revision.references,
-        }, { by: botId, source: 'manual', summary: 'linked a figure and specified versions' }));
+        }, { by: botId, source: 'manual', summary: 'linked the preview and specified versions' }));
 
         // L8: the announcement is drafted from the data and passes its checks; the publish uses it.
         const draft = await draftAnnouncement(submission);
@@ -265,9 +264,11 @@ async function main(): Promise<void> {
         const entry = await holder.getRepositoryManager().findEntryBySubmissionId(submission.getId());
         check('published', sconfig.getConfig(SubmissionConfigs.STATUS) === 'accepted' && !!entry, entry?.entry.getData().code ?? '');
         const published = entry?.entry.getData();
-        const copy = published?.figures?.find(figure => figure.url === cdnLinks(imageUrl)[0]?.url);
+        const previewPath = published?.images[0]?.path;
         check('the saved entry contains the confirmed alt text and version range', published?.images[0]?.alt === altText && published.versionRange?.min === '1.21' && published.records.versions === '1.21+');
-        check('the saved entry includes a local figure without expiry parameters', !!entry && !!copy && !copy.url.includes('?') && (await fs.stat(path.join(entry.entry.getFolderPath(), copy.path))).size > 0);
+        check('the README links to the selected image', !!entry && !!previewPath?.startsWith('images/') &&
+            (await fs.stat(path.join(entry.entry.getFolderPath(), previewPath))).size > 0 &&
+            (await fs.readFile(path.join(entry.entry.getFolderPath(), 'README.md'), 'utf8')).includes(`[preview](${previewPath})`));
         check('the publication push succeeded', !holder.getRepositoryManager().getLastPushError());
         if (example && entry) await checkArchivedSession(holder, entry.entry, example);
         check('the action line is gone once published', sconfig.getConfig(SubmissionConfigs.ACTION_LINE) === null);
@@ -283,7 +284,7 @@ async function main(): Promise<void> {
             const merged = holder.getBotState().getConfig(BotStateConfigs.ANNOUNCEMENT_LOG)[submission.getId()];
             check('a republish within 30 minutes edited the same announcement', !!merged && merged.messageId === log.messageId);
             const again = await holder.getRepositoryManager().findEntryBySubmissionId(submission.getId());
-            check('republishing keeps one copy of the figure', !!again && !!copy && again.entry.getData().figures?.length === 1 && again.entry.getData().figures?.[0]?.path === copy.path);
+            check('republishing keeps the selected image', !!again && !!previewPath && again.entry.getData().images.length === 1 && again.entry.getData().images[0].path === previewPath);
         }
 
         // L9: the reader-facing control, a report against this exact post, and the staff views.

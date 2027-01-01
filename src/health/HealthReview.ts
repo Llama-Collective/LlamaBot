@@ -16,7 +16,7 @@ import { isAdmin, isEditor } from "../permissions/Permissions.js";
 import { isStaff } from "../review/BoardMessage.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { schedulePanelRedraw } from "../submissions/sections/LastLooked.js";
-import { HEALTH, requestHealthScan, scanHealth, type HealthState } from "./ArchiveHealth.js";
+import { readHealth, requestHealthScan, scanHealth, type HealthState } from "./ArchiveHealth.js";
 import { ISSUE_NAMES, tidyText, type IssueKind } from "./HealthRules.js";
 import { BATCH_SIZE, decideTidiness } from "./Tidiness.js";
 
@@ -34,7 +34,7 @@ async function allowed(holder: GuildHolder, interaction: RepliableInteraction, e
 }
 
 async function load(holder: GuildHolder, refresh = false): Promise<HealthState | null> {
-    const stored = holder.getBotState().getConfig(HEALTH);
+    const stored = readHealth(holder);
     return !refresh && stored ? stored : scanHealth(holder);
 }
 
@@ -49,7 +49,8 @@ export const healthCommand = {
         await beginTool(interaction);
         const snapshot = await load(holder, options.getBoolean("refresh") ?? false);
         if (!snapshot) return void await interaction.editReply("Archive health is turned off.");
-        const show = options.getString("show") as IssueKind | null;
+        const requested = options.getString("show");
+        const show = CATEGORIES.find(kind => kind === requested);
         const page = options.getInteger("page") ?? 1;
         const issues = snapshot.issues.filter(item => !show || item.kind === show)
             .sort((a, b) => CATEGORIES.indexOf(a.kind) - CATEGORIES.indexOf(b.kind) || (a.at ?? 0) - (b.at ?? 0));
@@ -89,7 +90,7 @@ export class ResolveReportMenu implements Menu<Page> {
         if (!await allowed(holder, interaction)) return;
         await interaction.deferUpdate();
         const [id, reportId] = interaction.values[0].split(":");
-        const snapshot = holder.getBotState().getConfig(HEALTH);
+        const snapshot = readHealth(holder);
         const matches = snapshot?.scan === args.scan && snapshot.issues.some(issue => issue.id === id && issue.reportId === reportId);
         const submission = matches && await holder.getSubmissionsManager().getSubmission(id);
         let resolved = false;

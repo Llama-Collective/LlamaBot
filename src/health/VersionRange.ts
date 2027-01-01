@@ -53,6 +53,10 @@ export function recordText(record: unknown): string {
     return "";
 }
 
+export function recordsText(records: Readonly<Record<string, unknown>>): string {
+    return Object.values(records).map(recordText).join("\n");
+}
+
 /** The range one section's text states, or null when it does not state exactly one clearly. */
 export function parseVersionRange(text: string, source: string): VersionRange | null {
     const cleaned = text.replace(/^[\s\-*[\]"']+|[\s\]"']+$/g, "").trim();

@@ -24,13 +24,13 @@ function facts(): EntryFacts {
     };
 }
 
-test("unsaved comment figures, unavailable links, missing builds, version changes and testing tags are independent", () => {
+test("Discord image links in posts and comments do not add health issues", () => {
     const row = facts();
+    row.entry.records.description = `See [preview](${CDN}).`;
     const release = { version: "26.4.1", since: 200 };
     const issues = inspectEntry(row, { [LINK]: { misses: 2, at: 0 } }, release);
-    assert.deepEqual(issues.map(issue => issue.kind), ["cdn", "dead", "missing", "untested", "retest"]);
+    assert.deepEqual(issues.map(issue => issue.kind), ["dead", "missing", "untested", "retest"]);
     row.channel.name = "Testing guides";
-    row.entry.figures = [{ url: CDN.split("?")[0].replace("media.discordapp.net", "cdn.discordapp.com"), path: "figures/diagram.png" }];
     row.recordAt = 300;
     assert.deepEqual(inspectEntry(row, {}, release).map(issue => issue.kind), ["untested"]);
 });

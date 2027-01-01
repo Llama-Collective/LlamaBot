@@ -26,8 +26,8 @@ export const BOT_FEATURES = {
     staffAssistant: "Give staff tools and job controls by mention. Members can manage their own settings.",
     /** §11.8: update announcements and commit messages drafted by AI, confirmed at publish. */
     aiAnnouncements: "Draft update announcements with AI, confirmed by the person publishing",
-    /** §11.9: relations, version ranges, saved figures, link checks, alt text and tidiness on the board. */
-    archiveHealth: "Archive health: relations, version ranges, saved figures, link checks, alt text, tidiness",
+    /** §11.9: relations, version ranges, link checks, alt text and tidiness on the board. */
+    archiveHealth: "Archive health: relations, version ranges, link checks, alt text, tidiness",
     /** §5.4–5.5: testing guides made of items, proposed by the guide agent and reviewed in a digest. */
     testingGuides: "Testing guides: items proposed from accepted submissions, reviewed in a weekly digest",
 } as const;

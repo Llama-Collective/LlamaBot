@@ -8,6 +8,8 @@ const { archiveFixture } = await import("../testing/ArchiveFixture.js");
 const { commitCopy } = await import("../crea/CreaPublish.js");
 const { ArchiveEntry, entryHistory } = await import("./ArchiveEntry.js");
 const { makeEntryReadMe } = await import("./ReadMeMaker.js");
+const { getAttachmentsFromText } = await import("../utils/attachments/AttachmentSources.js");
+const { getFileKey } = await import("../utils/attachments/FileNames.js");
 
 async function example(t: TestContext) {
     const folder = await fs.mkdtemp(path.resolve(".archive-client-"));
@@ -50,6 +52,61 @@ test("an uploaded Crea session stays an ordinary GitHub attachment. Only a real 
     assert.match(readme, /images\/preview\.png\?raw=1/);
     assert.match(readme, /\(attachments\/RC007_timeline\.crea\.zip\)/);
     assert.doesNotMatch(readme, /capi\.llamamc\.org|private-display-link|crea\/session/);
+});
+
+test("only selected images back description links, even when a comment saved the same upload", async t => {
+    const { data, entry } = await example(t);
+    const selected = data.images[0];
+    const signed = selected.url.replace("cdn.discordapp.com", "media.discordapp.net") + "?ex=10&hm=11";
+    const other = signed.replace(selected.id, "150000000000000999");
+    const description = `[Preview](${signed}) and [another view](${other}).`;
+    data.records.description = description;
+    const sender = data.authors[0];
+    const attachments = getAttachmentsFromText(`[Comment view](${other})`, [], 1, sender);
+    assert.equal(attachments.length, 1);
+    const file = attachments[0];
+    file.path = "comments_attachments/" + getFileKey(file);
+    const upload = { ...selected, path: "comments_attachments/" + getFileKey(selected) };
+    const comment = { id: "1", sender, timestamp: 1, content: `[Comment view](${other})`, attachments: [file, upload] };
+    const [post, replies] = makeEntryReadMe(data, [comment], {}).split("## Comments");
+    assert.ok(post.includes(`[Preview](images/preview.png) and [another view](${other}).`));
+    assert.doesNotMatch(post, /comments_attachments|figures\//);
+    assert.ok(replies.includes(`[Comment view](${file.path})`));
+    assert.ok(replies.includes(`src="${upload.path}?raw=1"`));
+    assert.equal(comment.content, `[Comment view](${other})`);
+    data.images = [];
+    Object.assign(data, { figures: [{ url: selected.url, path: "figures/old.png" }] });
+    const removed = makeEntryReadMe(data, [], {});
+    assert.ok(removed.includes(description));
+    assert.doesNotMatch(removed, /<img|figures\/|images\//);
+    await entry.savePrivate();
+    const saved = JSON.parse(await fs.readFile(entry.getDataPath(), "utf8"));
+    assert.equal(saved.records.description, description);
+    assert.deepEqual(saved.images, []);
+    assert.equal(Object.hasOwn(saved, "figures"), false);
+});
+
+test("an unselected image can be linked without embedding it in the README", async t => {
+    const { data } = await example(t);
+    const chosen = data.images[0].url;
+    const other = "https://example.org/unselected.png";
+    data.records.description = [
+        `![Lamp](${chosen}) and ![Another](${other}).`,
+        `![Example][other] and [ordinary link](https://example.org/).`,
+        `\`![Another](${other})\` <img src="${other}">`,
+        `[![Detail](${other})](${chosen} "Preview")`,
+        `> ![Side\n> view](${other})`,
+        `\\![Literal](${other}) and **![Literal](${other})**.`,
+        `[other]: ${other}`,
+    ].join("\n\n");
+    const readme = makeEntryReadMe(data, [], {});
+    assert.ok(readme.includes(`![Lamp](images/preview.png) and [Another](${other}).`));
+    assert.ok(readme.includes("[Example][other] and [ordinary link](https://example.org/)."));
+    assert.ok(readme.includes(`\`![Another](${other})\``));
+    assert.ok(!readme.includes(`<img src="${other}">`));
+    assert.ok(readme.includes('[Detail](images/preview.png "Preview")'));
+    assert.ok(readme.includes(`> [Side\n> view](${other})`));
+    assert.ok(readme.includes(`\\![Literal](${other}) and **[Literal](${other})**.`));
 });
 
 test("only copied Discord uploads yield to the archive path, explicit mirrors and link-only entries survive", async t => {

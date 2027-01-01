@@ -11,6 +11,9 @@ import { ArchiveEntry, type ArchiveEntryData } from "./ArchiveEntry.js";
 import { IgnoredUpdates } from "./IgnoredUpdates.js";
 import { AttachmentSource } from "../submissions/Attachment.js";
 import { AuthorType } from "../submissions/Author.js";
+import type { Submission } from "../submissions/Submission.js";
+import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
+import { RepositoryConfigs } from "./RepositoryConfigs.js";
 
 const { EntryPublisher } = await import("./EntryPublisher.js");
 
@@ -45,9 +48,10 @@ async function fixture(t: TestContext) {
         archived: true,
         async setArchived(value: boolean) { this.archived = value; events.push(name + (value ? " closed" : " opened")); },
     });
-    const starter = { id: "post", author: client.user, edit: async () => {
+    const starter = { id: "post", author: client.user, content: "", edit: async ({ content }: { content: string }) => {
         events.push("edit");
         if (calls.failEdit) throw new Error("edit failed");
+        starter.content = content;
     } };
     const thread = {
         ...archive("post"), client, id: "post", name: "D001 Sorter", url: data.post!.threadURL, parentId: "forum",
@@ -70,7 +74,7 @@ async function fixture(t: TestContext) {
     const oldUpload = { id: "old", author: client.user, guildId: holder.getGuildId(), channelId: data.id,
         attachments: new Map(), delete: async () => { events.push("retire old"); } };
     const upload = {
-        ...archive("upload"), client, id: data.id, isTextBased: () => true, isThread: () => true,
+        ...archive("upload"), client, id: data.id, name: data.name, isTextBased: () => true, isThread: () => true,
         messages: { fetch: async () => { if (calls.uploadError) throw calls.uploadError; return oldUpload; } },
         send: async () => {
             events.push("upload");
@@ -79,6 +83,7 @@ async function fixture(t: TestContext) {
         },
     };
     const repo = { requireGit: () => ({ add: async () => {} }), assertLockHeld: () => {}, getBranchName: () => "archive",
+        withRepoLock: (work: () => Promise<unknown>) => work(), commitAndPush: async () => { events.push("commit"); },
         getConfigManager: () => holder.getConfigManager() };
     const store = {
         getChannelReferences: async () => [channelRef], updateEntryReadme: async () => "readme", iterateAllEntries: async () => {},
@@ -92,12 +97,66 @@ async function fixture(t: TestContext) {
     const ignored = new IgnoredUpdates();
     const index = { setSubmissionIDForPostID: async () => { events.push("saved"); } };
     const dictionary = { invalidateArchiveIndex: () => {}, iterateEntries: async () => {} };
-    const deps = [holder, root, repo, store, {}, dictionary, index, ignored] as unknown as ConstructorParameters<typeof EntryPublisher>;
+    const deps = [holder, root, repo, store, { build: async () => {} }, dictionary, index, ignored] as unknown as ConstructorParameters<typeof EntryPublisher>;
     const publisher = new EntryPublisher(...deps);
     const publish = (forceAttachmentUpload = false, next = data) => publisher.addOrUpdateEntryFromData(next, forum.id, { forceAttachmentUpload },
         async () => { events.push("copy"); });
-    return { publish, thread, upload, calls, events, data, ignored, publisher, forum };
+    return { publish, thread, upload, calls, events, data, ignored, publisher, forum, holder, starter, root, folder };
 }
+
+test("publishing stores only selected images and never copies comment images into the post", async t => {
+    const f = await fixture(t);
+    const config = f.holder.getConfigManager();
+    config.setConfig(GuildConfigs.BOT_FEATURES, ["archiveHealth", "reviewBoard"]);
+    config.setConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID, f.forum.id);
+    config.setConfig(SubmissionConfigs.RESERVED_CODES, [f.data.code]);
+    config.setConfig(SubmissionConfigs.RELATIONS, [{ kind: "derived-from", code: "D002", at: 1, confirmedBy: "editor" }]);
+    const url = "https://cdn.discordapp.com/attachments/100000000000000001/100000000000000002/view.jpg";
+    const other = url.replace("002/", "003/");
+    const signed = url.replace("cdn.discordapp.com", "media.discordapp.net") + "?ex=1&hm=2";
+    const records = { description: `[Selected](${signed}) and [comment](${other})`, versions: "1.21+" };
+    const image = { ...f.data.attachments[0], id: "100000000000000002", url, name: "renamed.png", path: "processed.png", contentType: "image/png" };
+    config.setConfig(SubmissionConfigs.IMAGES, [image]);
+    f.data.images = [{ ...image, path: "images/renamed.png" }];
+    await fs.writeFile(path.join(f.root, image.path), "selected bytes");
+    const commentPath = "comments_attachments/100000000000000003-view.jpg";
+    await fs.mkdir(path.join(f.folder, "comments_attachments"));
+    await fs.writeFile(path.join(f.folder, commentPath), "comment bytes");
+    const comments = JSON.stringify([{ id: "reply", sender: image.author, timestamp: 1, content: other,
+        attachments: [{ ...image, id: "100000000000000003", path: commentPath, url: other }] }]);
+    await fs.writeFile(path.join(f.folder, "comments.json"), comments);
+    Object.assign(f.holder, {
+        getDictionaryManager: () => ({ getDictionaryTermIndex: async () => undefined, getArchiveIndex: async () => undefined }),
+        getDiscordServersDictionary: () => ({ getCachedServersWithFallback: async () => [] }),
+    });
+    const submission = {
+        getId: () => f.data.id, getGuildHolder: () => f.holder, getConfigManager: () => config,
+        getRevisionsManager: () => ({ getCurrentRevision: () => ({ id: "draft" }),
+            getRevisionById: async () => ({ records, styles: {}, references: [] }) }),
+        getSubmissionChannel: async () => f.upload, getProcessedImagesFolder: () => f.root,
+    } as unknown as Submission;
+    const publish = () => f.publisher.addOrUpdateEntryFromSubmission(submission, false, false);
+    const { newEntryData } = await publish();
+    assert.equal(newEntryData.num_comments, 1);
+    assert.deepEqual(newEntryData.records, records);
+    assert.deepEqual(newEntryData.images.map(file => file.path), ["images/renamed.png"]);
+    assert.ok(f.starter.content.includes("[Selected](https://raw.githubusercontent.com/example/archive/refs/heads/archive/devices/D001_Sorter/images/renamed.png)"));
+    assert.ok(f.starter.content.includes(`[comment](${other})`));
+    assert.ok(f.events.indexOf("commit") < f.events.indexOf("retire old"));
+    Object.assign(f.data, newEntryData);
+    config.setConfig(GuildConfigs.BOT_FEATURES, []);
+    config.setConfig(RepositoryConfigs.LFS_EXTENSIONS, ["png"]);
+    const again = (await publish()).newEntryData;
+    assert.ok(f.starter.content.includes("[Selected](https://media.githubusercontent.com/media/example/archive/refs/heads/archive/devices/D001_Sorter/images/renamed.png)"));
+    assert.deepEqual(again.versionRange, { min: "1.21", source: "versions" });
+    assert.deepEqual(again.relations, [{ kind: "derived-from", code: "D002" }]);
+    assert.deepEqual(await fs.readdir(path.join(f.folder, "images")), ["renamed.png"]);
+    assert.equal(await fs.readFile(path.join(f.folder, "images/renamed.png"), "utf8"), "selected bytes");
+    assert.equal(await fs.readFile(path.join(f.folder, commentPath), "utf8"), "comment bytes");
+    assert.equal(await fs.readFile(path.join(f.folder, "comments.json"), "utf8"), comments);
+    assert.ok(!(await fs.readdir(f.folder)).includes("figures"));
+    assert.equal(Object.hasOwn(JSON.parse(await fs.readFile(path.join(f.folder, "data.json"), "utf8")), "figures"), false);
+});
 
 test("a temporary thread lookup failure cannot create a second post or replace archive files", async t => {
     const f = await fixture(t);

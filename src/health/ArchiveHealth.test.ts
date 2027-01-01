@@ -10,7 +10,7 @@ import { fakeGuild } from "../testing/FakeGuild.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 
-const { HEALTH, scanHealth } = await import("./ArchiveHealth.js");
+const { HEALTH, readHealth, scanHealth } = await import("./ArchiveHealth.js");
 const { decideTidiness } = await import("./Tidiness.js");
 const { reportProblem } = await import("./ProblemReport.js");
 const { publishedIndex } = await import("../crea/PublishedIndex.js");
@@ -83,6 +83,19 @@ test("the shared board hides an empty health report but keeps real cleanup work 
     state.setConfig(HEALTH,{...current,issues:[],pending:[]});
     assert.deepEqual(await renderBoardSections(holder,Date.now()),[]);
     assert.match((await renderDigestSections(holder,Date.now()))[0].lines.join(" "),/No open issues/);
+});
+
+test("a cached issue from a retired category disappears from staff views before the next scan", async t => {
+    const { holder, state } = await fixture(t);
+    const snapshot = (await scanHealth(holder))!;
+    const retired = { kind: "cdn", url: "https://discord.com/old", id: "1", code: "IS001", detail: "old.png" };
+    state.setConfig<unknown>(HEALTH, { ...snapshot, issues: [retired], pending: [] });
+    assert.deepEqual(readHealth(holder)?.issues, []);
+    assert.deepEqual(await renderBoardSections(holder, Date.now()), []);
+    const digest = await renderDigestSections(holder, Date.now());
+    assert.doesNotMatch(JSON.stringify(digest), /IS001|old\.png|discord\.com\/old/);
+    state.setConfig<unknown>(HEALTH, { ...snapshot, issues: [retired, { ...retired, kind: "dead" }] });
+    assert.deepEqual(readHealth(holder)?.issues.map(issue => issue.kind), ["dead"]);
 });
 
 test("a batch decision applies once across simultaneous editors, preserves text and leaves no duplicate suggestion", async t => {

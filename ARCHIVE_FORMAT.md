@@ -9,8 +9,20 @@ Names and codes can change. Use the entry ID to recognize the same submission.
 | `data.json` | Public post fields, credits, tags, images, attachments and Discord thread references |
 | `images/` | Processed images, including the image named by `main_image_path` when present |
 | `attachments/` | Downloads chosen by the submitter or editor, including uploaded `.crea.zip` files |
+| `comments.json` | Archived discussion and each comment's attachments |
+| `comments_attachments/` | Files saved from comments, including uploaded images and linked Discord attachments |
 | `crea/session.crea.zip` | Optional copy of the shared test after an editor confirms the timelines |
 | `crea/index.json` | Optional timeline index paired with that copy, using `crea-index/1` |
+
+## Image links
+
+Use the entry's `images` list for the post gallery. The author's description
+keeps its original links. For a matching Discord upload, the README and Discord
+post link to the selected image's saved `path`. The CDN hostname and temporary
+signature can change. An unselected image stays a link and may expire.
+
+Each comment uses its own `attachments` list. An image saved with a comment
+does not add it to the post gallery.
 
 ## Download behavior
 

@@ -17,7 +17,7 @@ import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import type { FeedbackItem } from "../submissions/SubmissionState.js";
 import { safeJoinPath } from "../utils/SafePath.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
-import { recordsText } from "./Figures.js";
+import { recordsText } from "./VersionRange.js";
 import { dictionaryCandidates, entryText, inspectEntry, ISSUE_NAMES, tidyEntry, tidyKey, type EntryFacts, type Issue, type IssueKind, type Tidy } from "./HealthRules.js";
 import { checkDueLinks, externalLinks, type LinkChecks } from "./LinkChecks.js";
 
@@ -36,6 +36,13 @@ export type HealthState = {
 export const HEALTH = new Config<HealthState | null>("archive_health", null, isObjectOrNull);
 const DAY = 86_400_000;
 const queues = new WeakMap<GuildHolder, WorkQueue>();
+
+/** A saved scan can contain issue categories retired since the last refresh. */
+export function readHealth(holder: GuildHolder): HealthState | null {
+    const snapshot = holder.getBotState().getConfig(HEALTH);
+    if (!snapshot) return null;
+    return { ...snapshot, issues: snapshot.issues.filter(issue => Object.hasOwn(ISSUE_NAMES, issue.kind)) };
+}
 
 /** Review actions and new snapshots must not overwrite each other. */
 export function healthQueue(holder: GuildHolder): WorkQueue {
@@ -173,7 +180,7 @@ const section = {
     id: "archive-health", title: "Archive health", order: 10,
     async lines(holder: GuildHolder) {
         if (!isFeatureOn(holder, "archiveHealth")) return [];
-        const snapshot = holder.getBotState().getConfig(HEALTH);
+        const snapshot = readHealth(holder);
         if (!snapshot) {
             requestHealthScan(holder);
             return ["Checking the archive…"];
@@ -184,7 +191,7 @@ const section = {
 // Keep the shared review board for actionable work. The full summary remains in the digest.
 registerBoardSection({...section,async lines(holder) {
     if(!isFeatureOn(holder,"archiveHealth")) return [];
-    const snapshot=holder.getBotState().getConfig(HEALTH);
+    const snapshot=readHealth(holder);
     if(!snapshot) {requestHealthScan(holder);return [];}
     if(!snapshot.issues.length && !snapshot.pending.length) return [];
     const summary=healthSummary(snapshot);

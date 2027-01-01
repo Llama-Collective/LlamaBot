@@ -12,7 +12,7 @@ import { transformOutputWithReferencesForDiscord } from "../utils/ReferenceUtils
 import { buildEntrySlug } from "../utils/SlugUtils.js";
 import { RepositoryConfigs } from "../archive/RepositoryConfigs.js";
 import { safeJoinPath } from "../utils/SafePath.js";
-import { localFigures } from "../health/Figures.js";
+import { imageLinks } from "../archive/ImageLinks.js";
 import { relationLines } from "../health/EntryHealth.js";
 import { isFeatureOn } from "../features/Features.js";
 
@@ -133,13 +133,13 @@ export class PostEmbed {
         const githubURL = guildHolder.getConfigManager().getConfig(GuildConfigs.GITHUB_REPO_URL);
         const { owner, project } = getGithubOwnerAndProject(githubURL);
         const branch = guildHolder.getRepositoryManager().getBranchName();
-        let transformed = transformOutputWithReferencesForDiscord(post, entryData.references);
-        if (isFeatureOn(guildHolder, "archiveHealth")) {
+        const linked = transformOutputWithReferencesForDiscord(post, entryData.references);
+        let transformed = imageLinks(linked, entryData.images, "images", file => {
             const lfs = guildHolder.getRepositoryManager().getConfigManager().getConfig(RepositoryConfigs.LFS_EXTENSIONS);
-            transformed = localFigures(transformed, entryData.figures, file => {
-                const build = lfs.includes(getFileExtension(file)) ? buildGithubMediaContentURL : buildGithubRawContentURL;
-                return build(owner, project, branch, `${entryPathPart}/${file}`);
-            });
+            const build = lfs.includes(getFileExtension(file)) ? buildGithubMediaContentURL : buildGithubRawContentURL;
+            return build(owner, project, branch, `${entryPathPart}/${file}`);
+        });
+        if (isFeatureOn(guildHolder, "archiveHealth")) {
             for (const line of relationLines(entryData)) transformed += `\n${line}`;
         }
         content.push('\n' + transformed);

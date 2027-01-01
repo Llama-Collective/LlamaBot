@@ -248,7 +248,7 @@ export class SetImagesMenu implements Menu {
             }
             if (nav.length) secondRow.addComponents(...nav);
             rows.push(secondRow);
-            await replyReplace(useUpdate, interaction, `**Which images should appear?**\nUpload missing images here, then choose **Refresh**.`, rows as any)
+            await replyReplace(useUpdate, interaction, `**Which images should appear?**\nSelect any images linked in the description here too. Upload missing images, then choose **Refresh**.`, rows as any)
         } else {
             const row = new ActionRowBuilder().addComponents(new RefreshListButton().getBuilder(true), new AddImageButton().getBuilder());
             if (images === null) {
