@@ -417,3 +417,34 @@ test("all ten uploads are reachable without crossing batches and controls surviv
     assert.equal(CandidateIds.prompt.read([first, "skip", "extra"]), null);
     assert.equal(CandidateIds.prompt.read([first, "delete"]), null);
 });
+
+test("Compare uses a private download and never consumes another comparison’s ZIP or opens the thread", async t => {
+    const { compareCandidate } = await import("./CandidatesView.js");
+    const fs = await import("node:fs/promises");
+    const path = await import("node:path");
+    const folder = await fs.mkdtemp(path.resolve(".test-compare-"));
+    t.after(() => fs.rm(folder, { recursive: true, force: true }));
+    const f = fixture();
+    const source = f.source(first, 1);
+    const [candidate] = await captureMessage(f.sub, source);
+    const upload = [...source.attachments.values()][0];
+    Object.assign(upload, { name: "timeline.zip", url: `https://cdn.discordapp.com/attachments/${room}/${upload.id}/timeline.zip` });
+    f.cfg.setConfig(C.CANDIDATES, [{ ...candidate, name: upload.name, url: upload.url, kind: "zip" }]);
+    await fs.mkdir(path.join(folder, "candidates"));
+    const other = path.join(folder, "candidates", upload.id + "-timeline.crea.zip");
+    await fs.writeFile(other, "pending comparison");
+    const refresh = t.mock.fn(async () => { throw new Error("offline"); });
+    t.mock.method(console, "error", () => {});
+    Object.assign(f.holder, { getBot: () => ({ client: { rest: { post: refresh } } }) });
+    Object.assign(f.sub, { getTempFolder: () => folder });
+    const channel = t.mock.method(f.sub, "getSubmissionChannel");
+    const { interaction, output } = f.click(source);
+    Object.assign(interaction, { deferReply: async () => {} });
+    await compareCandidate(interaction, f.sub, candidate.id);
+    assert.equal(refresh.mock.callCount(), 1);
+    assert.equal(channel.mock.calls[0].arguments[0], true);
+    assert.match(String(output.at(-1)), /Could not read/);
+    assert.equal(await fs.readFile(other, "utf8"), "pending comparison");
+    assert.deepEqual(await fs.readdir(folder), ["candidates"]);
+    assert.equal(f.files()[0].summary, undefined);
+});

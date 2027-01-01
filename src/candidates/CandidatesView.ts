@@ -10,8 +10,7 @@ import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import type { Candidate } from "../submissions/SubmissionState.js";
 import { processAttachments } from "../utils/attachments/AttachmentFiles.js";
-import { getFileKey } from "../utils/attachments/FileNames.js";
-import { safeJoinPath } from "../utils/SafePath.js";
+import { privateDirectory } from "../utils/SafePath.js";
 import { escapeDiscordString, formatSize, truncateStringWithEllipsis } from "../utils/StringUtils.js";
 import { messageFiles, postFilesFor } from "./CandidateCapture.js";
 import { CandidateIds, type CandidatesWhere } from "./CandidateIds.js";
@@ -192,7 +191,7 @@ export async function adoptCandidate(interaction: CandidateInteraction, submissi
     await interaction.deferUpdate();
     await interaction.editReply(replacePage(await page({title: "Adding file…", description: escapeDiscordString(candidate.name)}), interaction.message)).catch(() => { });
 
-    const channel = await submission.getSubmissionChannel();
+    const channel = await submission.getSubmissionChannel(true);
     const message = channel ? await channel.messages.fetch({ message: candidate.messageId, force: true }).catch(error => {
         if (error?.code === 10008) return null;
         return undefined;
@@ -298,24 +297,23 @@ export async function compareCandidate(interaction: ButtonInteraction, submissio
         return;
     }
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const channel = await submission.getSubmissionChannel();
+    const channel = await submission.getSubmissionChannel(true);
     const message = channel ? await channel.messages.fetch({ message: candidate.messageId, force: true }).catch(() => null) : null;
     const file = message ? messageFiles(message).find(found => found.id === ids.attachmentId) : undefined;
     if (!file) {
         await interaction.editReply("I couldn’t fetch this upload. Check that the message is still in the thread.");
         return;
     }
-    const folder = safeJoinPath(submission.getTempFolder(), "candidates");
+    // Each comparison owns its scratch files, including ZIPs renamed during analysis.
+    const folder = await privateDirectory(submission.getTempFolder(), "compare-");
     const posted: Attachment = { ...file };
-    // A file left by an earlier compare would not be downloaded again, nor read.
-    await fs.rm(safeJoinPath(folder, getFileKey(posted)), { force: true }).catch(() => { });
     try {
         await processAttachments([posted], folder, submission.getGuildHolder().getBot(), false);
     } catch (error) {
         await interaction.editReply(`Could not read ${escapeDiscordString(file.name)}: ${error instanceof Error ? error.message : String(error)}`);
         return;
     } finally {
-        if (posted.path) await fs.rm(safeJoinPath(folder, posted.path), { force: true }).catch(() => { });
+        await fs.rm(folder, { recursive: true, force: true }).catch(() => console.warn("Could not clean up a comparison."));
     }
     if (isAttachmentZip(posted) && recordZipPreview(submission, candidate.messageId, [posted])) {
         await submission.save();
