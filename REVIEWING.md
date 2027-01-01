@@ -287,7 +287,7 @@ that review. A bold age marks a wait of a week or more. At the top, **Browse que
 lists every page. **Assigned to me** includes assignments waiting on authors.
 **Editor workload** shows who has room to take a review.
 
-With editor assignments enabled, press **Claim for myself** to take an unassigned
+With editor assignments enabled, press **Claim** to take an unassigned
 review immediately. Authors cannot claim their own submissions. **Choose editor**
 opens a private list of eligible editors and their open work. The assignment
 changes only when you select an action from that list.
@@ -341,10 +341,11 @@ submission's **Alt text** control or `/review alt`.
 
 Use `/review tidy` to review up to five suggestions at a time. Choose **Apply** or
 **Dismiss** under each one. Leave anything undecided alone. You can undo a choice
-or mark the whole page, then adjust individual rows. **Save** commits the choices
-on that page. A private progress message shows when the work is queued, which
-change is being saved and how many have finished. Save or clear your choices
-before switching pages.
+or mark the whole page, then adjust individual rows. **Previous** and **Next**
+keep your selections. **Clear this page** leaves choices on other pages intact.
+Check the total and press **Save** once for all pages when you’re done. A private
+progress message shows when the work is queued, which change is being saved
+and how many have finished.
 
 Version indexing preserves the original text. Section and tag corrections go into
 the draft for the next publish. New dictionary terms still need normal dictionary

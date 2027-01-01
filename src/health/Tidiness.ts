@@ -94,9 +94,9 @@ async function applyChange(holder: GuildHolder, change: Tidy, editor: string) {
     return submission.run(() => editDraft(holder, change, submission, editor));
 }
 
-/** Save a page's mixed decisions against one snapshot, leaving untouched and failed rows pending. */
+/** Save every selected row in a single queue turn, validating the whole scan before starting. */
 export async function decideTidiness(
-    holder: GuildHolder, editor: string, scan: string, offset: number,
+    holder: GuildHolder, editor: string, scan: string,
     choices: readonly TidyChoice[], progress?: (step: TidyProgress) => void,
 ): Promise<string> {
     const queue = healthQueue(holder);
@@ -105,14 +105,13 @@ export async function decideTidiness(
         const state = holder.getBotState();
         const snapshot = state.getConfig(HEALTH);
         if (!isFeatureOn(holder, "archiveHealth") || !snapshot || snapshot.scan !== scan) return "The list changed. Nothing was saved.";
-        const batch = snapshot.pending.slice(offset, offset + BATCH_SIZE);
-        if (!Number.isSafeInteger(offset) || offset < 0 || offset % BATCH_SIZE || choices.length !== batch.length ||
+        if (choices.length !== snapshot.pending.length ||
             choices.some(choice => !["apply", "dismiss", "pending"].includes(choice))) return "Invalid choices. Nothing was saved.";
         const done = new Set<string>();
         const failures: string[] = [];
         let applied = 0, dismissed = 0;
         const counts = () => ({ completed: applied + dismissed + failures.length, failed: failures.length });
-        for (const [index, item] of batch.entries()) {
+        for (const [index, item] of snapshot.pending.entries()) {
             const choice = choices[index];
             if (choice === "pending") continue;
             if (!isFeatureOn(holder, "archiveHealth")) break;

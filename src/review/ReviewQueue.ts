@@ -33,7 +33,7 @@ export function queueShortcut(filter: BoardFilter, label: string, style?: Button
 export function claimButton(row: BoardRow, shared = false) {
     if (!row.claim || row.assignment?.id !== null) return;
     return button(queue.write(`claim:${row.id}/${row.claim.revision}/${row.claim.stamp}`),
-        shared ? "Claim for myself" : "Claim", shared ? ButtonStyle.Primary : ButtonStyle.Secondary);
+        "Claim", shared ? ButtonStyle.Primary : ButtonStyle.Secondary);
 }
 
 export function queuePage(

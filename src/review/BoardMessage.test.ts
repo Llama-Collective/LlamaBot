@@ -141,7 +141,7 @@ test("all queue tools appear once above the reviews and each action names its ow
     assert.equal(rows.length, 2);
     for (const [i, row] of rows.entries()) {
         const target = review(i ? 0 : 3);
-        assert.deepEqual(row.map(b => b.label), ["Open thread", "Claim for myself", "Choose editor"]);
+        assert.deepEqual(row.map(b => b.label), ["Open thread", "Claim", "Choose editor"]);
         assert.deepEqual(row.map(b => "custom_id" in b ? b.custom_id : "url" in b && b.url),
             [target.url, `review-queue|claim:${target.id}/${target.claim!.revision}/none:0`, "rb-editor|" + target.id]);
     }
@@ -353,7 +353,7 @@ test("a rich review shows a safe preview, credit, context, work remaining and wo
     assert.ok(detail.includes(row.url));
     assert.match(detail, /1 endorsement left[\s\S]*By Sol.*Tileable.*2 × 2 × 1[\s\S]*The lamp/);
     const links = actions(result)[1];
-    assert.deepEqual(links.map(b => b.label), ["Open draft", "Checklist", "Claim for myself", "Choose editor"]);
+    assert.deepEqual(links.map(b => b.label), ["Open draft", "Checklist", "Claim", "Choose editor"]);
     assert.deepEqual(links.flatMap(b => "url" in b ? [b.url] : []), [row.preview.draft, row.preview.checklist]);
     for (const url of ["https://example.invalid/private.png", image.replace("preview", "SPOILER_preview")]) {
         row.preview.image = url;

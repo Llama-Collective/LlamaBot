@@ -52,30 +52,32 @@ function render(state: HealthState, review: Review, notice?: string) {
     const control = (action: Action, label: string, style = ButtonStyle.Secondary, row?: number) =>
         tidyButton({ id, revision, action, row }, label, style);
     const batch = state.pending.slice(offset, offset + BATCH_SIZE);
+    const visible = choices.slice(offset, offset + batch.length);
     const apply = choices.filter(value => value === "apply").length;
     const dismiss = choices.filter(value => value === "dismiss").length;
     const selected = apply + dismiss;
+    const pages = Math.ceil(state.pending.length / BATCH_SIZE);
     const controls = [];
     if (batch.length > 1) {
         controls.push(buttons(
-            control("apply", "Mark all to apply").setDisabled(apply === batch.length),
-            control("dismiss", "Mark all to dismiss").setDisabled(dismiss === batch.length),
-            control("clear", "Clear choices").setDisabled(!selected),
+            control("apply", pages > 1 ? "Mark page to apply" : "Mark all to apply").setDisabled(visible.every(value => value === "apply")),
+            control("dismiss", pages > 1 ? "Mark page to dismiss" : "Mark all to dismiss").setDisabled(visible.every(value => value === "dismiss")),
+            control("clear", pages > 1 ? "Clear this page" : "Clear choices").setDisabled(visible.every(value => value === "pending")),
         ));
     }
     const save = control("save", selected ? `Save ${count(selected, "choice")}` : "Save choices", ButtonStyle.Primary).setDisabled(!selected);
-    const pages = Math.ceil(state.pending.length / BATCH_SIZE);
     controls.push(pages === 1 ? buttons(save) : buttons(
-        control("previous", "Previous").setDisabled(offset === 0 || !!selected),
+        control("previous", "Previous").setDisabled(offset === 0),
         save,
-        control("next", "Next").setDisabled(offset + BATCH_SIZE >= state.pending.length || !!selected),
+        control("next", "Next").setDisabled(offset + BATCH_SIZE >= state.pending.length),
     ));
     return page({
         title: "Review archive cleanup",
         context: `Page ${offset / BATCH_SIZE + 1} of ${pages} · ${count(state.pending.length, "suggestion")} pending`,
-        description: [notice, "Choose Apply or Dismiss for each suggestion, then save. Leave the rest pending."].filter(Boolean).join("\n\n"),
+        description: [notice, pages > 1 ? "Choose Apply or Dismiss as you browse. Save once for all pages when you’re done."
+            : "Choose Apply or Dismiss for each suggestion, then save. Leave the rest pending."].filter(Boolean).join("\n\n"),
         sections: batch.map((item, row) => {
-            const applying = choices[row] === "apply", dismissing = choices[row] === "dismiss";
+            const applying = visible[row] === "apply", dismissing = visible[row] === "dismiss";
             return {
                 text: tidyText(item),
                 divide: true,
@@ -85,20 +87,21 @@ function render(state: HealthState, review: Review, notice?: string) {
                 ),
             };
         }),
-        footer: selected ? `${apply} to apply · ${dismiss} to dismiss · ${batch.length - selected} left pending`
+        footer: selected ? (pages > 1 ? "All pages · " : "") + `${apply} to apply · ${dismiss} to dismiss · ${choices.length - selected} left pending`
             : "Nothing changes until you save.",
         controls,
     });
 }
 
-/** Each private page has its own choices. Opening or navigating never modifies the archive. */
+/** Each page has a fresh button ID so delayed clicks cannot target a different row after navigation.
+ * Selections span the full scan, and only an explicit Save changes the archive. */
 export async function openTidy(holder: GuildHolder, user: string, state: HealthState, offset: number, notice?: string, preset?: TidyChoice[]) {
     if (!state.pending.length) {
         return page({ title: "Archive cleanup", description: [notice, "No cleanup suggestions pending."].filter(Boolean).join("\n"), tone: "ready" });
     }
     const last = Math.floor((state.pending.length - 1) / BATCH_SIZE) * BATCH_SIZE;
     offset = Math.max(0, Math.min(offset, last));
-    const choices = preset ?? state.pending.slice(offset, offset + BATCH_SIZE).map(() => "pending" as const);
+    const choices = preset ?? state.pending.map(() => "pending" as const);
     const review: Review = { id: randomUUID(), scan: state.scan, offset, choices, revision: 0, queue: new WorkQueue() };
     const screen = await render(state, review, notice);
     holder.getBot().getTempDataStore().addEntry(key(holder, user, review.id), review, lifetime);
@@ -110,9 +113,9 @@ export async function previewLegacy(holder: GuildHolder, interaction: ButtonInte
     request: Legacy, selected?: readonly string[]) {
     const state = readHealth(holder);
     if (!state) return answerEphemeral(interaction, "Open /review tidy again to refresh the list.");
-    const choices = state.scan === request.scan && request.offset < state.pending.length
-        ? state.pending.slice(request.offset, request.offset + BATCH_SIZE)
-            .map((_, i) => !selected || selected.includes(String(i)) ? request.action : "pending" as const)
+    const choices = state.scan === request.scan && request.offset < state.pending.length && request.offset % BATCH_SIZE === 0
+        ? state.pending.map((_, i) => i >= request.offset && i < request.offset + BATCH_SIZE &&
+            (!selected || selected.includes(String(i - request.offset))) ? request.action : "pending" as const)
         : undefined;
     const screen = await openTidy(holder, interaction.user.id, state, request.offset, choices ? undefined : changed, choices);
     await interaction.editReply(replacePage(screen, interaction.message));
@@ -148,7 +151,7 @@ async function saveChoices(holder: GuildHolder, interaction: ButtonInteraction, 
         }).catch(() => { /* Progress is best effort. The save and its receipt still run. */ });
     };
     try {
-        return await decideTidiness(holder, interaction.user.id, review.scan, review.offset, review.choices, report);
+        return await decideTidiness(holder, interaction.user.id, review.scan, review.choices, report);
     } catch (error) {
         console.error("Could not finish archive cleanup:", error);
         return "I couldn’t confirm every change. Check the remaining suggestions before trying again.";
@@ -171,8 +174,8 @@ export async function updateTidy(holder: GuildHolder, interaction: ButtonInterac
         if (!state) return answerEphemeral(interaction, "Open /review tidy again to refresh the list.");
         const { action, row, revision } = input;
         const { offset, choices } = review;
-        const reopen = async (snapshot: HealthState, start: number, notice?: string) => {
-            await interaction.editReply(await openTidy(holder, user, snapshot, start, notice));
+        const reopen = async (snapshot: HealthState, start: number, notice?: string, preset?: TidyChoice[]) => {
+            await interaction.editReply(await openTidy(holder, user, snapshot, start, notice, preset));
             store.removeEntry(handle);
         };
         if (review.scan !== state.scan) return reopen(state, offset, changed);
@@ -180,17 +183,16 @@ export async function updateTidy(holder: GuildHolder, interaction: ButtonInterac
             return answerEphemeral(interaction, "Your choices changed. Check the preview and try again.");
         }
         if (action === "previous" || action === "next") {
-            if (choices.some(value => value !== "pending")) return answerEphemeral(interaction, "Save or clear your choices first.");
-            return reopen(state, offset + (action === "next" ? BATCH_SIZE : -BATCH_SIZE));
+            return reopen(state, offset + (action === "next" ? BATCH_SIZE : -BATCH_SIZE), undefined, choices);
         }
         if (action === "save") {
             if (choices.every(value => value === "pending")) return answerEphemeral(interaction, "Choose a suggestion first.");
             const result = await saveChoices(holder, interaction, review);
             return reopen(readHealth(holder) ?? state, offset, result);
         }
-        if (row !== undefined && row >= choices.length) return answerEphemeral(interaction, "That suggestion is unavailable.");
+        if (row !== undefined && offset + row >= choices.length) return answerEphemeral(interaction, "That suggestion is unavailable.");
         const next = choices.map((value, i): TidyChoice => {
-            if (row !== undefined && row !== i) return value;
+            if (i < offset || i >= offset + BATCH_SIZE || (row !== undefined && offset + row !== i)) return value;
             return action === "clear" ? "pending" : action;
         });
         const updated = { ...review, revision: review.revision + 1, choices: next };

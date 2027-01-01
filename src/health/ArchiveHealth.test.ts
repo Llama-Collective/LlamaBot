@@ -110,7 +110,7 @@ test("a batch decision applies once across simultaneous editors, preserves text 
     const snapshot = (await scanHealth(holder))!;
     assert.equal(snapshot.pending[0].kind, "version");
     assert.equal(entry.getData().versionRange, undefined);
-    const decisions = await Promise.all(["editor1", "editor2"].map(by => decideTidiness(holder, by, snapshot.scan, 0, ["apply"])));
+    const decisions = await Promise.all(["editor1", "editor2"].map(by => decideTidiness(holder, by, snapshot.scan, ["apply"])));
     assert.equal(decisions.filter(text => text.includes("Applied 1")).length, 1);
     assert.equal(commits.length, 1);
     assert.equal(state.getConfig(HEALTH)?.pending.length, 0);
@@ -125,7 +125,7 @@ test("a changed post cannot be tidied from a stale view", async t => {
     const snapshot = (await scanHealth(holder))!;
     entry.getData().updatedAt++;
     t.mock.method(console, "error", () => {});
-    const result = await decideTidiness(holder, "editor", snapshot.scan, 0, ["apply"]);
+    const result = await decideTidiness(holder, "editor", snapshot.scan, ["apply"]);
     assert.match(result, /Still pending/);
     assert.equal(commits.length, 0);
     assert.equal(state.getConfig(HEALTH)?.pending.length, 1);
@@ -196,9 +196,9 @@ test("tidy previews independent choices and applies, dismisses and leaves pendin
     assert.equal(f.find("Save choices").disabled, true);
     const first = f.find("Apply"), second = f.find("Dismiss", 1);
     await Promise.all([f.click(first), f.click(second)]);
-    assert.match(f.screen(), /1 to apply · 1 to dismiss · 3 left pending/);
+    assert.match(f.screen(), /All pages · 1 to apply · 1 to dismiss · 4 left pending/);
     assert.ok(f.find("Undo apply") && f.find("Undo dismiss"));
-    assert.equal(f.find("Next").disabled, true);
+    assert.equal(f.find("Next").disabled, false);
     assert.equal(f.snapshot().scan, f.scan.scan);
     assert.equal(f.commits.length, 0);
     const save = f.find("Save 2 choices");
@@ -208,6 +208,73 @@ test("tidy previews independent choices and applies, dismisses and leaves pendin
     assert.equal(f.snapshot().decided.length, 2);
     assert.match(f.screen(), /Applied 1 · Dismissed 1/);
     assert.equal(f.find("Save choices").disabled, true);
+});
+
+test("tidy keeps choices across three pages, scopes bulk actions to the page and saves the entire review once", async t => {
+    const f = await tidyFixture(t, 11);
+    await f.open();
+    const old = f.find("Dismiss", 4);
+    await f.click(f.find("Apply"));
+    await f.click(f.find("Dismiss", 2));
+    await f.click(f.find("Next"));
+    assert.match(f.screen(), /Page 2 of 3/);
+    assert.equal(f.find("Clear this page").disabled, true);
+    assert.equal(f.find("Previous").disabled, false);
+    assert.ok(f.find("Save 2 choices"));
+    await f.click(old);
+    assert.doesNotMatch(f.screen(), /Undo dismiss/);
+    await f.click(f.find("Mark page to apply"));
+    assert.match(f.screen(), /6 to apply · 1 to dismiss/);
+    await f.click(f.find("Clear this page"));
+    assert.match(f.screen(), /1 to apply · 1 to dismiss/);
+    await f.click(f.find("Mark page to dismiss"));
+    await f.click(f.find("Undo dismiss", 2));
+    await f.click(f.find("Previous"));
+    assert.ok(f.find("Undo apply") && f.find("Undo dismiss"));
+    await f.click(f.find("Next"));
+    await f.click(f.find("Next"));
+    assert.equal(f.find("Next").disabled, true);
+    await f.click(f.find("Dismiss"));
+    assert.match(f.screen(), /All pages · 1 to apply · 6 to dismiss · 4 left pending/);
+    assert.equal(f.snapshot().pending.length, 11);
+    assert.equal(f.snapshot().scan, f.scan.scan);
+    assert.deepEqual(f.snapshot().decided, []);
+    assert.equal(f.commits.length, 0);
+    const save = f.find("Save 7 choices");
+    await Promise.all([f.click(save), f.click(save)]);
+    assert.equal(f.commits.length, 1);
+    assert.equal(f.snapshot().decided.length, 7);
+    assert.deepEqual(f.snapshot().pending.map(item => item.code), ["IS002", "IS004", "IS005", "IS008"]);
+    assert.match(f.screen(), /Applied 1 · Dismissed 6/);
+});
+
+test("tidy can start on a later page, go back, and leave failures anywhere pending after one save", async t => {
+    const f = await tidyFixture(t, 7);
+    await f.open(2);
+    await f.click(f.find("Dismiss"));
+    await f.click(f.find("Previous"));
+    await f.click(f.find("Apply"));
+    f.entry.getData().updatedAt++;
+    t.mock.method(console, "error", () => {});
+    await f.click(f.find("Save 2 choices"));
+    assert.match(f.screen(), /Dismissed 1.*Still pending.*IS001/);
+    assert.equal(f.snapshot().pending.length, 6);
+    assert.ok(f.snapshot().pending.every(item => item.code !== "IS006"));
+    assert.equal(f.commits.length, 0);
+});
+
+test("old second-page controls cannot mark other pages and incomplete scan choices never save", async t => {
+    const f = await tidyFixture(t, 8);
+    await f.click({ custom_id: `health-batch|${f.scan.scan}|5|dismiss`, label: "Dismiss this page" });
+    assert.match(f.screen(), /0 to apply · 3 to dismiss · 5 left pending/);
+    await f.click(f.find("Previous"));
+    assert.doesNotMatch(f.screen(), /Undo dismiss/);
+    assert.match(await decideTidiness(f.holder, "editor", f.scan.scan, ["apply"]), /Invalid choices/);
+    assert.equal(f.commits.length, 0);
+    assert.deepEqual(f.snapshot().decided, []);
+    await f.click(f.find("Save 3 choices"));
+    assert.equal(f.snapshot().pending.length, 5);
+    assert.ok(f.snapshot().pending.every(item => Number(item.code.slice(2)) <= 5));
 });
 
 test("tidy shows queue and per-entry progress before a slow save, then restores controls on the next page", async t => {
@@ -275,9 +342,9 @@ test("tidy supports undo, switching sides, clearing, navigation and dismissing a
     assert.match(f.screen(), /0 to apply · 1 to dismiss/);
     await f.click(f.find("Undo dismiss"));
     assert.equal(f.find("Save choices").disabled, true);
-    await f.click(f.find("Mark all to dismiss"));
+    await f.click(f.find("Mark page to dismiss"));
     assert.ok(f.find("Save 5 choices"));
-    await f.click(f.find("Clear choices"));
+    await f.click(f.find("Clear this page"));
     await f.click(f.find("Next"));
     assert.match(f.screen(), /Page 2 of 2/);
     assert.doesNotMatch(f.screen(), /Mark all/);
