@@ -1,5 +1,5 @@
 import { editableText } from "../ui/DiscordLimits.js";
-import { card, clip } from "../ui/Design.js";
+import { card } from "../ui/Design.js";
 import { sendEmbeds } from "../submissions/sections/PanelViews.js";
 import { splitText } from "../review/MessagePacking.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
@@ -10,16 +10,16 @@ import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { isGuideMaintainer } from "../guides/GuideAccess.js";
 import { runGuideAgent } from "../guides/GuideAgent.js";
-import { renderGuide } from "../guides/GuideCheck.js";
+import { guidePage } from "../guides/GuideBrowser.js";
 import { guideReviewMessage, reviewable } from "../guides/GuideDigest.js";
 import { changeGuides, readGuides } from "../guides/GuideStore.js";
-import { GUIDE_STRENGTHS, type GuideItem } from "../guides/GuideTypes.js";
+import { GUIDE_KINDS, GUIDE_STRENGTHS, type GuideItem } from "../guides/GuideTypes.js";
 import type { Command } from "../interface/Command.js";
 import type { Modal } from "../interface/Modal.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 
 /**
- * `/guide` (testingGuides; plan §5.5): read a category's guide (accepted items only), and for maintainers add an item by
+ * `/guide` (testingGuides; plan §5.5): browse accepted items across the archive or in one category, and for maintainers add an item by
  * hand, see or change the charter, lock, unlock or retire an item, and run the guide agent now. Every answer is
  * private; changes are committed to the archive repository.
  */
@@ -36,8 +36,8 @@ export class GuideCommand implements Command {
 
     getBuilder(_guildHolder: GuildHolder): SlashCommandBuilder {
         const builder = new SlashCommandBuilder().setName(this.getID()).setDescription("The archive's testing guides").setContexts(InteractionContextType.Guild);
-        builder.addSubcommand(sub => sub.setName("show").setDescription("Show the testing guide of an archive channel")
-            .addStringOption(option => option.setName("category").setDescription("The archive channel's code").setRequired(true))
+        builder.addSubcommand(sub => sub.setName("show").setDescription("Browse all accepted testing guide items or filter by category")
+            .addStringOption(option => option.setName("category").setDescription("Show only this archive channel code"))
             .addIntegerOption(option => option.setName("page").setDescription("Page of accepted items").setMinValue(1)));
         builder.addSubcommand(sub => sub.setName("review").setDescription("Review a proposed guide item with its evidence (maintainers)")
             .addStringOption(option => option.setName("category").setDescription("Only proposals for this archive channel code"))
@@ -45,7 +45,7 @@ export class GuideCommand implements Command {
         builder.addSubcommand(sub => sub.setName("add").setDescription("Add an item by hand (maintainers)")
             .addStringOption(option => option.setName("category").setDescription("The archive channel's code").setRequired(true))
             .addStringOption(option => option.setName("kind").setDescription("What kind of item").setRequired(true)
-                .addChoices(...["test-set", "procedure", "check", "pitfall", "limit"].map(value => ({ name: value, value }))))
+                .addChoices(...GUIDE_KINDS.map(value => ({ name: value, value }))))
             .addStringOption(option => option.setName("strength").setDescription("How strong").setRequired(true)
                 .addChoices(...GUIDE_STRENGTHS.map(value => ({ name: value, value }))))
             .addStringOption(option => option.setName("text").setDescription("The item").setRequired(true).setMinLength(10).setMaxLength(500)));
@@ -70,20 +70,9 @@ export class GuideCommand implements Command {
         const sub = options.getSubcommand();
         if (sub === "show") {
             await beginTool(interaction);
-            const code = options.getString("category", true).trim().toUpperCase();
-            const channels = await guildHolder.getRepositoryManager().getChannelReferences();
-            const channel = channels.find(candidate => candidate.code.toUpperCase() === code);
-            if (!channel) return void await interaction.editReply("Use an archive channel code from this server.");
-            const files = await readGuides(guildHolder);
-            const items = files.items.filter(item => item.status === "accepted" && item.scope.category === channel.code);
-            const page = options.getInteger("page") ?? 1;
-            const pages = Math.max(1, Math.ceil(items.length / 6));
-            if (page > pages) return void await interaction.editReply("No more accepted items on this page.");
-            const text = renderGuide(channel.name, items.slice((page - 1) * 6, page * 6)).replace(/<!-- ([\w-]+) -->/g, "· \x60$1\x60");
-            const body = text.replace(/^# .*\n/,"").trim();
-            const embeds = splitText(body,4096).map(part => card(`Testing guide · ${channel.name}`, "sand", part));
-            if (pages > 1) embeds.at(-1)?.setFooter({ text: `${clip(code,120)} · Page ${page} of ${pages}` });
-            await sendEmbeds(interaction, embeds);
+            await interaction.editReply(await guidePage(guildHolder, {
+                category: options.getString("category") ?? undefined, page: options.getInteger("page") ?? 1,
+            }));
             return;
         }
         if (sub === "charter" && !isGuideMaintainer(interaction, guildHolder)) {

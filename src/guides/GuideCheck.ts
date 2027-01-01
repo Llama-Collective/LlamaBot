@@ -1,5 +1,5 @@
 import type { GuideItem, GuideObservation } from "./GuideTypes.js";
-import { GUIDE_RUN_INTERVAL_MS, PROPOSAL_LIFETIME_MS, PROPOSALS_PER_CATEGORY } from "./GuideTypes.js";
+import { GUIDE_KINDS, GUIDE_RUN_INTERVAL_MS, PROPOSAL_LIFETIME_MS, PROPOSALS_PER_CATEGORY } from "./GuideTypes.js";
 
 /**
  * The mechanical rules of the guides (plan §5.5), kept apart from Discord and the model so they can be tested: evidence
@@ -126,14 +126,20 @@ export function proposalExpiry(now: number): number {
     return now + PROPOSAL_LIFETIME_MS;
 }
 
+/** Public guide items stay grouped by category and kind across page boundaries. */
+export function acceptedGuideItems(items: readonly GuideItem[], category?: string): GuideItem[] {
+    const code = category?.trim().toUpperCase();
+    return items.filter(item => item.status === "accepted" && (!code || item.scope.category.toUpperCase() === code))
+        .sort((a, b) => a.scope.category.localeCompare(b.scope.category) || GUIDE_KINDS.indexOf(a.kind) - GUIDE_KINDS.indexOf(b.kind));
+}
+
 /** The guide people read: one category's accepted items, as Markdown (§5.5.1). */
 export function renderGuide(categoryName: string, items: readonly GuideItem[]): string {
     const accepted = items.filter(item => item.status === "accepted");
-    const order: GuideItem["kind"][] = ["test-set", "procedure", "check", "pitfall", "limit"];
     const titles: Record<GuideItem["kind"], string> = { "test-set": "Test sets", procedure: "Procedures", check: "Checks", pitfall: "Known pitfalls", limit: "What Crea cannot check" };
     const lines = [`# Testing guide: ${categoryName}`, ""];
     if (accepted.length === 0) lines.push("No accepted items yet.");
-    for (const kind of order) {
+    for (const kind of GUIDE_KINDS) {
         const ofKind = accepted.filter(item => item.kind === kind);
         if (ofKind.length === 0) continue;
         lines.push(`## ${titles[kind]}`, "");

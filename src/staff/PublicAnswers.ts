@@ -85,7 +85,7 @@ export async function publicView(holder: GuildHolder, message: Message<true>, me
         case "define":
             return text(await lookupDictionary(holder, task.text!));
         case "guide":
-            return text(await getGuide(holder, category!, (number - 1) * 5936));
+            return text(await getGuide(holder, category, (number - 1) * 5936));
         case "charter":
             return text((await readGuides(holder)).charter || "No charter is set.");
         case "stats": {

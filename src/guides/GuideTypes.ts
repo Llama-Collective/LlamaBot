@@ -7,7 +7,8 @@ import type { Snowflake } from "discord.js";
  * (`guides/`), so Git keeps their history; a guide release is a commit.
  */
 
-export type GuideItemKind = "test-set" | "procedure" | "check" | "pitfall" | "limit";
+export const GUIDE_KINDS = ["test-set", "procedure", "check", "pitfall", "limit"] as const;
+export type GuideItemKind = typeof GUIDE_KINDS[number];
 export const GUIDE_STRENGTHS = ["must", "should", "consider"] as const;
 export type GuideStrength = typeof GUIDE_STRENGTHS[number];
 export type GuideItemStatus = "candidate" | "proposed" | "accepted" | "rejected" | "retired";

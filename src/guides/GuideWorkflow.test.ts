@@ -5,12 +5,14 @@ import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { ComponentType, type ButtonInteraction, type ChatInputCommandInteraction, type ModalBuilder, type ModalSubmitInteraction } from "discord.js";
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
+import { splitCustomId } from "../components/CustomIds.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
 import { modalFields } from "../testing/ModalFields.js";
 import { checkModal } from "../ui/DiscordLimits.js";
+import { checkedInteraction } from "../interaction/CheckedInteraction.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
 import { GuideBotState } from "./GuideState.js";
 import { GUIDE_STRENGTHS, type GuideItem } from "./GuideTypes.js";
@@ -22,6 +24,7 @@ const { changeGuides, readGuides } = await import("./GuideStore.js");
 const { guideAgentIfDue, runGuideAgent } = await import("./GuideAgent.js");
 const { GuideAcceptButton, GuideEditButton, GuideEditModal, GuideRejectButton, GuideRejectModal, guideReviewMessage, postGuideDigest } = await import("./GuideDigest.js");
 const { GuideCommand } = await import("../commands/GuideCommand.js");
+const { GuidePageButton } = await import("./GuideBrowser.js");
 const { guideContext } = await import("../agent/PreReviewRules.js");
 
 const finding = "The hopper jammed when its output chest was full.";
@@ -367,6 +370,72 @@ test("a maintainer can review privately without a digest channel and cannot inve
     assert.match(f.replies.at(-1)!, /gd-a/);
     await command.execute(f.holder, action("add", "other"));
     assert.match(f.replies.at(-1)!, /archive channel code/);
+    assert.equal(f.commits.length, 1);
+});
+
+test("/guide show browses all accepted items, preserves category filters and keeps unapproved records private", async t => {
+    const f = await fixture(t);
+    const repo = f.holder.getRepositoryManager();
+    Object.assign(repo, { getChannelReferences: async () => [f.channel, { ...f.channel, code: "TG", name: "Test sets" }] });
+    const command = new GuideCommand();
+    const show = command.getBuilder(f.holder).toJSON().options?.find(option => option.name === "show");
+    assert.ok(show && "options" in show);
+    const category = show.options?.find(option => option.name === "category");
+    assert.ok(category && !category.required);
+    const run = (code: string | null = null, page = 1) => command.execute(f.holder, checkedInteraction({
+        ...f.click(false), options: { getSubcommand: () => "show", getString: () => code, getInteger: () => page },
+    } as unknown as ChatInputCommandInteraction));
+    const latest = () => f.replies.at(-1)!;
+    const click = async (label: string) => {
+        const row = JSON.parse(latest()).components[0].components as { label: string; custom_id: string }[];
+        const { id, args } = splitCustomId(row.find(control => control.label === label)!.custom_id);
+        const handler = new GuidePageButton();
+        assert.equal(id, handler.getID());
+        const input = handler.customId.read(args);
+        assert.ok(input);
+        await handler.execute(f.holder, checkedInteraction(Object.assign(f.click(false), { deferUpdate: async () => {} })), input);
+    };
+    await run();
+    assert.match(latest(), /No accepted guide items/);
+    const sample: GuideItem = {
+        id: "g-test", status: "accepted", kind: "check", strength: "must", scope: { category: "IS" },
+        text: "x".repeat(500), evidence: [], history: [], rationale: "unpublished explanation",
+    };
+    await changeGuides(f.holder, "seed", files => {
+        files.items.push({ ...sample, id: "g-other", scope: { category: "TG" }, text: "Compare the sorting results." });
+        for (let i = 1; i <= 7; i++) files.items.push({ ...sample, id: `g-check-${i}` });
+        for (const status of ["candidate", "proposed", "rejected", "retired"] as const) {
+            files.items.push({ ...sample, id: status, status, text: "Private proposal." });
+        }
+        return true;
+    });
+    await run();
+    assert.match(latest(), /8 accepted items · Page 1 of 2/);
+    assert.match(latest(), /Item sorters \(IS\)/);
+    assert.doesNotMatch(latest(), /g-other|Private proposal|unpublished explanation/);
+    assert.equal(latest().split(sample.text).length - 1, 6);
+    await click("Next");
+    assert.match(latest(), /Page 2 of 2/);
+    assert.match(latest(), /g-check-7/);
+    assert.match(latest(), /Test sets \(TG\)/);
+    assert.match(latest(), /g-other/);
+    assert.doesNotMatch(latest(), /Private proposal/);
+    await click("Previous");
+    assert.match(latest(), /Page 1 of 2/);
+    await run("is");
+    await click("Next");
+    assert.match(latest(), /7 accepted items · Page 2 of 2/);
+    assert.doesNotMatch(latest(), /g-other/);
+    await click("All categories");
+    assert.match(latest(), /8 accepted items · Page 1 of 2/);
+    await run("missing");
+    assert.match(latest(), /archive channel code/);
+    await run("TG");
+    assert.match(latest(), /Compare the sorting results/);
+    assert.doesNotMatch(latest(), /g-check-/);
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, []);
+    await click("All categories");
+    assert.match(latest(), /turned off/);
     assert.equal(f.commits.length, 1);
 });
 

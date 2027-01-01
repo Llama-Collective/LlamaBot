@@ -30,6 +30,7 @@ test("natural requests and command spelling select the same staff tools, without
         ["/review health show:missing refresh:true", { action: "scan", issue: "missing" }],
         ["show broken links", { action: "health", issue: "dead" }],
         ["review tidy", { action: "tidy" }],
+        ["/guide show", { action: "guide" }],
         ["guide show IS", { action: "guide", category: "IS" }],
         ["guide review category:ac page:4", { action: "proposals", category: "AC", page: 4 }],
         ["run the guide agent", { action: "mineGuides" }],

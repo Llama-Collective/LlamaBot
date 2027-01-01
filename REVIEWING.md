@@ -371,9 +371,11 @@ Editors, admins and designated guide maintainers can use the digest or
   Repeating a rejected or expired suggestion requires fresh evidence and an
   explanation. **Dismiss conflict** closes the alert and keeps the accepted item.
 
-`/guide show category:IS` shows the accepted guide. Matching items inform future
-pre-reviews. Even **Must** leaves publication decisions to people. Maintainers can
-also use `/guide add` to write an accepted item directly.
+`/guide show` lists accepted items across the archive. Use **Previous** and
+**Next** to browse, or `/guide show category:IS` to filter by channel code.
+Matching items inform future pre-reviews. Even **Must** leaves publication
+decisions to people. Maintainers can use `/guide add` to write an accepted item
+directly.
 
 **Archive visibility** matters even when the Discord channel is private. People
 with repository access can read the excerpts in `guides/observations.json` and

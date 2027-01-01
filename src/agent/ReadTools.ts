@@ -11,6 +11,7 @@ import { rankTermEntries } from "../archive/TermSearch.js";
 import { publishedIndex } from "../crea/PublishedIndex.js";
 import { isFeatureOn } from "../features/Features.js";
 import { readGuides } from "../guides/GuideStore.js";
+import { acceptedGuideItems } from "../guides/GuideCheck.js";
 import { base64ToInt8Array, generateQueryEmbeddings, type EmbeddingsSearchResult } from "../llm/EmbeddingUtils.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { isOpenStatus } from "../submissions/SubmissionRules.js";
@@ -212,12 +213,12 @@ export async function getTestingRecord(holder: GuildHolder, id: Snowflake, offse
     return textPage(lines.join("\n"), offset);
 }
 
-export async function getGuide(holder: GuildHolder, code: string, offset = 0): Promise<string> {
+export async function getGuide(holder: GuildHolder, code?: string, offset = 0): Promise<string> {
     if (!isFeatureOn(holder, "testingGuides")) return "Testing guides are off.";
     const files = await readGuides(holder);
-    const items = files.items.filter(item => item.status === "accepted" && item.scope.category.toUpperCase() === code.trim().toUpperCase());
-    return textPage(items.map(item => `[${item.id}] ${item.kind} (${item.strength}, ${item.scope.tags?.join(", ") || "all tags"}, ${item.scope.version || "any version"}): ${item.text}`)
-        .join("\n") || "No accepted guide items for that category.", offset);
+    const items = acceptedGuideItems(files.items, code);
+    const lines = items.map(item => `[${item.id}] ${item.scope.category} · ${item.kind} (${item.strength}, ${item.scope.tags?.join(", ") || "all tags"}, ${item.scope.version || "any version"}): ${item.text}`);
+    return textPage(lines.join("\n") || (code ? "No accepted guide items for that category." : "No accepted guide items yet."), offset);
 }
 
 const ID = z.string().min(17).max(20);

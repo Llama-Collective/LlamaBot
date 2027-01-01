@@ -49,7 +49,6 @@ export function checkTask(holder: GuildHolder, member: GuildMember, task: Task) 
         const role = holder.getConfigManager().getConfig(GuildConfigs.GUIDE_MAINTAINER_ROLE_ID);
         if (!role || !member.roles.cache.has(role)) throw new RequestError("A guide maintainer or editor is required.");
     }
-    if (action === "guide" && !task.category) throw new RequestError("Include a category code, for example “guide show IS”.");
 }
 
 /** Bind an automatic suggestion to the actual editor reviewed. Eligibility is checked again by EditorRotation. */

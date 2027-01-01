@@ -170,6 +170,8 @@ test("Crea tools expose published facts and active feedback without pruned timel
         id: status, status, scope: { category: "IS" }, strength: "should", kind: "check", text: `${status} item`,
     }))));
     assert.match(await getGuide(f.holder, "is"), /accepted item/);
+    assert.match(await getGuide(f.holder), /IS · check/);
+    assert.doesNotMatch(await getGuide(f.holder), /proposed|retired|rejected/);
     assert.doesNotMatch(await getGuide(f.holder, "IS"), /proposed|retired|rejected/);
     assert.ok("get_guide" in readTools(f.holder));
     f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, []);

@@ -14,7 +14,7 @@ import { postGuideDigest } from "./GuideDigest.js";
 import { guideRecord, mineGuideRecord, type GuideRecord } from "./GuideEvidence.js";
 import { changeGuides, readGuides } from "./GuideStore.js";
 import { GuideBotState } from "./GuideState.js";
-import { GUIDE_RUN_INTERVAL_MS, GUIDE_STRENGTHS, type GuideFiles, type GuideObservation } from "./GuideTypes.js";
+import { GUIDE_KINDS, GUIDE_RUN_INTERVAL_MS, GUIDE_STRENGTHS, type GuideFiles, type GuideObservation } from "./GuideTypes.js";
 
 /** One job per archive, regardless of whether a maintainer and the weekly task ask at the same time. */
 type GuideResult = { observations: number; proposals: number; incomplete: boolean };
@@ -23,7 +23,7 @@ const batchLimit = 20;
 
 const PROPOSALS = z.object({
     proposals: z.array(z.object({
-        kind: z.enum(["test-set", "procedure", "check", "pitfall", "limit"]),
+        kind: z.enum(GUIDE_KINDS),
         text: z.string().describe("One or two practical sentences. For a conflict, describe only the contradiction."),
         strength: z.enum(GUIDE_STRENGTHS),
         rationale: z.string().describe("Why, in one sentence, from the observations."),
