@@ -17,7 +17,9 @@ import { PreReviewButton } from "../../agent/PreReviewView.js";
 import { BoardDecisionButton } from "../../review/BoardMessage.js";
 import { AltTextButton } from "../../health/AltTextView.js";
 import { ReportButton } from "../../health/ProblemReport.js";
-import { TidyButton } from "../../health/HealthReview.js";
+import { HealthPageButton, TidyButton } from "../../health/HealthReview.js";
+import { WorkloadPageButton } from "../../review/QueueClaims.js";
+import { SettingsPageButton } from "../../preferences/Preferences.js";
 import { EditorButton } from "../../review/AssignmentControls.js";
 import { BoardAssignButton } from "../../review/BoardAssignment.js";
 import { AiEditDecisionButton } from "../../agent/AiEdit.js";
@@ -77,6 +79,9 @@ export function getButtons() {
         new AltTextButton(),
         new ReportButton(),
         new TidyButton(),
+        new HealthPageButton(),
+        new WorkloadPageButton(),
+        new SettingsPageButton(),
         new EditorButton(),
         new BoardAssignButton(),
         new EditSubmissionButton(),

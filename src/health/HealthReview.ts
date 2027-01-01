@@ -1,4 +1,5 @@
-import { card, clip, count } from "../ui/Design.js";
+import { button, card, clip, count, silent, type Controls } from "../ui/Design.js";
+import { pageBounds, pageControls } from "../ui/Pagination.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import {
     ActionRowBuilder, StringSelectMenuBuilder, escapeMarkdown,
@@ -6,7 +7,7 @@ import {
     type SlashCommandSubcommandBuilder,
 } from "discord.js";
 import { correctItem } from "../agent/FeedbackDisplay.js";
-import { codec } from "../components/CustomIds.js";
+import { bare, codec } from "../components/CustomIds.js";
 import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { answerEphemeral } from "../interaction/Reply.js";
@@ -16,7 +17,7 @@ import { isAdmin, isEditor } from "../permissions/Permissions.js";
 import { isStaff } from "../review/BoardMessage.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { schedulePanelRedraw } from "../submissions/sections/LastLooked.js";
-import { readHealth, requestHealthScan, scanHealth, type HealthState } from "./ArchiveHealth.js";
+import { HEALTH, healthQueue, readHealth, requestHealthScan, scanHealth, type HealthState } from "./ArchiveHealth.js";
 import { ISSUE_NAMES, type IssueKind } from "./HealthRules.js";
 import { BATCH_SIZE } from "./Tidiness.js";
 import { openTidy, previewLegacy, tidyButton, tidyId, updateTidy, type TidyControl } from "./TidyReview.js";
@@ -52,40 +53,95 @@ export const healthCommand = {
         if (!snapshot) return void await interaction.editReply("Archive health is turned off.");
         const requested = options.getString("show");
         const show = CATEGORIES.find(kind => kind === requested);
-        const page = options.getInteger("page") ?? 1;
-        const issues = snapshot.issues.filter(item => !show || item.kind === show)
-            .sort((a, b) => CATEGORIES.indexOf(a.kind) - CATEGORIES.indexOf(b.kind) || (a.at ?? 0) - (b.at ?? 0));
-        const shown = issues.slice((page - 1) * PER_PAGE, page * PER_PAGE);
-        const lines = shown.map(item => {
-            const entry = item.url ? `[${item.code}](${item.url})` : item.code;
-            const age = item.at ? ` · <t:${Math.floor(item.at / 1000)}:R>` : "";
-            return `**${entry}** · ${ISSUE_NAMES[item.kind]}${age}\n${clip(escapeMarkdown(item.detail), 300)}`;
-        });
-        const pages = Math.max(1, Math.ceil(issues.length / PER_PAGE));
-        const embed = card(show ? ISSUE_NAMES[show] : `Archive health · ${count(issues.length,"issue")}`, issues.length ? "waiting" : "ready",
-            lines.join("\n\n") || (page > pages ? "No more issues on this page." : "No open issues."))
-            .setFooter({ text: `${snapshot.entries} entries · Page ${page} of ${pages} · ${snapshot.pending.length} suggestions in /review tidy` });
-        const reports = shown.filter(issue => issue.reportId);
-        const components: ActionRowBuilder<StringSelectMenuBuilder>[] = [];
-        if (reports.length) {
-            const menu = new ResolveReportMenu().getBuilder(snapshot.scan);
-            for (const report of reports) menu.addOptions({ label: clip(`${report.code} · ${report.detail}`,100), value: `${report.id}:${report.reportId}` });
-            components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
-        }
-        await interaction.editReply({ embeds: [embed], components, allowedMentions: { parse: [] } });
+        await interaction.editReply(healthView(snapshot, options.getInteger("page") ?? 1, show));
     },
 };
 
-type Page = { scan: string; offset: number };
-const pageCodec = (name: string) => codec<Page>(name, value => [value.scan, String(value.offset)], args =>
-    args[0] && /^\d+$/.test(args[1]) && Number.isSafeInteger(Number(args[1])) ? { scan: args[0], offset: Number(args[1]) } : null);
+type HealthPage = { page: number; show?: IssueKind };
+const healthPage = codec<HealthPage>("health-page", request => [String(request.page), request.show ?? ""], args => {
+    const show = CATEGORIES.find(kind => kind === args[1]);
+    if (args.length !== 2 || !/^[1-9]\d{0,8}$/.test(args[0]) || (args[1] && !show)) return null;
+    return { page: Number(args[0]), show };
+});
+
+export function healthView(snapshot: HealthState, requested: number, show?: IssueKind, notice?: string) {
+    const issues = snapshot.issues.filter(item => !show || item.kind === show)
+        .sort((a, b) => CATEGORIES.indexOf(a.kind) - CATEGORIES.indexOf(b.kind) || (a.at ?? 0) - (b.at ?? 0));
+    const { page, pages, start, end } = pageBounds(issues.length, PER_PAGE, requested);
+    const shown = issues.slice(start, end);
+    const lines = shown.map(item => {
+        const entry = item.url ? `[${item.code}](${item.url})` : item.code;
+        const age = item.at ? ` · <t:${Math.floor(item.at / 1000)}:R>` : "";
+        return `**${entry}**${show ? "" : " · " + ISSUE_NAMES[item.kind]}${age}\n${clip(escapeMarkdown(item.detail), 300)}`;
+    });
+    const title = show ? `${ISSUE_NAMES[show]} · ${issues.length}` : `Archive health · ${count(issues.length, "issue")}`;
+    const embed = card(title, issues.length ? "waiting" : "ready", lines.join("\n\n") || "No open issues.")
+        .setFooter({ text: `${snapshot.entries} entries · Page ${page} of ${pages} · ${count(snapshot.pending.length, "suggestion")} in /review tidy` });
+    const components: Controls[] = [];
+    if (snapshot.issues.length || show) {
+        const filter = new HealthFilterMenu().getBuilder(snapshot, show);
+        components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(filter));
+    }
+    components.push(...pageControls(page, pages, page => healthPage.write({ page, show })));
+    const reports = shown.filter(issue => issue.reportId);
+    if (reports.length) {
+        const menu = new ResolveReportMenu().getBuilder(snapshot.scan, start, show);
+        for (const report of reports) menu.addOptions({ label: clip(`${report.code} · ${report.detail}`,100), value: `${report.id}:${report.reportId}` });
+        components.push(new ActionRowBuilder<StringSelectMenuBuilder>().addComponents(menu));
+    }
+    return { content: notice ?? null, embeds: [embed], components, allowedMentions: silent };
+}
+
+async function browseHealth(holder: GuildHolder, interaction: AnySelectMenuInteraction | ButtonInteraction, { page, show }: HealthPage) {
+    if (!await allowed(holder, interaction)) return;
+    await interaction.deferUpdate();
+    const snapshot = await load(holder);
+    if (!snapshot) return void await interaction.editReply({ content: "Archive health is turned off.", embeds: [], components: [] });
+    await interaction.editReply(healthView(snapshot, page, show));
+}
+
+export class HealthPageButton implements Button<HealthPage> {
+    readonly queuesTarget = true;
+    readonly customId = healthPage;
+    getID() { return this.customId.id; }
+    getBuilder(value: HealthPage, label: string) { return button(healthPage.write(value), label); }
+    execute(holder: GuildHolder, interaction: ButtonInteraction, value: HealthPage) {
+        return browseHealth(holder, interaction, value);
+    }
+}
+
+export class HealthFilterMenu implements Menu<void> {
+    readonly queuesTarget = true;
+    readonly customId = bare("health-filter");
+    getID() { return this.customId.id; }
+    getBuilder(snapshot: HealthState, show?: IssueKind) {
+        const menu = new StringSelectMenuBuilder().setCustomId(this.customId.write()).setPlaceholder("Filter issues")
+            .addOptions({ label: `All issues (${snapshot.issues.length})`, value: "all", default: !show });
+        for (const kind of CATEGORIES) {
+            const total = snapshot.issues.filter(issue => issue.kind === kind).length;
+            if (total || kind === show) menu.addOptions({ label: `${ISSUE_NAMES[kind]} (${total})`, value: kind, default: kind === show });
+        }
+        return menu;
+    }
+    execute(holder: GuildHolder, interaction: AnySelectMenuInteraction) {
+        const show = CATEGORIES.find(kind => kind === interaction.values[0]);
+        return browseHealth(holder, interaction, { page: 1, show });
+    }
+}
+
+type Page = { scan: string; offset: number; show?: IssueKind };
+const pageCodec = (name: string) => codec<Page>(name, value => [value.scan, String(value.offset), ...(value.show ? [value.show] : [])], args => {
+    if (!args[0] || !/^\d+$/.test(args[1]) || !Number.isSafeInteger(Number(args[1]))) return null;
+    const show = CATEGORIES.find(kind => kind === args[2]);
+    return { scan: args[0], offset: Number(args[1]), ...(show && { show }) };
+});
 
 export class ResolveReportMenu implements Menu<Page> {
     readonly queuesTarget = true;
     readonly customId = pageCodec("health-resolve");
     getID() { return this.customId.id; }
-    getBuilder(scan: string) {
-        return new StringSelectMenuBuilder().setCustomId(this.customId.write({ scan, offset: 0 })).setPlaceholder("Mark a report resolved…");
+    getBuilder(scan: string, offset = 0, show?: IssueKind) {
+        return new StringSelectMenuBuilder().setCustomId(this.customId.write({ scan, offset, show })).setPlaceholder("Mark a report resolved…");
     }
     async execute(holder: GuildHolder, interaction: AnySelectMenuInteraction, args: Page) {
         if (!await allowed(holder, interaction)) return;
@@ -108,7 +164,21 @@ export class ResolveReportMenu implements Menu<Page> {
                 resolved = true;
             });
         }
-        await interaction.editReply({ content: resolved ? "Report resolved." : "The list changed. Open /review health again.", embeds: [], components: [] });
+        if (resolved) {
+            // Keep the cached list navigable during the short delay before the next full scan.
+            await healthQueue(holder).run(async () => {
+                const current = readHealth(holder);
+                if (!current || !isFeatureOn(holder, "archiveHealth")) return;
+                const issues = current.issues.filter(issue => issue.id !== id || issue.reportId !== reportId);
+                if (issues.length === current.issues.length) return;
+                holder.getBotState().setConfig(HEALTH, { ...current, issues });
+                await holder.getBotState().saveConfig();
+            });
+        }
+        const current = readHealth(holder);
+        if (!current) return void await interaction.editReply({ content: "Archive health is unavailable.", embeds: [], components: [] });
+        await interaction.editReply(healthView(current, Math.floor(args.offset / PER_PAGE) + 1, args.show,
+            resolved ? "Report resolved." : "The report changed. Here’s the latest list."));
     }
 }
 

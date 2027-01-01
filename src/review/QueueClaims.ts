@@ -1,10 +1,12 @@
-import { canIllustrate, page as renderPage, type Page } from "../ui/Design.js";
+import { button, canIllustrate, page as renderPage, type Page } from "../ui/Design.js";
+import { pageBounds, pageControls } from "../ui/Pagination.js";
 import { beginTool, type ToolInteraction, type ToolFields } from "../interaction/ToolInput.js";
 import {
-    ActionRowBuilder, StringSelectMenuBuilder, type AnySelectMenuInteraction,
+    ActionRowBuilder, MessageFlags, StringSelectMenuBuilder, type AnySelectMenuInteraction, type ButtonInteraction,
     type SlashCommandSubcommandBuilder,
 } from "discord.js";
-import { bare } from "../components/CustomIds.js";
+import { bare, codec } from "../components/CustomIds.js";
+import type { Button } from "../interface/Button.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { BotStateConfigs } from "../features/BotState.js";
 import { acceptsAssignments } from "./AssignmentAvailability.js";
@@ -98,20 +100,26 @@ export function workloads(ids: readonly string[], rows: readonly BoardRow[], lim
         || b.open - a.open || a.id.localeCompare(b.id));
 }
 
-export function workloadPage(loads: Workload[], unassigned: number, automatic: boolean, number: number): Page {
-    const pages = Math.max(1,Math.ceil(loads.length / 15));
+type WorkloadRequest = { page: number; category?: string };
+const workloadId = codec<WorkloadRequest>("workload-page", request => [String(request.page), request.category ?? ""], args =>
+    args.length === 2 && /^[1-9]\d{0,8}$/.test(args[0]) && /^[\w-]{0,32}$/.test(args[1])
+        ? { page: Number(args[0]), category: args[1] || undefined } : null);
+
+export function workloadPage(loads: Workload[], unassigned: number, automatic: boolean, number: number, category?: string): Page {
+    const { page, pages, start, end } = pageBounds(loads.length, 15, number);
     const available = loads.filter(item => item.limit === null || item.limit > item.open);
     return {
-        title: "Editor workload", icon: "workload", tone: unassigned && !available.length ? "waiting" : "teal",
+        title: category ? `Editor workload · ${category}` : "Editor workload", icon: "workload", tone: unassigned && !available.length ? "waiting" : "teal",
         description: loads.length ? `**${unassigned}** unassigned  ·  **${available.length}** with room\nAutomatic assignment is ${automatic ? "on" : "off"}.` : "No editors in the configured roles.",
-        sections: loads.slice((number-1)*15,number*15).map(load => {
+        sections: loads.slice(start, end).map(load => {
             const usage = load.limit ? `${load.open}/${load.limit}` : String(load.open);
             const state = load.limit === 0 ? "Paused" : load.limit && load.open >= load.limit ? "Full" : "";
             const detail = [state, load.stuck && `${load.stuck} overdue`,load.waiting && `${load.waiting} with author`,
                 load.changed && `${load.changed} changed`, load.unseen && `${load.unseen} unread`].filter(Boolean);
             return {text:[`**<@${load.id}>**  ·  ${usage} open`,...detail].join("  ·  ")};
         }),
-        footer: [number > pages ? "No more editors." : pages > 1 ? `Page ${number} of ${pages}` : "", "Open reviews include those waiting for the author."].filter(Boolean).join("  ·  "),
+        controls: pageControls(page, pages, page => workloadId.write({ page, category })),
+        footer: [pages > 1 ? `Page ${page} of ${pages}` : "", "Open reviews include those waiting for the author."].filter(Boolean).join("  ·  "),
     };
 }
 
@@ -120,18 +128,33 @@ export const workloadCommand = {
     build: (sub: SlashCommandSubcommandBuilder) => sub.setDescription("See the team's review workload, capacity and changed drafts")
         .addIntegerOption(option => option.setName("page").setDescription("Page of editors").setMinValue(1)),
     async run(holder: GuildHolder, interaction: ToolInteraction, options: ToolFields) {
-        if (!isFeatureOn(holder, "editorAssignments") || !isStaff(interaction, holder)) {
-            return answerEphemeral(interaction, "The workload view is for this archive's staff.");
-        }
-        await beginTool(interaction);
-        const now = Date.now();
-        const { rows } = await collectRows(holder, now);
-        const members = await holder.getEditorRotation().roster();
-        const limits = await teamLimits(holder,members.keys());
-        const loads = workloads([...members.keys()], rows, limits, now);
-        const page = options.getInteger("page") ?? 1;
-        const unassigned = boardRows(rows, "unassigned", null, now).length;
-        const automatic = holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED);
-        await interaction.editReply(await renderPage(workloadPage(loads,unassigned,automatic,page),canIllustrate(interaction.appPermissions)));
+        return showWorkload(holder, interaction, { page: options.getInteger("page") ?? 1 });
     },
 };
+
+async function showWorkload(holder: GuildHolder, interaction: ToolInteraction, { page, category }: WorkloadRequest, update = false) {
+    if (!isFeatureOn(holder, "editorAssignments") || !isStaff(interaction, holder)) {
+        return answerEphemeral(interaction, "The workload view is for this archive's staff.");
+    }
+    if (update && interaction.isButton() && interaction.message.flags.has(MessageFlags.Ephemeral)) await interaction.deferUpdate();
+    else await beginTool(interaction);
+    const now = Date.now();
+    const { rows } = await collectRows(holder, now);
+    const visible = category ? rows.filter(row => row.category?.toUpperCase() === category.toUpperCase()) : rows;
+    const members = await holder.getEditorRotation().roster();
+    const limits = await teamLimits(holder, members.keys());
+    const loads = workloads([...members.keys()], visible, limits, now);
+    const unassigned = boardRows(visible, "unassigned", null, now).length;
+    const automatic = holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED);
+    await interaction.editReply(await renderPage(workloadPage(loads, unassigned, automatic, page, category), canIllustrate(interaction.appPermissions)));
+}
+
+export class WorkloadPageButton implements Button<WorkloadRequest> {
+    readonly queuesTarget = true;
+    readonly customId = workloadId;
+    getID() { return this.customId.id; }
+    getBuilder(value: WorkloadRequest, label: string) { return button(workloadId.write(value), label); }
+    execute(holder: GuildHolder, interaction: ButtonInteraction, value: WorkloadRequest) {
+        return showWorkload(holder, interaction, value, true);
+    }
+}

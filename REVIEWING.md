@@ -335,7 +335,10 @@ the bot can leave a short notice in the thread. A self-claim needs no DM.
 
 With archive health enabled, **Report a problem** on a published post records the
 reader's name and report in submission feedback. Staff can review and resolve reports
-with `/review health`. External links are checked gradually. A timeout alone never
+with `/review health`. Use the filter to switch issue types, then browse with
+**Previous** and **Next**. Longer lists also have **First** and **Last**.
+The same page controls are available on `/review workload` and long lists of
+subscriptions in `/llama settings`. External links are checked gradually. A timeout alone never
 marks a link broken. Authors can write or edit image descriptions through the
 submission's **Alt text** control or `/review alt`.
 

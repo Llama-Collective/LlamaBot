@@ -1,4 +1,7 @@
-import { ChannelType, PermissionFlagsBits as P, type GuildMember } from "discord.js";
+import { ChannelType, MessageFlags, PermissionFlagsBits as P, type ButtonInteraction, type GuildMember } from "discord.js";
+import { codec } from "../components/CustomIds.js";
+import { answerEphemeral } from "../interaction/Reply.js";
+import type { Button } from "../interface/Button.js";
 import { GuildConfigs as G } from "../config/GuildConfigs.js";
 import { BotStateConfigs as B } from "../features/BotState.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -7,7 +10,8 @@ import { hasEditorRole, memberIsStaff } from "../permissions/Permissions.js";
 import { openSubmissions } from "../review/OpenSubmissions.js";
 import { canRead, mayShare } from "../staff/Access.js";
 import { RequestError } from "../staff/Actions.js";
-import { count, type Page } from "../ui/Design.js";
+import { button, canIllustrate, count, page as renderPage, type Page } from "../ui/Design.js";
+import { pageBounds, pageControls } from "../ui/Pagination.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
 
 /** One guild and the authenticated person. There is deliberately no target account field. */
@@ -187,7 +191,10 @@ export async function profile(holder: GuildHolder, member: GuildMember): Promise
     };
 }
 
-export function settingsPage(data: Profile): Page {
+const settingsId = codec<number>("settings-page", page => [String(page)], args =>
+    args.length === 1 && /^[1-9]\d{0,8}$/.test(args[0]) ? Number(args[0]) : null);
+
+export function settingsPage(data: Profile, requested = 1): Page {
     const sections: NonNullable<Page["sections"]> = [];
     const a = data.assignments;
     if (a) {
@@ -211,14 +218,10 @@ export function settingsPage(data: Profile): Page {
     ].filter(Boolean);
     sections.push({ label: "Notifications & roles", text: alerts.join("\n"), divide: true });
     const n = data.subscriptions.length;
+    const { page, pages, start, end } = pageBounds(n, 20, requested);
     sections.push({
-        label: count(n, "subscription"),
-        text: n
-            ? data.subscriptions
-                  .slice(0, 20)
-                  .map((id) => `<#${id}>`)
-                  .join("  ") + (n > 20 ? `\n${n - 20} more. Ask me for the next page.` : "")
-            : "No new submission alerts.",
+        label: count(n, "subscription") + (pages > 1 ? ` · Page ${page} of ${pages}` : ""),
+        text: n ? data.subscriptions.slice(start, end).map(id => `<#${id}>`).join("  ") : "No new submission alerts.",
         divide: true,
     });
     return {
@@ -226,8 +229,25 @@ export function settingsPage(data: Profile): Page {
         tone: "teal",
         icon: "settings",
         sections,
+        controls: pageControls(page, pages, page => settingsId.write(page)),
         footer: a ? "Try “Pause my assignments” or “Set my limit to 3.”" : "Try “Notify me about new submissions in #redstone.”",
     };
+}
+
+export class SettingsPageButton implements Button<number> {
+    readonly queuesTarget = true;
+    readonly customId = settingsId;
+    getID() { return this.customId.id; }
+    getBuilder(page: number, label: string) { return button(settingsId.write(page), label); }
+    async execute(holder: GuildHolder, interaction: ButtonInteraction, page: number) {
+        if (!interaction.message.flags.has(MessageFlags.Ephemeral) || interaction.guildId !== holder.getGuildId()) {
+            return answerEphemeral(interaction, "Open /llama settings to view your subscriptions.");
+        }
+        await interaction.deferUpdate();
+        const owner = await preferenceMember(holder, interaction.user.id, interaction.channelId);
+        const data = await profile(holder, owner);
+        await interaction.editReply(await renderPage(settingsPage(data, page), canIllustrate(interaction.appPermissions)));
+    }
 }
 
 function checkSetting(holder: GuildHolder, member: GuildMember, setting: Preference) {

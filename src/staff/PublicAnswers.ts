@@ -135,7 +135,7 @@ export async function publicView(holder: GuildHolder, message: Message<true>, me
                 workloads([...roster.keys()], visible, limits, now),
                 boardRows(visible, "unassigned", null, now).length,
                 holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROTATION_ENABLED),
-                number
+                number, category
             )
         );
     }

@@ -4,7 +4,7 @@ import { GuideFilterMenu, GuideItemMenu } from "../../guides/GuideBrowser.js";
 import { EditorMenu } from "../../review/AssignmentControls.js";
 import { BoardSelectReview, BoardSelectEditor } from "../../review/BoardAssignment.js";
 import { QueueClaimMenu } from "../../review/QueueClaims.js";
-import { ResolveReportMenu, TidyMenu } from "../../health/HealthReview.js";
+import { HealthFilterMenu, ResolveReportMenu, TidyMenu } from "../../health/HealthReview.js";
 import { SetArchiveCategoryMenu } from "./SetArchiveCategoryMenu.js";
 import { SetArchiveChannelMenu } from "./SetArchiveChannelMenu.js";
 import { SetAttachmentsMenu } from "./SetAttachmentsMenu.js";
@@ -32,6 +32,7 @@ export function getMenus() {
         new BoardSelectEditor(),
         new QueueClaimMenu(),
         new ResolveReportMenu(),
+        new HealthFilterMenu(),
         new TidyMenu(),
         new SetEndorseRolesMenu(),
         new SetEditorRolesMenu(),
