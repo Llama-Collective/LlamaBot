@@ -47,7 +47,10 @@ function linkedFile(url: string): LinkedFile | undefined {
 export function getAttachmentsFromText(text: string, attachments: BaseAttachment[], timestamp: number, author: Author): BaseAttachment[] {
     const urls = text.matchAll(/https?:\/\/(www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b([-a-zA-Z0-9()@:%_\+.~#?&//=]*)/g);
     for (const match of urls) {
-        const file = linkedFile(match[0].replace(/\)$/, ""));
+        // A Markdown link at the end of a sentence can end in ")." in the match.
+        // Keep punctuation out of the Discord filename and its download signature.
+        const url = DISCORD_ATTACHMENT_REGEX.test(match[0]) ? match[0].replace(/[).:]+$/, "") : match[0].replace(/\)$/, "");
+        const file = linkedFile(url);
         if (!file || attachments.some(attachment => attachment.id === file.id)) continue;
         let description = "";
         const index = match.index;

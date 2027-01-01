@@ -4,6 +4,7 @@ import type { Message } from "discord.js";
 import type { Bot } from "../../Bot.js";
 import { AttachmentSource } from "../../submissions/Attachment.js";
 import { AuthorType } from "../../submissions/Author.js";
+import { filterImages } from "./AttachmentKinds.js";
 import { getAttachmentsFromMessage, getAttachmentsFromText } from "./AttachmentSources.js";
 import { refreshAttachments } from "./Download.js";
 
@@ -25,6 +26,15 @@ test("an incomplete Discord link cannot break the file picker for later uploads"
         ["2", "world.zip", "World", raw + "#section"],
         ["9", "diagram.png", "Image", media],
     ]);
+});
+
+test("sentence punctuation stays out of image selections and comment downloads", () => {
+    const image = "https://cdn.discordapp.com/attachments/1/2/map(1).png";
+    const signed = "https://media.discordapp.net/attachments/1/3/side.jpg?ex=1&is=2&hm=3";
+    for (const text of [`See [map](${image}).`, `See ${image}.`]) {
+        const files = filterImages(extract(`${text} Also [side](${signed}).`));
+        assert.deepEqual(files.map(file => [file.name, file.url]), [["map(1).png", image], ["side.jpg", signed]]);
+    }
 });
 
 test("a video keeps its start time and has the same ID across short and watch links", () => {
