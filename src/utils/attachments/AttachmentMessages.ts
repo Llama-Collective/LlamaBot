@@ -1,5 +1,5 @@
 import type { Attachment } from '../../submissions/Attachment.js'
-import { escapeDiscordString, escapeString, formatSize } from '../StringUtils.js'
+import { escapeDiscordString, escapeString, formatSize, truncateFileName } from '../StringUtils.js'
 import { sessionFileText } from '../../crea/SessionAttachment.js'
 import { displayAttachmentLink, groupedAttachments, isAttachmentVideo, isAttachmentViewable } from './AttachmentKinds.js'
 
@@ -56,6 +56,13 @@ export type AttachmentPostMessageOptions = {
     githubLink?: string | null;
 };
 
+/** A Discord upload renders as a native file link. A repository download needs its own visible label. */
+function archiveDownload(destination: string, name: string, githubLink?: string | null) {
+    if (destination !== githubLink || !/^https:\/\/(?:raw|media)\.githubusercontent\.com\//i.test(destination)) return destination;
+    const label = escapeDiscordString(truncateFileName(name.replace(/[\n\r[\]]/g, " ").trim(), 180)) || "Download";
+    return `[${label}](<${new URL(destination).href}>)`;
+}
+
 export function getAttachmentPostMessage(
     attachment: Attachment,
     options: AttachmentPostMessageOptions = {}
@@ -63,7 +70,7 @@ export function getAttachmentPostMessage(
     const timestamp = `<t:${Math.floor(attachment.timestamp / 1000)}:s>`;
     const destination = options.uploadedURL || attachment.url;
     const raw = displayAttachmentLink(destination, attachment.name);
-    const uploadedURL = raw ?? destination;
+    const uploadedURL = raw ?? archiveDownload(destination, attachment.name, options.githubLink);
     const githubMirror = options.githubLink && options.githubLink !== destination ? ` [[Github Mirror]](${options.githubLink})` : '';
     const viewerLink = viewer(options.githubLink, !!attachment.creaSessions?.length);
 

@@ -10,6 +10,9 @@ import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
 import { DiscordLimitError } from "./DiscordLimits.js";
+import { getAttachmentPostMessage } from "../utils/attachments/AttachmentMessages.js";
+import { splitText } from "../review/MessagePacking.js";
+import type { Attachment } from "../submissions/Attachment.js";
 
 const mib = 1024 ** 2;
 const upload = (id: number, size: number) => ({
@@ -78,4 +81,28 @@ test("a single archive upload respects its total bytes and all files still have 
     await singleMessage(message, true);
     const text = await PostEmbed.createAttachmentMessage(holder, data, "main", "Archive/Test", null);
     for (const item of attachments) assert.ok(text.includes("/Archive/Test/" + item.name));
+    assert.equal(text.match(/^- \[entry-\d\.zip\]\(<https:\/\/raw\.githubusercontent\.com\//gm)?.length, attachments.length);
+});
+
+test("oversize world downloads show their saved filename and keep the original Crea viewer destination", async () => {
+    const { PostEmbed } = await import("../embed/PostEmbed.js");
+    const holder = fakeGuild();
+    holder.getConfigManager().setConfig(GuildConfigs.GITHUB_REPO_URL, "https://github.com/example/archive");
+    Object.assign(holder, { getRepositoryManager: () => ({ getConfigManager: () => ({ getConfig: () => ["zip"] }) }) });
+    const name = "MIS005_J-M-IS_V3.01.zip";
+    const file = { ...upload(3, 9 * mib), name, path: "attachments/" + name, timestamp: 1751129300000,
+        contentType: "discord", wdl: { version: "1.20.1" }, canDownload: true } as unknown as Attachment;
+    const entry = { name: "Sorter", attachments: [file] } as unknown as ArchiveEntryData;
+    const text = await PostEmbed.createAttachmentMessage(holder, entry, "main", "Archive/MIS/Sorter", null);
+    const githubLink = "https://media.githubusercontent.com/media/example/archive/refs/heads/main/Archive/MIS/Sorter/attachments/" + name;
+    const download = String.raw`[MIS005\_J-M-IS\_V3.01.zip](<${githubLink}>)`;
+    assert.ok(text.includes("### WDLs\n- " + download + " [[View]]("));
+    assert.ok(text.includes(encodeURIComponent(githubLink)));
+    assert.match(text, /MC 1\.20\.1, <t:1751129300:s>/);
+    assert.doesNotMatch(text, /Github Mirror|^- https:|cdn\.discordapp\.com/m);
+    const chunks = splitText("x".repeat(1800) + "\n" + text);
+    assert.ok(chunks.some(part => part.includes(download)));
+    const direct = getAttachmentPostMessage(file, { uploadedURL: file.url, githubLink });
+    assert.ok(direct.startsWith("- " + file.url + " "));
+    assert.ok(direct.includes(encodeURIComponent(githubLink)));
 });
