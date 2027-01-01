@@ -27,6 +27,7 @@ export class PanelViewButton implements Button {
         if (!submission) return;
 
         const current = submission.getRevisionsManager().getCurrentRevision();
+        const brief = isStaff(interaction, guildHolder) && editorCatchUp(submission, interaction.user.id);
         const revision = current ? await submission.getRevisionsManager().getRevisionById(current.id) : null;
         if (!revision) {
             await answerEphemeral(interaction, "This submission has no draft yet.");
@@ -35,9 +36,8 @@ export class PanelViewButton implements Button {
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
         // The draft's own buttons are left off: they act on the draft's messages in the thread.
         const { embeds } = await RevisionEmbed.render(submission, revision);
-        const brief = isStaff(interaction, guildHolder) && editorCatchUp(submission, interaction.user.id);
         await sendEmbeds(interaction, brief ? [card("Review", "teal", brief.text), ...embeds] : embeds);
         if (brief) await brief.delivered();
-        else incidentalLook(submission, interaction.user.id);
+        else if (submission.getRevisionsManager().getCurrentRevision()?.id === revision.id) incidentalLook(submission, interaction.user.id);
     }
 }

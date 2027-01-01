@@ -5,7 +5,9 @@ import { ButtonBuilder, ButtonInteraction, ButtonStyle, EmbedBuilder, MessageFla
 import type { GuildHolder } from "../../GuildHolder.js";
 import type { Button } from "../../interface/Button.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
-import { acknowledgeDetails, detailStart } from "../../review/EditorCatchUp.js";
+import { detailVisit, newFindings } from "../../review/EditorCatchUp.js";
+import { feedbackFor } from "../../agent/FeedbackAccess.js";
+import { isFeatureOn } from "../../features/Features.js";
 import { PanelIds } from "../../submissions/sections/PanelIds.js";
 import { PANEL_COLOR, panelSubmission, sendEmbeds } from "../../submissions/sections/PanelViews.js";
 
@@ -28,14 +30,15 @@ export class PanelSinceButton implements Button {
         const submission = await panelSubmission(guildHolder, interaction);
         if (!submission) return;
         const config = submission.getConfigManager();
-        const previous = detailStart(submission, interaction.user.id);
+        const visit = detailVisit(submission, interaction.user.id);
+        const previous = visit.previous;
         if (!previous) {
             await interaction.reply({
                 content: "This is your first recorded visit. Use **View post** to read the draft. Next time, this will show changes to the draft, files and feedback.",
                 flags: MessageFlags.Ephemeral,
                 allowedMentions: { parse: [] },
             });
-            acknowledgeDetails(submission, interaction.user.id);
+            await visit.delivered();
             return;
         }
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -60,7 +63,8 @@ export class PanelSinceButton implements Button {
         }
 
         // Files posted in the thread since then.
-        const files = config.getConfig(SubmissionConfigs.CANDIDATES).filter(candidate => candidate.at > since);
+        const files = isFeatureOn(guildHolder, "fileCandidates")
+            ? config.getConfig(SubmissionConfigs.CANDIDATES).filter(candidate => candidate.at > since) : [];
         if (files.length > 0) {
             const lines = files.slice(0, LISTED).map(file => `- ${file.name} · ${file.authorName} · <t:${Math.floor(file.at / 1000)}:R>${file.state === "open" ? "" : ` · ${file.state}`}`);
             if (files.length > LISTED) lines.push(`- and ${files.length - LISTED} more`);
@@ -68,7 +72,7 @@ export class PanelSinceButton implements Button {
         }
 
         // Feedback opened or resolved since then.
-        const feedback = config.getConfig(SubmissionConfigs.FEEDBACK);
+        const feedback = feedbackFor(submission);
         const opened = feedback.filter(item => item.at > since);
         const resolved = feedback.filter(item => item.at <= since && item.resolvedAt !== undefined && item.resolvedAt > since);
         if (opened.length > 0 || resolved.length > 0) {
@@ -79,12 +83,14 @@ export class PanelSinceButton implements Button {
             sections.push(`**Feedback**\n${lines.join("\n")}`);
         }
 
+        const findings = newFindings(submission, since);
+        if (findings) sections.push(findings);
         if (sections.length === 1) {
             sections.push("Nothing has changed.");
         }
         const embeds = splitText(sections.join("\n\n"), MAX_DESCRIPTION).map((text, index) =>
             new EmbedBuilder().setColor(PANEL_COLOR).setTitle(index ? "Since you looked · continued" : "Since you looked").setDescription(text));
         await sendEmbeds(interaction, embeds);
-        acknowledgeDetails(submission, interaction.user.id);
+        await visit.delivered();
     }
 }

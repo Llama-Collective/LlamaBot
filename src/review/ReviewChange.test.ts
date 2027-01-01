@@ -275,7 +275,7 @@ test("long and mixed upload notices prefer new downloads and never split a URL o
     assert.equal(sent[2].content, "<@" + by + "> added `20.zip`.");
 });
 test("the assigned editor's private return card survives unrelated clicks and failed delivery, then expands once", async () => {
-    const {editorCatchUp, detailStart, acknowledgeDetails} = await import("./EditorCatchUp.js");
+    const {editorCatchUp, detailVisit} = await import("./EditorCatchUp.js");
     const {incidentalLook} = await import("../submissions/sections/LastLooked.js");
     const {GuildConfigs} = await import("../config/GuildConfigs.js");
     const {holder, cfg, sub, order} = fixture();
@@ -300,7 +300,78 @@ test("the assigned editor's private return card survives unrelated clicks and fa
     assert.deepEqual(order, ["saved"]);
     assert.equal(cfg.getConfig(C.LAST_LOOKED)[by].at, 305);
     assert.equal(editorCatchUp(sub, by, 309), undefined);
-    assert.equal(detailStart(sub, by, 310)?.at, 100);
-    acknowledgeDetails(sub, by);
-    assert.ok(detailStart(sub, by)!.at > 305);
+    const details = detailVisit(sub, by, 310);
+    assert.equal(details.previous?.at, 100);
+    await details.delivered();
+    assert.equal(detailVisit(sub, by, 315).previous?.at, 310);
+});
+
+test("a visit before assignment cannot leave an editor permanently awaiting their first look", async () => {
+    const { editorCatchUp } = await import("./EditorCatchUp.js");
+    const { GuildConfigs } = await import("../config/GuildConfigs.js");
+    const { sub, holder, cfg } = fixture();
+    let redraws = 0;
+    Object.assign(sub, { run: async () => { redraws++; } });
+    holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, ["panel", "editorAssignments"]);
+    cfg.setConfig(C.LAST_LOOKED, { [by]: { at: 100, revisionId: "current" } });
+    cfg.setConfig(C.ASSIGNED_EDITOR, by);
+    cfg.setConfig(C.EDITOR_HISTORY, [{ by: "bot", at: 200, from: null, to: by, action: "automatic" }]);
+    const state = () => assignmentView(by, cfg.getConfig(C.EDITOR_HISTORY), cfg.getConfig(C.LAST_LOOKED), "current").seen;
+    assert.equal(state(), "new");
+    const brief = editorCatchUp(sub, by, 300);
+    assert.match(brief?.text ?? "", /first look/i);
+    await brief!.delivered();
+    assert.equal(state(), "current");
+    assert.equal(redraws, 1);
+    assert.equal(editorCatchUp(sub, by, 400), undefined);
+});
+
+test("Since you looked expands the same Crea finding as More and respects disabled feedback and file features", async () => {
+    const { editorCatchUp } = await import("./EditorCatchUp.js");
+    const { GuildConfigs } = await import("../config/GuildConfigs.js");
+    const { sub, holder, cfg } = fixture();
+    Object.assign(sub, { run: async () => {} });
+    holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, ["panel", "editorAssignments"]);
+    holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea"]);
+    cfg.setConfig(C.ASSIGNED_EDITOR, by);
+    cfg.setConfig(C.LAST_LOOKED, { [by]: { at: 100, revisionId: "current" } });
+    cfg.setConfig(C.CANDIDATES, [{ at: 200, name: "disabled.zip", state: "open" } as Candidate]);
+    cfg.setConfig(C.FEEDBACK, [{ id: "item", kind: "question", authorId: by, messageId, source: "agent",
+        text: "Disabled feedback", state: "open", at: 210, addressedTo: "author" }]);
+    cfg.setConfig(C.CREA_FINDING_NOTICES, { item: { message: messageId, stamp: "1" } });
+    const brief = editorCatchUp(sub, by);
+    assert.match(brief?.text ?? "", /1 new Crea finding/);
+    assert.doesNotMatch(brief!.text, /file waiting|new feedback/);
+    await brief!.delivered();
+    const replies: string[] = [];
+    const interaction = {
+        channelId: room, user: { id: by }, deferred: true, deferReply: async () => {},
+        editReply: async (reply: unknown) => replies.push(JSON.stringify(reply)),
+    } as unknown as ButtonInteraction;
+    await new PanelSinceButton().execute(holder, interaction);
+    assert.match(replies[0], /1 new Crea finding/);
+    assert.ok(replies[0].includes("/" + room + "/" + messageId));
+    assert.doesNotMatch(replies[0], /Disabled feedback|disabled.zip|Nothing has changed/);
+    await new PanelSinceButton().execute(holder, interaction);
+    assert.match(replies[1], /Nothing has changed/);
+});
+
+test("a draft arriving during delivery is still unread on the next visit", async () => {
+    const { sub, holder, cfg } = fixture();
+    let id = "current";
+    Object.assign(sub, {getRevisionsManager: () => ({
+        getCurrentRevision: () => ({ id }), getDraft: async () => ({id, timestamp: 300}),
+    })});
+    cfg.setConfig(C.LAST_LOOKED, { [by]: { at: 100, revisionId: id } });
+    const replies: string[] = [];
+    const interaction = {
+        channelId: room, user: { id: by }, deferred: true, deferReply: async () => {},
+        editReply: async (reply: unknown) => { replies.push(JSON.stringify(reply)); id = "newer"; },
+    } as unknown as ButtonInteraction;
+    await new PanelSinceButton().execute(holder, interaction);
+    assert.match(replies[0], /Nothing has changed/);
+    assert.equal(cfg.getConfig(C.LAST_LOOKED)[by].revisionId, "current");
+    await new PanelSinceButton().execute(holder, interaction);
+    assert.match(replies[1], /draft changed/);
+    assert.equal(cfg.getConfig(C.LAST_LOOKED)[by].revisionId, "newer");
 });
