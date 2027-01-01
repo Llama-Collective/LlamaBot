@@ -47,6 +47,10 @@ async function fixture(t: TestContext) {
         id: forumId, guildId, parentId: id(7), type: ChannelType.GuildForum,
         permissionsFor: () => new PermissionsBitField(switches.permissions),
         availableTags: ["Existing", "Pending", "Accepted", "Rejected"].map((name, i) => ({ id: id(50 + i), name, moderated: true })),
+        async setAvailableTags(tags: { name: string; moderated: boolean; id?: string }[]) {
+            this.availableTags = tags.map((tag, i) => ({ ...tag, id: tag.id ?? id(50 + i) }));
+            return this;
+        },
         threads: {
             fetchActive: async (): Promise<unknown> => ({ threads: posts.filter(thread => !thread.archived) }),
             create: async ({ name, appliedTags, message }: { name: string; appliedTags: string[]; message: object }): Promise<unknown> => {
@@ -129,7 +133,8 @@ async function fixture(t: TestContext) {
         await modal.execute(holder, { ...click(thread, admin), fields } as unknown as ModalSubmitInteraction, target);
     };
     const rendered = (message: Message) => (message as unknown as { rendered: string }).rendered;
-    return { holder, state, posts, forum, tags, actions, commits, replies, forms, makeThread, click, review, submit, switches, rendered };
+    const labels = (thread: ReturnType<typeof makeThread>) => thread.appliedTags.map(value => forum.availableTags.find(tag => tag.id === value)?.name);
+    return { holder, state, posts, forum, tags, labels, actions, commits, replies, forms, makeThread, click, review, submit, switches, rendered };
 }
 
 test("member proposals stay out of Git until an authorized acceptance, then keep their original post and discussion", async t => {
@@ -166,7 +171,7 @@ test("member proposals stay out of Git until an authorized acceptance, then keep
     assert.equal(thread.values.size, 2);
     assert.equal(thread.values.first(), original);
     assert.equal(original.content, instruction);
-    assert.deepEqual(thread.appliedTags, [id(52), id(50)]);
+    assert.deepEqual(f.labels(thread), ["Accepted", "Procedure", "Must", "Category only", "Existing"]);
     assert.match(f.rendered(thread.values.last()!), /Accepted by Sky/);
     assert.ok(f.rendered(thread.values.last()!).includes(items[0].text));
     assert.ok(JSON.stringify(await guidePage(f.holder, { page: 1 }, f.click(thread, false))).includes(forumAddress(f.holder, key)!));
@@ -254,7 +259,7 @@ test("staff proposals stay private and only the accepted instruction reaches the
     await new GuideAcceptButton().execute(f.holder, { ...f.click(f.makeThread(true)), message: undefined } as unknown as ButtonInteraction, suggestion.id);
     const thread = f.posts.last()!;
     assert.equal(thread.name, instruction.slice(0, -1));
-    assert.deepEqual(thread.appliedTags, [id(52)]);
+    assert.deepEqual(f.labels(thread), ["Accepted", "Check", "Should", "Whole server"]);
     assert.equal(thread.values.first()!.content, instruction);
     assert.doesNotMatch(f.rendered(thread.values.first()!), /Private staff|Rejected test|evidence|gd-a\|/);
     assert.deepEqual(f.actions, ["create"]);
@@ -269,6 +274,41 @@ test("staff proposals stay private and only the accepted instruction reaches the
     assert.deepEqual(thread.appliedTags, []);
     assert.match(f.rendered(thread.values.first()!), /Retired testing check/);
     assert.equal(forumAddress(f.holder, suggestion.id), undefined);
+});
+
+test("existing guide posts gain filters in place, repair missing tags and track edits without losing independent tags", async t => {
+    const f = await fixture(t);
+    const before = approved({ kind: "procedure" });
+    await changeGuides(f.holder, "add", files => { files.items.push(before); return true; });
+    await syncGuideForum(f.holder);
+    const thread = f.posts.first()!;
+    assert.deepEqual(f.labels(thread), ["Accepted", "Procedure", "Should", "Whole server"]);
+    assert.equal(f.forum.availableTags.length, 14);
+    assert.ok(f.forum.availableTags.every(tag => tag.moderated));
+    const saved = guidePosts(f.holder)[before.id];
+    delete saved.labels;
+    f.forum.availableTags = f.forum.availableTags.slice(0, 4);
+    thread.appliedTags = [id(52), id(50)];
+    thread.archived = true;
+    await syncGuideForum(f.holder, true);
+    assert.deepEqual(f.labels(thread), ["Accepted", "Procedure", "Should", "Whole server", "Existing"]);
+    assert.deepEqual(f.actions, ["create", "archived false", "archived true"]);
+    assert.equal(f.tags.length, 1);
+    await syncGuideForum(f.holder, true);
+    assert.equal(f.tags.length, 1);
+    thread.archived = false;
+    thread.appliedTags = [id(50)];
+    await syncGuideForum(f.holder, true);
+    assert.deepEqual(f.labels(thread), ["Accepted", "Procedure", "Should", "Whole server", "Existing"]);
+    await changeGuides(f.holder, "narrow scope", files => {
+        Object.assign(files.items[0], { kind: "pitfall", strength: "consider", scope: { category: "IS" } });
+        return true;
+    });
+    await syncGuideForum(f.holder);
+    assert.deepEqual(f.labels(thread), ["Accepted", "Pitfall", "Consider", "Category only", "Existing"]);
+    assert.equal(thread.values.size, 1);
+    assert.equal(f.posts.size, 1);
+    assert.equal(f.actions.filter(a => a === "edit").length, 1);
 });
 
 test("a lost forum create response and a failed status tag retry without duplicating posts", async t => {

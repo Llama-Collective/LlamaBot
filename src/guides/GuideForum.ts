@@ -20,6 +20,8 @@ import { kindLabels, scopeKey, strengthHelp, strengthLabels, type GuideItem } fr
 
 export const forumIds = { review: one("gf-review"), reject: one("gf-reject"), edit: one("gf-edit") };
 const names = { pending: "Pending", accepted: "Accepted", rejected: "Rejected" };
+const scopes = { server: "Whole server", category: "Category only" };
+const labels = [...Object.values(names), ...Object.values(kindLabels), ...Object.values(strengthLabels), ...Object.values(scopes)];
 const queues = new WeakMap<GuildHolder, WorkQueue>();
 export function forumQueue(holder: GuildHolder) {
     const queue = queues.get(holder) ?? new WorkQueue();
@@ -75,17 +77,23 @@ function title(item: GuideItem) {
     return clip(text.split(/(?<=[.!?])\s+/)[0].replace(/\.$/, "") || "Testing check", 100);
 }
 
-function tagIds(forum: ForumChannel, status: GuidePost["status"], current: readonly string[] = []) {
-    const managed = forum.availableTags.filter(tag => Object.values(names).includes(tag.name));
-    const tag = status === "retired" ? undefined : managed.find(tag => tag.name === names[status]);
-    if (status !== "retired" && !tag) throw new Error("The testing guide forum is missing a status tag.");
-    const ids = statusTags(tag ? [tag.id] : [], current.filter(id => !managed.some(tag => tag.id === id)));
-    if (tag && !ids.includes(tag.id)) throw new Error("No slot for a testing guide status tag.");
-    return ids;
+function tagIds(forum: ForumChannel, status: GuidePost["status"], item?: GuideItem) {
+    const wanted = status === "retired" ? [] : [names[status]];
+    if (status === "accepted" && item) {
+        wanted.push(kindLabels[item.kind], strengthLabels[item.strength], item.scope.guild ? scopes.server : scopes.category);
+    }
+    return wanted.map(name => {
+        const tag = forum.availableTags.find(tag => tag.name === name);
+        if (!tag) throw new Error(`The testing guide forum is missing the ${name} tag.`);
+        return tag.id;
+    });
 }
 
+const sameTags = (before: readonly string[] | undefined, after: readonly string[]) =>
+    before?.length === after.length && after.every(tag => before.includes(tag));
+
 async function ensureTags(forum: ForumChannel) {
-    const missing = Object.values(names).filter(name => !forum.availableTags.some(tag => tag.name === name));
+    const missing = labels.filter(name => !forum.availableTags.some(tag => tag.name === name));
     if (!missing.length) return forum;
     const tags = checkedForumTags([...forum.availableTags, ...missing.map(name => ({ name, moderated: true }))]);
     return forum.setAvailableTags(tags, "Add testing guide review tags");
@@ -139,8 +147,10 @@ function matchingControl(message: Message, bot: string, id: string) {
 }
 
 /** Update only the bot's own message. Preserve discussion, unrelated tags and prior archive state. */
-async function refreshPost(holder: GuildHolder, id: string, post: GuidePost, item?: GuideItem, known?: AnyThreadChannel) {
-    if (post.removed || post.forum !== guideForumId(holder) || (post.rendered === version(post, item) && post.message)) return;
+async function refreshPost(holder: GuildHolder, id: string, post: GuidePost, item?: GuideItem, known?: AnyThreadChannel, source?: ForumChannel) {
+    if (post.removed || post.forum !== guideForumId(holder)) return;
+    const current = post.message && post.rendered === version(post, item);
+    if (current && !known && source && sameTags(post.labels, tagIds(source, post.status, item))) return;
     const guild = holder.getGuild();
     const thread = known ?? await guild.channels.fetch(post.thread, { force: true }).catch(error => {
         if (error.code !== RESTJSONErrorCodes.UnknownChannel) throw error;
@@ -152,13 +162,27 @@ async function refreshPost(holder: GuildHolder, id: string, post: GuidePost, ite
     }
     if (!thread.isThread() || thread.id !== post.thread || !isGuideThread(holder, thread) || thread.parent?.type !== ChannelType.GuildForum) return;
     const bot = holder.getBot().client.user!.id;
-    const forum = await ensureTags(thread.parent);
-    const tags = tagIds(forum, post.status, thread.appliedTags);
-    const body = item ? await publishedCard(holder, item) : await proposalPanel(holder, id, post);
+    const forum = source ?? await ensureTags(thread.parent);
+    const requested = tagIds(forum, post.status, item);
+    const managed = new Set(forum.availableTags.filter(tag => labels.includes(tag.name)).map(tag => tag.id));
+    const tags = statusTags(requested, thread.appliedTags.filter(id => !managed.has(id)));
+    if (requested.length && !tags.includes(requested[0])) throw new Error("No slot for a testing guide status tag.");
+    const changeTags = !sameTags(thread.appliedTags, tags);
+    if (current && !changeTags) {
+        if (!sameTags(post.labels, requested)) await rememberPost(holder, id, { ...post, labels: requested });
+        return;
+    }
     const archived = thread.archived;
     if (post.forum !== guideForumId(holder)) return;
     if (archived) await thread.setArchived(false);
     try {
+        if (current) {
+            // Existing discussions gain the new filters without an edit to their contents.
+            await thread.setAppliedTags(tags);
+            await rememberPost(holder, id, { ...post, labels: requested });
+            return;
+        }
+        const body = item ? await publishedCard(holder, item) : await proposalPanel(holder, id, post);
         let owned: Message | undefined;
         if (post.message) {
             owned = await thread.messages.fetch({ message: post.message, force: true }).catch(error => {
@@ -182,10 +206,8 @@ async function refreshPost(holder: GuildHolder, id: string, post: GuidePost, ite
             await rememberPost(holder, id, { ...post, message, rendered: undefined });
         } else return;
         if (item && !post.member && thread.name !== title(item)) await thread.setName(title(item));
-        if (tags.length !== thread.appliedTags.length || tags.some(tag => !thread.appliedTags.includes(tag))) {
-            await thread.setAppliedTags(tags);
-        }
-        await rememberPost(holder, id, { ...post, message, rendered: version(post, item) });
+        if (changeTags) await thread.setAppliedTags(tags);
+        await rememberPost(holder, id, { ...post, message, rendered: version(post, item), labels: requested });
     } finally {
         if (archived) await thread.setArchived(true);
     }
@@ -218,10 +240,10 @@ export function guideThreadDeleted(holder: GuildHolder, thread: AnyThreadChannel
 }
 
 /** Acceptance always wins over a stale Pending receipt, including after an interrupted save. */
-export async function refreshDecision(holder: GuildHolder, id: string, post: GuidePost, item?: GuideItem) {
+export async function refreshDecision(holder: GuildHolder, id: string, post: GuidePost, item?: GuideItem, known?: AnyThreadChannel, forum?: ForumChannel) {
     const next = item ? { ...post, status: item.status === "retired" ? "retired" as const : "accepted" as const } : post;
     if (next.status !== post.status) await rememberPost(holder, id, next);
-    await refreshPost(holder, id, next, item);
+    await refreshPost(holder, id, next, item, known, forum);
 }
 
 /** Only accepted items can start a bot-authored thread. No private proposal, evidence or review note is copied. */
@@ -237,13 +259,16 @@ export async function syncGuideForum(holder: GuildHolder, discover = false) {
         const files = await readGuides(holder);
         const items = new Map(files.items.filter(item => item.status === "accepted" || item.status === "retired").map(item => [item.id, item]));
         const missing = [...items.values()].filter(item => item.status === "accepted" && guidePosts(holder)[item.id]?.forum !== forumId);
+        const threads = new Map<string, AnyThreadChannel>();
         // Recover any unrecorded active posts before creating another thread, including after an ambiguous send.
         if (discover || missing.length) {
             const active = await forum.threads.fetchActive();
             const bot = holder.getBot().client.user!.id;
             const tracked = new Set(Object.values(guidePosts(holder)).map(record => record.thread));
             for (const thread of active.threads.values()) {
-                if (!isGuideThread(holder, thread) || tracked.has(thread.id)) continue;
+                if (!isGuideThread(holder, thread)) continue;
+                threads.set(thread.id, thread);
+                if (tracked.has(thread.id)) continue;
                 const starter = await thread.fetchStarterMessage({ force: true });
                 if (!starter) continue;
                 if (starter.author.id === bot) {
@@ -257,17 +282,20 @@ export async function syncGuideForum(holder: GuildHolder, discover = false) {
         for (const item of missing) {
             if (guidePosts(holder)[item.id]?.forum === forumId || guideForumId(holder) !== forumId) continue;
             const body = await publishedCard(holder, item);
+            const appliedTags = tagIds(forum, "accepted", item);
             const thread = await Notifier.forumPost("guide", forum, {
-                name: title(item), appliedTags: tagIds(forum, "accepted"),
+                name: title(item), appliedTags,
                 message: { ...body, flags: MessageFlags.SuppressNotifications },
             });
             const post: GuidePost = { forum: forumId, thread: thread.id, message: thread.id, status: "accepted", member: false };
-            await rememberPost(holder, item.id, { ...post, rendered: version(post, item) });
+            await rememberPost(holder, item.id, { ...post, rendered: version(post, item), labels: appliedTags });
         }
         for (const [id, post] of Object.entries(guidePosts(holder))) {
             if (post.forum !== forumId || post.removed) continue;
             const item = items.get(id);
-            if (item || post.status === "pending" || post.status === "rejected") await refreshDecision(holder, id, post, item);
+            if (item || post.status === "pending" || post.status === "rejected") {
+                await refreshDecision(holder, id, post, item, threads.get(post.thread), forum);
+            }
         }
     });
 }

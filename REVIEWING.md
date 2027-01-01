@@ -383,7 +383,9 @@ Use `/guide show` to read accepted checks. Members with access to the testing
 forum also see **Browse testing forum**. Filter the forum by **Accepted** to
 find current checks, or open a check’s **Discussion** link. Each item has one
 thread. The bot keeps its approved instruction and scope up to date in that
-thread.
+thread. Accepted checks get three additional filters automatically. Choose a
+type such as **Procedure**, a strength such as **Should**, or a scope of
+**Whole server** or **Category only**. Editing the check updates these tags.
 
 To suggest a test, choose **New Post**. Give the test a short, searchable title
 and explain what to do and what to look for. The bot marks the thread **Pending**.

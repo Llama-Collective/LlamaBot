@@ -9,6 +9,8 @@ export type GuidePost = {
     member: boolean;
     decidedBy?: string;
     rendered?: string;
+    /** IDs requested by the guide, separate from any tags applied independently. */
+    labels?: string[];
     removed?: boolean;
 };
 
