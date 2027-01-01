@@ -34,7 +34,7 @@ export class EditAuthorButton implements Button {
             return;
         }
 
-        const modal = new AuthorModal().getBuilder(authorToEdit + 1, authors[authorToEdit]);
+        const modal = new AuthorModal().getBuilder(authorToEdit + 1, authors[authorToEdit], authors.length);
         await interaction.showModal(modal);
     }
 }

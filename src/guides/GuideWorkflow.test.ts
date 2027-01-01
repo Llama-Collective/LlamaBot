@@ -3,22 +3,24 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import type { ButtonInteraction, ChatInputCommandInteraction } from "discord.js";
+import { ComponentType, type ButtonInteraction, type ChatInputCommandInteraction, type ModalBuilder, type ModalSubmitInteraction } from "discord.js";
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
+import { modalFields } from "../testing/ModalFields.js";
+import { checkModal } from "../ui/DiscordLimits.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
 import { GuideBotState } from "./GuideState.js";
-import type { GuideItem } from "./GuideTypes.js";
+import { GUIDE_STRENGTHS, type GuideItem } from "./GuideTypes.js";
 
 const { ArchiveEntry } = await import("../archive/ArchiveEntry.js");
 const { SubmissionConfigs } = await import("../submissions/SubmissionConfigs.js");
 const { checkedObservations, guideRecord } = await import("./GuideEvidence.js");
 const { changeGuides, readGuides } = await import("./GuideStore.js");
 const { guideAgentIfDue, runGuideAgent } = await import("./GuideAgent.js");
-const { GuideAcceptButton, guideReviewMessage, postGuideDigest } = await import("./GuideDigest.js");
+const { GuideAcceptButton, GuideEditButton, GuideEditModal, guideReviewMessage, postGuideDigest } = await import("./GuideDigest.js");
 const { GuideCommand } = await import("../commands/GuideCommand.js");
 const { guideContext } = await import("../agent/PreReviewRules.js");
 
@@ -144,6 +146,66 @@ test("mining, charter check, delivery and concurrent approvals produce one accep
     await runGuideAgent(holder, now + 200);
     assert.equal(stages.filter(item => item === "observations").length, 1);
     assert.equal((await readGuides(holder)).observations.length, 1);
+});
+
+test("editing a proposal preselects its strength and accepts the new choice with its original evidence", async t => {
+    const f = await fixture(t);
+    await runGuideAgent(f.holder, now);
+    const [item] = (await readGuides(f.holder)).items;
+    const shown: ModalBuilder[] = [];
+    const button = Object.assign(f.click(), { showModal: async (modal: ModalBuilder) => { shown.push(modal); } });
+    await new GuideEditButton().execute(f.holder, button, item.id);
+    assert.equal(shown.length, 1);
+    const edit = new GuideEditModal();
+    for (const strength of GUIDE_STRENGTHS) {
+        const modal = strength === item.strength ? shown[0] : edit.getBuilder({ ...item, strength });
+        checkModal(modal);
+        const form = modal.toJSON();
+        assert.equal(form.custom_id, edit.customId.write(item.id));
+        const [text, choice] = form.components;
+        assert.ok(text.type === ComponentType.Label && text.component.type === ComponentType.TextInput);
+        assert.equal(text.component.value, advice);
+        assert.ok(choice.type === ComponentType.Label && choice.component.type === ComponentType.StringSelect);
+        const menu = choice.component;
+        assert.equal(menu.custom_id, "strength");
+        assert.equal(menu.required, true);
+        assert.equal(menu.min_values, 1);
+        assert.equal(menu.max_values, 1);
+        assert.deepEqual(menu.options.map(option => option.value), ["must", "should", "consider"]);
+        assert.deepEqual(menu.options.filter(option => option.default).map(option => option.value), [strength]);
+    }
+    const text = "Fill the output chest, then check whether the hopper jams.";
+    const submit = (strength: string[] | string, admin = true) => edit.execute(f.holder, {
+        ...f.click(admin), fields: modalFields({ text, strength }),
+    } as unknown as ModalSubmitInteraction, item.id);
+    await submit(["must"], false);
+    for (const invalid of [[], ["always"], ["must", "should"]]) await submit(invalid);
+    assert.equal(f.commits.length, 1);
+    assert.equal(f.edits.length, 0);
+    await submit(["must"]);
+    await submit(["consider"]); // A second maintainer still had the old form open.
+    const [accepted] = (await readGuides(f.holder)).items;
+    assert.equal(f.commits.length, 2);
+    assert.equal(accepted.status, "accepted");
+    assert.equal(accepted.strength, "must");
+    assert.equal(accepted.text, text);
+    assert.equal(accepted.expiresAt, undefined);
+    assert.deepEqual(accepted.evidence, item.evidence);
+    assert.deepEqual(accepted.history.map(entry => entry.action), ["proposed", "edited", "accepted"]);
+    assert.equal(f.edits.length, 1);
+    assert.match(f.edits[0], /"components":\[\]/);
+    assert.match(guideContext([accepted], "IS", [])[0].line, /check, must/);
+    assert.ok((await fs.readFile(path.join(f.folder, "archive", "guides", "IS.md"), "utf8")).includes(`**must**: ${text}`));
+});
+
+test("a guide form opened with a text strength still accepts a valid choice", async t => {
+    const f = await fixture(t);
+    await runGuideAgent(f.holder, now);
+    const [item] = (await readGuides(f.holder)).items;
+    await new GuideEditModal().execute(f.holder, {
+        ...f.click(), fields: modalFields({ text: advice, strength: "Consider" }),
+    } as unknown as ModalSubmitInteraction, item.id);
+    assert.equal((await readGuides(f.holder)).items[0].strength, "consider");
 });
 
 test("an unavailable model leaves evidence eligible for a retry and a failed charter check never publishes an item", async t => {

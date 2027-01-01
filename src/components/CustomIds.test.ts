@@ -156,7 +156,7 @@ test("components write today's custom ids and route by their codec's id", async 
     const { FactEditModal } = await import("./modals/FactEditModal.js");
     assert.equal(customIdOf(new AuthorModal().getBuilder(1)), "author-modal|");
     assert.equal(customIdOf(new AuthorModal().getBuilder(2, { type: "unknown", username: "Bob" } as any)), "author-modal|unknown:Bob");
-    assert.equal(customIdOf(new AttachmentInfoModal().getBuilder(1, "a.png", "", true, MESSAGE, TASK)), `att-info-mdl|i|${MESSAGE}|${TASK}`);
+    assert.equal(customIdOf(new AttachmentInfoModal().getBuilder(1, "a.png", "", true, MESSAGE, TASK, 1)), `att-info-mdl|i|${MESSAGE}|${TASK}`);
     assert.equal(customIdOf(new GlobalTagModal().getBuilder("add")), "global-tag-modal|add");
     assert.equal(customIdOf(new GlobalTagModal().getBuilder("edit", { name: "Redstone" })), "global-tag-modal|edit|Redstone");
     assert.equal(customIdOf(await new FactEditModal().getBuilder("fact-7", { question: "q", answer: "a", category: "", citations: [] })), "facteditmodal|fact-7");

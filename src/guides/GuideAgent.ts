@@ -14,7 +14,7 @@ import { postGuideDigest } from "./GuideDigest.js";
 import { guideRecord, mineGuideRecord, type GuideRecord } from "./GuideEvidence.js";
 import { changeGuides, readGuides } from "./GuideStore.js";
 import { GuideBotState } from "./GuideState.js";
-import { GUIDE_RUN_INTERVAL_MS, type GuideFiles, type GuideObservation } from "./GuideTypes.js";
+import { GUIDE_RUN_INTERVAL_MS, GUIDE_STRENGTHS, type GuideFiles, type GuideObservation } from "./GuideTypes.js";
 
 /** One job per archive, regardless of whether a maintainer and the weekly task ask at the same time. */
 type GuideResult = { observations: number; proposals: number; incomplete: boolean };
@@ -25,7 +25,7 @@ const PROPOSALS = z.object({
     proposals: z.array(z.object({
         kind: z.enum(["test-set", "procedure", "check", "pitfall", "limit"]),
         text: z.string().describe("One or two practical sentences. For a conflict, describe only the contradiction."),
-        strength: z.enum(["must", "should", "consider"]),
+        strength: z.enum(GUIDE_STRENGTHS),
         rationale: z.string().describe("Why, in one sentence, from the observations."),
         evidence: z.array(z.string()).describe("Ids of the supporting observations in this category."),
         newEvidence: z.string().describe("Only for a previously rejected or expired item. What changed? Otherwise empty."),

@@ -13,7 +13,7 @@ import { runGuideAgent } from "../guides/GuideAgent.js";
 import { renderGuide } from "../guides/GuideCheck.js";
 import { guideReviewMessage, reviewable } from "../guides/GuideDigest.js";
 import { changeGuides, readGuides } from "../guides/GuideStore.js";
-import type { GuideItem } from "../guides/GuideTypes.js";
+import { GUIDE_STRENGTHS, type GuideItem } from "../guides/GuideTypes.js";
 import type { Command } from "../interface/Command.js";
 import type { Modal } from "../interface/Modal.js";
 import { answerEphemeral } from "../interaction/Reply.js";
@@ -47,7 +47,7 @@ export class GuideCommand implements Command {
             .addStringOption(option => option.setName("kind").setDescription("What kind of item").setRequired(true)
                 .addChoices(...["test-set", "procedure", "check", "pitfall", "limit"].map(value => ({ name: value, value }))))
             .addStringOption(option => option.setName("strength").setDescription("How strong").setRequired(true)
-                .addChoices(...["must", "should", "consider"].map(value => ({ name: value, value }))))
+                .addChoices(...GUIDE_STRENGTHS.map(value => ({ name: value, value }))))
             .addStringOption(option => option.setName("text").setDescription("The item").setRequired(true).setMinLength(10).setMaxLength(500)));
         builder.addSubcommand(sub => sub.setName("charter").setDescription("Show or change the guide charter (maintainers change it)"));
         builder.addSubcommand(sub => sub.setName("lock").setDescription("Lock an item so the agent never proposes changing it (maintainers)")

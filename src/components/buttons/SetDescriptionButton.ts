@@ -46,7 +46,7 @@ export class SetDescriptionButton implements Button {
         }
 
         const task = taskID || beginSelection(submission, isImage, [attachment], files, "edit").identifier;
-        const modal = new AttachmentInfoModal().getBuilder(index + 1, attachment.name || "Unknown", attachment.description || "", isImage, id, task);
+        const modal = new AttachmentInfoModal().getBuilder(index + 1, attachment.name || "Unknown", attachment.description || "", isImage, id, task, files.length);
         await interaction.showModal(modal);
     }
 }

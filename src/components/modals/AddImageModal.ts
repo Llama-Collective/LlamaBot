@@ -1,3 +1,4 @@
+import { positionFields, positionUnavailable, selectedPosition } from "../../ui/ModalChoices.js";
 import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { isFeatureOn } from "../../features/Features.js";
 import { clip, color } from "../../ui/Design.js";
@@ -51,21 +52,10 @@ export class AddImageModal implements Modal {
             .setLabel('Image Description:')
             .setTextInputComponent(descriptionInput);
 
-        const orderInput = new TextInputBuilder()
-            .setCustomId('orderInput')
-            .setPlaceholder('Lower numbers are displayed first.')
-            .setStyle(TextInputStyle.Short)
-            .setValue(ordinal.toString())
-            .setRequired(true)
-
-        const orderLabel = new LabelBuilder()
-            .setLabel('Ordinal:')
-            .setTextInputComponent(orderInput);
-
         modal.addLabelComponents(
             uploadLabel,
             descriptionLabel,
-            orderLabel
+            ...positionFields(ordinal, ordinal)
         );
 
         return modal
@@ -80,15 +70,16 @@ export class AddImageModal implements Modal {
             return;
         }
 
-        // check if images exceed 5
-        if ((submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) || []).length >= 5) {
+        const count = (submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) ?? []).length;
+        if (count >= 5) {
             replyEphemeral(interaction, 'You cannot add more than 5 images to a submission!');
             return;
         }
 
         const uploadedAttachment = interaction.fields.getUploadedFiles('attachmentInput', true).first();
         const description = (interaction.fields.getTextInputValue('descriptionInput') || '').replace(/\n/g, ' ').trim();
-        const ordinal = parseInt(interaction.fields.getTextInputValue('orderInput')) || 0;
+        const ordinal = selectedPosition(interaction.fields, count + 1);
+        if (!ordinal) return void await replyEphemeral(interaction, positionUnavailable);
         if (!uploadedAttachment) {
             replyEphemeral(interaction, 'No attachment uploaded. Please try again.');
             return;

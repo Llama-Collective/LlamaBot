@@ -1,4 +1,5 @@
 import { editableText } from "../ui/DiscordLimits.js";
+import { choiceValue, singleChoice } from "../ui/ModalChoices.js";
 import { clip } from "../ui/Design.js";
 import { checkedEdit } from "../ui/Outbound.js";
 import { color } from "../ui/Colors.js";
@@ -15,7 +16,7 @@ import { Notifier } from "../notify/Notifier.js";
 import { isGuideMaintainer } from "./GuideAccess.js";
 import { GuideBotState } from "./GuideState.js";
 import { changeGuides, readGuides } from "./GuideStore.js";
-import type { GuideFiles, GuideItem } from "./GuideTypes.js";
+import { GUIDE_STRENGTHS, type GuideFiles, type GuideItem } from "./GuideTypes.js";
 
 /**
  * The weekly guide digest (decision 91): one message per proposed item in the guide digest channel, with Accept, Edit
@@ -188,30 +189,40 @@ export class GuideRejectButton implements Button<string> {
     }
 }
 
+const strengthOptions = GUIDE_STRENGTHS.map(value => {
+    const descriptions = {
+        must: "Essential for this category",
+        should: "Recommended in most cases",
+        consider: "Useful when it applies",
+    };
+    return { value, label: value[0].toUpperCase() + value.slice(1), description: descriptions[value] };
+});
+
 /** Edit, then accept: the maintainer's wording becomes the item. */
 export class GuideEditModal implements Modal<string> {
     readonly customId = editModalId;
     getID() { return this.customId.id; }
     getBuilder(item: GuideItem): ModalBuilder {
-        const text = new TextInputBuilder().setCustomId("text").setStyle(TextInputStyle.Paragraph).setMaxLength(500).setValue(editableText(item.text,"The guide item",500)).setRequired(true);
-        const strength = new TextInputBuilder().setCustomId("strength").setStyle(TextInputStyle.Short).setMaxLength(8).setValue(editableText(item.strength,"The guide strength",8)).setRequired(true);
+        const text = new TextInputBuilder().setCustomId("text").setStyle(TextInputStyle.Paragraph)
+            .setMinLength(10).setMaxLength(500).setValue(editableText(item.text, "The guide item", 500)).setRequired(true);
         return new ModalBuilder().setCustomId(editModalId.write(item.id)).setTitle("Edit and accept")
             .addLabelComponents(
                 new LabelBuilder().setLabel("Item").setTextInputComponent(text),
-                new LabelBuilder().setLabel("Strength: must, should or consider").setTextInputComponent(strength),
+                singleChoice("strength", "Strength", strengthOptions, item.strength),
             );
     }
     async execute(holder: GuildHolder, interaction: ModalSubmitInteraction, itemId: string): Promise<void> {
         if (!(await guard(holder, interaction))) return;
         const text = interaction.fields.getTextInputValue("text").trim();
-        const strength = interaction.fields.getTextInputValue("strength").trim().toLowerCase();
-        if (text.length < 10 || !["must", "should", "consider"].includes(strength)) {
-            await answerEphemeral(interaction, "An item needs at least ten characters, and a strength of must, should or consider.");
+        const value = choiceValue(interaction.fields, "strength")?.toLowerCase();
+        const strength = GUIDE_STRENGTHS.find(option => option === value);
+        if (text.length < 10 || text.length > 500 || !strength) {
+            await answerEphemeral(interaction, "Write 10 to 500 characters and choose a strength.");
             return;
         }
         await applyDecision(holder, interaction, itemId, item => {
             item.text = text;
-            item.strength = strength as GuideItem["strength"];
+            item.strength = strength;
             item.status = "accepted";
             delete item.expiresAt;
             item.history.push({ at: Date.now(), by: interaction.user.id, action: "edited" }, { at: Date.now(), by: interaction.user.id, action: "accepted" });

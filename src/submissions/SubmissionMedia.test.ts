@@ -5,6 +5,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import type { ButtonInteraction } from "discord.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
+import { modalFields } from "../testing/ModalFields.js";
 import { getFileKey } from "../utils/attachments/FileNames.js";
 import { SubmissionConfigs as C } from "./SubmissionConfigs.js";
 import { AttachmentSource, type Attachment } from "./Attachment.js";
@@ -146,7 +147,7 @@ for (const images of [false, true]) {
         const modal = Object.assign(interaction, {
             member: {}, memberPermissions: { has: () => true }, channelId: sub.getId(), deferred: true,
             inCachedGuild: () => true, inGuild: () => true, isFromMessage: () => true, deferUpdate: async () => {},
-            fields: { getTextInputValue: (id: string) => id === "nameInput" ? "renamed" : id === "orderInput" ? "1" : "Edited" },
+            fields: modalFields({ nameInput: "renamed", descriptionInput: "Edited" }),
         }) as unknown as import("discord.js").ModalSubmitInteraction;
         const edit = () => new AttachmentInfoModal().execute(holder, modal, { isImage: images, attachmentId: saved.id, taskId: "" });
         const failed = t.mock.method(sub, "save", async () => { throw new Error("disk full"); });

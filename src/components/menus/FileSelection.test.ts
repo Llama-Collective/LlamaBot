@@ -1,8 +1,10 @@
 import "../../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import type { ButtonInteraction, ModalSubmitInteraction, StringSelectMenuInteraction } from "discord.js";
+import { ComponentType, ModalBuilder, type ButtonInteraction, type ModalSubmitInteraction, type StringSelectMenuInteraction } from "discord.js";
+import { checkModal } from "../../ui/DiscordLimits.js";
 import { fakeGuild } from "../../testing/FakeGuild.js";
+import { modalFields } from "../../testing/ModalFields.js";
 import { ConfigManager } from "../../config/ConfigManager.js";
 import { AttachmentSource, type Attachment } from "../../submissions/Attachment.js";
 import { AuthorType } from "../../submissions/Author.js";
@@ -44,7 +46,7 @@ function fixture(t: TestContext, isImage: boolean) {
         inCachedGuild: () => true, inGuild: () => true, isFromMessage: () => true,
         isRepliable: () => true, isButton: () => false, isStringSelectMenu: () => false, deferred: true, replied: true,
         reply: answer, followUp: answer, editReply: answer, update: answer, showModal: answer, deferUpdate: async () => {},
-        fields: { getTextInputValue: (id: string) => id === "nameInput" ? "Changed" : id === "orderInput" ? "1" : "Text" },
+        fields: modalFields({ nameInput: "Changed", orderInput: ["1"], descriptionInput: "Text" }),
     };
     const menu = isImage ? new SetImagesMenu() : new SetAttachmentsMenu();
     const pick = (values = ["1", "2"], original: Attachment[] = []) => menu.execute(holder, {
@@ -61,6 +63,28 @@ function fixture(t: TestContext, isImage: boolean) {
 
 for (const images of [true, false]) {
     const kind = images ? "image" : "file";
+    test(`the ${kind} details form offers every selected position and applies a move only once`, async t => {
+        const f = fixture(t, images);
+        await f.pick();
+        await f.open();
+        const modal = f.responses.at(-1);
+        assert.ok(modal instanceof ModalBuilder);
+        checkModal(modal);
+        const field = modal.toJSON().components.at(-1);
+        assert.ok(field?.type === ComponentType.Label && field.component.type === ComponentType.StringSelect);
+        assert.equal(field.component.custom_id, "orderInput");
+        assert.deepEqual(field.component.options.map(option => [option.value, option.default]), [["1", true], ["2", false]]);
+        const fields = (position: string) => modalFields({ nameInput: "Changed", orderInput: [position], descriptionInput: "Text" });
+        f.interaction.fields = fields("3");
+        await f.edit();
+        assert.match(JSON.stringify(f.responses.at(-1)), /position is unavailable/);
+        f.interaction.fields = fields("2");
+        await f.edit();
+        await f.skip("2");
+        assert.deepEqual(f.config.getConfig(f.key)?.map(file => file.id), ["2", "1"]);
+        assert.equal(f.processed.mock.callCount(), 1);
+    });
+
     test(`editing an unfinished ${kind} selection leaves the picker cache intact and advances one prompt`, async t => {
         const f = fixture(t, images);
         await f.pick();

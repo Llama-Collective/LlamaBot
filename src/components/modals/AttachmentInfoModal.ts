@@ -1,3 +1,4 @@
+import { positionFields, positionUnavailable, selectedPosition } from "../../ui/ModalChoices.js";
 import { advanceSelection, currentSelectionTask, selection, staleSelection } from "../menus/FileSelection.js";
 import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { editableText } from "../../ui/DiscordLimits.js";
@@ -24,7 +25,7 @@ export class AttachmentInfoModal implements Modal {
         return this.customId.id;
     }
 
-    getBuilder(ordinal: number, attachmentName: string, attachmentDescription: string, isImage: boolean, id: Snowflake, taskID: string): ModalBuilder {
+    getBuilder(ordinal: number, attachmentName: string, attachmentDescription: string, isImage: boolean, id: Snowflake, taskID: string, total: number): ModalBuilder {
 
         const modal = new ModalBuilder()
             .setCustomId(this.customId.write({ isImage, attachmentId: id, taskId: taskID }))
@@ -54,22 +55,10 @@ export class AttachmentInfoModal implements Modal {
             .setLabel('Description')
             .setTextInputComponent(descriptionInput);
 
-        const orderInput = new TextInputBuilder()
-            .setCustomId('orderInput')
-            .setPlaceholder('Lower numbers are displayed first.')
-            .setStyle(TextInputStyle.Short)
-            .setValue(ordinal.toString())
-            .setRequired(true)
-
-        const orderLabel = new LabelBuilder()
-            .setLabel('Position in list')
-            .setTextInputComponent(orderInput);
-
-
         modal.addLabelComponents(
             nameLabel,
             descriptionLabel,
-            orderLabel
+            ...positionFields(ordinal, total)
         );
 
         return modal
@@ -110,8 +99,8 @@ export class AttachmentInfoModal implements Modal {
 
         const name = interaction.fields.getTextInputValue('nameInput');
         const description = (interaction.fields.getTextInputValue('descriptionInput') || '').replace(/\n/g, ' ').trim();
-        const ordinal = parseInt(interaction.fields.getTextInputValue('orderInput')) || 0;
-        const ordinalClamped = Math.min(Math.max(1, ordinal), toSetAttachments.length);
+        const ordinal = selectedPosition(interaction.fields, toSetAttachments.length);
+        if (!ordinal) return void await replyEphemeral(interaction, positionUnavailable);
         if (description.length > 300) {
             replyEphemeral(interaction, 'Description cannot exceed 300 characters!');
             return;
@@ -125,7 +114,7 @@ export class AttachmentInfoModal implements Modal {
         const newName = editedFileName(foundAttachment.name, name);
         const renamed = newName !== foundAttachment.name;
 
-        if (!renamed && (foundAttachment.description ?? "") === description && ordinalClamped === foundAttachmentIndex + 1) {
+        if (!renamed && (foundAttachment.description ?? "") === description && ordinal === foundAttachmentIndex + 1) {
             replyEphemeral(interaction, 'No changes were made to the attachment info.');
             return;
         }
@@ -143,11 +132,11 @@ export class AttachmentInfoModal implements Modal {
         foundAttachment.description = description;
 
         // update ordinal
-        if (attachmentSetTaskData && ordinalClamped !== foundAttachmentIndex + 1) {
+        if (attachmentSetTaskData && ordinal !== foundAttachmentIndex + 1) {
             // move the attachment in the array
             const arrayToModify = attachmentSetTaskData.toSet;
             arrayToModify.splice(foundAttachmentIndex, 1);
-            arrayToModify.splice(ordinalClamped - 1, 0, foundAttachment);
+            arrayToModify.splice(ordinal - 1, 0, foundAttachment);
         }
 
         if (attachmentSetTaskData) {
@@ -194,7 +183,7 @@ export class AttachmentInfoModal implements Modal {
                 }
             }
         } else {
-            await submission.editFileInfo(isImage, selected[foundAttachmentIndex], foundAttachment, ordinalClamped - 1);
+            await submission.editFileInfo(isImage, selected[foundAttachmentIndex], foundAttachment, ordinal - 1);
             await save();
             if (taskID) guildHolder.getBot().getTempDataStore().removeEntry(taskID);
             await submission.statusUpdated();
@@ -210,8 +199,8 @@ export class AttachmentInfoModal implements Modal {
             if (oldFile.description !== description) {
                 message.push(`- Description ${description.length > 0 ? `set to: ${description}` : 'removed'}`);
             }
-            if (ordinalClamped !== foundAttachmentIndex + 1) {
-                message.push(`- Moved from position ${foundAttachmentIndex + 1} to ${ordinalClamped}`);
+            if (ordinal !== foundAttachmentIndex + 1) {
+                message.push(`- Moved from position ${foundAttachmentIndex + 1} to ${ordinal}`);
             }
 
             if (interaction.channel && interaction.channel.isSendable()) {

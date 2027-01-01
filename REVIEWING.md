@@ -341,11 +341,38 @@ Use `/review tidy` to apply selected changes or decide a page at a time. A versi
 backfill keeps the original text. Section and tag corrections go into the draft for
 the next publish. New dictionary terms still need normal dictionary approval.
 
-With testing guides enabled, `/guide show category:IS` lists accepted items.
-Maintainers can use `/guide review` or the digest buttons to check cited evidence,
-accept, edit and accept, or reject with a reason. A conflict leaves the accepted
-item in place until a maintainer acts. `/guide charter` sets the criteria and
-`/guide add` works even when the model is unavailable.
+## Testing guides
+
+Every week, or when a maintainer runs `/guide run`, the bot looks for useful testing
+notes in accepted submissions. Sources include published test sets, feedback,
+reader reports, edit summaries, pre-review suggestions and published Crea timelines.
+For example, a report of a jam when a chest filled up can suggest a check for full
+outputs. The bot verifies that an excerpt exists. A report alone cannot prove that
+a test passed or failed.
+
+The bot drafts checks, procedures, test sets, pitfalls and limits for each archive
+category. It checks citations and duplicates, then asks the model to check the
+evidence against `/guide charter`. One observation can be enough. Each category
+has three slots shared by pending proposals and those proposed in the last week.
+
+Editors, admins and designated guide maintainers can use the digest or
+`/guide review` to read the evidence and decide each item.
+
+- **Accept** adds it to the guide immediately.
+- **Edit** opens the wording and strength. Submitting the form also accepts the item.
+  Choose **Must** for an essential check, **Should** for a usual recommendation,
+  or **Consider** for a check that depends on the design.
+- **Reject** records a reason. Unanswered proposals expire after four weeks.
+  Repeating a rejected or expired suggestion requires fresh evidence and an
+  explanation. A conflict leaves the accepted item in place.
+
+`/guide show category:IS` shows the accepted guide. Matching items inform future
+pre-reviews. Even **Must** leaves publication decisions to people. Maintainers can
+also use `/guide add` to write an accepted item directly.
+
+**Archive visibility** matters even when the Discord channel is private. People
+with repository access can read the excerpts in `guides/observations.json` and
+the proposals, decisions and rejection reasons in `guides/items.json`.
 
 ## Set up an archive
 

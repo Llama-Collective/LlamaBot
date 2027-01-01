@@ -1,3 +1,4 @@
+import { positionFields, positionUnavailable, selectedPosition } from "../../ui/ModalChoices.js";
 import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { editableText } from "../../ui/DiscordLimits.js";
 import { authorControl, authorIndex } from "../AuthorControls.js";
@@ -21,7 +22,7 @@ export class AuthorModal implements Modal {
         return this.customId.id;
     }
 
-    getBuilder(authorNumber: number, author?: Author): ModalBuilder {
+    getBuilder(authorNumber: number, author?: Author, total = authorNumber): ModalBuilder {
         const modal = new ModalBuilder()
             .setCustomId(this.customId.write(author ? authorControl(author) : ''))
             .setTitle(truncateStringWithEllipsis(author ? `Edit Author: ${getAuthorName(author)}` : `Add Author`, 45))
@@ -83,24 +84,12 @@ export class AuthorModal implements Modal {
             .setLabel('Display this author on the by line?')
             .setStringSelectMenuComponent(shouldDisplay);
 
-        const orderInput = new TextInputBuilder()
-            .setCustomId('orderInput')
-            .setPlaceholder('Lower numbers are displayed first.')
-            .setStyle(TextInputStyle.Short)
-            .setValue(authorNumber.toString())
-            .setRequired(true)
-
-        const orderLabel = new LabelBuilder()
-            .setLabel('Position in credits')
-            .setTextInputComponent(orderInput);
-
-
         modal.addLabelComponents(
             userIDLabel,
             urlLabel,
             reasonLabel,
             shouldDisplayLabel,
-            orderLabel
+            ...positionFields(authorNumber, total, "Position in credits")
         );
 
         return modal
@@ -123,7 +112,8 @@ export class AuthorModal implements Modal {
         const reason = interaction.fields.getTextInputValue('reasonInput') || undefined;
         const shouldDisplay = interaction.fields.getStringSelectValues('shouldDisplay')[0] === 'yes';
         const url = interaction.fields.getTextInputValue('urlInput') || undefined;
-        const orderValue = parseInt(interaction.fields.getTextInputValue('orderInput')) || 0;
+        const position = selectedPosition(interaction.fields, authors.length + (existingAuthor ? 0 : 1));
+        if (!position) return void await replyEphemeral(interaction, positionUnavailable);
 
         if (!userId) {
             replyEphemeral(interaction, 'Please provide either a Discord User ID or a name.');
@@ -175,24 +165,9 @@ export class AuthorModal implements Modal {
             return;
         }
 
-        if (existingAuthor) {
-
-            // remove old author from the list
-            authors.splice(existingAuthorIndex, 1);
-        }
-
-        // insert the new/edited author into the list based on the provided order
-        let newIndex: number;
-        if (orderValue <= 1) {
-            authors.unshift(newAuthor);
-            newIndex = 0;
-        } else if (orderValue > authors.length) {
-            authors.push(newAuthor);
-            newIndex = authors.length - 1;
-        } else {
-            authors.splice(orderValue - 1, 0, newAuthor);
-            newIndex = orderValue - 1;
-        }
+        if (existingAuthor) authors.splice(existingAuthorIndex, 1);
+        const newIndex = position - 1;
+        authors.splice(newIndex, 0, newAuthor);
 
         await interaction.deferUpdate();
 

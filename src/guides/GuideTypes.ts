@@ -3,12 +3,13 @@ import type { Snowflake } from "discord.js";
 /**
  * Testing guides (plan §5.4–5.5, decisions 24, 25, 89–92; flag testingGuides): a separate system, made of items rather
  * than prose. The agent mines observations from accepted submissions and proposes items; only people accept them, and
- * only accepted items are read by anyone. Items, observations and the charter are files in the archive repository
+ * only accepted items appear in the guide. Items, observations and the charter are files in the archive repository
  * (`guides/`), so Git keeps their history; a guide release is a commit.
  */
 
 export type GuideItemKind = "test-set" | "procedure" | "check" | "pitfall" | "limit";
-export type GuideStrength = "must" | "should" | "consider";
+export const GUIDE_STRENGTHS = ["must", "should", "consider"] as const;
+export type GuideStrength = typeof GUIDE_STRENGTHS[number];
 export type GuideItemStatus = "candidate" | "proposed" | "accepted" | "rejected" | "retired";
 
 export type GuideHistoryEntry = {

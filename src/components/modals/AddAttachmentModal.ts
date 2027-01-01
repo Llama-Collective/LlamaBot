@@ -1,3 +1,4 @@
+import { positionFields, positionUnavailable, selectedPosition } from "../../ui/ModalChoices.js";
 import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { ActionRowBuilder, FileUploadBuilder, LabelBuilder, MessageFlags, ModalBuilder, ModalSubmitInteraction, TextInputBuilder, TextInputStyle } from "discord.js";
 import { editReceipt } from "../../notify/ChangeReplies.js";
@@ -58,22 +59,11 @@ export class AddAttachmentModal implements Modal {
             .setLabel('Attachment Description:')
             .setTextInputComponent(descriptionInput);
 
-        const orderInput = new TextInputBuilder()
-            .setCustomId('orderInput')
-            .setPlaceholder('Lower numbers are displayed first.')
-            .setStyle(TextInputStyle.Short)
-            .setValue(ordinal.toString())
-            .setRequired(true)
-
-        const orderLabel = new LabelBuilder()
-            .setLabel('Ordinal:')
-            .setTextInputComponent(orderInput);
-
         modal.addLabelComponents(
             uploadLabel,
             urlLabel,
             descriptionLabel,
-            orderLabel
+            ...positionFields(ordinal, ordinal)
         );
 
         return modal
@@ -88,8 +78,8 @@ export class AddAttachmentModal implements Modal {
             return;
         }
 
-        // check if attachments exceed 10
-        if ((submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) || []).length >= 10) {
+        const count = (submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? []).length;
+        if (count >= 10) {
             replyEphemeral(interaction, 'You cannot add more than 10 attachments to a submission!');
             return;
         }
@@ -97,7 +87,8 @@ export class AddAttachmentModal implements Modal {
         const uploadedAttachment = interaction.fields.getUploadedFiles('attachmentInput')?.first();
         const url = interaction.fields.getTextInputValue('urlInput');
         const description = (interaction.fields.getTextInputValue('descriptionInput') || '').replace(/\n/g, ' ').trim();
-        const ordinal = parseInt(interaction.fields.getTextInputValue('orderInput')) || 0;
+        const ordinal = selectedPosition(interaction.fields, count + 1);
+        if (!ordinal) return void await replyEphemeral(interaction, positionUnavailable);
 
         if (!uploadedAttachment && !url) {
             replyEphemeral(interaction, 'No attachment uploaded or URL provided. Please try again.');

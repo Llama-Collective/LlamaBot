@@ -1,10 +1,12 @@
 import "../../testing/nativeStubs.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ActionRowBuilder, StringSelectMenuBuilder, StringSelectMenuOptionBuilder } from "discord.js";
+import { ActionRowBuilder, ComponentType, StringSelectMenuBuilder, StringSelectMenuOptionBuilder } from "discord.js";
 import { checkComponents, checkModal, DiscordLimitError } from "../../ui/DiscordLimits.js";
 import { button } from "../../ui/Design.js";
 import { fakeGuild } from "../../testing/FakeGuild.js";
+import { modalFields } from "../../testing/ModalFields.js";
+import { selectedPosition } from "../../ui/ModalChoices.js";
 import { splitCustomId } from "../CustomIds.js";
 import { AuthorType, type Author } from "../../submissions/Author.js";
 import type { Submission } from "../../submissions/Submission.js";
@@ -15,6 +17,8 @@ import { choiceMenu, defaultIds, editOptions, fileChoices, menuDestination, opti
 
 const { SetAuthorsMenu } = await import("./SetAuthorsMenu.js");
 const { AuthorModal } = await import("../modals/AuthorModal.js");
+const { AddAttachmentModal } = await import("../modals/AddAttachmentModal.js");
+const { AddImageModal } = await import("../modals/AddImageModal.js");
 const { GlobalTagModal } = await import("../modals/GlobalTagModal.js");
 const { EditAuthorButton } = await import("../buttons/EditAuthorButton.js");
 const many = <T>(n: number, fn: (i: number) => T) => Array.from({ length: n }, (_, i) => fn(i));
@@ -129,6 +133,40 @@ test("long author names and legacy keys address only one person. Editing page tw
     const pageOne = editOptions("Choose an author", "edit-credits", names, (p) => new EditAuthorButton().getBuilder(p));
     assert.equal(pageOne.components.length, 5);
     checkComponents(pageOne.components, "legacy");
+});
+
+test("position menus default to the end on add and the current position on edit", () => {
+    const author: Author = { type: AuthorType.Unknown, username: "Lin" };
+    for (const [form, total, current] of [
+        [new AddImageModal().getBuilder(5), 5, 5],
+        [new AddAttachmentModal().getBuilder(10), 10, 10],
+        [new AuthorModal().getBuilder(25), 25, 25],
+        [new AuthorModal().getBuilder(2, author, 4), 4, 2],
+    ] as const) {
+        checkModal(form);
+        const last = form.toJSON().components.at(-1);
+        assert.ok(last?.type === ComponentType.Label && last.component.type === ComponentType.StringSelect);
+        const menu = last.component;
+        assert.equal(menu.custom_id, "orderInput");
+        assert.deepEqual(menu.options.map(option => option.value), many(total, i => String(i + 1)));
+        assert.deepEqual(menu.options.filter(option => option.default).map(option => option.value), [String(current)]);
+    }
+    for (const form of [new AddImageModal(), new AddAttachmentModal(), new AuthorModal()]) {
+        const modal = form.getBuilder(1);
+        checkModal(modal);
+        assert.doesNotMatch(JSON.stringify(modal), /orderInput/);
+    }
+    assert.equal(selectedPosition(modalFields({}), 1), 1);
+    assert.equal(selectedPosition(modalFields({}), 2), undefined);
+    const large = new AuthorModal().getBuilder(26, author, 30);
+    checkModal(large);
+    const last = large.toJSON().components.at(-1);
+    assert.ok(last?.type === ComponentType.Label && last.component.type === ComponentType.TextInput);
+    assert.equal(last.component.value, "26");
+    assert.equal(selectedPosition(modalFields({ orderInput: "30" }), 30), 30);
+    for (const invalid of ["0", "2x", "31", ["1", "2"], []]) {
+        assert.equal(selectedPosition(modalFields({ orderInput: invalid }), 30), undefined);
+    }
 });
 
 test("legacy edit buttons share the full selection across pages, preserving labels and suffixes", () => {
