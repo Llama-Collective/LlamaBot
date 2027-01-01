@@ -389,12 +389,15 @@ the proposals, decisions and any existing notes in `guides/items.json`.
    If you want manual claims only, keep `editorrotation` off.
 3. Set `/mwa setconfig name:reviewboardchannel value:#staff-reviews` to a staff text
    channel where the bot can read history, send messages and embed links. The
-   `digestchannel` setting is optional.
+   `digestchannel` setting is optional. If it points to the review board, the
+   weekly digest updates one message in place. A separate digest channel keeps
+   each week's post.
 4. To enable automatic picks, use `/mwa setconfig name:editorrotation value:true`.
    This applies to new requests for endorsements. Existing unassigned submissions
    remain available for manual claims.
 5. Optional features include `archiveHealth` and `testingGuides`. Configure
-   `guidedigestchannel` for shared guide decisions, `guidemaintainerrole` to
+   `guidedigestchannel` for shared guide decisions. Choose a separate channel
+   to keep the decision history off the board. Use `guidemaintainerrole` to
    include additional maintainers, and `agentmonthlytokens` to cap model spending.
    The private guide review works without a digest channel.
 6. Enable chat requests with `/mwa setfeature feature:conversationSubmissions enabled:true`.

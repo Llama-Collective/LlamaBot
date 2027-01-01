@@ -1,6 +1,8 @@
 import { color } from "../ui/Colors.js";
 import { embedGroups } from "../ui/Messages.js";
-import type { Snowflake } from "discord.js";
+import { RESTJSONErrorCodes, type Snowflake, type SendableChannels, type APIEmbed } from "discord.js";
+import { editMessage } from "../ui/Outbound.js";
+import { WorkQueue } from "../utils/WorkQueue.js";
 import { spendingSummary } from "../agent/AgentBudget.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { BotStateConfigs, isoWeek } from "../features/BotState.js";
@@ -23,7 +25,7 @@ const DAY = 86_400_000;
 /** The digest's text for the archive (without the per-person part). */
 export async function digestText(holder: GuildHolder, rows: readonly BoardRow[], now: number): Promise<string> {
     const numbers = digestNumbers(rows, now);
-    const lines = [`**Weekly staff digest · ${isoWeek(now - DAY)}**`];
+    const lines = [`**Weekly staff digest · ${isoWeek(now)}**`];
     lines.push(`Endorsement backlog: ${numbers.backlog}${numbers.medianWait !== null ? ` · median wait ${waited(now - numbers.medianWait, now)}` : ""} · stuck: ${numbers.stuck}`);
     if (numbers.oldest.length > 0) lines.push("Waiting longest:", ...numbers.oldest.map(row => rowLine(row, now)));
     if (isFeatureOn(holder, "editorAssignments")) {
@@ -50,8 +52,49 @@ export async function digestText(holder: GuildHolder, rows: readonly BoardRow[],
     return lines.join("\n");
 }
 
-/** Sends the digest once per week. Called from the day tasks; nothing with the flag off. */
+const deliveries = new WeakMap<GuildHolder, WorkQueue>();
+
+/** Reuse only this bot's own weekly digest on this board. A transient edit failure must not post a duplicate. */
+async function writeBoardDigest(holder: GuildHolder, channel: SendableChannels, embed: APIEmbed, week: string) {
+    const state = holder.getBotState();
+    const previous = state.getConfig(BotStateConfigs.REVIEW_STATE)?.boardDigest;
+    const current = () => isFeatureOn(holder, "reviewBoard") &&
+        holder.getConfigManager().getConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID) === channel.id &&
+        holder.getConfigManager().getConfig(GuildConfigs.DIGEST_CHANNEL_ID) === channel.id;
+    const body = { embeds: [embed], allowedMentions: { parse: [] as never[] } };
+    let messageId: string | undefined;
+    if (previous?.channelId === channel.id) {
+        try {
+            const message = await channel.messages.fetch({ message: previous.messageId, force: true });
+            if (!current()) return;
+            const heading = message.embeds[0]?.title || message.content;
+            if (message.guildId !== holder.getGuildId() || message.channelId !== channel.id ||
+                message.author.id !== holder.getBot().client.user?.id || message.webhookId ||
+                !heading.startsWith("Weekly staff digest · ")) throw new Error("The saved message is not this board’s staff digest.");
+            await editMessage(message, { ...body, content: null, attachments: [] });
+            messageId = message.id;
+        } catch (error) {
+            if ((error as { code?: number }).code !== RESTJSONErrorCodes.UnknownMessage) throw error;
+        }
+    }
+    if (!messageId) {
+        if (!current()) return;
+        messageId = (await Notifier.send("digest", channel, body)).id;
+    }
+    state.setConfig(BotStateConfigs.REVIEW_STATE, {
+        ...state.getConfig(BotStateConfigs.REVIEW_STATE), boardDigest: { channelId: channel.id, messageId, week },
+    });
+    await state.saveConfig();
+}
+
+/** A failed board edit can retry without sending the subscribers their DMs twice. */
 export async function staffDigestIfDue(holder: GuildHolder, now = Date.now()): Promise<void> {
+    const queue = deliveries.get(holder) ?? new WorkQueue();
+    deliveries.set(holder, queue);
+    await queue.run(() => deliver(holder, now));
+}
+
+async function deliver(holder: GuildHolder, now: number): Promise<void> {
     if (!isFeatureOn(holder, "reviewBoard")) return;
     const config = holder.getConfigManager();
     const channelId = config.getConfig(GuildConfigs.DIGEST_CHANNEL_ID);
@@ -59,21 +102,34 @@ export async function staffDigestIfDue(holder: GuildHolder, now = Date.now()): P
     if (!channelId && subscribers.length === 0) return;
     const state = holder.getBotState();
     const week = isoWeek(now);
-    if (state.getConfig(BotStateConfigs.REVIEW_STATE)?.digestWeek === week) return;
-    state.setConfig(BotStateConfigs.REVIEW_STATE, { ...state.getConfig(BotStateConfigs.REVIEW_STATE), digestWeek: week });
+    const previous = state.getConfig(BotStateConfigs.REVIEW_STATE);
+    const newWeek = previous?.digestWeek !== week;
+    const onBoard = !!channelId && channelId === config.getConfig(GuildConfigs.REVIEW_BOARD_CHANNEL_ID);
+    const due = onBoard ? previous?.boardDigest?.channelId !== channelId || previous.boardDigest.week !== week : newWeek;
+    if (!newWeek && !due) return;
 
     const { rows, endorsers, authors } = await collectRows(holder, now);
-    if (channelId) {
+    if (!isFeatureOn(holder, "reviewBoard") || channelId !== config.getConfig(GuildConfigs.DIGEST_CHANNEL_ID)) return;
+    if (newWeek) state.setConfig(BotStateConfigs.REVIEW_STATE, { ...previous, digestWeek: week });
+    if (channelId && due) {
         const channel = await holder.getGuild().channels.fetch(channelId).catch(() => null);
         if (channel && channel.isSendable()) {
             const text = await digestText(holder, rows, now);
             const [heading,...lines] = text.split("\n");
-            for (const embeds of embedGroups([{title:heading.replaceAll("**",""),color:color.teal,description:lines.join("\n")}])) {
-                await Notifier.send("digest",channel,{embeds,allowedMentions:{parse:[]}}).catch(error => console.error("Failed to post the staff digest:", error));
+            const embed = { title: heading.replaceAll("**", ""), color: color.teal, description: lines.join("\n") };
+            if (onBoard) {
+                await writeBoardDigest(holder, channel, embed, week).catch(error => console.error("Failed to update the board digest:", error));
+            } else if (channel.id === config.getConfig(GuildConfigs.DIGEST_CHANNEL_ID) && isFeatureOn(holder, "reviewBoard")) {
+                for (const embeds of embedGroups([embed])) {
+                    await Notifier.send("digest", channel, { embeds, allowedMentions: { parse: [] } })
+                        .catch(error => console.error("Failed to post the staff digest:", error));
+                }
             }
         }
     }
-    for (const userId of subscribers) await sendOwnDigest(holder, userId as Snowflake, rows, endorsers, authors, now);
+    if (newWeek) {
+        for (const userId of subscribers) await sendOwnDigest(holder, userId as Snowflake, rows, endorsers, authors, now);
+    }
 }
 
 async function sendOwnDigest(holder: GuildHolder, userId: Snowflake, rows: readonly BoardRow[], endorsers: Map<string, string[]>, authors: Map<string, string[]>, now: number): Promise<void> {

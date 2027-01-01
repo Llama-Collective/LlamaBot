@@ -50,7 +50,12 @@ export const BotStateConfigs = {
     CONVERSATION_THREADS: new Config<Record<string, string>>("conversation_threads", {}),
 };
 
-export type ReviewState = { digestWeek?: string };
+export type ReviewState = {
+    /** Subscriber DMs and separate digest channels are delivered once per week. */
+    digestWeek?: string;
+    /** When the digest shares the review board, keep one current message at a stable link. */
+    boardDigest?: { channelId: string; messageId: string; week: string };
+};
 
 /** "2026-W51" for the ISO week the time falls in. */
 export function isoWeek(time: number): string {
