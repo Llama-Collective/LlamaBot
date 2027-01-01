@@ -3,7 +3,7 @@ import fs from 'fs/promises'
 import { createReadStream } from 'node:fs'
 import { copyManagedFile } from '../AtomicFile.js'
 import type { Bot } from '../../Bot.js'
-import type { Attachment, BaseAttachment } from '../../submissions/Attachment.js'
+import type { Attachment } from '../../submissions/Attachment.js'
 import { managedDirectory, managedFile, mediaPath, privateDirectory, safeJoinPath } from '../SafePath.js'
 import { formatSize } from '../StringUtils.js'
 import { optimizeWorldsInZip } from '../WDLUtils.js'
@@ -45,24 +45,6 @@ export async function relayUpload(file: Attachment, folder: string,
         }
     } finally {
         if (temp) await fs.rm(temp, { recursive: true, force: true });
-    }
-}
-
-export async function changeAttachmentName(attachments_folder: string, oldAttachment: BaseAttachment, newAttachment: BaseAttachment): Promise<void> {
-    if (!newAttachment.canDownload || !newAttachment.path) {
-        return;
-    }
-    const oldPath = mediaPath(attachments_folder, oldAttachment.path || getFileKey(oldAttachment));
-    const newPath = mediaPath(attachments_folder, getFileKey(newAttachment));
-
-    try {
-        await managedFile(oldPath);
-        await managedFile(newPath);
-        await fs.rename(oldPath, newPath);
-        newAttachment.path = getFileKey(newAttachment);
-    } catch (error) {
-        newAttachment.name = oldAttachment.name;
-        throw error;
     }
 }
 

@@ -1,3 +1,4 @@
+import { selectionLimit } from "../../submissions/Attachment.js";
 import { ButtonBuilder, ButtonStyle, StringSelectMenuBuilder, StringSelectMenuOptionBuilder } from "discord.js";
 import { codec } from "../CustomIds.js";
 import { requireLimit, SELECT_OPTIONS, checkText, OPTION_TEXT, LEGACY_ROWS, BUTTONS_PER_ROW } from "../../ui/DiscordLimits.js";
@@ -97,7 +98,7 @@ export function fileChoices<T extends { id: string }>(
     page = 0
 ) {
     const chosen = new Map(selected.map((file) => [file.id, file]));
-    requireLimit(chosen.size <= (images ? 5 : 10), images ? "Select at most five images." : "Select at most ten files.");
+    requireLimit(chosen.size <= selectionLimit(images), images ? "Select at most five images." : "Select at most ten files.");
     const other = [...new Map(available.filter((file) => !chosen.has(file.id)).map((file) => [file.id, file])).values()];
     const width = SELECT_OPTIONS - chosen.size;
     const pages = Math.max(1, Math.ceil(other.length / width));

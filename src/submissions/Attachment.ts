@@ -4,6 +4,10 @@ import { WorldMetadata } from "../utils/WDLUtils.js";
 import type { CreaSessionMetadata } from "../crea/SessionAttachment.js";
 
 
+export function selectionLimit(images: boolean): number {
+    return images ? 5 : 10;
+}
+
 export enum AttachmentSource {
     DirectUpload = "DirectUpload",
     MessageAttachment = "MessageAttachment",

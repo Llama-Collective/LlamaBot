@@ -4,7 +4,7 @@ import { ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, StringSelec
 import { button, buttons, canIllustrate, count, page, replacePage, sendPrivatePage, type Page } from "../ui/Design.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { canEditSubmission } from "../permissions/Permissions.js";
-import type { Attachment } from "../submissions/Attachment.js";
+import { selectionLimit, type Attachment } from "../submissions/Attachment.js";
 import type { Image } from "../submissions/Image.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
@@ -208,7 +208,7 @@ export async function adoptCandidate(interaction: CandidateInteraction, submissi
 
     const config = submission.getConfigManager();
     const before: (Attachment | Image)[] = (images ? config.getConfig(SubmissionConfigs.IMAGES) : config.getConfig(SubmissionConfigs.ATTACHMENTS)) ?? [];
-    if (!replaceId && before.length >= (images ? 5 : 10)) {
+    if (!replaceId && before.length >= selectionLimit(images)) {
         return redraw(interaction, submission, where, images
             ? "This post already has five images. Replace one or remove an image first."
             : "This post already has ten files. Replace one or remove a file first.");

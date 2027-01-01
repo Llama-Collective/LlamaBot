@@ -2,7 +2,6 @@ import { createHash } from 'crypto'
 import fs from 'fs/promises'
 import sharp from 'sharp'
 import type { Bot } from '../../Bot.js'
-import type { BaseAttachment } from '../../submissions/Attachment.js'
 import type { Image } from '../../submissions/Image.js'
 import { managedDirectory, managedFile, mediaPath, privateDirectory, safeJoinPath } from '../SafePath.js'
 import { writeFileAtomic } from '../AtomicFile.js'
@@ -16,16 +15,6 @@ import { pruneMedia } from './MediaFiles.js'
 
 const processing = new WorkQueue();
 const imageOptions = { limitInputPixels: 40_000_000 };
-
-export async function changeImageName(processed_folder: string, oldImage: BaseAttachment, newImage: BaseAttachment): Promise<void> {
-
-    const oldPath = mediaPath(processed_folder, getFileKey(oldImage, 'png'));
-    const newPath = mediaPath(processed_folder, getFileKey(newImage, 'png'));
-    await managedFile(oldPath);
-    await managedFile(newPath);
-    await fs.rename(oldPath, newPath);
-    newImage.path = getFileKey(newImage, 'png');
-}
 
 export async function optimizeImage(path: string, processedPath: string): Promise<{
     width: number;

@@ -8,12 +8,11 @@ import { postActivity } from "../../notify/ChangeReplies.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { canEditSubmission, deepClone, escapeDiscordString, replyEphemeral, truncateFileName, truncateStringWithEllipsis } from "../../utils/Util.js";
-import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { SetDescriptionButton } from "../buttons/SetDescriptionButton.js";
 import { SkipDescriptionButton } from "../buttons/SkipDescriptionButton.js";
 import { SetAttachmentsMenu } from "../menus/SetAttachmentsMenu.js";
 import { SetImagesMenu } from "../menus/SetImagesMenu.js";
-import { changeAttachmentName, changeImageName, getAttachmentDescriptionForMenus, editedFileName, getFileNameWithoutExtension, isAttachmentImage } from "../../utils/AttachmentUtils.js";
+import { getAttachmentDescriptionForMenus, editedFileName, getFileNameWithoutExtension, isAttachmentImage } from "../../utils/AttachmentUtils.js";
 import { EditInfoMultipleButton } from "../buttons/EditInfoMultipleButton.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds, type AttachmentInfoArgs } from "../CustomIds.js";
@@ -144,9 +143,9 @@ export class AttachmentInfoModal implements Modal {
         foundAttachment.description = description;
 
         // update ordinal
-        if (ordinalClamped !== foundAttachmentIndex + 1) {
+        if (attachmentSetTaskData && ordinalClamped !== foundAttachmentIndex + 1) {
             // move the attachment in the array
-            const arrayToModify = attachmentSetTaskData ? attachmentSetTaskData.toSet : currentAttachments;
+            const arrayToModify = attachmentSetTaskData.toSet;
             arrayToModify.splice(foundAttachmentIndex, 1);
             arrayToModify.splice(ordinalClamped - 1, 0, foundAttachment);
         }
@@ -194,17 +193,8 @@ export class AttachmentInfoModal implements Modal {
                     await SetAttachmentsMenu.setAttachmentsAndSetResponse(submission, attachmentSetTaskData.toSet, interaction);
                 }
             }
-        } else if (currentAttachments.includes(foundAttachment)) {
-            if (renamed) {
-                // rename the file on disk
-                if (isImage) {
-                    await changeImageName(submission.getProcessedImagesFolder(), oldFile, foundAttachment);
-                } else {
-                    await changeAttachmentName(submission.getAttachmentFolder(), oldFile, foundAttachment);
-                }
-            }
-
-            submission.getConfigManager().setConfig(isImage ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS, currentAttachments);
+        } else {
+            await submission.editFileInfo(isImage, selected[foundAttachmentIndex], foundAttachment, ordinalClamped - 1);
             await save();
             if (taskID) guildHolder.getBot().getTempDataStore().removeEntry(taskID);
             await submission.statusUpdated();

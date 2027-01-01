@@ -3,10 +3,10 @@ import { optimizeAttachments, processAttachments } from "../utils/attachments/At
 import { getAllAttachments } from "../utils/attachments/AttachmentSources.js";
 import { processImages } from "../utils/attachments/Images.js";
 import { safeJoinPath } from "../utils/SafePath.js";
-import type { Attachment, BaseAttachment } from "./Attachment.js";
+import { selectionLimit, type Attachment, type BaseAttachment } from "./Attachment.js";
 import type { Image } from "./Image.js";
 import type { Config } from "../config/ConfigManager.js";
-import { pruneMedia } from "../utils/attachments/MediaFiles.js";
+import { pruneMedia, stageRename } from "../utils/attachments/MediaFiles.js";
 import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { getDiscordAuthorsFromIDs } from "../utils/AuthorLookup.js";
@@ -45,60 +45,85 @@ export class SubmissionMedia {
     /** The autosave loop must only see finished selections. Process copies
      * because analysis mutates paths, filenames and other cached metadata. */
     private async select<T extends BaseAttachment>(
-        key: Config<T[] | null>, proposed: T[] | undefined, folder: string, prepare: (files: T[], previous: T[] | null) => Promise<void>,
+        key: Config<T[] | null>, proposed: T[] | undefined,
+        prepare: (files: T[], previous: T[] | null) => Promise<void | ((saved: boolean) => Promise<void>)>,
     ): Promise<T[]> {
+        const images = key === SubmissionConfigs.IMAGES;
+        const busy = images ? "imagesProcessing" : "attachmentsProcessing";
+        if (this[busy]) throw new Error(`${images ? "Images" : "Attachments"} are already being processed.`);
         if (this.submission.publishingInProgress) throw new Error("Wait for publication to finish before changing files.");
         const config = this.submission.getConfigManager();
         const previous = config.getConfig(key);
-        const wasSet = config.isConfigSet(key);
-        const files = structuredClone(proposed ?? previous ?? []);
-        await prepare(files, previous);
-        if (config.getConfig(key) !== previous) throw new Error("The selection changed. Open the picker again.");
-        config.setConfig(key, files);
-        try {
-            await this.submission.save(true);
-        } catch (error) {
-            if (config.getConfig(key) === files) {
-                if (wasSet) config.setConfig(key, previous);
-                else config.deleteConfig(key);
-            }
-            throw error;
+        if (proposed === undefined && previous === null) return [];
+        if (proposed && proposed.length > selectionLimit(images)) {
+            throw new Error(images ? "Select at most five images." : "Select at most ten files.");
         }
-        // The old files must remain usable until submission.json has been replaced.
-        await pruneMedia(folder, files).catch(error => console.warn("Could not clean up unused media:", error));
-        return files;
+        if (proposed && new Set(proposed.map(file => file.id)).size !== proposed.length) {
+            throw new Error("That file is already selected.");
+        }
+        const wasSet = config.isConfigSet(key);
+        this[busy] = true;
+        try {
+            const files = structuredClone(proposed ?? previous ?? []);
+            const cleanup = await prepare(files, previous);
+            let saved = false;
+            try {
+                if (config.getConfig(key) !== previous) throw new Error("The selection changed. Open the picker again.");
+                config.setConfig(key, files);
+                await this.submission.save(true);
+                saved = true;
+            } catch (error) {
+                if (config.getConfig(key) === files) {
+                    if (wasSet) config.setConfig(key, previous);
+                    else config.deleteConfig(key);
+                }
+                throw error;
+            } finally {
+                // Only retire the previous files once submission.json has been replaced.
+                if (cleanup) await cleanup(saved).catch(error => console.warn("Could not clean up unused media:", error));
+            }
+            return files;
+        } finally {
+            this[busy] = false;
+        }
     }
 
     public async processImages(proposed?: Image[]): Promise<Image[]> {
-        if (this.imagesProcessing) throw new Error("Images are already being processed.");
-        this.imagesProcessing = true;
-        try {
+        return this.select(SubmissionConfigs.IMAGES, proposed, async images => {
             const folder = this.submission.getProcessedImagesFolder();
             const downloads = safeJoinPath(this.submission.getFolderPath(), "downloaded_images");
-            return await this.select(SubmissionConfigs.IMAGES, proposed, folder, async images => {
-                await processImages(images, downloads, folder, this.submission.getGuildHolder().getBot(), false);
-            });
-        } finally {
-            this.imagesProcessing = false;
-        }
+            await processImages(images, downloads, folder, this.submission.getGuildHolder().getBot(), false);
+            return async saved => { if (saved) await pruneMedia(folder, images); };
+        });
     }
 
     public async processAttachments(proposed?: Attachment[], onOptimize?: () => Promise<void>): Promise<Attachment[]> {
-        if (this.attachmentsProcessing) throw new Error("Attachments are already being processed.");
-        this.attachmentsProcessing = true;
-        try {
+        return this.select(SubmissionConfigs.ATTACHMENTS, proposed, async (files, previous) => {
             const folder = this.submission.getAttachmentFolder();
-            return await this.select(SubmissionConfigs.ATTACHMENTS, proposed, folder, async (files, previous) => {
-                const retained = new Set(previous?.flatMap(file => file.path ? [file.path] : []));
-                await processAttachments(files, folder, this.submission.getGuildHolder().getBot(), false, retained);
-                if (proposed && files.some(canOptimizeWorld)) {
-                    await onOptimize?.();
-                    await optimizeAttachments(files, folder, this.submission.getTempFolder(), async () => {});
-                }
-            });
-        } finally {
-            this.attachmentsProcessing = false;
-        }
+            const retained = new Set(previous?.flatMap(file => file.path ? [file.path] : []));
+            await processAttachments(files, folder, this.submission.getGuildHolder().getBot(), false, retained);
+            if (proposed && files.some(canOptimizeWorld)) {
+                await onOptimize?.();
+                await optimizeAttachments(files, folder, this.submission.getTempFolder(), async () => {});
+            }
+            return async saved => { if (saved) await pruneMedia(folder, files); };
+        });
+    }
+
+    /** A details form edits one saved item. Avoid re-downloading or re-analyzing the entire selection. */
+    public async editFileInfo(images: boolean, original: BaseAttachment, edited: BaseAttachment, position: number) {
+        const key = images ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS;
+        await this.select(key, undefined, async (files, previous) => {
+            const index = previous?.indexOf(original) ?? -1;
+            if (index === -1) throw new Error("The selection changed. Open the picker again.");
+            const [file] = files.splice(index, 1);
+            files.splice(position, 0, file);
+            file.name = edited.name;
+            file.description = edited.description;
+            if (file.name === original.name || !file.canDownload) return;
+            const folder = images ? this.submission.getProcessedImagesFolder() : this.submission.getAttachmentFolder();
+            return stageRename(folder, original, file, images);
+        });
     }
 
     public shouldOptimizeAttachments(): boolean {

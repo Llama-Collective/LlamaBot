@@ -135,3 +135,52 @@ test("a pending download cannot expose a partial selection to autosave or race a
         await assert.rejects(pending, /Failed to refresh/);
     }
 });
+
+for (const images of [false, true]) {
+    test(`editing a saved ${images ? "image" : "file"} keeps the old path until its new name is saved`, async t => {
+        const { AttachmentInfoModal } = await import("../components/modals/AttachmentInfoModal.js");
+        const { sub, key, saved, config, dir, oldPath, stored, interaction } = await fixture(t, images);
+        const holder = sub.getGuildHolder();
+        Object.assign(holder, { getSubmissionsManager: () => ({ getSubmission: async () => sub }) });
+        Object.assign(sub, { statusUpdated: async () => {} });
+        const modal = Object.assign(interaction, {
+            member: {}, memberPermissions: { has: () => true }, channelId: sub.getId(), deferred: true,
+            inCachedGuild: () => true, inGuild: () => true, isFromMessage: () => true, deferUpdate: async () => {},
+            fields: { getTextInputValue: (id: string) => id === "nameInput" ? "renamed" : id === "orderInput" ? "1" : "Edited" },
+        }) as unknown as import("discord.js").ModalSubmitInteraction;
+        const edit = () => new AttachmentInfoModal().execute(holder, modal, { isImage: images, attachmentId: saved.id, taskId: "" });
+        const failed = t.mock.method(sub, "save", async () => { throw new Error("disk full"); });
+        await assert.rejects(edit(), /disk full/);
+        assert.deepEqual(await stored(), [saved]);
+        assert.equal(await fs.readFile(oldPath, "utf8"), "previous contents");
+        assert.deepEqual(config.getConfig(key), [saved]);
+        assert.deepEqual(await fs.readdir(dir), [saved.path], "clean up the unsaved copy");
+        failed.mock.restore();
+        await edit();
+        const expected = { ...saved, name: images ? "renamed.png" : "renamed.txt", description: "Edited" };
+        expected.path = getFileKey(expected);
+        assert.deepEqual(await stored(), [expected]);
+        assert.deepEqual(await fs.readdir(dir), [expected.path]);
+        assert.equal(await fs.readFile(path.join(dir, expected.path), "utf8"), "previous contents");
+    });
+}
+
+test("refreshing an unanswered media section leaves it unanswered", async t => {
+    const { sub, config } = await fixture(t, false);
+    config.deleteConfig(C.IMAGES);
+    config.setConfig(C.ATTACHMENTS, null);
+    await sub.processImages();
+    await sub.processAttachments();
+    assert.equal(config.getConfig(C.IMAGES), null);
+    assert.equal(config.getConfig(C.ATTACHMENTS), null);
+});
+
+test("duplicate and oversized proposals leave the last selection in place before downloading", async t => {
+    const { sub, refresh, stored, saved } = await fixture(t, false);
+    await assert.rejects(sub.processAttachments([saved, { ...saved }]), /already selected/i);
+    const extra = Array.from({ length: 11 }, (_, i) => file(String(i), i + ".png"));
+    await assert.rejects(sub.processAttachments(extra), /ten files/i);
+    await assert.rejects(sub.processImages(extra.slice(0, 6)), /five images/i);
+    assert.equal(refresh.mock.callCount(), 0);
+    assert.deepEqual(await stored(), [saved]);
+});

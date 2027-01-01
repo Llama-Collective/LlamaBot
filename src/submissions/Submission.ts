@@ -178,6 +178,10 @@ export class Submission {
         return this.media.processAttachments(proposed, onOptimize);
     }
 
+    public editFileInfo(images: boolean, original: BaseAttachment, edited: BaseAttachment, position: number): Promise<void> {
+        return this.media.editFileInfo(images, original, edited, position);
+    }
+
     public shouldOptimizeAttachments(): boolean {
         return this.media.shouldOptimizeAttachments();
     }
