@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import { ChannelType, Collection, ComponentType, MessageFlags, type ButtonInteraction, type Message, type ModalBuilder, type ModalSubmitInteraction } from "discord.js";
+import { ChannelType, Collection, ComponentType, MessageFlags, PermissionsBitField, PermissionFlagsBits, type ButtonInteraction, type Message, type ModalBuilder, type ModalSubmitInteraction } from "discord.js";
 import { splitCustomId } from "../components/CustomIds.js";
 import { ConfigManager } from "../config/ConfigManager.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -39,12 +39,13 @@ async function fixture(t: TestContext) {
         withRepoLock: lock.run.bind(lock), getChannelReferences: async () => [{ id: category, code: "IS", name: "item-sorters" }],
         commitAndPush: async (message: string) => { commits.push(message); return true; },
     };
-    const switches = { failCreate: false, failTag: false, failFetch: false };
+    const switches = { failCreate: false, failTag: false, failFetch: false, permissions: PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory };
     let next = 10;
     const actions: string[] = [];
     const posts = new Collection<string, ReturnType<typeof makeThread>>();
     const forum = {
         id: forumId, guildId, parentId: id(7), type: ChannelType.GuildForum,
+        permissionsFor: () => new PermissionsBitField(switches.permissions),
         availableTags: ["Existing", "Pending", "Accepted", "Rejected"].map((name, i) => ({ id: id(50 + i), name, moderated: true })),
         threads: {
             fetchActive: async (): Promise<unknown> => ({ threads: posts.filter(thread => !thread.archived) }),
@@ -140,7 +141,7 @@ test("member proposals stay out of Git until an authorized acceptance, then keep
     assert.equal(guidePosts(f.holder)[key].status, "pending");
     assert.deepEqual(thread.appliedTags, [id(51), id(50)]);
     assert.match(f.rendered(thread.values.last()!), /Review & accept/);
-    assert.match((await guideReviewPage(f.holder, { page: 1 })).content, /1 member proposal/);
+    assert.match((await guideReviewPage(f.holder, { page: 1 }, f.click(thread))).content, /1 member proposal/);
     assert.equal((await readGuides(f.holder)).items.length, 0);
     assert.equal(f.commits.length, 0);
     await f.review(thread, false);
@@ -168,11 +169,35 @@ test("member proposals stay out of Git until an authorized acceptance, then keep
     assert.deepEqual(thread.appliedTags, [id(52), id(50)]);
     assert.match(f.rendered(thread.values.last()!), /Accepted by Sky/);
     assert.ok(f.rendered(thread.values.last()!).includes(items[0].text));
-    assert.ok(JSON.stringify(await guidePage(f.holder, { page: 1 })).includes(forumAddress(f.holder, key)!));
+    assert.ok(JSON.stringify(await guidePage(f.holder, { page: 1 }, f.click(thread, false))).includes(forumAddress(f.holder, key)!));
     await syncGuideForum(f.holder, true);
     assert.deepEqual(f.actions, ["send", "edit"]);
     await new ForumEditButton().execute(f.holder, f.click(thread), key);
     assert.match(JSON.stringify(f.forms.at(-1)), /gd-update/);
+});
+
+test("members can always read accepted tests while links and proposal counts follow current forum permissions", async t => {
+    const f = await fixture(t);
+    const item = approved();
+    await changeGuides(f.holder, "seed", files => { files.items.push(item); return true; });
+    const pending = f.makeThread();
+    await syncGuideForum(f.holder, true);
+    const accepted = guidePosts(f.holder)[item.id];
+    const reader = f.click(pending, false);
+    const render = async () => JSON.stringify(await guidePage(f.holder, { page: 1 }, reader));
+    const review = async () => (await guideReviewPage(f.holder, { page: 1 }, f.click(pending))).content;
+    assert.match(await render(), /Browse testing forum/);
+    assert.ok((await render()).includes(accepted.thread));
+    assert.match(await review(), /1 member proposal/);
+    for (const permission of [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.ReadMessageHistory, 0n]) {
+        f.switches.permissions = permission;
+        const text = await render();
+        assert.ok(text.includes(instruction));
+        assert.ok(!text.includes(forumId) && !text.includes(accepted.thread));
+        assert.doesNotMatch(text, /Browse testing forum|Discussion|Edit an accepted item/);
+        assert.doesNotMatch(await review(), /member proposal|<#/);
+    }
+    assert.ok(!JSON.stringify(await guidePage(f.holder, { page: 1 })).includes(forumId));
 });
 
 test("members cannot self-accept, changed starters and retired controls cannot commit, and rejection requires no explanation", async t => {

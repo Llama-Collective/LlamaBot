@@ -100,7 +100,7 @@ export class GuideCommand implements Command {
             await beginTool(interaction);
             await interaction.editReply(await guidePage(guildHolder, {
                 category: options.getString("category") ?? undefined, page: options.getInteger("page") ?? 1,
-            }, isGuideMaintainer(interaction, guildHolder)));
+            }, interaction));
             return;
         }
         if (sub === "charter" && !isGuideMaintainer(interaction, guildHolder)) {
@@ -124,7 +124,7 @@ export class GuideCommand implements Command {
         if (sub === "review") {
             await interaction.editReply(await guideReviewPage(guildHolder, {
                 category: options.getString("category") ?? undefined, page: options.getInteger("page") ?? 1,
-            }));
+            }, interaction));
             return;
         }
         if (sub === "run") {

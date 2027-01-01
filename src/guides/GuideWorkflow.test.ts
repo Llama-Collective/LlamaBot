@@ -245,7 +245,7 @@ test("changing an accepted scope keeps its ID, evidence and approval, updates it
     const page = { page: 1 };
     const publicView = await guidePage(f.holder, page);
     assert.doesNotMatch(JSON.stringify(publicView), /gd-item|gd-update|g-[a-f0-9]/);
-    const maintainer = await guidePage(f.holder, page, true);
+    const maintainer = await guidePage(f.holder, page, f.click());
     checkComponents(maintainer.components, "legacy");
     assert.match(JSON.stringify(maintainer), /Edit an accepted item/);
     const open = async (admin: boolean) => {

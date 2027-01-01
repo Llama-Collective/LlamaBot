@@ -379,7 +379,8 @@ publication also refreshes the filter.
 
 ### Browse and propose checks in Discord
 
-Open the testing forum from `/guide show`. Filter the forum by **Accepted** to
+Use `/guide show` to read accepted checks. Members with access to the testing
+forum also see **Browse testing forum**. Filter the forum by **Accepted** to
 find current checks, or open a check’s **Discussion** link. Each item has one
 thread. The bot keeps its approved instruction and scope up to date in that
 thread.
@@ -450,7 +451,7 @@ The shared rules live in `guides/server-wide.md`. Category pages link to them.
 The bot keeps other evidence and review decisions outside the checkout in
 `config/<guild>/guide-review.json`. Retiring an item removes it from the current
 archive. Earlier commits keep their original contents, including any proposals
-saved by older versions. Member proposals remain visible in the Discord forum.
+saved by older versions. Member proposals remain visible to people with forum access.
 
 ## Set up an archive
 

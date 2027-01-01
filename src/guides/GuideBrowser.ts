@@ -1,6 +1,6 @@
 import {
     ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, ModalBuilder, StringSelectMenuBuilder,
-    type AnySelectMenuInteraction, type ButtonInteraction, type ChatInputCommandInteraction, type ModalSubmitInteraction,
+    type AnySelectMenuInteraction, type ButtonInteraction, type ChatInputCommandInteraction, type Interaction, type ModalSubmitInteraction,
 } from "discord.js";
 import { codec } from "../components/CustomIds.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -13,7 +13,7 @@ import { button, buttons, card, clip, count, silent, type Controls } from "../ui
 import { isGuideMaintainer } from "./GuideAccess.js";
 import { acceptedGuideItems } from "./GuideCheck.js";
 import { updateGuideMessages } from "./GuideDigest.js";
-import { forumAddress } from "./GuideForum.js";
+import { forumAddress, visibleGuideForum } from "./GuideForum.js";
 import { categoryName, guideFields, pageId, readGuideEdits, scopeCode, scopeError, sourceCategories, type GuidePage } from "./GuideFields.js";
 import { changeGuides, readGuides } from "./GuideStore.js";
 import { kindLabels, scopeKey, scopeLabel, strengthHelp, strengthLabels, WHOLE_SERVER, type GuideItem } from "./GuideTypes.js";
@@ -24,13 +24,14 @@ const restricted = "Only editors and guide maintainers can edit this guide.";
 const changed = "This item changed or was retired. Open /guide show to see the latest version.";
 
 /** Read from this archive on every click so retired items disappear and new approvals become visible. */
-export async function guidePage(holder: GuildHolder, request: GuidePage, manage = false, filterPage = 1) {
+export async function guidePage(holder: GuildHolder, request: GuidePage, viewer?: Interaction, filterPage = 1) {
+    const manage = viewer && isGuideMaintainer(viewer, holder);
     const channels = await holder.getRepositoryManager().getChannelReferences();
     const category = request.category && scopeCode(request.category, channels);
     if (request.category && !category) {
         return { content: scopeError, components: [], embeds: [], allowedMentions: silent };
     }
-    const files = await readGuides(holder);
+    const [files, visible] = await Promise.all([readGuides(holder), visibleGuideForum(holder, viewer)]);
     const items = acceptedGuideItems(files.items, category);
     const pages = Math.max(1, Math.ceil(items.length / perPage));
     const page = Math.max(1, Math.min(request.page, pages));
@@ -48,7 +49,7 @@ export async function guidePage(holder: GuildHolder, request: GuidePage, manage 
         const limits = [item.scope.version, item.scope.tags?.join(", ")].filter(Boolean).join(" · ");
         const short = item.text.length <= 225 && !item.text.includes("\n");
         const heading = `${start + index + 1}. ${short ? item.text : kindLabels[item.kind]}`;
-        const thread = forumAddress(holder, item.id);
+        const thread = visible && forumAddress(holder, item.id);
         const details = [where, short && kindLabels[item.kind], `${strengthLabels[item.strength]} (${strengthHelp[item.strength].toLowerCase()})`,
             clip(limits, 120), thread && `[Discussion](<${thread}>)`];
         const value = (short ? "" : item.text + "\n") + "-# " + details.filter(Boolean).join(" · ");
@@ -61,7 +62,7 @@ export async function guidePage(holder: GuildHolder, request: GuidePage, manage 
     if (page < pages) actions.push(nav.getBuilder({ page: page + 1, category }, "Next"));
     if (category) actions.push(nav.getBuilder({ page: 1 }, "All categories"));
     if (category !== WHOLE_SERVER && shared && local) actions.push(nav.getBuilder({ page: 1, category: WHOLE_SERVER }, "Whole server only"));
-    const forum = forumAddress(holder);
+    const forum = visible && forumAddress(holder);
     if (forum) actions.push(new ButtonBuilder().setStyle(ButtonStyle.Link).setURL(forum).setLabel("Browse testing forum"));
     const components: Controls[] = actions.length ? [buttons(...actions)] : [];
     const codes = new Set(files.items.flatMap(item => item.status === "accepted" && item.scope.category ? [item.scope.category] : []));
@@ -87,7 +88,7 @@ export class GuidePageButton implements Button<GuidePage> {
     async execute(holder: GuildHolder, interaction: ButtonInteraction, request: GuidePage) {
         if (!isFeatureOn(holder, "testingGuides")) return answerEphemeral(interaction, disabled);
         await interaction.deferUpdate();
-        await interaction.editReply({ content: null, ...await guidePage(holder, request, isGuideMaintainer(interaction, holder)) });
+        await interaction.editReply({ content: null, ...await guidePage(holder, request, interaction) });
     }
 }
 
@@ -113,7 +114,7 @@ export class GuideFilterMenu implements Menu<GuidePage> {
         const next = /^page:(\d{1,8})$/.exec(value);
         await interaction.deferUpdate();
         const view = await guidePage(holder, next ? request : { category: value, page: 1 },
-            isGuideMaintainer(interaction, holder), next ? Number(next[1]) : 1);
+            interaction, next ? Number(next[1]) : 1);
         await interaction.editReply({ content: null, ...view });
     }
 }
@@ -188,7 +189,7 @@ export class GuideUpdateModal implements Modal<EditTarget> {
             content = `Saved. Applies to **${scopeLabel(item.scope)}**.`;
             return true;
         });
-        const view = update && target.returnTo ? await guidePage(holder, target.returnTo, true) : {};
+        const view = update && target.returnTo ? await guidePage(holder, target.returnTo, interaction) : {};
         await interaction.editReply({ ...view, content, allowedMentions: silent });
         await updateGuideMessages(holder);
     }

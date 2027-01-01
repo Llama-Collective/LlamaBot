@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
-    ButtonStyle, ChannelType, MessageFlags, RESTJSONErrorCodes,
-    type AnyThreadChannel, type ForumChannel, type Message,
+    ButtonStyle, ChannelType, MessageFlags, PermissionFlagsBits, RESTJSONErrorCodes,
+    type AnyThreadChannel, type ForumChannel, type Interaction, type Message,
 } from "discord.js";
 import { one } from "../components/CustomIds.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -33,6 +33,16 @@ export function guideForumId(holder: GuildHolder) {
     if (!id || !isFeatureOn(holder, "testingGuides") || id === config.getConfig(GuildConfigs.SUBMISSION_CHANNEL_ID) ||
         id === config.getConfig(GuildConfigs.DICTIONARY_CHANNEL_ID)) return;
     return id;
+}
+
+/** Reading the approved instructions never depends on membership in the discussion forum. */
+export async function visibleGuideForum(holder: GuildHolder, viewer?: Interaction) {
+    const id = guideForumId(holder);
+    if (!id || !viewer?.inCachedGuild() || viewer.guildId !== holder.getGuildId()) return;
+    const channel = await holder.getGuild().channels.fetch(id).catch(() => null);
+    if (!channel || channel.type !== ChannelType.GuildForum || channel.guildId !== holder.getGuildId() ||
+        holder.getConfigManager().getConfig(GuildConfigs.ARCHIVE_CATEGORY_IDS).includes(channel.parentId ?? "")) return;
+    if (channel.permissionsFor(viewer.member)?.has(PermissionFlagsBits.ViewChannel | PermissionFlagsBits.ReadMessageHistory)) return id;
 }
 
 export function isGuideThread(holder: GuildHolder, thread: AnyThreadChannel) {

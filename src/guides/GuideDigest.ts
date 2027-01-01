@@ -2,7 +2,7 @@ import { button, buttons as actionRow, clip, silent } from "../ui/Design.js";
 import type { ArchiveChannelReference } from "../archive/RepositoryConfigs.js";
 import { checkedEdit } from "../ui/Outbound.js";
 import { color } from "../ui/Colors.js";
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, type ButtonInteraction, type ModalSubmitInteraction } from "discord.js";
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, LabelBuilder, MessageFlags, ModalBuilder, TextInputBuilder, TextInputStyle, type ButtonInteraction, type Interaction, type ModalSubmitInteraction } from "discord.js";
 import { codec } from "../components/CustomIds.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -15,7 +15,7 @@ import { Notifier } from "../notify/Notifier.js";
 import { decisionFooter, isGuideMaintainer } from "./GuideAccess.js";
 import { categoryName, guideFields, pageId, readGuideEdits, scopeCode, scopeError, sourceCategories, type GuidePage } from "./GuideFields.js";
 import { GuideBotState } from "./GuideState.js";
-import { guideForumId, guidePosts, syncGuideForum } from "./GuideForum.js";
+import { visibleGuideForum, guidePosts, syncGuideForum } from "./GuideForum.js";
 import { changeGuides, readGuides } from "./GuideStore.js";
 import { appliesTo, kindLabels, scopeKey, scopeLabel, strengthHelp, strengthLabels, type GuideFiles, type GuideItem } from "./GuideTypes.js";
 
@@ -188,13 +188,13 @@ async function guard(holder: GuildHolder, interaction: ButtonInteraction | Modal
 }
 
 /** Private navigation leaves the shared suggestion and everyone else's place untouched. */
-export async function guideReviewPage(holder: GuildHolder, { page, category }: GuidePage) {
+export async function guideReviewPage(holder: GuildHolder, { page, category }: GuidePage, viewer?: Interaction) {
     const channels = await holder.getRepositoryManager().getChannelReferences();
     const code = category && scopeCode(category, channels);
     if (category && !code) return { content: scopeError, embeds: [], components: [], allowedMentions: silent };
     const files = await readGuides(holder);
     const pending = files.items.filter(item => reviewable(item) && (!code || appliesTo(item.scope, code)));
-    const forum = guideForumId(holder);
+    const forum = await visibleGuideForum(holder, viewer);
     const members = forum ? Object.values(guidePosts(holder)).filter(post => post.forum === forum && !post.removed && post.status === "pending").length : 0;
     const inbox = members ? `\n${members} member proposal${members > 1 ? "s" : ""} awaiting review in <#${forum}>.` : "";
     const nav = new GuideReviewPageButton();
@@ -207,7 +207,8 @@ export async function guideReviewPage(holder: GuildHolder, { page, category }: G
     const filter = code ? ` · ${categoryName(code, channels)}` : "";
     const item = pending[number - 1];
     if (!item) return {
-        content: `No suggestions awaiting review${filter}. See accepted items with /guide show.` + inbox,
+        content: members ? `No bot suggestions awaiting review${filter}.` + inbox
+            : `No suggestions awaiting review${filter}. See accepted items with /guide show.`,
         embeds: [], components: navigation, allowedMentions: silent,
     };
     const card = guideReviewMessage(files, item, undefined, channels);
@@ -225,7 +226,7 @@ export class GuideReviewPageButton implements Button<GuidePage> {
     async execute(holder: GuildHolder, interaction: ButtonInteraction, request: GuidePage) {
         if (!(await guard(holder, interaction))) return;
         await interaction.deferUpdate();
-        await interaction.editReply(await guideReviewPage(holder, request));
+        await interaction.editReply(await guideReviewPage(holder, request, interaction));
     }
 }
 
