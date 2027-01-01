@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { managedFile, safeWorkspacePath } from './SafePath.js';
+import { holdTemporary, managedFile, safeWorkspacePath } from './SafePath.js';
 
 /** The write in flight for each file, so writes to one path never overlap (across every writer in the process). */
 const queues = new Map<string, Promise<void>>();
@@ -29,6 +29,7 @@ export async function replaceManagedFile(file: string, write: (handle: fs.FileHa
     const previous = await managedFile(target, true);
     const temporary = path.join(path.dirname(target), `.tmp-${randomUUID()}`);
     const handle = await fs.open(temporary, 'wx');
+    const release = holdTemporary(temporary);
     try {
         try {
             await write(handle);
@@ -41,6 +42,8 @@ export async function replaceManagedFile(file: string, write: (handle: fs.FileHa
     } catch (error) {
         await fs.rm(temporary, { force: true });
         throw error;
+    } finally {
+        release();
     }
 }
 

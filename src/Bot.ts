@@ -1,4 +1,5 @@
 import { runCommand } from "./staff/CommandJobs.js";
+import { cleanTemporaryFilesIfDue } from "./maintenance/TemporaryFiles.js";
 import type { KeyObject } from "crypto";
 import { loadGrantKey, publicGrantKey } from "./crea/CreaGrant.js";
 import { AutocompleteInteraction, ChatInputCommandInteraction, Client, ContextMenuCommandInteraction, Events, GatewayIntentBits, Guild, Interaction, Partials, Snowflake } from "discord.js";
@@ -590,6 +591,7 @@ export class Bot {
 
     /** One pass of the 1 s loop. Each guild runs on its own, so one failing never stops the others from saving. */
     private async loopOnce() {
+        cleanTemporaryFilesIfDue(() => [...this.guilds.values()].map(holder => holder.getGuildFolder()));
         for (const guildHolder of this.guilds.values()) {
             try {
                 await guildHolder.loop()

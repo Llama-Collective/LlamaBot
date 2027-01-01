@@ -3,7 +3,7 @@ import fs from 'fs/promises'
 import sharp from 'sharp'
 import type { Bot } from '../../Bot.js'
 import type { Image } from '../../submissions/Image.js'
-import { managedDirectory, managedFile, mediaPath, privateDirectory, safeJoinPath } from '../SafePath.js'
+import { managedDirectory, managedFile, mediaPath, privateDirectory, removePrivateDirectory, safeJoinPath } from '../SafePath.js'
 import { writeFileAtomic } from '../AtomicFile.js'
 import { WorkQueue } from '../WorkQueue.js'
 import { formatSize } from '../StringUtils.js'
@@ -83,7 +83,7 @@ export async function processImages(images: Image[], download_folder: string, pr
             }
             throw new Error(`Failed to process image ${image.name}, try reuploading it directly to the thread.`);
         } finally {
-            await fs.rm(scratch, { recursive: true, force: true });
+            await removePrivateDirectory(scratch);
         }
     });
     if (removeOld) await pruneMedia(processed_folder, images);

@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import { promisify } from "node:util";
-import { managedDirectory, managedFile, safeJoinPath } from "../utils/SafePath.js";
+import { holdTemporary, managedDirectory, managedFile, safeJoinPath } from "../utils/SafePath.js";
 
 /** Crea owns everything inside this leaf. Attachments and images remain separate. */
 export const TESTING_FOLDER = "crea-testing";
@@ -20,6 +20,7 @@ export async function prepareTestingFolder(folder: string, serviceUser = process
     }
     // Grant access to a fresh private leaf only. No shell and no arguments from Discord.
     const temporary = await fs.mkdtemp(safeJoinPath(folder, ".prepare-crea-"));
+    const release = holdTemporary(temporary);
     try {
         if (serviceUser) {
             if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(serviceUser)) throw new Error("Invalid service account");
@@ -30,6 +31,7 @@ export async function prepareTestingFolder(folder: string, serviceUser = process
         });
         return await managedDirectory(destination, false);
     } finally {
+        release();
         await fs.rmdir(temporary).catch(error => { if (error.code !== "ENOENT") throw error; });
     }
 }

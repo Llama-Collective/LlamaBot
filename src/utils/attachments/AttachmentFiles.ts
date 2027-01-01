@@ -4,7 +4,7 @@ import { createReadStream } from 'node:fs'
 import { copyManagedFile } from '../AtomicFile.js'
 import type { Bot } from '../../Bot.js'
 import type { Attachment } from '../../submissions/Attachment.js'
-import { managedDirectory, managedFile, mediaPath, privateDirectory, safeJoinPath } from '../SafePath.js'
+import { managedDirectory, managedFile, mediaPath, privateDirectory, removePrivateDirectory, safeJoinPath } from '../SafePath.js'
 import { formatSize } from '../StringUtils.js'
 import { optimizeWorldsInZip } from '../WDLUtils.js'
 import { analyzeAttachments, checkedUploadName } from './AttachmentAnalysis.js'
@@ -44,7 +44,7 @@ export async function relayUpload(file: Attachment, folder: string,
             file.path = key;
         }
     } finally {
-        if (temp) await fs.rm(temp, { recursive: true, force: true });
+        if (temp) await removePrivateDirectory(temp);
     }
 }
 
@@ -120,7 +120,7 @@ export async function optimizeAttachments(
         } catch (error) {
             console.error('Error optimizing WDL file:', error);
         } finally {
-            await fs.rm(scratch, { recursive: true, force: true });
+            await removePrivateDirectory(scratch);
         }
     }
     return attachments;

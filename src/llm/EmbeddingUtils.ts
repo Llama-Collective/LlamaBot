@@ -2,7 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import got from "got";
 import HNSW from "hnswlib-node";
-import { managedFile, privateDirectory } from "../utils/SafePath.js";
+import { managedFile, privateDirectory, removePrivateDirectory } from "../utils/SafePath.js";
 
 /** The bot's own embedding server, at the address index.ts starts it on (staging runs its own on another port). */
 const URL = `http://${process.env.PYTHON_SERVER_HOST || '127.0.0.1'}:${process.env.PYTHON_SERVER_PORT || '8000'}/embed`;
@@ -64,7 +64,7 @@ export async function makeHNSWIndex(embeddings: Int8Array[], savePath: string): 
         await index.writeIndex(temporary);
         await fs.rename(temporary, savePath);
     } finally {
-        await fs.rm(scratch, { recursive: true, force: true });
+        await removePrivateDirectory(scratch);
     }
     return index;
 }

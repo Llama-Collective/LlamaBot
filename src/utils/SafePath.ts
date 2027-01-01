@@ -108,6 +108,22 @@ export async function managedFile(file: string, createParents = false) {
     return stats;
 }
 
+// A long download or optimization may outlast the cleanup interval.
+const active = new Set<string>();
+export function temporaryInUse(path: string) { return active.has(path); }
+export function holdTemporary(path: string) {
+    active.add(path);
+    return () => active.delete(path);
+}
+
 export async function privateDirectory(root: string, prefix: string) {
-    return fs.mkdtemp(safeJoinPath(await managedDirectory(root), fileLeaf(prefix)));
+    const folder = await fs.mkdtemp(safeJoinPath(await managedDirectory(root), fileLeaf(prefix)));
+    holdTemporary(folder);
+    return folder;
+}
+
+export async function removePrivateDirectory(folder: string) {
+    if (!active.has(folder)) throw new Error("Unknown temporary directory");
+    try { await fs.rm(folder, { recursive: true, force: true }); }
+    finally { active.delete(folder); }
 }

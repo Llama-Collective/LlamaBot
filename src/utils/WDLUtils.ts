@@ -8,7 +8,7 @@ import type { CreaSessionMetadata } from '../crea/SessionAttachment.js';
 import { readDirectory, sessionsInDirectory } from './attachments/ZipDirectory.js';
 import { ArchiveBudget, ArchiveLimit, MAX_LEVEL_DAT_BYTES, MAX_WORLD_ENTRIES, checkedEntries, memberBytes, readMember,
     type ExtractionBudget } from './attachments/ArchiveBudget.js';
-import { managedFile, privateDirectory, safeJoinPath, safeWorkspacePath } from './SafePath.js';
+import { managedFile, privateDirectory, removePrivateDirectory, safeJoinPath, safeWorkspacePath } from './SafePath.js';
 
 const inspections = new WorkQueue();
 const optimizations = new WorkQueue();
@@ -199,7 +199,7 @@ export async function optimizeWorldsInZip(zipPath: string, tempDir: string): Pro
             await fs.link(packed, output); // Only publish a complete result, never replace another job's output.
             return { zipPath: output, worlds: orderWorlds(worlds) };
         } finally {
-            await fs.rm(root, { recursive: true, force: true });
+            await removePrivateDirectory(root);
         }
     });
 }

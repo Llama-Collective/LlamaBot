@@ -2,7 +2,7 @@ import fs from "fs/promises";
 import { downloadToFile } from "../utils/attachments/Download.js";
 import Path from "path";
 import { optimizeImage } from "../utils/attachments/Images.js";
-import { privateDirectory, safeJoinPath } from "../utils/SafePath.js";
+import { privateDirectory, removePrivateDirectory, safeJoinPath } from "../utils/SafePath.js";
 import { inspectAttachmentZip, optimizeWorldsInZip, WorldMetadata, type ZipContents } from "../utils/WDLUtils.js";
 
 /**
@@ -16,7 +16,7 @@ async function inDebugSession<T>(work: (session: string) => Promise<T>): Promise
     try {
         return await work(session);
     } finally {
-        await fs.rm(session, { recursive: true, force: true }).catch(() => null);
+        await removePrivateDirectory(session).catch(() => null);
     }
 }
 

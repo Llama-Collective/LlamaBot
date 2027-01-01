@@ -18,7 +18,7 @@ import { AttachmentSource } from "../submissions/Attachment.js";
 import { filterAttachmentsForViewer } from "../utils/AttachmentUtils.js";
 import { getDiscordServersFromReferences } from "../utils/ReferenceUtils.js";
 import { getAuthorIconURL, getAuthorName, reclassifyAuthors, splitIntoChunks, truncateStringWithEllipsis } from "../utils/Util.js";
-import { privateDirectory, safeJoinPath } from "../utils/SafePath.js";
+import { privateDirectory, removePrivateDirectory, safeJoinPath } from "../utils/SafePath.js";
 
 /** One message of an archive post: the thread's starter message is the first. */
 export type PostChunk = {
@@ -164,7 +164,7 @@ export async function setThreadImages(
             allowedMentions: { parse: [] }
         });
     } finally {
-        await fs.rm(temp_dir, { recursive: true, force: true }).catch(() => { });
+        await removePrivateDirectory(temp_dir).catch(() => { });
     }
 }
 

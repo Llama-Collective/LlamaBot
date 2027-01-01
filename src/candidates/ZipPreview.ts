@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import type { Message } from "discord.js";
 import { onFreshSubmission } from "../agent/PendingStore.js";
 import { isFeatureOn } from "../features/Features.js";
@@ -6,7 +5,7 @@ import { AttachmentSource, type Attachment } from "../submissions/Attachment.js"
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { onSubmissionStarted } from "../submissions/SubmissionHooks.js";
-import { privateDirectory, safeJoinPath } from "../utils/SafePath.js";
+import { privateDirectory, removePrivateDirectory, safeJoinPath } from "../utils/SafePath.js";
 import { WorkQueue } from "../utils/WorkQueue.js";
 import { analyzeZip } from "../utils/attachments/AttachmentAnalysis.js";
 import { DISCORD_ATTACHMENT_REGEX, isAttachmentZip } from "../utils/attachments/AttachmentKinds.js";
@@ -38,7 +37,7 @@ async function inspect(submission: Submission, file: Attachment) {
         await downloadToFile(file.url, path, file.size, { followRedirect: false, retry: { limit: 0 }, signal: AbortSignal.timeout(25_000) });
         await analyzeZip(file, path, true);
     } finally {
-        await fs.rm(folder, { recursive: true, force: true });
+        await removePrivateDirectory(folder);
     }
 }
 
