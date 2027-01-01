@@ -44,6 +44,17 @@ export function hasAttachmentNameChanged(old: BaseAttachment[], updated: BaseAtt
     return { old, new: updated };
 }
 
+/** Compare the published order, names, contents and captions. Discord refreshes a download's URL independently. */
+export function mediaChange<T extends BaseAttachment & { alt?: string }>(old: T[], updated: T[]): Change<T[]> | undefined {
+    if (old.length === updated.length && old.every((file, i) => {
+        const next = updated[i];
+        return file.id === next.id && file.name === next.name && file.hash === next.hash && file.size === next.size &&
+            file.description === next.description && file.alt === next.alt && file.canDownload === next.canDownload &&
+            (file.canDownload || file.url === next.url);
+    })) return undefined;
+    return { old, new: updated };
+}
+
 export function getChangeNames<T extends { name: string }>(old: T[], updated: T[]): Change<T[]> | undefined {
     // Create sets for old and new arrays
     const oldSet = new Set(old.map(item => item.name));
@@ -67,8 +78,8 @@ export function getChanges(
         endorsers: getChange(existing.endorsers, updated.endorsers),
         tags: getChangeNames(existing.tags, updated.tags),
         records: getChangeRecords(existing.records, updated.records),
-        images: hasAttachmentNameChanged(existing.images, updated.images),
-        attachments: hasAttachmentNameChanged(existing.attachments, updated.attachments)
+        images: mediaChange(existing.images, updated.images),
+        attachments: mediaChange(existing.attachments, updated.attachments)
     }
 }
 
@@ -80,21 +91,8 @@ export function getChangeRecords(
     const allKeys = new Set([...Object.keys(existing), ...Object.keys(updated)]);
 
     for (const key of allKeys) {
-        const oldRecord = existing[key];
-        const newRecord = updated[key];
-
-        if (oldRecord && newRecord) {
-            // Both exist, check for changes
-            if (!areObjectsIdentical(oldRecord, newRecord)) {
-                changes[key] = { old: oldRecord, new: newRecord };
-            }
-        } else if (oldRecord) {
-            // Only in existing
-            changes[key] = { old: oldRecord, new: null };
-        } else if (newRecord) {
-            // Only in updated
-            changes[key] = { old: null, new: newRecord };
-        }
+        const change = getChange(existing[key] ?? null, updated[key] ?? null);
+        if (change) changes[key] = change;
     }
     return changes;
 }
@@ -119,11 +117,11 @@ export function generateCommitMessage(
     if (changes.tags) fragments.push("updated tags");
     if (changes.records) {
         for (const [key, change] of Object.entries(changes.records)) {
-            if (change.old && change.new) {
+            if (change.old !== null && change.new !== null) {
                 fragments.push(`updated ${key}`);
-            } else if (change.old) {
+            } else if (change.old !== null) {
                 fragments.push(`removed ${key}`);
-            } else if (change.new) {
+            } else if (change.new !== null) {
                 fragments.push(`added ${key}`);
             }
         }

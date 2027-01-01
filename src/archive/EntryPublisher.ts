@@ -1,3 +1,5 @@
+import { existingDiscordItem } from "../guild/DiscordLookup.js";
+import { mediaChange } from "../utils/EntryChanges.js";
 import { withOpenThread } from "../guild/ThreadArchive.js";
 import { MAX_APPLIED_TAGS, MAX_THREAD_NAME } from "../ui/DiscordLimits.js";
 import { retireOutput } from "../support/RemovalLimits.js";
@@ -19,7 +21,7 @@ import { Notifier } from "../notify/Notifier.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import { PublishCommitMessage } from "../submissions/Publish.js";
-import { analyzeAttachments, deduplicateAttachmentNames, getFileKey, splitFileName } from "../utils/AttachmentUtils.js";
+import { analyzeAttachments, deduplicateAttachmentNames, splitFileName } from "../utils/AttachmentUtils.js";
 import { ReferenceType, tagReferencesInAcknowledgements, tagReferencesInSubmissionRecords } from "../utils/ReferenceUtils.js";
 import { deepClone, escapeString, generateCommitMessage, mergeTwoArraysUnique, reclassifyAuthors, splitCode, truncateStringWithEllipsis } from "../utils/Util.js";
 import { fileLeaf, managedDirectory, mediaPath, safeJoinPath } from "../utils/SafePath.js";
@@ -57,27 +59,11 @@ export function updateSubmissionFromEntryData(submission: Submission, entryData?
     submissionConfig.setConfig(SubmissionConfigs.RESERVED_CODES, mergedCodes);
 }
 
-/** Only a confirmed deletion authorizes a replacement. A network or API failure must leave the post alone. */
-async function existingDiscordItem<T>(lookup: Promise<T | null>, missing: RESTJSONErrorCodes): Promise<T | null> {
-    try {
-        const item = await lookup;
-        if (!item) throw new Error("Discord could not confirm whether the previous post still exists.");
-        return item;
-    } catch (error) {
-        if ((error as { code?: number } | null)?.code === missing) return null;
-        throw error;
-    }
-}
-
 function sameUploads(previous: ArchiveEntryData, next: ArchiveEntryData): boolean {
     // Order affects which files fit in the one upload message. Optimization can change bytes in place.
     const files = previous.attachments.filter(file => file.canDownload);
     const wanted = next.attachments.filter(file => file.canDownload);
-    return previous.code === next.code && files.length === wanted.length && files.every((file, i) => {
-        const other = wanted[i];
-        return file.id === other.id && file.name === other.name && file.hash === other.hash &&
-            file.size === other.size && file.description === other.description;
-    });
+    return previous.code === next.code && !mediaChange(files, wanted);
 }
 
 async function retirePreviousUpload(holder: GuildHolder, channel: GuildTextBasedChannel, update: EntryUpdate) {
@@ -586,15 +572,8 @@ export class EntryPublisher {
 
         try {
             if (!wasThreadCreated) await thread.setAppliedTags(appliedTags);
-            const imagesChanged = wasThreadCreated || reprocessImages || (existingData && (
-                existingData.images.length !== newEntryData.images.length ||
-                existingData.images.some((image, index) => {
-                    const next = newEntryData.images[index];
-                    return getFileKey(image) !== getFileKey(next) || image.hash !== next.hash ||
-                        (image.alt ?? image.description) !== (next.alt ?? next.description);
-                })
-            ));
-
+            const imagesChanged = wasThreadCreated || reprocessImages ||
+                (existingData && mediaChange(existingData.images, newEntryData.images));
             if (imagesChanged) {
                 await reportStatus('Setting thread images...');
                 await setThreadImages(this.guildHolder, this.folderPath, thread, newEntryData, entryPathPart, messageChunks[0], archiveChannelDiscord.defaultForumLayout === ForumLayoutType.GalleryView);

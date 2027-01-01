@@ -166,3 +166,66 @@ test("persistent.idx keeps v1 byte order, UTF-8, dates, aliases, paths and bound
     assert.throws(() => serializePersistentIndex({ ...decoded, all_tags: [] }), /reference/);
     assert.throws(() => serializePersistentIndex({ ...decoded, all_categories: Array(65_536).fill("") }), /length/);
 });
+
+test("the commit and announcement diff notices visible media edits while ignoring renewed CDN signatures", async t => {
+    const { generateCommitMessage, getChanges } = await import("../utils/EntryChanges.js");
+    const { data } = await example(t);
+    const latest = structuredClone(data);
+    latest.attachments[0].url += "?ex=fresh";
+    assert.equal(generateCommitMessage(data, latest), "No changes");
+    latest.attachments.reverse();
+    assert.equal(generateCommitMessage(data, latest), "Updated attachments");
+    latest.attachments.reverse();
+    latest.attachments[0].hash = "a".repeat(64);
+    assert.ok(getChanges(data, latest).attachments);
+    delete latest.attachments[0].hash;
+    latest.attachments[0].description = "Edited instructions";
+    assert.ok(getChanges(data, latest).attachments);
+    latest.images[0].alt = "A lit lamp";
+    assert.equal(generateCommitMessage(data, latest), "Updated images and updated attachments");
+});
+
+test("editing an existing blank section records an update, including when it is cleared", async t => {
+    const { generateCommitMessage } = await import("../utils/EntryChanges.js");
+    const { data } = await example(t);
+    const blank = { ...data, records: { description: "" } };
+    assert.equal(generateCommitMessage(blank, data), "Updated description");
+    assert.equal(generateCommitMessage(data, blank), "Updated description");
+    assert.equal(generateCommitMessage(blank, { ...blank, records: {} }), "Removed description");
+});
+
+test("a transient error looking up a recent archive announcement cannot post a duplicate", async t => {
+    const { ArchiveLog } = await import("../guild/ArchiveLog.js");
+    const { ChannelType, RESTJSONErrorCodes } = await import("discord.js");
+    const { GuildConfigs } = await import("../config/GuildConfigs.js");
+    const { fakeGuild } = await import("../testing/FakeGuild.js");
+    const { data } = await example(t);
+    const holder = fakeGuild(["aiAnnouncements"]);
+    holder.getConfigManager().setConfig(GuildConfigs.LOGS_CHANNEL_ID, "logs");
+    const log = new ArchiveLog(holder);
+    const posts: unknown[] = [], edits: unknown[] = [];
+    let error: Error | undefined;
+    const previous = { id: "message", edit: async (payload: unknown) => { edits.push(payload); } };
+    const channel = { id: "logs", isTextBased: () => true,
+        messages: { fetch: async () => { if (error) throw error; return previous; } },
+        send: async (payload: unknown) => { posts.push(payload); return previous; },
+    };
+    Object.assign(holder, {
+        getSchemaStyles: () => data.styles,
+        getGuild: () => ({ channels: { fetch: async (id: string) => id === "logs" ? channel :
+            id === data.id ? { url: "https://discord.com/channels/1/2" } : { name: "Devices", type: ChannelType.GuildForum } } }),
+    });
+    data.images = [];
+    const update = { ...data, records: { description: "New text" } };
+    await log.logUpdate(undefined, data);
+    error = new Error("Discord unavailable");
+    await assert.rejects(log.logUpdate(data, update), /Discord unavailable/);
+    assert.equal(posts.length, 1);
+    error = undefined;
+    await log.logUpdate(data, update);
+    assert.equal(edits.length, 1);
+    assert.match(JSON.stringify(edits), /Updated Description/);
+    error = Object.assign(new Error("gone"), { code: RESTJSONErrorCodes.UnknownMessage });
+    await log.logUpdate(data, update);
+    assert.equal(posts.length, 2);
+});

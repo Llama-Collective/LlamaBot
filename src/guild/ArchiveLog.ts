@@ -1,7 +1,8 @@
+import { existingDiscordItem } from "./DiscordLookup.js";
 import { editMessage } from "../ui/Outbound.js";
 import { discordUrl } from "../ui/DiscordLimits.js";
 import { MAX_EMBED_CHARS_PER_MESSAGE, MAX_FIELDS, MAX_FIELD_VALUE } from "../review/MessagePacking.js";
-import { ChannelType, EmbedBuilder } from "discord.js";
+import { ChannelType, EmbedBuilder, RESTJSONErrorCodes } from "discord.js";
 import { card, canIllustrate, clip, color, illustrate } from "../ui/Design.js";
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -94,25 +95,12 @@ export class ArchiveLog {
                 embed.setTitle(clip(`Updated attachments for ${newEntryData.code} in ${forumChannel.name}`, 256));
             } else {
 
-                let changed = false;
-                if (changes.records) {
-                    for (const [key, change] of Object.entries(changes.records)) {
-                        const style = getEffectiveStyle(key, this.guildHolder.getSchemaStyles(), newEntryData.styles);
-                        if (change.old && change.new) {
-                            embed.setTitle(clip(`Updated ${style.headerText} for ${newEntryData.code} in ${forumChannel.name}`, 256));
-                        } else if (change.old) {
-                            embed.setTitle(clip(`Removed ${style.headerText} for ${newEntryData.code} in ${forumChannel.name}`, 256));
-                        } else if (change.new) {
-                            embed.setTitle(clip(`Added ${style.headerText} for ${newEntryData.code} in ${forumChannel.name}`, 256));
-                        }
-                        changed = true;
-                        break;
-                    }
-                }
-
-                if (!changed) {
-                    return; // No significant changes to log
-                }
+                const first = Object.entries(changes.records ?? {})[0];
+                if (!first) return;
+                const [key, change] = first;
+                const style = getEffectiveStyle(key, this.guildHolder.getSchemaStyles(), newEntryData.styles);
+                const action = change.old === null ? "Added" : change.new === null ? "Removed" : "Updated";
+                embed.setTitle(clip(`${action} ${style.headerText} for ${newEntryData.code} in ${forumChannel.name}`, 256));
             }
 
             embed.setDescription(messageDescription ?? clip(`**Name:** ${newEntryData.name}\n[Submission Thread](${submissionThread.url})`, 4000));
@@ -128,11 +116,11 @@ export class ArchiveLog {
             if (changes.records) {
                 for (const [key, change] of Object.entries(changes.records)) {
                     const style = getEffectiveStyle(key, this.guildHolder.getSchemaStyles(), newEntryData.styles);
-                    if (change.old && change.new) {
+                    if (change.old !== null && change.new !== null) {
                         fields.push({ name: style.headerText, value: `*${countCharactersInRecord(change.old)} characters* → *${countCharactersInRecord(change.new)} characters*` });
-                    } else if (change.old) {
+                    } else if (change.old !== null) {
                         fields.push({ name: style.headerText, value: `Removed ${countCharactersInRecord(change.old)} characters` });
-                    } else if (change.new) {
+                    } else if (change.new !== null) {
                         fields.push({ name: style.headerText, value: `Added ${countCharactersInRecord(change.new)} characters` });
                     }
                 }
@@ -166,7 +154,8 @@ export class ArchiveLog {
             const previous = log[newEntryData.id];
             const now = Date.now();
             if (previous && previous.channelId === logChannel.id && now - previous.at < ANNOUNCEMENT_MERGE_MS) {
-                const message = await logChannel.messages.fetch(previous.messageId).catch(() => null);
+                const message = await existingDiscordItem(
+                    logChannel.messages.fetch({ message: previous.messageId, force: true }), RESTJSONErrorCodes.UnknownMessage);
                 if (message) {
                     const description = embed.data.description ?? '';
                     const earlier = previous.title && previous.title !== embed.data.title ? `\n\n*Earlier in this update:* ${previous.title}` : '';
