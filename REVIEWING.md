@@ -135,6 +135,12 @@ if you want to credit their Discord account.
   or request another revision. Submitting the form updates the preview.
 - **Decline** leaves the submission unchanged.
 
+When a submission is under review, a saved edit gets one notice in the
+thread unless it is quiet. It names the files that changed, identifies
+the new cover and links to the source message when available. An edit
+that also changes text, credits or tags includes those changes in the
+same notice. **Since you looked** shows a shorter summary.
+
 Previews expire after ten minutes. If the draft, selected files, source
 message or permissions change, ask again. Earlier checklist suggestions
 remain under **More → Suggestions → Pending**.

@@ -14,7 +14,8 @@ import type { BoardRow } from "./ReviewBoard.js";
 import type { TurnSnapshot } from "./TurnState.js";
 import { assignmentView } from "./AssignmentRules.js";
 import { reviewCard, reviewPreview } from "./ReviewPreview.js";
-import { changeLine, lastReviewChange, prepareReviewEdit } from "./ReviewChange.js";
+import { CHANGE_LINE_LIMIT, changeLine, lastReviewChange, prepareReviewEdit } from "./ReviewChange.js";
+import { editNotice } from "../staff/EditNotice.js";
 
 const { PanelSinceButton } = await import("../components/buttons/PanelSinceButton.js");
 const { SubmissionAuthors } = await import("../submissions/SubmissionAuthors.js");
@@ -96,6 +97,72 @@ test("only actual saved edits after setup are announced, once per save even past
     assert.equal(sent.length, 7);
     assert.equal(lastReviewChange(sub)?.messageId, messageId);
     assert.doesNotMatch(JSON.stringify(cfg.getConfig(C.REVIEW_CHANGE)), /another|timeline-v2|sensitive/);
+});
+
+test("a reviewed selection distinguishes a new copy from a rename, moving a cover and removing a file", () => {
+    const {sub, cfg} = fixture();
+    const old = file("old", "sorter.litematic"), updated = file("new", old.name);
+    const first = file("one", "front.png"), second = file("two", "side.png");
+    cfg.setConfig(C.ATTACHMENTS, [old]);
+    cfg.setConfig(C.IMAGES, [first, second]);
+    const receipt = editNotice(sub, by, {attachments: [updated], images: [second, first]});
+    assert.match(receipt.thread, /Uploaded a new copy of `sorter\.litematic`/);
+    assert.match(receipt.thread, /Set `side\.png` as the cover/);
+    assert.doesNotMatch(receipt.thread, /removed|replaced|added|renamed/i);
+    const drop = editNotice(sub, by, {images: [second], attachments: []});
+    assert.match(drop.thread, /Removed `sorter\.litematic`/);
+    assert.match(drop.thread, /Removed `front\.png`/);
+    assert.match(drop.thread, /Set `side\.png` as the cover/);
+    const firstCover = editNotice(sub, by, {images: [file("three","new.png"), first, second]});
+    assert.equal(firstCover.thread, "added `new.png` as the cover.");
+    assert.throws(() => editNotice(sub, by, {attachments: [{...old, url: "https://example.invalid/refreshed"}]}), /no changes/);
+});
+
+test("combined notices omit hidden identities, raw captions, alt text, and private instructions", () => {
+    const {sub, cfg} = fixture();
+    const visible = {type: AuthorType.Unknown, username: "Alex"} as const;
+    const hidden = {...visible, username: "Hidden", dontDisplay: true};
+    cfg.setConfig(C.AUTHORS, [visible, hidden]);
+    cfg.setConfig(C.NAME, "Old title");
+    const kept = file("one", "view.png");
+    cfg.setConfig(C.IMAGES, [kept]);
+    const result = editNotice(sub, by, {
+        title: "Short title",
+        authors: [{...visible, username: "New designer", reason: "private"}, {...hidden, username: "Secret"}],
+        images: [{...kept, alt: "unpublished alt", description: "private caption"}],
+    });
+    assert.match(result.thread, /Old title.*Short title/);
+    assert.match(result.thread, /Credited `New designer`/);
+    assert.match(result.thread, /Removed credit for `Alex`/);
+    assert.match(result.thread, /description of `view\.png`/);
+    assert.match(result.thread, /alt text for `view\.png`/);
+    assert.doesNotMatch(JSON.stringify(result), /private|Secret|Hidden|unpublished|https?:/);
+});
+
+test("large reviewed selections fit a single notice and a complete catch-up line with no cut-off markup", () => {
+    const {sub, cfg} = fixture();
+    const batch = (name: string, size: number, ext: string) => Array.from({length: size}, (_, i) =>
+        file(name + i, name + i + "-`\n\u202e" + "🟦".repeat(120) + ext));
+    cfg.setConfig(C.ATTACHMENTS, batch("old",10,".litematic"));
+    cfg.setConfig(C.IMAGES, batch("before",5,".png"));
+    const change = editNotice(sub, by, {
+        attachments: batch("new",10,".litematic"), images: batch("after",5,".png"),
+    }, messageId);
+    const line = changeLine({subject: change.subject, at: 1, by, summary: change.summary});
+    const thread = `<@${by}> ` + change.thread;
+    assert.ok(thread.length <= 2000);
+    assert.ok(line.length <= CHANGE_LINE_LIMIT);
+    assert.doesNotMatch(line, /https?:|\n/);
+    assert.match(thread, /Source message/);
+    assert.match(thread, /new9.*\.litematic/);
+    assert.match(thread, /old9.*\.litematic/);
+    assert.match(thread, /after4.*\.png/);
+    assert.match(thread, /before4.*\.png/);
+    assert.match(line, /10 files/);
+    for (const value of [line,thread]) {
+        assert.doesNotMatch(value, /\u202e|[\ud800-\udfff]|\uFFFD/u);
+        assert.equal((value.match(/`/g) ?? []).length % 2, 0);
+    }
 });
 
 test("a channel migration with dropped tags is one change, and hidden credits, alt text and notes stay private", async () => {

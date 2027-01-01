@@ -524,6 +524,19 @@ test("FLS010 update files too immediately previews both replacement lists, keeps
     assert.deepEqual(f.config.getConfig(C.IMAGES)?.map(file => file.id), [a.front.id, a.photo.id, a.back.id]);
     assert.equal(f.config.getConfig(C.AUTHORS), null);
     assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 0);
+    assert.equal(f.notifications.length, 1);
+    const notice = (f.notifications[0] as {payload: Reply}).payload;
+    assert.equal(notice.content, [
+        `<@${actor}> updated the submission · [Source message](<${sourceLink(12)}>)`,
+        "- Replaced `2x5x6byGufen_ichika.litematic` with `2564byGufen_ichika_Astra.litematic`",
+        "- Replaced the cover `area_render_62_.png` with `area_render_73_.png`",
+        "- Added `area_render_72_.png`",
+    ].join("\n"));
+    assert.deepEqual(notice.allowedMentions, {parse: [], repliedUser: false});
+    const record = f.config.getConfig(C.REVIEW_CHANGE)!;
+    assert.match(record.summary, /2x5x6byGufen.*2564byGufen.*cover.*area_render_62_.*area_render_73_.*area_render_72_/);
+    assert.doesNotMatch(JSON.stringify(record), /unrelated|wiring_diagram|https?:|signature|update files too/);
+    assert.equal(model.prompts.length, 0);
 });
 
 test("a full update previews credit, old and new uploads and text in one review, with manual amendments before the only save", async () => {
@@ -566,6 +579,11 @@ test("a full update previews credit, old and new uploads and text in one review,
     assert.deepEqual(f.config.getConfig(C.AUTHORS), [{type:"unknown",username:"6.3astra"}]);
     assert.deepEqual(f.config.getConfig(C.IMAGES)?.map(item=>item.id).sort(), [a.render.id, a.photo.id, a.front.id].sort());
     assert.deepEqual(f.config.getConfig(C.ATTACHMENTS)?.map(item=>item.id), [a.next.id,a.other.id]);
+    assert.equal(f.notifications.length, 1);
+    const receipt = (f.notifications[0] as {payload: Reply}).payload.content!;
+    assert.match(receipt, /Credited `6\.3astra`/);
+    assert.match(receipt, /Added `area_render_73_\.png` as the cover/);
+    assert.doesNotMatch(receipt, /area_render_72_|[Rr]eplaced the cover|[Rr]emoved|considerations|empty boxes/);
 });
 
 test("stale uploaded files, a changed selection and ambiguous upload batches fail without applying", async () => {
@@ -628,6 +646,10 @@ test("a caption and filename amendment edits one selected file without replacing
     assert.equal(file.name, "Compact v2.litematic");
     assert.equal(unrelated.name, a.other.name);
     assert.equal(f.config.getConfig(C.NAME), "Private sorter notes");
+    const notice = (f.notifications[0] as {payload: Reply}).payload;
+    assert.match(notice.content!, /[Rr]enamed .*2x5x6byGufen.*Compact v2\.litematic/);
+    assert.match(notice.content!, /[Dd]escription|[Cc]aption/);
+    assert.doesNotMatch(notice.content!, /unrelated|No buffer needed|signature|cdn.discordapp/);
 });
 
 test("a short rewrite of a single list entry preserves the other entries and rejects ambiguous quotes", async () => {
@@ -673,7 +695,12 @@ test("a mentioned archive destination moves the current submission and previews 
             assert.match(answer.content!, /Applied changes/);
             assert.equal(f.config.getConfig(C.ARCHIVE_CHANNEL_ID),archive);
             assert.deepEqual(f.config.getConfig(C.TAGS)?.map(tag=>tag.id), [id(116),id(117)]);
+            const receipt = (f.notifications[0] as {payload: Reply}).payload.content!;
+            assert.ok(receipt.includes("from <#" + id(112) + "> to <#" + archive + ">"));
+            assert.match(receipt, /Added the `Reviewed` tag and removed the `Other` tag/);
+            assert.doesNotMatch(receipt, /Compact/);
         }
+        assert.equal(f.notifications.length, stale ? 0 : 1);
     }
 });
 

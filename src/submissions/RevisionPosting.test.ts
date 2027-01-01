@@ -410,7 +410,19 @@ for (const mode of ["success", "bad image", "source changed", "disk full", "acce
         assert.deepEqual(await fs.readdir(f.submission.getTempFolder()),[]);
         assert.equal(f.submission.imagesProcessing || f.submission.attachmentsProcessing, false);
         assert.equal(f.controls.sent, success ? 2 : 1);
-        if (success) assert.match(record.getConfig(SubmissionConfigs.REVIEW_CHANGE)!.summary,/draft text, credits, files, and images/);
+        if (success) {
+            const change = record.getConfig(SubmissionConfigs.REVIEW_CHANGE)!;
+            const notice = f.messages.get(change.messageId!)!.content!;
+            assert.match(notice, /description/);
+            assert.match(notice, /[Cc]redited .*New designer/);
+            assert.match(notice, /old\.txt.*next\.txt/);
+            assert.match(notice, /cover.*old\.png.*next\.png/);
+            assert.ok(notice.includes(upload.id));
+            assert.match(change.summary, /description.*New designer.*next\.txt.*next\.png/);
+            assert.equal(live?.summary, change.summary);
+            assert.doesNotMatch(notice + JSON.stringify(change), /Original draft|Updated draft|cdn.discordapp|Update the post/);
+            assert.doesNotMatch(JSON.stringify(change), /https?:/);
+        } else assert.equal(record.getConfig(SubmissionConfigs.REVIEW_CHANGE), null);
     });
 }
 

@@ -7,7 +7,7 @@ import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { recordLook } from "../submissions/sections/LastLooked.js";
 import { clip, count } from "../ui/Design.js";
 import { assignmentView } from "./AssignmentRules.js";
-import { lastReviewChange, changeLine } from "./ReviewChange.js";
+import { CHANGE_LINE_LIMIT, lastReviewChange, changeLine } from "./ReviewChange.js";
 
 type Look = LastLooked[string];
 const visits = new WeakMap<Submission, {user: string; through: number; previous: Look}>();
@@ -62,7 +62,7 @@ export function editorCatchUp(submission: Submission, user: string, now = Date.n
     const latest = lastReviewChange(submission);
     if (previous && latest && latest.at > since) {
         const link = latest.messageId && /^\d{17,20}$/.test(latest.messageId) ? " [View change](<" + thread + "/" + latest.messageId + ">)" : "";
-        lines.push(clip(changeLine(latest), 210) + link);
+        lines.push(clip(changeLine(latest), CHANGE_LINE_LIMIT) + link);
     }
     if (previous && previous.revisionId !== revision && (!lines.length || latest?.subject !== "Draft")) lines.push("The draft changed.");
     const feedback = feedbackFor(submission);

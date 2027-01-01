@@ -17,12 +17,17 @@ import { truncateFileName } from "../utils/StringUtils.js";
 
 type Subject = ReviewChange["subject"];
 type Config = ReturnType<Submission["getConfigManager"]>;
+export const CHANGE_LINE_LIMIT = 210;
 const clean = (text: string) =>
     text
         .replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\x60]/g, " ")
         .replace(/\s+/g, " ")
         .trim();
-const quote = (value: string) => "`" + truncateFileName(clean(value) || "unnamed", 96) + "`";
+export function quoteReviewName(value: string, limit = 96) {
+    const name = clean(value).replace(/https?:\/\/\S+/gi, "[link]");
+    return "`" + truncateFileName(name || "unnamed", limit) + "`";
+}
+const quote = (value: string) => quoteReviewName(value);
 
 type Media = Pick<Image, "id" | "name" | "url" | "description" | "alt">;
 type EditText = { summary: string; thread?: string };
@@ -37,14 +42,24 @@ function media(files: Image[] | null): Media[] {
     }));
 }
 
-/** Fit whole raw upload URLs, prioritising the new files. Keep only the short, link-free summary on disk. */
-function mediaEdit(before: Media[], after: Media[], noun: string, by: string): EditText {
+/** Compare saved upload identities. An alias or renewed Discord URL is not a replacement. */
+export function mediaDelta(before: readonly Media[], after: readonly Media[]) {
     const removed = before.filter((file) => !after.some((other) => file.id === other.id));
     const added = after.filter((file) => !before.some((other) => file.id === other.id));
-    const renamed = after.find((file) => before.some((old) => old.id === file.id && old.name !== file.name));
-    const described = after.filter((file) => before.some((old) => old.id === file.id && old.description !== file.description));
-    const alt = after.filter((file) => before.some((old) => old.id === file.id && old.alt !== file.alt));
-    const reordered = !added.length && !removed.length && before.some((file, i) => file.id !== after[i].id);
+    const kept = after.flatMap(file => {
+        const old = before.find(item => item.id === file.id);
+        return old ? [{ old, file }] : [];
+    });
+    const renamed = kept.filter(({ old, file }) => old.name !== file.name);
+    const described = kept.filter(({ old, file }) => (old.description || "") !== (file.description || "")).map(({ file }) => file);
+    const alt = kept.filter(({ old, file }) => (old.alt || "") !== (file.alt || "")).map(({ file }) => file);
+    const reordered = before.filter(file => !removed.includes(file)).some((file, index) => file.id !== kept[index]?.file.id);
+    return { removed, added, renamed, described, alt, reordered };
+}
+
+/** Fit whole raw upload URLs, prioritising the new files. Keep only the short, link-free summary on disk. */
+function mediaEdit(before: Media[], after: Media[], noun: string, by: string): EditText {
+    const { removed, added, renamed, described, alt, reordered } = mediaDelta(before, after);
     const links = new Map<string, string>();
     const label = (file: Media) => links.get(file.id) ?? quote(file.name);
     const list = (files: Media[]) => {
@@ -66,13 +81,13 @@ function mediaEdit(before: Media[], after: Media[], noun: string, by: string): E
                 .filter(Boolean)
                 .join(" and ");
         const changes: string[] = [];
-        if (renamed) {
-            const old = before.find((file) => file.id === renamed.id)!;
-            changes.push(`renamed ${label(old)} to ${quote(renamed.name)}`);
+        if (renamed.length) {
+            const { old, file } = renamed[0];
+            changes.push(`renamed ${label(old)} to ${quote(file.name)}`);
         }
         if (described.length) {
             changes.push(
-                described.length === 1 && renamed?.id === described[0].id
+                described.length === 1 && renamed[0]?.file.id === described[0].id
                     ? "updated its description"
                     : `updated ${described.length === 1 ? "the description" : "descriptions"} for ${list(described)}`
             );
@@ -100,7 +115,7 @@ function tags(cfg: Config) {
     return (cfg.getConfig(C.TAGS) ?? []).map((tag) => tag.name);
 }
 
-function tagSummary(before: string[], after: string[]) {
+export function tagSummary(before: string[], after: string[]) {
     const added = after.filter((name) => !before.includes(name));
     const removed = before.filter((name) => !after.includes(name));
     const named = (names: string[]) =>

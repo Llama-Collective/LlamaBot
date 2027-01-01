@@ -1,35 +1,20 @@
 import type { GuildMember } from "discord.js";
 import type { Config } from "../config/ConfigManager.js";
-import { reviewStarted, saveReviewChange } from "../review/ReviewChange.js";
+import { draftChange, reviewStarted, saveReviewChange } from "../review/ReviewChange.js";
 import { RevisionType } from "../submissions/Revision.js";
-import { saveDraft } from "../submissions/RevisionPosting.js";
+import { describeChange, saveDraft } from "../submissions/RevisionPosting.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import type { ReviewedMedia } from "../submissions/SubmissionMedia.js";
-import type { ReviewChange } from "../submissions/SubmissionState.js";
 import { tagReferencesInAcknowledgements, tagReferencesInSubmissionRecords } from "../utils/ReferenceUtils.js";
 import { RequestError, type Task } from "./Actions.js";
 import { updateEvidence } from "./DraftUpdate.js";
+import { editNotice } from "./EditNotice.js";
 import { validateDestination, type EditPlan } from "./EditPlan.js";
 import { lists, materializeFiles } from "./EditUploads.js";
 import { prepareTarget } from "./Operations.js";
 import { basis, type Target } from "./Target.js";
 
 const changed = "The submission changed. Ask for a fresh preview before applying.";
-type Subject = ReviewChange["subject"];
-
-function receipt(plan: EditPlan) {
-    const fields: Subject[] = [];
-    if (plan.text) fields.push("Draft");
-    if (plan.title) fields.push("Title");
-    if (plan.authors) fields.push("Credits");
-    if (plan.channel) fields.push("Channel");
-    if (plan.tags) fields.push("Tags");
-    if (plan.attachments) fields.push("Files");
-    if (plan.images) fields.push("Images");
-    if (!fields.length) throw new RequestError("There are no changes to apply.");
-    const names = fields.map(field => field === "Draft" ? "draft text" : field.toLowerCase());
-    return { subject: fields[0], summary: "updated the " + new Intl.ListFormat("en").format(names) };
-}
 
 /** Operates inside the target queue. No network I/O or model output can select a file
  * during commit. The preview supplies IDs and the exact source supplies fresh bytes. */
@@ -41,7 +26,7 @@ export async function applyEditPlan(
     const expected = basis(submission);
     const holder = submission.getGuildHolder();
     const by = member.id;
-    const notice = receipt(plan);
+    let notice: ReturnType<typeof editNotice> | undefined;
     const source = task.draftUpdate?.source;
     const evidence = await updateEvidence(target, source);
     const selected: ReviewedMedia = {};
@@ -66,6 +51,10 @@ export async function applyEditPlan(
         await validateDestination(fresh, plan);
         await updateEvidence(fresh, source);
         if (basis(submission) !== expected) throw new RequestError(changed);
+        notice = editNotice(submission, by, {
+            draft: text && base ? draftChange(describeChange(base.records, text.records)) : undefined,
+            title: plan.title, authors: plan.authors, channel: plan.channel, tags: plan.tags, ...ready,
+        }, source?.id);
         const previousTitle = fresh.channel.name;
         let renamed = false;
         const install = () => {
@@ -106,7 +95,7 @@ export async function applyEditPlan(
                     type: RevisionType.LLM, timestamp: Date.now(), parentRevision: text.base,
                     records: text.records, styles: text.styles, references,
                 }, { by, source: "ai-edit", summary: notice.summary },
-                mixed ? { title: plan.title, authors: plan.authors, install, summary: notice.summary } : undefined);
+                mixed ? { title: plan.title, authors: plan.authors, install, summary: notice.summary, thread: notice.thread } : undefined);
             } else {
                 const rollback = install();
                 try { await submission.save(true); } catch (error) { rollback(); throw error; }
@@ -125,8 +114,9 @@ export async function applyEditPlan(
     // The edit is durable. A notice or panel failure must never roll it back or repeat it.
     let refreshed = true;
     if (!text) {
-        if (reviewStarted(submission))
-            await saveReviewChange(submission, { ...notice, by }).catch(() => { refreshed = false; });
+        if (notice && reviewStarted(submission))
+            await saveReviewChange(submission, { subject: notice.subject, summary: notice.summary, by }, notice.thread)
+                .catch(() => { refreshed = false; });
         if (plan.title || plan.authors) await submission.refreshDraft().catch(() => { refreshed = false; });
     }
     await submission.statusUpdated().catch(() => { refreshed = false; });

@@ -25,7 +25,7 @@ export type RevisionMeta = {
 
 export type NewRevision = Omit<Revision, "id" | "messageIds" | "by" | "summary" | "source">;
 
-export type ReviewedSettings = { title?: string; authors?: Author[]; install: InstallSettings; summary: string };
+export type ReviewedSettings = { title?: string; authors?: Author[]; install: InstallSettings; summary: string; thread: string };
 
 function unchangedDraft(draft: Revision): DraftUpdate {
     return { draft, async rollback() {}, async finish() {} };
@@ -58,7 +58,7 @@ export async function saveDraft(submission: Submission, input: NewRevision, meta
             type: input.type, timestamp: input.timestamp, parentRevision: null,
             id: SnowflakeUtil.generate().toString(), messageIds: [],
             ...(meta.by ? { by: meta.by } : {}), source: meta.source,
-            summary: reviewSummary || (meta.summary ?? delta),
+            summary: reviewed?.summary ?? (reviewSummary || (meta.summary ?? delta)),
         };
         return display(submission, changed, current?.messageIds ?? [], reviewed);
     }, reviewed?.install);
@@ -71,7 +71,7 @@ export async function saveDraft(submission: Submission, input: NewRevision, meta
     }
     if (reviewSummary) {
         // updateDraft has already committed the new text and its Discord messages.
-        notice = await saveReviewChange(submission, { by: meta.by, subject: "Draft", summary: reviewSummary })
+        notice = await saveReviewChange(submission, { by: meta.by, subject: "Draft", summary: reviewSummary }, reviewed?.thread)
             .catch(() => {console.warn("Could not save the draft change notice."); return undefined;});
     }
     runRevisionHooks(submission, draft, changes && notice ? {...meta, review: {changes, notice}} : meta);
