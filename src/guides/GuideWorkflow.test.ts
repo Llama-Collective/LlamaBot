@@ -131,6 +131,11 @@ test("mining, charter check, delivery and concurrent approvals produce one accep
     const pending = await readGuides(holder);
     const proposal = pending.items[0];
     assert.equal(proposal.status, "proposed");
+    const deadline = Math.floor(proposal.expiresAt! / 1000);
+    assert.ok(JSON.parse(messages[0]).embeds[0].description.includes(`Expires <t:${deadline}:R> · <t:${deadline}:f>`));
+    assert.doesNotMatch(messages[0], /after four weeks/);
+    assert.doesNotMatch(JSON.stringify(guideReviewMessage(pending, proposal, "Expired")), /<t:/);
+    assert.doesNotMatch(JSON.stringify(guideReviewMessage(pending, { ...proposal, expiresAt: undefined })), /Expires|<t:/);
     assert.deepEqual(guideContext(pending.items, "IS", []), []);
     assert.equal(commits.length, 1);
     await guideAgentIfDue(holder, now + 100);
@@ -143,6 +148,7 @@ test("mining, charter check, delivery and concurrent approvals produce one accep
     assert.equal(commits.length, 2);
     assert.equal(edits.length, 1);
     assert.equal(JSON.parse(edits[0]).embeds[0].footer.text, "Accepted by River");
+    assert.doesNotMatch(edits[0], /Expires|<t:/);
     assert.match(edits[0], /"components":\[\]/);
     assert.ok(f.replies.some(text => text.includes("no longer available")));
     const accepted = await readGuides(holder);

@@ -31,14 +31,23 @@ const editModalId = codec<string>("gd-em", id => [id], args => args[0] ?? null);
 const rejectModalId = codec<string>("gd-rm", id => [id], args => args[0] ?? null);
 const DIGEST_LAYOUT = 2;
 
-function itemEmbed(item: GuideItem, evidence: string, footer?: string): EmbedBuilder {
+function itemEmbed(item: GuideItem, evidence: string, decision?: string): EmbedBuilder {
     const details = `**${item.scope.category}** · ${item.kind} · ${item.strength}`;
-    const embed = new EmbedBuilder()
+    const expiry = !decision && item.status === "proposed" && item.expiresAt !== undefined
+        ? Math.floor(item.expiresAt / 1000) : undefined;
+    const description = [
+        details,
+        expiry !== undefined && `Expires <t:${expiry}:R> · <t:${expiry}:f>`,
+        `\n${item.text}`,
+        `\n**Why**\n${item.rationale}`,
+        item.newEvidence && `\n**New evidence**\n${item.newEvidence}`,
+        `\n**Evidence**\n${evidence}`,
+    ].filter(Boolean).join("\n");
+    return new EmbedBuilder()
         .setTitle("Testing Guide Suggestion")
-        .setDescription(clip(`${details}\n\n${item.text}\n\n**Why:** ${item.rationale}${item.newEvidence ? `\n**New since it was rejected:** ${item.newEvidence}` : ""}\n\n**Evidence:**\n${evidence}`, 4000))
+        .setDescription(clip(description, 4000))
+        .setFooter({ text: clip(decision ?? `Proposed by LlamaBot · ${item.id}`, 2048) })
         .setColor(item.status === "accepted" ? color.ready : item.status === "rejected" ? color.warning : color.blue);
-    if (footer) embed.setFooter({ text: clip(footer, 2048) });
-    return embed;
 }
 
 function buttons(item: GuideItem): ActionRowBuilder<ButtonBuilder> {
@@ -74,9 +83,8 @@ export function guideReviewMessage(files: GuideFiles, item: GuideItem, footer?: 
         const current = files.items.find(candidate => candidate.id === item.conflictWith);
         lines.unshift(`**Possible conflict with ${item.conflictWith}** — ${current?.text ?? "See the accepted guide."}\nThe accepted item stays in place. A maintainer can retire it separately.`);
     }
-    const label = footer ?? `${item.id} · Proposed by the guide agent. Expires after four weeks.`;
     return {
-        embeds: [itemEmbed(item, lines.join("\n") || "(none)", label)],
+        embeds: [itemEmbed(item, lines.join("\n") || "(none)", footer)],
         components: footer ? [] : [buttons(item)],
         allowedMentions: { parse: [] as never[] },
     };
