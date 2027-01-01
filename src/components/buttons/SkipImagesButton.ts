@@ -25,7 +25,10 @@ export class SkipImagesButton implements Button {
     async execute(guildHolder: GuildHolder, interaction: ButtonInteraction): Promise<void> {
         const submission = await withSubmission(guildHolder, interaction, canEditSubmission);
         if (!submission) return;
-
+        if (submission.imagesProcessing) {
+            await replyEphemeral(interaction, "Images are being processed. Wait for them to finish.");
+            return;
+        }
 
         const images = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES);
         if (images !== null) {

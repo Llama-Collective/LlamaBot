@@ -10,7 +10,7 @@ export class TempDataStore {
     constructor(interval: number = 1000) {
         this.intervalId = setInterval(() => {
             this.cleanupExpiredEntries();
-        }, interval);
+        }, interval).unref();
     }
 
     getNewId(): string {
@@ -29,7 +29,12 @@ export class TempDataStore {
     }
 
     getEntry(id: string): DataRecord | undefined {
-        return this.entries.get(id);
+        const entry = this.entries.get(id);
+        if (entry && entry.expiresAt <= Date.now()) {
+            this.entries.delete(id);
+            return;
+        }
+        return entry;
     }
 
     removeEntry(id: string): void {

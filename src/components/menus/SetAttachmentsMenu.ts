@@ -1,3 +1,4 @@
+import { beginSelection, matchesPicker, selection, staleSelection } from "./FileSelection.js";
 import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { fileChoices } from "./PickerPages.js";
 import { requireLimit } from "../../ui/DiscordLimits.js";
@@ -10,7 +11,7 @@ import { Menu } from "../../interface/Menu.js";
 import { canEditSubmission, escapeDiscordString, formatSize, reorderToPreserveOldOrder, replyEphemeral, replyReplace, splitIntoChunks, truncateFileName, truncateStringWithEllipsis } from "../../utils/Util.js";
 import { Submission } from "../../submissions/Submission.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
-import { Attachment, AttachmentAskDescriptionData } from "../../submissions/Attachment.js";
+import { Attachment } from "../../submissions/Attachment.js";
 import { SkipAttachmentsButton } from "../buttons/SkipAttachmentsButton.js";
 import { filterAttachments, getAttachmentDescriptionForMenus, getAttachmentsSetMessage, isAttachmentImage } from "../../utils/AttachmentUtils.js";
 import { zipPreviews } from "../../candidates/ZipPreview.js";
@@ -79,7 +80,12 @@ export class SetAttachmentsMenu implements Menu {
 
         await interaction.deferUpdate()
         const attachments = await submission.getAttachments()
-        const currentAttachments = submission.getConfigManager().getConfig(SubmissionConfigs.ATTACHMENTS) ?? [];
+        const selected = selection(submission, false);
+        if (!matchesPicker(interaction, selected)) {
+            await replyEphemeral(interaction, staleSelection);
+            return;
+        }
+        const currentAttachments = selected ?? [];
         const previews = zipPreviews(submission);
         const newAttachments = reorderToPreserveOldOrder(currentAttachments, interaction.values.map(id => {
             const current = currentAttachments.find(attachment => attachment.id === id);
@@ -95,17 +101,7 @@ export class SetAttachmentsMenu implements Menu {
         });
 
         if (addedAttachmentsWithoutDescriptions.length > 0) {
-            const data: AttachmentAskDescriptionData = {
-                areImages: false,
-                toAsk: addedAttachmentsWithoutDescriptions,
-                toSet: newAttachments
-            }
-
-            const identifier = guildHolder.getBot().getTempDataStore().getNewId();
-            guildHolder.getBot().getTempDataStore().addEntry(identifier, data, 30 * 60 * 1000); // 30 minutes
-
-
-            const nextAttachment = data.toAsk[0];
+            const { identifier, nextAttachment } = beginSelection(submission, false, addedAttachmentsWithoutDescriptions, newAttachments);
             const askButton = new SetDescriptionButton().getBuilder(nextAttachment.name, false, nextAttachment.id, identifier);
             const skipButton = new SkipDescriptionButton().getBuilder(false, nextAttachment.id, identifier, false);
             const row = new ActionRowBuilder().addComponents(askButton, skipButton);
@@ -150,12 +146,17 @@ export class SetAttachmentsMenu implements Menu {
     }
 
     public static async setAttachmentsAndSetResponse(submission: Submission, newAttachments: Attachment[], interaction: StringSelectMenuInteraction | ModalSubmitInteraction | ButtonInteraction): Promise<void> {
+        const before = selection(submission, false);
         await interaction.editReply({
             content: 'Processing attachments...',
             embeds: [],
             components: [],
             files: [],
         }).catch(() => { });
+        if (selection(submission, false) !== before) {
+            await interaction.editReply({ content: staleSelection });
+            return;
+        }
 
         const save = prepareReviewEdit(submission, interaction.user.id, "Files");
         const newAttachmentsProcessed = await this.processSelection(submission, newAttachments, interaction);

@@ -1,3 +1,4 @@
+import { advanceSelection, currentSelectionTask, selection, staleSelection } from "../menus/FileSelection.js";
 import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { editableText } from "../../ui/DiscordLimits.js";
 import { embedImageUrl } from "../../crea/PreviewImage.js";
@@ -8,7 +9,6 @@ import { GuildHolder } from "../../GuildHolder.js";
 import { Modal } from "../../interface/Modal.js";
 import { canEditSubmission, deepClone, escapeDiscordString, replyEphemeral, truncateFileName, truncateStringWithEllipsis } from "../../utils/Util.js";
 import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
-import { AttachmentAskDescriptionData } from "../../submissions/Attachment.js";
 import { SetDescriptionButton } from "../buttons/SetDescriptionButton.js";
 import { SkipDescriptionButton } from "../buttons/SkipDescriptionButton.js";
 import { SetAttachmentsMenu } from "../menus/SetAttachmentsMenu.js";
@@ -87,13 +87,13 @@ export class AttachmentInfoModal implements Modal {
             return;
         }
 
-        const taskData = taskID.length > 0 ? await guildHolder.getBot().getTempDataStore().getEntry(taskID) : null;
-        const attachmentSetTaskData = taskData ? taskData.data as AttachmentAskDescriptionData : null;
-        if (taskID && (!attachmentSetTaskData || attachmentSetTaskData.areImages !== isImage)) {
-            await replyEphemeral(interaction, "This selection expired. Open the file picker again.");
+        const task = taskID ? currentSelectionTask(submission, isImage, taskID, id) : null;
+        if (taskID && !task) {
+            await replyEphemeral(interaction, staleSelection);
             return;
         }
-        const selected = submission.getConfigManager().getConfig(isImage ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS) ?? [];
+        const attachmentSetTaskData = task?.mode === "choose" ? task : null;
+        const selected = selection(submission, isImage) ?? [];
         const currentAttachments = selected.map(file => ({...file}));
         const toSetAttachments = attachmentSetTaskData ? attachmentSetTaskData.toSet : currentAttachments;
         let foundAttachmentIndex: number = -1;
@@ -131,7 +131,13 @@ export class AttachmentInfoModal implements Modal {
             return;
         }
 
-        if (!attachmentSetTaskData && interaction.isFromMessage()) await interaction.deferUpdate();
+        if (!attachmentSetTaskData) {
+            if (interaction.isFromMessage()) await interaction.deferUpdate();
+            if (selected !== selection(submission, isImage) || (taskID && !currentSelectionTask(submission, isImage, taskID, id))) {
+                await replyEphemeral(interaction, staleSelection);
+                return;
+            }
+        }
         const save = prepareReviewEdit(submission, interaction.user.id, isImage ? "Images" : "Files");
         const oldFile = deepClone(foundAttachment);
         foundAttachment.name = newName;
@@ -146,10 +152,7 @@ export class AttachmentInfoModal implements Modal {
         }
 
         if (attachmentSetTaskData) {
-            // update the task data as well
-            if (attachmentSetTaskData.toAsk.includes(foundAttachment)) {
-                attachmentSetTaskData.toAsk.splice(attachmentSetTaskData.toAsk.indexOf(foundAttachment), 1);
-            }
+            attachmentSetTaskData.toAsk.shift();
 
             // are any left?
             if (attachmentSetTaskData.toAsk.length > 0) {
@@ -176,11 +179,15 @@ export class AttachmentInfoModal implements Modal {
                         components: [row as any],
                         embeds: [embed]
                     });
+                    advanceSelection(submission, taskID, id, attachmentSetTaskData);
                 }
             } else {
                 // all done, set attachments
                 await interaction.deferUpdate();
-                guildHolder.getBot().getTempDataStore().removeEntry(taskID);
+                if (!advanceSelection(submission, taskID, id, attachmentSetTaskData)) {
+                    await replyEphemeral(interaction, staleSelection);
+                    return;
+                }
                 if (isImage) {
                     await SetImagesMenu.setAndReply(submission, interaction, attachmentSetTaskData.toSet);
                 } else {
@@ -199,6 +206,7 @@ export class AttachmentInfoModal implements Modal {
 
             submission.getConfigManager().setConfig(isImage ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS, currentAttachments);
             await save();
+            if (taskID) guildHolder.getBot().getTempDataStore().removeEntry(taskID);
             await submission.statusUpdated();
 
             if (interaction.isFromMessage()) {

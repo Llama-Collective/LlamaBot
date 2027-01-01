@@ -1,10 +1,9 @@
+import { beginSelection, currentSelectionTask, selection, staleSelection } from "../menus/FileSelection.js";
 import { ButtonBuilder, ButtonInteraction, ButtonStyle, Snowflake } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { canEditSubmission, replyEphemeral, truncateStringWithEllipsis } from "../../utils/Util.js";
 import { AttachmentInfoModal } from "../modals/AttachmentInfoModal.js";
-import { AttachmentAskDescriptionData, BaseAttachment } from "../../submissions/Attachment.js";
-import { SubmissionConfigs } from "../../submissions/SubmissionConfigs.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds, type AttachmentInfoArgs } from "../CustomIds.js";
 
@@ -33,35 +32,21 @@ export class SetDescriptionButton implements Button {
             return;
         }
 
-        const data = taskID.length > 0 ? await guildHolder.getBot().getTempDataStore().getEntry(taskID) : null;
-        const attachmentSetTaskData = data ? data.data as AttachmentAskDescriptionData : null;
-        if (taskID && (!attachmentSetTaskData || attachmentSetTaskData.areImages !== isImage)) {
-            await replyEphemeral(interaction, "This selection expired. Open the file picker again.");
+        const attachmentSetTaskData = taskID ? currentSelectionTask(submission, isImage, taskID, id) : null;
+        if (taskID && !attachmentSetTaskData) {
+            await replyEphemeral(interaction, staleSelection);
             return;
         }
-        const currentAttachments: BaseAttachment[] = submission.getConfigManager().getConfig(isImage ? SubmissionConfigs.IMAGES : SubmissionConfigs.ATTACHMENTS) || [];
-
-        let attachmentIndex: number = -1;
-        let attachment: BaseAttachment | null = null;
-        if (attachmentSetTaskData) {
-            attachmentIndex = attachmentSetTaskData.toSet.findIndex(att => att.id === id);
-            if (attachmentIndex !== -1) {
-                attachment = attachmentSetTaskData.toSet[attachmentIndex];
-            }
-        } else {
-            attachmentIndex = currentAttachments.findIndex(att => att.id === id);
-            if (attachmentIndex !== -1) {
-                attachment = currentAttachments[attachmentIndex];
-            }
-        }
-
-        if (attachmentIndex === -1) {
-            replyEphemeral(interaction, 'Attachment not found');
+        const files = attachmentSetTaskData?.toSet ?? selection(submission, isImage) ?? [];
+        const index = files.findIndex(file => file.id === id);
+        const attachment = files[index];
+        if (!attachment) {
+            await replyEphemeral(interaction, 'Attachment not found');
             return;
         }
 
-
-        const modal = new AttachmentInfoModal().getBuilder(attachmentIndex + 1, attachment?.name || "Unknown", attachment?.description || "", isImage, id, taskID);
+        const task = taskID || beginSelection(submission, isImage, [attachment], files, "edit").identifier;
+        const modal = new AttachmentInfoModal().getBuilder(index + 1, attachment.name || "Unknown", attachment.description || "", isImage, id, task);
         await interaction.showModal(modal);
     }
 }

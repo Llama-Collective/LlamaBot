@@ -1,10 +1,10 @@
+import { advanceSelection, currentSelectionTask, staleSelection } from "../menus/FileSelection.js";
 import { embedImageUrl } from "../../crea/PreviewImage.js";
 import { clip, color } from "../../ui/Design.js";
 import { ActionRowBuilder, ButtonBuilder, ButtonInteraction, ButtonStyle, EmbedBuilder, Snowflake } from "discord.js";
 import { GuildHolder } from "../../GuildHolder.js";
 import { Button } from "../../interface/Button.js";
 import { canEditSubmission, escapeDiscordString, replyEphemeral, truncateFileName } from "../../utils/Util.js";
-import { AttachmentAskDescriptionData } from "../../submissions/Attachment.js";
 import { SetDescriptionButton } from "./SetDescriptionButton.js";
 import { SetImagesMenu } from "../menus/SetImagesMenu.js";
 import { SetAttachmentsMenu } from "../menus/SetAttachmentsMenu.js";
@@ -37,30 +37,14 @@ export class SkipDescriptionButton implements Button {
             return;
         }
 
-        const data = guildHolder.getBot().getTempDataStore().getEntry(taskID);
-        const attachmentSetTaskData = data ? data.data as AttachmentAskDescriptionData : null;
-
-        if (!attachmentSetTaskData) {
-            replyEphemeral(interaction, 'Task data not found');
+        const attachmentSetTaskData = currentSelectionTask(submission, isImage, taskID, attachmentID);
+        if (attachmentSetTaskData?.mode !== "choose") {
+            await replyEphemeral(interaction, staleSelection);
             return;
         }
 
-        let skippedAttachment = null;
-
-        if (!isAll) {
-            // check if attachmentID is first in toAsk
-            if (attachmentSetTaskData.toAsk.length === 0 || attachmentSetTaskData.toAsk[0].id !== attachmentID) {
-                replyEphemeral(interaction, 'This attachment is not the current one to set description for.');
-                return;
-            }
-
-            // remove from toAsk and add to toSet without description
-            skippedAttachment = attachmentSetTaskData.toAsk.shift();
-        } else {
-            attachmentSetTaskData.toAsk.length = 0;
-        }
-
-
+        const skippedAttachment = attachmentSetTaskData.toAsk.shift();
+        if (isAll) attachmentSetTaskData.toAsk.length = 0;
 
         if (attachmentSetTaskData.toAsk.length > 0) {
             // ask for the next one
@@ -88,10 +72,14 @@ export class SkipDescriptionButton implements Button {
                 components: [row as any],
                 embeds: [embed]
             });
+            advanceSelection(submission, taskID, attachmentID, attachmentSetTaskData);
         } else {
             // all done, set attachments
             await interaction.deferUpdate();
-            guildHolder.getBot().getTempDataStore().removeEntry(taskID);
+            if (!advanceSelection(submission, taskID, attachmentID, attachmentSetTaskData)) {
+                await replyEphemeral(interaction, staleSelection);
+                return;
+            }
             if (isImage) {
                 await SetImagesMenu.setAndReply(submission, interaction, attachmentSetTaskData.toSet);
             } else {

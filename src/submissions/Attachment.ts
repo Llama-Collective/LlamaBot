@@ -73,6 +73,9 @@ export type Attachment = BaseAttachment & {
 }
 
 export type AttachmentAskDescriptionData = {
+    submissionId: Snowflake;
+    previous: BaseAttachment[] | null;
+    mode: "choose" | "edit";
     areImages: boolean;
     toAsk: Attachment[];
     toSet: Attachment[];

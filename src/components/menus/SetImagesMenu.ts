@@ -1,3 +1,4 @@
+import { beginSelection, matchesPicker, selection, staleSelection } from "./FileSelection.js";
 import { prepareReviewEdit } from "../../review/ReviewChange.js";
 import { isFeatureOn } from "../../features/Features.js";
 import { fileChoices } from "./PickerPages.js";
@@ -15,7 +16,7 @@ import { SkipImagesButton } from "../buttons/SkipImagesButton.js";
 import { filterImages, getAttachmentDescriptionForMenus, getFileKey } from "../../utils/AttachmentUtils.js";
 import { AddImageButton } from "../buttons/AddImageButton.js";
 import { RefreshListButton } from "../buttons/RefreshListButton.js";
-import { AttachmentAskDescriptionData, BaseAttachment } from "../../submissions/Attachment.js";
+import { BaseAttachment } from "../../submissions/Attachment.js";
 import { SetDescriptionButton } from "../buttons/SetDescriptionButton.js";
 import { SkipDescriptionButton } from "../buttons/SkipDescriptionButton.js";
 import { EditInfoMultipleButton } from "../buttons/EditInfoMultipleButton.js";
@@ -82,7 +83,12 @@ export class SetImagesMenu implements Menu {
 
         const attachments = await submission.getAttachments()
 
-        const currentImages = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) ?? [];
+        const selected = selection(submission, true);
+        if (!matchesPicker(interaction, selected)) {
+            await replyEphemeral(interaction, staleSelection);
+            return;
+        }
+        const currentImages = selected ?? [];
         const newImages: BaseAttachment[] = reorderToPreserveOldOrder(currentImages, interaction.values.map((value) => {
             const imageFound = currentImages.find(img => img.id === value);
             if (imageFound) {
@@ -112,7 +118,7 @@ export class SetImagesMenu implements Menu {
             }
         });
 
-        if (added.length === 0 && removed.length === 0) {
+        if (selected !== null && added.length === 0 && removed.length === 0) {
             await interaction.editReply({});
             await interaction.followUp({
                 content: 'No changes made to images.',
@@ -124,16 +130,7 @@ export class SetImagesMenu implements Menu {
         const addedWithoutDescriptions = added.filter(img => !img.description || img.description.trim().length === 0);
 
         if (addedWithoutDescriptions.length > 0) {
-            const data: AttachmentAskDescriptionData = {
-                areImages: true,
-                toAsk: addedWithoutDescriptions,
-                toSet: newImages
-            }
-
-            const identifier = guildHolder.getBot().getTempDataStore().getNewId();
-            guildHolder.getBot().getTempDataStore().addEntry(identifier, data, 30 * 60 * 1000); // 30 minutes
-
-            const nextAttachment = data.toAsk[0];
+            const { identifier, nextAttachment } = beginSelection(submission, true, addedWithoutDescriptions, newImages);
             const askButton = new SetDescriptionButton().getBuilder(nextAttachment.name, true, nextAttachment.id, identifier);
             const skipButton = new SkipDescriptionButton().getBuilder(true, nextAttachment.id, identifier, false);
             const row = new ActionRowBuilder().addComponents(askButton, skipButton);
@@ -159,12 +156,17 @@ export class SetImagesMenu implements Menu {
     }
 
     public static async setAndReply(submission: Submission, interaction: StringSelectMenuInteraction | ModalSubmitInteraction | ButtonInteraction, newImages: BaseAttachment[]) {
+        const before = selection(submission, true);
         await interaction.editReply({
             content: 'Processing images...',
             embeds: [],
             components: [],
             files: [],
         }).catch(() => { });
+        if (selection(submission, true) !== before) {
+            await interaction.editReply({ content: staleSelection });
+            return;
+        }
 
         const isFirstTime = submission.getConfigManager().getConfig(SubmissionConfigs.IMAGES) === null;
         const save = prepareReviewEdit(submission, interaction.user.id, "Images");
