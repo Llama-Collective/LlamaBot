@@ -26,6 +26,7 @@ import { GuildConfigs } from '../config/GuildConfigs.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
 import { SubmissionStatus } from '../submissions/SubmissionStatus.js';
 import { checkImagePublication, prepareImageExample } from './imageScenario.js';
+import { strayFiles } from './replayData.js';
 import { assertTestGuildOnly, check, checkRetiredExample, cleanupExample, endorseAsBot, finish, openSubmission, testGuild, waitFor } from './scenarioKit.js';
 
 async function main(): Promise<void> {
@@ -101,7 +102,7 @@ async function main(): Promise<void> {
         const gone = await waitFor('the submission folder to be removed', async () => !(await fs.access(folder).then(() => true, () => false)), 30_000);
         check('submission folder removed after the thread was deleted', !!gone);
 
-        const strays = (await fs.readdir(path.join(holder.getGuildFolder()), { recursive: true })).filter(name => /\.tmp-|\.part$|\.unreadable-/.test(String(name)));
+        const strays = await strayFiles(holder.getGuildFolder());
         check('no stray temporary files', strays.length === 0, strays.join(', '));
         check('guild config readable', holder.getConfigManager().getUnreadableReason() === null && !!holder.getConfigManager().getConfig(GuildConfigs.GUILD_ID));
     } catch (error) {

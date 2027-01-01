@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { replay } from './replayData.js';
+import { replay, strayFiles } from './replayData.js';
 
 async function layout(files: Record<string, string>): Promise<string> {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'llamabot-replay-'));
@@ -41,4 +41,20 @@ test('values of the wrong shape are reported', async () => {
     const root = await layout({ 'config/123/submissions/456/submission.json': JSON.stringify({ status: 'lost', tags: 'x' }, null, 2) });
     const problems = (await replay(root)).findings.map(finding => finding.problem).sort();
     assert.deepEqual(problems, ['value of status is not accepted by its Config', 'value of tags is not accepted by its Config']);
+});
+
+test('the staging cleanup check finds bot leftovers while skipping private Crea records and symlinks', async () => {
+    const root = await layout({
+        'config/123/submissions/456/crea-testing/private.part': '',
+        'config/123/submissions/456/crea-testing/private.json': '{broken',
+        'config/123/submissions/456/attachments/real.part': '',
+        'config/123/archive/.tmp-incomplete': '',
+        'config/123/config.json.unreadable-1': '',
+    });
+    const dir = path.join(root, 'config/123');
+    await fs.symlink(path.join(dir, 'submissions/456/crea-testing'), path.join(dir, 'alias'), 'dir');
+    assert.deepEqual((await strayFiles(dir)).sort(), [
+        'archive/.tmp-incomplete', 'config.json.unreadable-1', 'submissions/456/attachments/real.part',
+    ]);
+    assert.deepEqual((await replay(root)).findings, []);
 });

@@ -12,6 +12,7 @@ import { Config, ConfigManager } from '../config/ConfigManager.js';
 import { GuildConfigs } from '../config/GuildConfigs.js';
 import { RepositoryConfigs } from '../archive/RepositoryConfigs.js';
 import { SubmissionConfigs } from '../submissions/SubmissionConfigs.js';
+import { TESTING_FOLDER } from '../crea/TestingFolder.js';
 
 type Kind = 'guild-config' | 'submission' | 'revision' | 'repository-config' | 'other-json';
 
@@ -38,13 +39,23 @@ function configManagerBytes(parsed: Record<string, unknown>): string {
     return JSON.stringify(Object.fromEntries(Object.entries(parsed)), null, 2);
 }
 
-async function* jsonFiles(dir: string): AsyncGenerator<string> {
+/** Walk only bot-owned files. Crea's private test records can outlive a deleted submission. */
+async function* botFiles(dir: string): AsyncGenerator<string> {
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
-        if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === 'crea-testing') continue;
+        if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === TESTING_FOLDER) continue;
         const full = path.join(dir, entry.name);
-        if (entry.isDirectory()) yield* jsonFiles(full);
-        else if (entry.isFile() && entry.name.endsWith('.json')) yield full;
+        if (entry.isDirectory()) yield* botFiles(full);
+        else if (entry.isFile()) yield full;
     }
+}
+
+export async function strayFiles(dir: string): Promise<string[]> {
+    const found: string[] = [];
+    for await (const file of botFiles(dir)) {
+        const relative = path.relative(dir, file);
+        if (/\.tmp-|\.part$|\.unreadable-/.test(relative)) found.push(relative);
+    }
+    return found;
 }
 
 export async function replay(root: string): Promise<{ readonly counts: Readonly<Record<Kind, number>>; readonly findings: readonly Finding[]; readonly unknownKeys: ReadonlyMap<string, number> }> {
@@ -52,7 +63,8 @@ export async function replay(root: string): Promise<{ readonly counts: Readonly<
     const counts: Record<Kind, number> = { 'guild-config': 0, submission: 0, revision: 0, 'repository-config': 0, 'other-json': 0 };
     const findings: Finding[] = [];
     const configRoot = path.join(root, 'config');
-    for await (const file of jsonFiles(configRoot)) {
+    for await (const file of botFiles(configRoot)) {
+        if (!file.endsWith('.json')) continue;
         const relative = path.relative(root, file), kind = kindOf(relative);
         counts[kind]++;
         const text = await fs.readFile(file, 'utf-8');
