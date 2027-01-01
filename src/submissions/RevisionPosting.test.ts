@@ -637,3 +637,41 @@ test("a summary made from the sections that changed", () => {
     assert.equal(describeChange({ a: "1", b: "1", c: "1", d: "1" }, { a: "2", b: "2", c: "2", d: "2" }), "edited a, b, c and 1 more");
     assert.equal(describeChange({ a: ["x"] }, { a: ["x"] }), "no text changes");
 });
+
+test("a lost progress message or archive notice cannot undo a published or retracted status after restart", async t => {
+    const f = await fixture(t);
+    const C = SubmissionConfigs;
+    const post = { forumId: "forum", threadId: "published", threadURL: "https://discord.com/channels/1/2",
+        continuingMessageIds: [], uploadMessageId: "" };
+    const config = f.submission.getConfigManager();
+    config.setConfig(C.STATUS, SubmissionStatus.WAITING);
+    await f.submission.save(true);
+    const announcements: string[] = [];
+    const report = async () => {
+        announcements.push((await f.readConfig())[C.STATUS.id]);
+        throw new Error("archive log unavailable");
+    };
+    Object.assign(f.holder, {
+        getRepositoryManager: () => ({
+            addOrUpdateEntryFromSubmission: async () => ({ newEntryData: { post } }),
+            updateSubmissionFromEntryData: () => config.setConfig(C.POST, post),
+            retractSubmission: async () => { config.setConfig(C.POST, null); return { post }; },
+        }),
+        logUpdate: report, logRetraction: report,
+    });
+    const redraws = t.mock.method(f.submission, "statusUpdated", async () => {});
+    t.mock.method(f.submission, "areEndorsersRequired", () => true);
+    t.mock.method(console, "warn", () => {});
+    await f.submission.publish(false, false, false, undefined, async () => { throw new Error("progress unavailable"); });
+    const published = (await f.reload()).getConfigManager();
+    assert.equal(published.getConfig(C.STATUS), SubmissionStatus.ACCEPTED);
+    assert.equal(published.getConfig(C.POST)?.threadId, post.threadId);
+    assert.equal(published.getConfig(C.IS_LOCKED), true);
+    await f.submission.retract();
+    const retracted = (await f.reload()).getConfigManager();
+    assert.equal(retracted.getConfig(C.STATUS), SubmissionStatus.RETRACTED);
+    assert.equal(retracted.getConfig(C.POST), null);
+    assert.deepEqual(announcements, [SubmissionStatus.ACCEPTED, SubmissionStatus.RETRACTED]);
+    assert.equal(redraws.mock.callCount(), 2);
+    assert.equal(f.submission.publishingInProgress, false);
+});

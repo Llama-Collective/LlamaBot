@@ -11,6 +11,8 @@ import { IndexManager } from "./IndexManager.js";
 import { errorMessage } from "./GitUtils.js";
 import { guardedRetraction } from "../support/RemovalLimits.js";
 import { retirePost } from "./ArchivePost.js";
+import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import type { Submission } from "../submissions/Submission.js";
 import { safeJoinPath } from "../utils/SafePath.js";
 
@@ -50,13 +52,11 @@ export class EntryRemoval {
                 // Commit the removal
                 await this.repo.commitStaged(`Retracted entry ${entryData.name} (${entryData.code}) from channel ${foundChannel.getData().name} (${foundChannel.getData().code})\nReason: ${reason || 'No reason provided'}`);
 
-                // Now post to discord
-                await this.retireDiscordPost(entryData, submission);
-
-                // Remove post
+                // Keep the durable status and post link consistent, even during the Discord edit.
                 updateSubmissionFromEntryData(submission, entryData, true);
-
+                submission.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.RETRACTED);
                 await submission.save();
+                await this.retireDiscordPost(entryData, submission);
                 await this.repo.pushRecorded();
 
                 await this.indexManager.deleteSubmissionIDForPostID(entryData.post?.threadId || '');
