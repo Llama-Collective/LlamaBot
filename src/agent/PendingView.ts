@@ -83,7 +83,7 @@ export async function pendingPage(submission: Submission, userId: string, seesAl
     const sections: Section[] = [];
     for (const change of list) {
         const who = change.forUser !== userId ? `For <@${change.forUser}>` : "";
-        const asked = change.sourceMessageId ? `[Original request](https://discord.com/channels/${submission.getGuildHolder().getGuildId()}/${submission.getId()}/${change.sourceMessageId})` : "";
+        const asked = change.sourceMessageId ? `[Source message](https://discord.com/channels/${submission.getGuildHolder().getGuildId()}/${submission.getId()}/${change.sourceMessageId})` : "";
         const meta = [who, `<t:${Math.floor(change.at / 1000)}:R>`, asked].filter(Boolean).join("  ·  ");
         const action = (confirm: boolean) => AgentIds.pendingAction.write({ confirm, id: change.id });
         if (change.kind === "edit") {

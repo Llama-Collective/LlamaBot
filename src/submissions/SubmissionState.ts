@@ -109,7 +109,7 @@ export type PendingChange = {
     at: number;
     /** One line saying what it does. */
     summary: string;
-    /** The message that asked for it, when someone typed the request. */
+    /** The linked update or request in this submission that the proposal is based on. */
     sourceMessageId?: Snowflake;
 } & PendingPayload;
 

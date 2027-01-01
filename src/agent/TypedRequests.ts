@@ -58,6 +58,23 @@ export async function readRequest(submission: Submission, message: Message, botI
 }
 
 export type EditInstruction = { text:string; mentioned:{id:string;displayName:string}[]; actor:string; message?:string };
+type Proposal = { summary: string; payload: PendingPayload };
+type Recheck = (fresh: Submission) => Promise<void>;
+
+/** A contextual edit is only a text proposal. Discussion evidence never enters the
+ * interpreter for author, category or tag requests. */
+async function draftProposal(submission: Submission, instruction: string, reference?: string): Promise<Proposal | null> {
+    const edit = await proposeEdit(submission, instruction, submission.getId(), reference);
+    return edit && { summary: `Edit: ${edit.summary}`, payload: {
+        kind: "edit", baseRevisionId: edit.baseRevisionId, records: edit.records, styles: edit.styles, source: "ai-edit",
+    } };
+}
+
+export async function suggestDraftUpdate(submission: Submission, input: Pick<EditInstruction, "actor" | "text" | "message">,
+    reference: string | undefined, recheck: Recheck): Promise<number> {
+    const proposal = await draftProposal(submission, input.text, reference);
+    return proposal ? saveProposals(submission, input, [proposal], recheck) : 0;
+}
 
 export async function readInstruction(submission:Submission, input:EditInstruction, privileged:boolean,
     recheck?:(fresh:Submission) => Promise<void>):Promise<number> {
@@ -99,7 +116,7 @@ export async function readInstruction(submission:Submission, input:EditInstructi
     const picks = validateTypedRequest(answer, facts);
     if (!picks) return 0;
 
-    const proposals: { summary: string; payload: PendingPayload }[] = [];
+    const proposals: Proposal[] = [];
     if (picks.addAuthorIds.length + picks.addAuthorNames.length + picks.removeAuthorKeys.length > 0) {
         const add: Author[] = [
             ...await getDiscordAuthorsFromIDs(holder, picks.addAuthorIds),
@@ -122,21 +139,39 @@ export async function readInstruction(submission:Submission, input:EditInstructi
         proposals.push({ summary: `Move to ${ref?.name ?? "another channel"}`, payload: { kind: "channel", archiveChannelId: picks.channelId } });
     }
     if (picks.editInstruction) {
-        const edit = await proposeEdit(submission, picks.editInstruction, submission.getId());
-        if (edit) proposals.push({ summary: `Edit: ${edit.summary}`, payload: { kind: "edit", baseRevisionId: edit.baseRevisionId, records: edit.records, styles: edit.styles, source: "ai-edit" } });
+        const edit = await draftProposal(submission, picks.editInstruction);
+        if (edit) proposals.push(edit);
     }
+    return saveProposals(submission, input, proposals, recheck);
+}
+
+async function saveProposals(submission: Submission, input: Pick<EditInstruction, "actor" | "message">,
+    proposals: Proposal[], recheck?: Recheck): Promise<number> {
     if (proposals.length === 0) return 0;
 
+    const holder = submission.getGuildHolder();
     let added = 0;
     await onFreshSubmission(submission, async fresh => {
         await recheck?.(fresh);
         currentJob(holder)?.checkpoint();
+        const config = fresh.getConfigManager();
+        const hadPending = config.isConfigSet(SubmissionConfigs.PENDING_CHANGES);
+        const before = config.getConfig(SubmissionConfigs.PENDING_CHANGES);
         const head: PendingHead = { forUser: input.actor, requestedBy: input.actor, summary: "",
             ...(input.message ? { sourceMessageId: input.message } : {}) };
         for (const { payload, summary } of proposals) {
             if (payload.kind === "edit" && payload.baseRevisionId !== fresh.getRevisionsManager().getCurrentRevision()?.id) continue;
             addPending(fresh, { ...head, summary: oneLine(summary, 16) }, payload);
             added++;
+        }
+        if (!added) return;
+        // Keep the previous queue (including anything displaced by its cap) on a failed write.
+        try {
+            await fresh.save(true);
+        } catch (error) {
+            if (hadPending) config.setConfig(SubmissionConfigs.PENDING_CHANGES, before);
+            else config.deleteConfig(SubmissionConfigs.PENDING_CHANGES);
+            throw error;
         }
         await fresh.statusUpdated();
     });

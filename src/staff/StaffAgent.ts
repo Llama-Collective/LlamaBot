@@ -4,6 +4,7 @@ import { runAgent } from "../agent/Agent.js";
 import { allFeatures, isFeatureOn } from "../features/Features.js";
 import { type AgentContext, checkScope, checkAudience, openContext, type StaffInput } from "./AgentContext.js";
 import { modelText } from "../guild/ChatText.js";
+import { messageLinks } from "./Requests.js";
 import { preferenceMember } from "../preferences/Preferences.js";
 import { AgentTools, type Presentation } from "./AgentTools.js";
 import { JobStopped, withJob } from "./Jobs.js";
@@ -27,9 +28,9 @@ const instructions = [
     personal,
 ].join("\n");
 const wordingPrompt =
-    "For a sentence edit or suggestion, inspect_submission (draft) then return wording for a clickable preview, even for ‘suggest a shorter version’. Keep facts. For broader edits use propose_change (suggest).";
+    "For a sentence rewrite, inspect_submission (draft) then return wording for a clickable preview. Keep facts. For broader edits or any design update from a discussion, use propose_change (suggest), even for one list item. Cite the exact source message link in any clarification. Put the link in suggest's note on confirmation or a direct request. Never use publish to prepare an update.";
 
-export type AgentAnswer = { steps: readonly string[]; context: AgentContext; reply: string; presentation?: Presentation };
+export type AgentAnswer = { steps: readonly string[]; context: AgentContext; reply: string; clarification: boolean; presentation?: Presentation };
 
 /** The model sees the real goal and can perform a sequence of scoped lookups. */
 export async function askStaff(input: StaffInput): Promise<AgentAnswer | null> {
@@ -122,7 +123,8 @@ export async function askStaff(input: StaffInput): Promise<AgentAnswer | null> {
                 .replace(/@(everyone|here)\b/gi, "$1")
                 .trim();
             job.checkpoint();
-            return { steps: agent.steps, context, reply, presentation };
+            const clarification = result.clarification || (!presentation && reply.endsWith("?") && messageLinks(reply).length > 0);
+            return { steps: agent.steps, context, reply, clarification, presentation };
         }
     );
 }

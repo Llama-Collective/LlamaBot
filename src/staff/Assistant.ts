@@ -1,4 +1,5 @@
 import { editMessage } from "../ui/Outbound.js";
+import { AgentIds } from "../agent/AgentIds.js";
 import { reviewCreaPublish } from "../crea/CreaPublishReview.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -70,7 +71,7 @@ const expired = "This control has expired or belongs to someone else. Mention me
 const changed = "The submission, its draft or its assignment changed. Review a fresh request before continuing.";
 
 /** Only these fixed, non-sensitive reasons may be shown to the rest of the channel. */
-class OutdatedPreview extends RequestError {
+class PreviewNotice extends RequestError {
     constructor(readonly notice: string, hint: string) {
         super(`${notice} ${hint}`);
     }
@@ -105,7 +106,7 @@ async function respond(holder: GuildHolder, input: StaffInput, interaction?: Too
         }
         if (!presentation) {
             const prompt = await channelText(live, reply);
-            remember(input, context.memory(reply, prompt));
+            remember(input, context.memory(reply, prompt, answer.clarification));
             return true;
         }
         if (presentation.kind === "jobs") {
@@ -142,7 +143,7 @@ async function respond(holder: GuildHolder, input: StaffInput, interaction?: Too
         prompt = ticket.panel;
     } else if (interaction) await perform(holder, interaction, ticket, checked);
     else if (origin) prompt = await publicView(holder, origin, checked.member, task, checked.target);
-    remember(input, context.memory(reply, prompt));
+    remember(input, context.memory(reply, prompt, answer.clarification));
     return true;
 }
 
@@ -299,7 +300,7 @@ async function check(holder: GuildHolder, interaction: ToolInteraction | undefin
             live.webhookId ||
             live.messageSnapshots?.size
         ) {
-            throw new OutdatedPreview("The original request changed or was removed. Nothing was applied.", "Ask again for a new preview.");
+            throw new PreviewNotice("The original request changed or was removed. Nothing was applied.", "Ask again for a new preview.");
         }
         message = live;
     }
@@ -309,9 +310,9 @@ async function check(holder: GuildHolder, interaction: ToolInteraction | undefin
     if (ticket.expected && (!target || ticket.targetId !== target.channel.id || basis(target.submission) !== ticket.expected)) {
         if (ticket.task.wording && target && ticket.targetId === target.channel.id &&
             ticket.expectedEdit !== (target.submission.getRevisionsManager().getCurrentRevision()?.id ?? null)) {
-            throw new OutdatedPreview("The draft changed after this suggestion. Nothing was applied.", "Ask for a new suggestion on the latest text.");
+            throw new PreviewNotice("The draft changed after this suggestion. Nothing was applied.", "Ask for a new suggestion on the latest text.");
         }
-        throw new OutdatedPreview("The submission changed after this preview. Nothing was applied.", "Review a fresh preview before continuing.");
+        throw new PreviewNotice("The submission changed after this preview. Nothing was applied.", "Review a fresh preview before continuing.");
     }
     if (["queue", "workload", "brief", "health", "scan", "tidy"].includes(action)) {
         const submissions = holder.getSubmissionsChannelId();
@@ -445,7 +446,15 @@ async function perform(holder: GuildHolder, interaction: ToolInteraction, ticket
                 return privateText(interaction, view.text, view.controls);
             } else if (task.action === "suggest" && !task.wording) {
                 // The agent takes the target queue itself only when its suggestions are ready.
-                result = await saveSuggestions(target, message, verify, member.id, task.text ?? "");
+                const count = await saveSuggestions(target, message, verify, member, task);
+                if (!count) throw new PreviewNotice("No proposal was prepared. The draft is unchanged.",
+                    "Reply to the design update with the specific change you want, or use **More → Edit text**.");
+                const here = interaction.channelId === target.channel.id;
+                const controls = here ? [new ActionRowBuilder<ButtonBuilder>().addComponents(
+                    new ButtonBuilder().setCustomId(AgentIds.pendingList.write()).setLabel("Review proposals").setStyle(ButtonStyle.Primary)
+                )] : [];
+                const where = here ? "Review before applying." : "Choose **More → Suggestions → Pending** on its checklist.";
+                return privateText(interaction, `${count === 1 ? "One proposal is" : count + " proposals are"} ready in <#${target.channel.id}>. ${where}`, controls);
             } else {
                 if (!interaction.isButton()) throw new RequestError("Review the requested change first.");
                 result = await target.submission.run(async () => {
@@ -534,6 +543,8 @@ export class StaffToolButton implements Button<string> {
             const checked = await check(holder, interaction, ticket);
             if (!shared)
                 await interaction.editReply({ content: "Working…", embeds: [], components: [], allowedMentions: noPings });
+            else if (ticket.task.action === "suggest" && !ticket.task.wording)
+                await privateText(interaction, "Preparing changes for review…");
             await perform(holder, interaction, ticket, checked);
             if (shared && (ticket.task.wording || ticket.task.action === "hold" || ticket.task.action === "unhold")) {
                 // The submission thread has the single public notice, even when the request came from elsewhere.
@@ -544,7 +555,9 @@ export class StaffToolButton implements Button<string> {
                 await editMessage(interaction.message, {
                     content: ticket.plan
                         ? `Settings updated for <@${ticket.actor}>.`
-                        : `${rule(ticket.task.action).label} · Confirmed by <@${ticket.actor}>`,
+                        : ticket.task.action === "suggest"
+                          ? `Proposals ready for <@${ticket.actor}> to review. Nothing applied yet.`
+                          : `${rule(ticket.task.action).label} · Confirmed by <@${ticket.actor}>`,
                     components: [],
                     embeds: [],
                     allowedMentions: noPings,
@@ -554,7 +567,7 @@ export class StaffToolButton implements Button<string> {
             if (!known) console.warn("Staff tool failed", ticket.task.action, error instanceof Error ? error.name : "unknown");
             if (shared)
                 await editMessage(interaction.message, {
-                    content: error instanceof OutdatedPreview ? error.notice : "I couldn’t finish this request. Check the result before trying again.",
+                    content: error instanceof PreviewNotice ? error.notice : "I couldn’t finish this request. Check the result before trying again.",
                     embeds: [],
                     components: [],
                     allowedMentions: noPings,

@@ -1,4 +1,5 @@
 import type { Wording } from "./Wording.js";
+import type { DraftUpdate } from "./DraftUpdate.js";
 import type { Feature } from "../features/Features.js";
 import type { Preference } from "../preferences/Preferences.js";
 import type { ToolFields } from "../interaction/ToolInput.js";
@@ -54,6 +55,7 @@ export type Task = {
     value?: number; on?: boolean; text?: string; silent?: boolean;
     preference?: Preference;
     wording?: Wording;
+    draftUpdate?: DraftUpdate;
 };
 export class RequestError extends Error {}
 

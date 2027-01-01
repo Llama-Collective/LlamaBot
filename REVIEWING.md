@@ -115,8 +115,16 @@ when a wider channel would reveal a restricted discussion.
 The buttons expire in ten minutes. An edit to your original request, draft or
 assignment invalidates the preview. Permissions are checked again on the click.
 For a short rewrite, compare the two passages and choose **Apply edit** or **Discard**.
-Larger proposed changes are under **More → Review** on the submission.
-Publishing still leaves a receipt in the submission thread.
+
+To update a draft from a design change, reply to the designer’s message in the
+submission thread with “@LlamaBot update the post to reflect this change.”
+You can also paste the message link. If the bot asks which update you mean,
+answer its question and check the source on the preview. **Confirm** prepares
+a text proposal. Choose **Review proposals** or **More → Suggestions → Pending**
+on the checklist to see the differences and apply or discard the edit.
+If the source changes while the bot prepares the edit, ask again.
+Handle new files and credits separately. Publishing is a separate step and
+leaves a receipt in the submission thread.
 
 ### Jobs
 

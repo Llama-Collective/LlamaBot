@@ -7,6 +7,7 @@ import { preferenceMember } from "../preferences/Preferences.js";
 import { canRead, freshStaff, admin, mayShare } from "./Access.js";
 import { RequestError, type Task } from "./Actions.js";
 import { checkTask } from "./Operations.js";
+import { messageLinks } from "./Requests.js";
 import { resolveTarget } from "./Target.js";
 
 export const RESTRICTED = "That source has a different audience. Ask there or use /llama ask.";
@@ -27,6 +28,8 @@ export type Scope = {
 };
 export type Memory = {
     prompt?: string;
+    /** IDs in the last question that the requester supplied or the bot actually read. */
+    clarification?: { sources: string[] };
     expires: number;
     scope: Scope;
     turns: { request: string; answer: string }[];
@@ -156,6 +159,8 @@ export class AgentContext {
     readonly targets: Set<string>;
     readonly jobs: Set<string>;
     readonly cursors: Record<string, string>;
+    /** Only IDs from the currently authorized history lookups, never the raw discussion. */
+    readonly messages = new Set<string>();
     constructor(
         readonly input: StaffInput,
         readonly member: GuildMember
@@ -192,11 +197,14 @@ export class AgentContext {
         if (task.target && task.target !== result.channel.id) await this.read(task.target);
         return result;
     }
-    memory(answer: string, prompt?: string): Memory {
+    memory(answer: string, prompt?: string, clarification = false): Memory {
         const turns = [
             ...(this.input.prior?.turns ?? []),
             { request: modelText(this.input.body, 1500), answer: modelText(answer, 1200) },
         ];
+        const supplied = messageLinks(this.input.body).map(link => link.id);
+        const sources = messageLinks(answer).map(link => link.id).filter(id =>
+            this.messages.has(id) || supplied.includes(id) || this.input.origin?.reference?.messageId === id);
         return {
             turns: turns.slice(-3),
             jobs: [...this.jobs].slice(-24),
@@ -206,6 +214,7 @@ export class AgentContext {
             cursors: { ...this.cursors },
             expires: this.input.prior?.expires ?? Date.now() + STAFF_TTL,
             prompt,
+            clarification: clarification ? { sources } : undefined,
         };
     }
 }

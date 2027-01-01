@@ -83,6 +83,7 @@ export async function readHistory(ctx: AgentContext, job: Job, options: HistoryQ
         initial
     );
     job.checkpoint();
+    for (const item of result.items) ctx.messages.add(item.id);
     if (result.olderBefore && !options.search?.trim()) ctx.cursors[channelId] = result.olderBefore;
     return result;
 }

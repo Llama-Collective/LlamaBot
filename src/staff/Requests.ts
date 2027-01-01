@@ -1,7 +1,11 @@
 import { ISSUE_NAMES, type IssueKind } from "../health/HealthRules.js";
 import { RequestError, rule, type Action, type Task } from "./Actions.js";
 
-const LINK = /<?https:\/\/(?:(?:canary|ptb|www)\.)?discord(?:app)?\.com\/channels\/(\d{17,20})\/(\d{17,20})(?:\/\d{17,20})?>?/gi;
+const LINK = /<?https:\/\/(?:(?:canary|ptb|www)\.)?discord(?:app)?\.com\/channels\/(\d{17,20})\/(\d{17,20})(?:\/(\d{17,20}))?>?/gi;
+
+export function messageLinks(text: string) {
+    return [...text.matchAll(LINK)].flatMap(([, guild, channel, id]) => id ? [{ guild, channel, id }] : []);
+}
 const TARGET = /<#(\d{17,20})>/g;
 const USER = /<@!?(\d{17,20})>/g;
 const MULTI = /\b(?:all|both|every|multiple|several|batch|bulk|everything|everyone)\b/i;

@@ -9,7 +9,7 @@ import { GuildConfigs } from "../config/GuildConfigs.js";
 import { escapeMarkdown, MessageFlags, type ButtonInteraction, type GuildMember, type Message } from "discord.js";
 import { spendingSummary } from "../agent/AgentBudget.js";
 import { getPost, lookupDictionary, searchArchive } from "../agent/ReadTools.js";
-import { readInstruction, readRequest } from "../agent/TypedRequests.js";
+import { readInstruction, readRequest, suggestDraftUpdate } from "../agent/TypedRequests.js";
 import { poolChange } from "../commands/CreaCommand.js";
 import { setEndorsement } from "../commands/EndorseCommand.js";
 import { GuideCommand } from "../commands/GuideCommand.js";
@@ -34,6 +34,7 @@ import { admin, noPings } from "./Access.js";
 import { RequestError, rule, StaffFields, type Task } from "./Actions.js";
 import { currentJob } from "./Jobs.js";
 import { editorStamp, targetName, type Target } from "./Target.js";
+import { updateEvidence } from "./DraftUpdate.js";
 
 export function checkTask(holder: GuildHolder, member: GuildMember, task: Task) {
     const { action } = task;
@@ -88,6 +89,12 @@ export function previewChange(task: Task, target?: Target) {
         if (action === "suggest" && task.wording) {
             const { before, after } = task.wording;
             return [targetName(target), "**Current**\n" + escapeMarkdown(before), "**Suggested**\n" + escapeMarkdown(after)].join("\n\n");
+        }
+        if (action === "suggest" && task.draftUpdate) {
+            const { instruction, source } = task.draftUpdate;
+            return [targetName(target), escapeMarkdown(instruction),
+                source && `[Source update](<${target.channel.url}/${source.id}>)`,
+                "Review the proposed text before applying it. Files, credits and the published post stay unchanged."].filter(Boolean).join("\n\n");
         }
         const editor = config.getConfig(C.ASSIGNED_EDITOR);
         if (editor) lines.push(`Editor  ·  <@${editor}>`);
@@ -174,24 +181,31 @@ export async function archiveOperation(holder: GuildHolder, interaction: ToolInt
     await privateText(interaction, text);
 }
 
-export async function saveSuggestions(target: Target, message: Message<true> | undefined, verify: () => Promise<Target>, actor:string, text:string) {
+export async function saveSuggestions(target: Target, message: Message<true> | undefined, verify: () => Promise<Target>, member: GuildMember, task: Task) {
+    const actor = member.id;
+    const { draftUpdate, text = "" } = task;
+    await prepareTarget(task, target, member);
     const recheck = async (fresh:Target["submission"]) => {
         const current = await verify();
         if (current.submission !== fresh) throw new RequestError("This submission changed. Ask again.");
+        await prepareTarget(task, current, member);
+        await updateEvidence(current, draftUpdate?.source);
     };
-    let count = 0;
-    if (message) count = await readRequest(target.submission,message,message.client.user.id,true,recheck);
-    else {
-        const guild = target.submission.getGuildHolder().getGuild();
-        const mentioned = [];
-        for (const match of [...text.matchAll(/<@!?(\d{17,20})>/g)].slice(0,10)) {
-            const person = await guild.members.fetch({user:match[1],force:true}).catch(() => null);
-            if (person && !person.user.bot) mentioned.push({id:person.id,displayName:person.displayName});
-        }
-        count = await readInstruction(target.submission,{actor,text,mentioned},true,recheck);
+    if (draftUpdate) {
+        const evidence = await updateEvidence(target, draftUpdate.source);
+        return suggestDraftUpdate(target.submission, {
+            actor, text: draftUpdate.instruction, message: draftUpdate.source?.id ??
+                (message?.channelId === target.channel.id ? message.id : undefined),
+        }, evidence, recheck);
     }
-    return count ? `${count === 1 ? "One proposal is" : count + " proposals are"} ready in <#${target.channel.id}>. Choose **More → Suggestions → Pending** on the checklist.` :
-        "I couldn’t prepare that edit. You can change the draft directly with **More → Edit text** on the checklist.";
+    if (message) return readRequest(target.submission, message, message.client.user.id, true, recheck);
+    const guild = target.submission.getGuildHolder().getGuild();
+    const mentioned = [];
+    for (const match of [...text.matchAll(/<@!?(\d{17,20})>/g)].slice(0,10)) {
+        const person = await guild.members.fetch({user:match[1],force:true}).catch(() => null);
+        if (person && !person.user.bot) mentioned.push({id:person.id,displayName:person.displayName});
+    }
+    return readInstruction(target.submission, {actor,text,mentioned}, true, recheck);
 }
 
 export async function applyWording(target: Target, member: GuildMember, wording: NonNullable<Task["wording"]>) {

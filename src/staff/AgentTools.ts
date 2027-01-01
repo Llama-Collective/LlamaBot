@@ -31,6 +31,7 @@ import { mayStop, visibleJobs } from "./JobControls.js";
 import { JobStopped, type Job } from "./Jobs.js";
 import { prepareTarget } from "./Operations.js";
 import { basis, targetPage } from "./Target.js";
+import { draftUpdate } from "./DraftUpdate.js";
 
 export type ImportPlan = { scanned: Scanned[]; range: ImportRange; grouping: Grouping };
 export type Presentation =
@@ -79,7 +80,7 @@ const proposed = z.object({
     ]),
     target,
     editor: id.nullable().describe("Mentioned editor ID or null for next."),
-    note: z.string().max(300).nullable().describe("Exact reason, note, publish text or guide item ID."),
+    note: z.string().max(300).nullable().describe("Exact reason, note, publish text or guide item ID. For a draft update from a discussion, supply the exact source message URL. For a clarified text edit without a link, restate the agreed edit."),
     value: z.number().int().nullable().describe("Crea credit adjustment."),
     enabled: z.boolean().nullable().describe("Server rotation only."),
 });
@@ -238,12 +239,17 @@ export class AgentTools {
         return this.choose(() => this.prepare(task));
     }
 
-    private async prepare(task: Task): Promise<Presentation> {
+    private async prepare(task: Task, note?: string | null): Promise<Presentation> {
         const { ctx } = this;
         ctx.check(task);
         if (!rule(task.action).target) return { kind: "task", task };
         const result = await ctx.resolve(task);
         const expected = basis(result.submission);
+        if (task.action === "suggest") {
+            task.draftUpdate = await draftUpdate(ctx, result, note);
+            // A cited update always goes through pending review, even if the model offered one line.
+            if (task.draftUpdate) delete task.wording;
+        }
         if (rule(task.action).change) await prepareTarget(task, result, ctx.member);
         return { kind: "task", task, expected, targetId: result.channel.id };
     }
@@ -390,12 +396,12 @@ export class AgentTools {
                     }),
             }),
             propose_change: tool({
-                description: "Preview one explicit request. Use suggest for broader text, credit or tag changes.",
+                description: "Preview one explicit request. Use suggest for broader text, credit or tag changes. For a design update, use suggest with its message URL as note, including after a clarification.",
                 inputSchema: proposed,
                 execute: (args) =>
                     this.run("Preparing a change for review", async () => {
                         const task = proposalTask(ctx, args);
-                        await this.choose(() => this.prepare(task));
+                        await this.choose(() => this.prepare(task, args.note));
                         return {
                             preview: rule(task.action).label,
                             target: task.target,
