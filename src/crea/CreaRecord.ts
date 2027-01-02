@@ -4,6 +4,7 @@ import { isFeatureOn } from "../features/Features.js";
 import { feedbackControl, findingCounts, recordLink, sessionLink, type FindingCounts } from "./FindingOverview.js";
 import { Notifier } from "../notify/Notifier.js";
 import { routeNotice } from "../notify/NoticePolicy.js";
+import { refreshPublishedTesting, testingDisplayChanged } from "./PublishedTesting.js";
 import { isThreadQuiet } from "../notify/ThreadQuiet.js";
 import { isTestingStatus } from "../submissions/SubmissionRules.js";
 import { button, buttons, canIllustrate, card, illustrate, type Tone } from "../ui/Design.js";
@@ -260,6 +261,9 @@ export function refreshCreaRecord(holder: GuildHolder, id: string, force = false
             if (changed || initialize) {
                 configs.setConfig(SubmissionConfigs.CREA_RECORD, summary);
                 await submission.save();
+            }
+            if (changed && configs.getConfig(SubmissionConfigs.POST) && testingDisplayChanged(previous, summary)) {
+                void refreshPublishedTesting(submission).catch(() => console.warn(`Could not refresh published testing for ${id}.`));
             }
             if (changed || JSON.stringify(focus) !== JSON.stringify(displayed.get(submission))) {
                 const {markBoardDirty} = await import("../review/BoardMessage.js");

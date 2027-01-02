@@ -1,4 +1,5 @@
 import { withJob } from "../staff/Jobs.js";
+import type { SessionDecision } from "../crea/CreaPublish.js";
 import { runMessageHooks, runStartHooks } from "./SubmissionHooks.js";
 import { AnyThreadChannel, Message, RESTJSONErrorCodes, Snowflake, TextThreadChannel } from "discord.js";
 import { GuildHolder } from "../GuildHolder.js";
@@ -246,9 +247,10 @@ export class Submission {
 
     // --- Publishing (SubmissionPublishing) --------------------------------------------------------------------------
 
-    public publish(silent: boolean = false, force: boolean = false, reprocessImages: boolean = false, details?: PublishCommitMessage, statusCallback?: (status: string) => Promise<void>): Promise<void> {
+    public publish(silent: boolean = false, force: boolean = false, reprocessImages: boolean = false, details?: PublishCommitMessage,
+        statusCallback?: (status: string) => Promise<void>, session?: SessionDecision) {
         return withJob(this.guildHolder, { kind: "Publication", channel: this.id, atomic: true },
-            job => job.commit(() => this.publishing.publish(silent, force, reprocessImages, details, statusCallback)));
+            job => job.commit(() => this.publishing.publish(silent, force, reprocessImages, details, statusCallback, session)));
     }
 
     public retract(): Promise<void> {

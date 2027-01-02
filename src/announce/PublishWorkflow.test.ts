@@ -10,7 +10,7 @@ import { splitCustomId } from "../components/CustomIds.js";
 import type { Submission } from "../submissions/Submission.js";
 
 const { AnnouncementOpenButton } = await import("./AnnouncementButton.js");
-const { draftAnnouncement, freshDraft } = await import("./AnnouncementDraft.js");
+const { draftAnnouncement, freshDraft, changeFacts } = await import("./AnnouncementDraft.js");
 const { SubmissionConfigs } = await import("../submissions/SubmissionConfigs.js");
 const { PublishButton } = await import("../components/buttons/PublishButton.js");
 const { PublishAddSummaryModal } = await import("../components/modals/PublishAddSummaryModal.js");
@@ -124,4 +124,41 @@ test("a manual publish confirmation also expires on an edit and a legacy id stil
     const fresh = modal.getBuilder(undefined, f.revision.id).toJSON().custom_id;
     await modal.execute(f.holder, f.submit, modal.customId.read(splitCustomId(fresh).args)!);
     assert.deepEqual(f.posted, [false]);
+});
+
+
+test("archive filename prefixes are not design changes, and real file or verdict changes invalidate the draft", async ()=>{
+    const f = fixture();
+    const attachment = {id:"file",name:"sorter.litematic",hash:"a".repeat(64),canDownload:true} as import("../submissions/Attachment.js").Attachment;
+    const prior = {updatedAt:1,code:"FLS010",name:"Sorter",records:f.revision.records,authors:[],tags:[],images:[],
+        attachments:[{...attachment,name:"FLS010_sorter.litematic"}]};
+    Object.assign(f.holder,{getRepositoryManager:()=>({findEntryBySubmissionId:async()=>({entry:{getData:()=>prior}})})});
+    f.config.setConfig(SubmissionConfigs.ATTACHMENTS,[attachment]);
+    const unchanged = await changeFacts(f.submission);
+    assert.deepEqual(unchanged.facts.filesAdded,[]);
+    assert.deepEqual(unchanged.facts.filesRemoved,[]);
+    assert.deepEqual(unchanged.facts.filesReplaced,[]);
+    await draftAnnouncement(f.submission);
+    f.config.setConfig(SubmissionConfigs.ATTACHMENTS,[{...attachment,hash:"b".repeat(64)}]);
+    const replaced = await changeFacts(f.submission);
+    assert.deepEqual(replaced.facts.filesReplaced,["FLS010_sorter.litematic"]);
+    assert.equal(await freshDraft(f.submission),null);
+    const fallback = await draftAnnouncement(f.submission);
+    assert.equal(fallback?.source,"facts");
+    assert.equal(fallback?.title,"updated files");
+    f.config.setConfig(SubmissionConfigs.CREA_RECORD, {id:"A".repeat(22),people:1,conversations:1,lastActivity:5,
+        counts:{pass:1,fail:0,superseded:2,mixed:0,unrated:0,invalid:0,unknown:0,untested:0,changed:0}});
+    assert.equal(await freshDraft(f.submission),null);
+});
+
+test("a test arriving after the standalone summary form opened requires a fresh publication review", async ()=>{
+    const f = fixture();
+    const draft = (await draftAnnouncement(f.submission))!;
+    const bot = f.holder.getBot();
+    Object.assign(f.holder,{getBot:()=>({...bot,getCreaGrantKey:()=>true})});
+    f.holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES,["testWithCrea","publishToCrea"]);
+    f.config.setConfig(SubmissionConfigs.CREA_RECORD, {id:"A".repeat(22),people:1,conversations:1,lastActivity:5});
+    await new PublishAddSummaryModal().execute(f.holder,f.submit,draft.basis);
+    assert.deepEqual(f.posted,[]);
+    assert.match(f.events.at(-1)?.content ?? "",/review the saved Crea session/);
 });

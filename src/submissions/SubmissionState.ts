@@ -183,6 +183,7 @@ export type EntryRelation = { kind: EntryRelationKind; code: string; confirmedBy
 
 /** The announcement drafted for the next publish (decision 32), and what it was drafted from. */
 export type AnnouncementDraft = {
+    source?: "model" | "facts";
     /** A digest of the changes it describes: a draft for other changes is stale. */
     basis: string;
     title: string;

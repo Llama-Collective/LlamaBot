@@ -4,6 +4,9 @@ import { canEditVersion, prepareEdit, type Review } from "./EditPlan.js";
 import { amendForm, amendmentControl, amendValues, editPreview, reviewEdit } from "./EditReview.js";
 import { updateEvidence } from "./DraftUpdate.js";
 import { reviewCreaPublish } from "../crea/CreaPublishReview.js";
+import { reviewPublication } from "../announce/PublicationReview.js";
+import { hasTesting } from "../announce/PublishSession.js";
+import { isFeatureOn } from "../features/Features.js";
 import { refreshFindingDecision } from "../crea/CreaRecord.js";
 import { applyResult, resultCard, resultReceipt, resultReview, type ResultReview } from "./ResultReview.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -362,6 +365,19 @@ async function review(
         if (ticket.task.wording) ticket.expectedEdit = target.submission.getRevisionsManager().getCurrentRevision()?.id ?? null;
         ticket.targetId = target.channel.id;
         await prepareTarget(ticket.task, target, member);
+        if (ticket.task.action === "publish" && (isFeatureOn(holder, "aiAnnouncements") || hasTesting(target.submission))) {
+            const source = checked.message ?? interaction;
+            if (!source) throw new RequestError(expired);
+            return reviewPublication(target.submission, source, member, {
+                silent: ticket.task.silent || undefined, details: {message: ticket.task.text},
+                authorize: async component => {
+                    const current = await check(holder, component, ticket);
+                    if (!current.target) throw new RequestError(changed);
+                    await prepareTarget(ticket.task, current.target, current.member);
+                    return current.member;
+                },
+            });
+        }
         if (ticket.task.user) {
             const user = await holder
                 .getGuild()

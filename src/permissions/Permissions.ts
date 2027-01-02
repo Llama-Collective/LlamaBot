@@ -103,9 +103,13 @@ export function hasEditorRole(member: GuildMember, holder: GuildHolder): boolean
     return holder.getConfigManager().getConfig(GuildConfigs.EDITOR_ROLE_IDS).some(role => member.roles.cache.has(role));
 }
 
+export function memberIsAdmin(member: GuildMember): boolean {
+    return member.id === SysAdmin || member.permissions.has(PermissionFlagsBits.Administrator);
+}
+
 /** A person writing a staff request in chat. An endorsement or being an author alone is insufficient. */
 export function memberIsStaff(member: GuildMember, holder: GuildHolder): boolean {
-    return member.id === SysAdmin || member.permissions.has(PermissionFlagsBits.Administrator)
+    return memberIsAdmin(member)
         || member.permissions.has(PermissionFlagsBits.ManageMessages) || hasEditorRole(member, holder);
 }
 

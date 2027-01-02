@@ -8,6 +8,9 @@ import { SetTemplateModal } from "../components/modals/SetTemplateModal.js";
 import { retagEverythingTask } from "../archive/Tasks.js";
 import type { PublishCommitMessage } from "../submissions/Publish.js";
 import { publishFromInteraction } from "../interaction/PublishSubmission.js";
+import { reviewPublication } from "../announce/PublicationReview.js";
+import { hasTesting } from "../announce/PublishSession.js";
+import { isFeatureOn } from "../features/Features.js";
 import { clearEndorsements, setReviewHold, isPublished, lockSubmission, rejectSubmission, retractSubmission, unlockSubmission } from "../submissions/SubmissionModeration.js";
 import { buildArchiveIndex, closeArchivePosts, closeSubmissionThreads, resolveSubmissionForum } from "../guild/ArchiveMaintenance.js";
 import { Notifier } from "../notify/Notifier.js";
@@ -25,6 +28,11 @@ function onlyInvoker(interaction: ChatInputCommandInteraction): MessageMentionOp
 }
 
 export class EditorPowersCommand implements Command {
+    usesThreadQueue(interaction: ChatInputCommandInteraction) {
+        // The announcement writer saves its draft through the submission queue.
+        return interaction.options.getSubcommand() !== "publish";
+    }
+
     getID(): string {
         return "editorpowers";
     }
@@ -95,10 +103,12 @@ export class EditorPowersCommand implements Command {
                     .setDescription('Publish a submission directly')
                     .addStringOption(option =>
                         option.setName('message')
+                            .setMaxLength(200)
                             .setDescription('One line summary of changes made')
                     )
                     .addStringOption(option =>
                         option.setName('details')
+                            .setMaxLength(1000)
                             .setDescription('Optional detailed description of changes made')
                     )
                     .addBooleanOption(option =>
@@ -277,7 +287,7 @@ export class EditorPowersCommand implements Command {
                 }
                 const commitMessageRaw = interaction.options.getString('message') || undefined;
                 const detailedMessageRaw = interaction.options.getString('details') || undefined;
-                const silent = interaction.options.getBoolean('silent') || false;
+                const silent = interaction.options.getBoolean('silent') ?? undefined;
                 const refresh = interaction.options.getBoolean('refresh') || false;
                 const reprocessImages = interaction.options.getBoolean('images') || false;
 
@@ -286,7 +296,15 @@ export class EditorPowersCommand implements Command {
                     detailedDescription: detailedMessageRaw,
                 };
 
-                await publishFromInteraction(submission, interaction, { silent, refresh, reprocessImages, details: messageDetails });
+                if (interaction.inCachedGuild() && (isFeatureOn(guildHolder, "aiAnnouncements") || hasTesting(submission))) {
+                    await reviewPublication(submission, interaction, interaction.member,
+                        {silent, refresh, reprocessImages, details: messageDetails, editorCommand: true});
+                    return;
+                }
+                await submission.run(async () => {
+                    if (!submission.isPublishable()) return replyEphemeral(interaction, "Submission is not publishable yet!");
+                    await publishFromInteraction(submission, interaction, { silent, refresh, reprocessImages, details: messageDetails });
+                }, 1500);
                 break;
             case 'announce':
                 await interaction.deferReply();

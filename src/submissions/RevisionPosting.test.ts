@@ -756,6 +756,51 @@ test("a summary made from the sections that changed", () => {
     assert.equal(describeChange({ a: ["x"] }, { a: ["x"] }), "no text changes");
 });
 
+test("the confirmed session follows a successful design publish in a separate commit and skip never reuses consent", async t => {
+    const f = await fixture(t);
+    const {privateKey:key} = generateKeyPairSync("ed25519");
+    f.holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea","publishToCrea"]);
+    const folder = path.dirname(f.config);
+    const choice = {by:editor, role:"editor" as const, name:"Editor", at:11, leaveOut:[4]};
+    const expected = "b".repeat(64);
+    const exports: string[] = [], commits: string[][] = [];
+    const repo = {
+        addOrUpdateEntryFromSubmission: async () => ({newEntryData:{}}),
+        updateSubmissionFromEntryData: () => {},
+        findEntryBySubmissionId: async () => ({entryRef:{path:"FLS010",code:"FLS010"},channel:{getFolderPath:()=>folder}}),
+        withRepoLock: (work:()=>unknown) => work(),
+        commitAndPush: async (_msg:string, paths:string[]) => {commits.push(paths);return true;},
+        getLastPushError: () => null,
+    };
+    Object.assign(f.holder, {
+        getGuild:()=>({id:f.holder.getGuildId()}), getBot:()=>({getCreaGrantKey:()=>key}),
+        getRepositoryManager:()=>repo, getSubmissionsManager:()=>({cachedSubmission:()=>f.submission}),
+    });
+    t.mock.method(f.submission,"statusUpdated", async ()=>{});
+    t.mock.method(f.submission,"areEndorsersRequired",()=>false);
+    t.mock.method(globalThis, "fetch", async (_url:string, init:RequestInit) => {
+        const args = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1],"base64url").toString());
+        exports.push(args.part ?? args.kind);
+        if (args.kind === "export") {
+            assert.equal(args.expected,expected);
+            assert.deepEqual(args.leaveOut,[4]);
+            assert.deepEqual((await f.readConfig()).crea_publish,choice);
+            assert.equal((await f.readConfig()).status,SubmissionStatus.ACCEPTED);
+            return Response.json({state:"done",job:"J".repeat(22),revision:"base:1@2",message:null,leftOut:[4],needed:[],bytes:4});
+        }
+        assert.equal(args.kind,"exportFetch");
+        return args.part==="zip" ? new Response("copy") : Response.json({format:"crea-index/1"});
+    });
+    const result = await f.submission.publish(true,false,false,undefined,undefined,{choice,expected});
+    assert.equal(await result.exporting,"published");
+    assert.deepEqual(exports,["export","zip","index"]);
+    assert.deepEqual(commits.map(files=>files.map(file=>path.relative(folder,file))),[["FLS010/crea/session.crea.zip","FLS010/crea/index.json"]]);
+    assert.equal((await f.submission.publish(true,false,false,undefined,undefined,"skip")).exporting,undefined);
+    assert.equal(exports.length,3);
+    assert.equal(await fs.readFile(path.join(folder,"FLS010/crea/session.crea.zip"),"utf8"),"copy");
+    assert.deepEqual((await f.reload()).getConfigManager().getConfig(SubmissionConfigs.CREA_PUBLISH),choice);
+});
+
 test("a lost progress message or archive notice cannot undo a published or retracted status after restart", async t => {
     const f = await fixture(t);
     const C = SubmissionConfigs;

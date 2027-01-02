@@ -9,6 +9,8 @@ import { CustomIds } from "../CustomIds.js";
 import { isFeatureOn } from "../../features/Features.js";
 import { announcementOpenRow, openDraftedAnnouncement } from "../../announce/AnnouncementButton.js";
 import { draftAnnouncement, freshDraft } from "../../announce/AnnouncementDraft.js";
+import { hasTesting } from "../../announce/PublishSession.js";
+import { reviewPublication } from "../../announce/PublicationReview.js";
 
 export class PublishButton implements Button {
     // The model runs outside the queue. Saving its result and publishing manually each enter the queue once.
@@ -35,8 +37,10 @@ export class PublishButton implements Button {
             return;
         }
 
-        // AI-drafted announcements (plan §11.8): every publish, new or not, goes through the modal pre-filled with the
-        // draft, so the person publishing reads it first. A fresh draft opens at once; otherwise it is drafted now.
+        if (interaction.inCachedGuild() && hasTesting(submission)) {
+            return reviewPublication(submission, interaction, interaction.member);
+        }
+        // For a post without a session, keep the fast pre-filled announcement form.
         if (isFeatureOn(guildHolder, "aiAnnouncements")) {
             // A modal must open within Discord's three seconds; working out whether the stored draft is still fresh
             // reads the archived entry, so past a second and a half the slower path below is taken.

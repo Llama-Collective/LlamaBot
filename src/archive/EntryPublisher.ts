@@ -534,7 +534,7 @@ export class EntryPublisher {
         const branchName = this.repo.getBranchName();
 
         // Next, create the post
-        const messageChunks = await buildPostChunks(this.guildHolder, newEntryData, entryPathPart, branchName, uploadMessage);
+        const messageChunks = await buildPostChunks(this.guildHolder, newEntryData, entryPathPart, branchName, uploadMessage, entryFolderPath);
 
         const postName = truncateStringWithEllipsis((newEntryData.code + " " + newEntryData.name).trim(),MAX_THREAD_NAME);
         const appliedTags = [...new Set(newEntryData.tags.map(tag=>tag.id).filter(id=>

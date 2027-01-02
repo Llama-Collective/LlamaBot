@@ -1,5 +1,6 @@
 import { scriptedAgent } from "../testing/AgentScript.js";
 import { screenText } from "../testing/ScreenText.js";
+import { checkModal } from "../ui/DiscordLimits.js";
 import { modalFields } from "../testing/ModalFields.js";
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
@@ -23,6 +24,9 @@ const { GuildEvents } = await import("../guild/GuildEvents.js");
 const { getButtons } = await import("../components/buttons/index.js");
 const { splitCustomId } = await import("../components/CustomIds.js");
 const { StaffListButton, StaffToolButton, StaffAmendModal } = await import("./Assistant.js");
+const { PublishButton } = await import("../components/buttons/PublishButton.js");
+const { EditorPowersCommand } = await import("../commands/EditorPowersCommand.js");
+const { PublicationButton, PublicationModal } = await import("../announce/PublicationReview.js");
 
 const id = (i: number) => String(1500000000000000000n + BigInt(i));
 const guildId = id(1), actor = id(2), bot = id(3), room = id(4), thread = id(5), forum = id(6), second = id(7);
@@ -54,7 +58,7 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
         modal: undefined as ModalBuilder | undefined,
         narrow:false, calls: 0, chat: 0, spam: 0, changed: 0, saved: 0, published: 0, retracted: 0, retired: 0, failMember: false,
     };
-    const notifications: unknown[] = [], assignments: unknown[] = [];
+    const notifications: unknown[] = [], assignments: unknown[] = [], publications: unknown[][] = [];
     const entries = new Map<string, { data: unknown; expiresAt: number }>();
     const store = {
         getEntry: (key: string) => entries.get(key), removeEntry: (key: string) => entries.delete(key),
@@ -98,7 +102,7 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
             if (state.failSave && requireSuccess) throw new Error("Could not persist the proposal");
             state.saved++;
         },
-        publish: async () => { state.published++; }, retract: async () => { state.retracted++; config.setConfig(C.STATUS, SubmissionStatus.RETRACTED); },
+        publish: async (...args: unknown[]) => { publications.push(args); state.published++; }, retract: async () => { state.retracted++; config.setConfig(C.STATUS, SubmissionStatus.RETRACTED); },
         run: queue.run.bind(queue),
     };
     Object.assign(holder, {
@@ -162,13 +166,17 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
             editReply: async (reply: Reply | string) => {
                 assert.ok(interaction.deferred);
                 const value = typeof reply === "string" ? { content: reply } : reply;
-                if (shared && (fields || value.components?.length && value.components[0].toJSON().components[0].custom_id?.startsWith("staff-tool|")))
+                if (shared && (fields || value.components?.length && /^(staff-tool|publication)\|/.test(value.components[0].toJSON().components[0].custom_id ?? "")))
                     publicEdits.push(value);
                 answers.push(value);
                 return { id: id(91) };
             },
         };
-        if (fields) {
+        if (route === "publication-form") {
+            await new PublicationModal().execute(holder, interaction as never, args[0]);
+        } else if (route === "publication") {
+            await new PublicationButton().execute(holder, interaction as never, args[0]);
+        } else if (fields) {
             assert.equal(route, "staff-amend");
             await new StaffAmendModal().execute(holder, interaction as never, args[0]);
         } else if (route === list.getID()) {
@@ -196,7 +204,24 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
         await new LlamaCommand().execute(holder,interaction as never);
         return answers.at(-1)!;
     }
-    return { holder, config, guild, member, state, permissions, publicMessages, publicEdits, answers, entries, request, ask, direct, history, click, notifications, assignments, submission };
+    async function privatePublish(via:"checklist"|"command") {
+        const input = {
+            id:id(30), guildId, member, channel:channel(here), channelId:here, user:member.user, memberPermissions:member.permissions,
+            options:{getSubcommand:()=>"publish",getString:(key:string)=>key==="message"?"Custom summary":null,
+                getBoolean:(key:string)=>key==="images"||key==="silent"},
+            inCachedGuild:()=>true, inGuild:()=>true, deferred:false, replied:false,
+            deferReply:async ({flags}:{flags:number})=>{assert.equal(flags,MessageFlags.Ephemeral);input.deferred=true;},
+            editReply:async (reply:Reply)=>{assert.ok(input.deferred);answers.push(reply);return{id:id(91)};},
+        };
+        if(via==="checklist") await new PublishButton().execute(holder,input as never);
+        else {
+            const command = new EditorPowersCommand();
+            assert.equal(command.usesThreadQueue(input as never),false);
+            await command.execute(holder,input as never);
+        }
+        return answers.at(-1)!;
+    }
+    return { holder, config, guild, member, state, permissions, publicMessages, publicEdits, answers, entries, request, ask, direct, history, click, notifications, assignments, submission, publications, privatePublish };
 }
 
 const panelCall = (view: string, target: string | null = thread) => ({
@@ -473,6 +498,166 @@ const proposal = (action:string, target:string|null = thread,note:string|null = 
 const creaTool = (action: string, outcome: string | null = null, postCode: string | null = null) =>
     ({tool: "review_crea", input: {action, outcome, postCode, target: null, timeline: null}});
 const {privateKey: creaKey} = generateKeyPairSync("ed25519");
+
+function publicationFixture(t: import("node:test").TestContext, number = 2) {
+    const agent = scriptedAgent(proposal("publish"), ready, {structured: {
+        title:"FLS010: Removes the buffer", body:"The sorter no longer needs priming.", size:"major", sectionsMentioned:["description"],
+    }});
+    const f = fixture(thread, agent);
+    const bot = f.holder.getBot(), repository = f.holder.getRepositoryManager();
+    Object.assign(f.holder, {
+        getBot: () => ({...bot, getCreaGrantKey: () => creaKey}),
+        getRepositoryManager: () => ({...repository, findEntryBySubmissionId: async () => ({entry:{getData:()=>({
+            name:"Private sorter notes", code:"FLS010", updatedAt:1, records:{description:"Prior design"},
+            authors:[], images:[], attachments:[], tags:[],
+        })}})}),
+    });
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, ["staffAssistant", "panel", "reviewBoard", "editorAssignments", "aiAnnouncements"]);
+    f.holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea","publishToCrea"]);
+    f.config.setConfig(C.STATUS, SubmissionStatus.ACCEPTED);
+    f.config.setConfig(C.CREA_RECORD, {id:"A".repeat(22),people:1,conversations:1,timelines:number,lastActivity:101,
+        counts:{pass:1,fail:0,mixed:0,unrated:0,unknown:0,invalid:0,changed:0,superseded:2,untested:0}});
+    const live = {version:"a".repeat(64),folded:[number],
+        timelines:Array.from({length:number+1},(_,branch)=>({branch,name:"Personal timeline "+branch}))};
+    const kinds: string[] = [];
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const args = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
+        kinds.push(args.kind);
+        assert.equal(args.kind,"reviewSession");
+        assert.equal(args.archive,guildId);
+        assert.equal(args.submission,thread);
+        assert.equal(args.by,actor);
+        assert.equal(args.role,"editor");
+        return Response.json(live);
+    });
+    return { ...f, agent, live, kinds };
+}
+
+test("a republish mention previews the AI summary and active timelines together, accepts amendments and commits once", async t => {
+    const f = publicationFixture(t);
+    const first = await f.direct("republish this submission");
+    const text = screenText(first);
+    assert.match(text,/Removes the buffer/,text);
+    assert.match(text,/no longer needs priming/);
+    assert.match(text,/2 of 2 active timelines/);
+    assert.doesNotMatch(text,/Personal timeline|FLS010: FLS010/);
+    assert.match(f.agent.prompts.at(-1)!, /Current checks: 1 passed, 0 failed/);
+    assert.equal(f.config.getConfig(C.ANNOUNCEMENT)?.source,"model");
+    assert.equal(f.state.published,0);
+    assert.equal(f.config.getConfig(C.CREA_PUBLISH),null);
+    assert.match((await f.click(control(first), second)).content!, /expired/);
+    assert.match((await f.click(control(first), actor, id(11))).content!, /expired/);
+    await f.click(control(first,1));
+    checkModal(f.state.modal);
+    const form = f.state.modal!.toJSON();
+    assert.match(JSON.stringify(form), /Removes the buffer/);
+    assert.doesNotMatch(JSON.stringify(form), /FLS010:/);
+    const amended = await f.click(form.custom_id,actor,undefined,{
+        titleInput:"Removes the three-box buffer",detailInput:"No priming needed.",whereInput:["announce"],
+    });
+    assert.match(screenText(amended),/three-box buffer/);
+    await f.click(control(amended,2));
+    checkModal(f.state.modal);
+    const selector = f.state.modal!.toJSON();
+    assert.match(JSON.stringify(selector),/Personal timeline 1/);
+    assert.doesNotMatch(JSON.stringify(selector),/Personal timeline 2/);
+    const adjusted = await f.click(selector.custom_id,actor,undefined,{include:["1"]});
+    assert.match(screenText(adjusted), /1 of 2 active timelines/);
+    assert.match(screenText(adjusted), /Leave out #0/);
+    await f.click(control(first));
+    assert.equal(f.state.published,0);
+    await Promise.all([f.click(control(adjusted)), f.click(control(adjusted))]);
+    assert.equal(f.state.published,1);
+    assert.deepEqual(f.publications[0].slice(0,4), [false,false,false,{message:"Removes the three-box buffer",detailedDescription:"No priming needed."}]);
+    const plan = f.publications[0][5] as {expected:string; choice:{by:string;leaveOut:number[]}};
+    assert.equal(plan.expected,f.live.version);
+    assert.equal(plan.choice.by,actor);
+    assert.deepEqual(plan.choice.leaveOut,[0]);
+    assert.deepEqual(f.kinds,["reviewSession","reviewSession"]);
+    assert.equal(f.notifications.length,1);
+});
+
+test("a private publication can skip a saved session and preserve a previous GitHub copy", async t => {
+    const f = publicationFixture(t);
+    const previous = {by:actor,name:"Editor",at:90,role:"editor" as const,leaveOut:[1]};
+    f.config.setConfig(C.CREA_PUBLISH,previous);
+    const preview = await f.ask("republish this submission");
+    assert.match(screenText(preview), /2 of 2 active timelines/);
+    const skipped = await f.click(control(preview,3));
+    assert.match(screenText(skipped),/Skip this export/);
+    const restored = await f.click(control(skipped,3));
+    assert.match(screenText(restored),/2 of 2 active timelines/);
+    await f.click(control(restored,2));
+    const cleared = await f.click(f.state.modal!.toJSON().custom_id,actor,undefined,{include:[]});
+    assert.match(screenText(cleared),/Skip this export/);
+    await f.click(control(cleared));
+    assert.equal(f.publications[0][5],"skip");
+    assert.deepEqual(f.config.getConfig(C.CREA_PUBLISH),previous);
+    assert.deepEqual(f.kinds,["reviewSession"]);
+});
+
+test("multi-page timeline selection keeps earlier choices and refuses a changed session", async t => {
+    const f = publicationFixture(t,28);
+    const preview = await f.direct("republish this submission");
+    const row = (reply: Reply, index: number) => reply.components![1].toJSON().components[index].custom_id!;
+    await f.click(row(preview,1));
+    checkModal(f.state.modal);
+    const one = await f.click(f.state.modal!.toJSON().custom_id,actor,undefined,{include:["0"]});
+    assert.match(screenText(one),/4 of 28/);
+    const next = await f.click(row(one,2));
+    await f.click(row(next,1));
+    checkModal(f.state.modal);
+    const two = await f.click(f.state.modal!.toJSON().custom_id,actor,undefined,{include:["27"]});
+    assert.match(screenText(two),/2 of 28/);
+    f.live.version = "b".repeat(64);
+    const result = await f.click(control(two));
+    assert.match(result.content!, /session changed/);
+    assert.equal(f.state.published,0);
+    assert.equal(f.notifications.length,0);
+});
+
+test("a changed submission invalidates the publication even without a text revision", async t => {
+    const f = publicationFixture(t);
+    const preview = await f.direct("republish this submission");
+    f.config.setConfig(C.NAME,"Another sorter");
+    assert.match((await f.click(control(preview))).content!, /changed/);
+    assert.equal(f.state.published,0);
+    assert.deepEqual(f.kinds,["reviewSession"]);
+});
+
+for (const via of ["checklist","command"] as const) {
+    test("a private "+via+" confirmation includes all active timelines and respects editor overrides", async t=>{
+        const f = publicationFixture(t);
+        const {changeFacts} = await import("../announce/AnnouncementDraft.js");
+        const {basis} = await changeFacts(f.submission as never);
+        f.config.setConfig(C.ANNOUNCEMENT,{basis,title:"Ready to publish",body:"Reviewed changes.",source:"model",size:"major",at:123});
+        const preview = await f.privatePublish(via);
+        assert.match(screenText(preview),/2 of 2 active/);
+        assert.match(screenText(preview),via==="command"?/Custom summary/:/Ready to publish/);
+        assert.equal(f.publicMessages.length,0);
+        assert.equal(f.state.published,0);
+        await f.click(control(preview));
+        assert.equal(f.state.published,1);
+        assert.deepEqual(f.publications[0].slice(0,3),[via==="command",false,via==="command"]);
+        const review = f.publications[0][5] as {choice:{leaveOut:number[]},expected:string};
+        assert.equal(review.expected,f.live.version);
+        assert.deepEqual(review.choice.leaveOut,[]);
+        assert.equal(f.notifications.length,1);
+    });
+}
+test("a publication check rejects a removed editor role or cancelled preview", async t=>{
+    const f = publicationFixture(t);
+    const preview = await f.direct("republish this submission");
+    f.member.roles.cache.clear();
+    await f.click(control(preview));
+    assert.equal(f.state.published,0);
+    f.member.roles.cache.add("editors");
+    const second = await f.privatePublish("checklist");
+    await f.click(control(second,4));
+    await f.click(control(second));
+    assert.equal(f.state.published,0);
+    assert.equal(f.notifications.length,0);
+});
 
 test("a model can preview Crea history, page to one exact result, exclude and restore it without draft edits", async t => {
     const {findingId} = await import("../crea/CreaRecord.js");

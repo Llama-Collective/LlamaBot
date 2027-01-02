@@ -19,6 +19,9 @@ import { filterAttachmentsForViewer } from "../utils/AttachmentUtils.js";
 import { getDiscordServersFromReferences } from "../utils/ReferenceUtils.js";
 import { getAuthorIconURL, getAuthorName, reclassifyAuthors, splitIntoChunks, truncateStringWithEllipsis } from "../utils/Util.js";
 import { privateDirectory, removePrivateDirectory, safeJoinPath } from "../utils/SafePath.js";
+import { publishedTesting } from "../crea/PublishedTesting.js";
+import { testingEnabled } from "../crea/TestingCredits.js";
+import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 
 /** One message of an archive post: the thread's starter message is the first. */
 export type PostChunk = {
@@ -41,6 +44,7 @@ export async function buildPostChunks(
     entryPathPart: string,
     branchName: string,
     uploadMessage: Message | null,
+    entryFolder?: string,
 ): Promise<PostChunk[]> {
     const message = PostEmbed.createInitialMessage(guildHolder, entryData, entryPathPart);
     const messageChunks: PostChunk[] = splitIntoChunks(message, 2000).map((m) => {
@@ -88,6 +92,19 @@ export async function buildPostChunks(
                     embeds: []
                 })
             })
+        }
+    }
+    if (entryFolder && testingEnabled(guildHolder)) {
+        const submission = await guildHolder.getSubmissionsManager().getSubmission(entryData.id);
+        const record = submission?.getConfigManager().getConfig(SubmissionConfigs.CREA_RECORD) ?? null;
+        const section = await publishedTesting(guildHolder, entryData, entryFolder, entryPathPart, branchName, record);
+        if (section) {
+            const last = messageChunks.at(-1);
+            if (last && !last.showEmbed && last.content.length + 2 + section.reserve <= MAX_CONTENT) {
+                last.content += "\n\n" + section.text;
+            } else {
+                messageChunks.push({content: section.text, showEmbed: false, embeds: []});
+            }
         }
     }
     if (messageChunks.length) messageChunks[0].report = isFeatureOn(guildHolder, "archiveHealth");

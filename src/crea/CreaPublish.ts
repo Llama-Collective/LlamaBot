@@ -34,6 +34,9 @@ export interface CreaPublishChoice extends PublishPerson {
     readonly at: number;
 }
 
+/** Bound to one confirmed publication. Skipping never removes an earlier GitHub copy. */
+export type SessionDecision = { readonly choice: CreaPublishChoice; readonly expected: string } | "skip";
+
 export interface CreaTimeline {
     readonly branch: number;
     readonly owner: string | null;

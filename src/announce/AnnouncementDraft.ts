@@ -1,6 +1,7 @@
 import { sessionFileText } from "../crea/SessionAttachment.js";
+import { currentCounts, outcomeLine } from "../crea/FindingOverview.js";
+import { deduplicateAttachmentNames } from "../utils/attachments/FileNames.js";
 import { onFreshSubmission } from "../agent/PendingStore.js";
-import { CREA_VERSION } from "../agent/PreReviewRules.js";
 import { feedbackFor } from "../agent/FeedbackAccess.js";
 import { z } from "zod";
 import { runAgent } from "../agent/Agent.js";
@@ -20,7 +21,7 @@ import {
  * The update announcement drafted for the next publish (plan §11.8; decisions 32, 82–84; flag aiAnnouncements). The
  * agent sees the whole change within the archive: the section diffs, the files, the last edit since the last
  * publish, the feedback resolved and the Crea record. It writes for the archive's readers; the person publishing reads
- * it in the publish modal and may change it, so nothing AI-written is posted unseen. Numbers and the list of what
+ * it in the publish preview and may change it, so nothing AI-written is posted unseen. Numbers and the list of what
  * changed come from the data, and a draft that disagrees with the data is refused.
  */
 
@@ -35,7 +36,16 @@ const DRAFT_SCHEMA = z.object({
     sectionsMentioned: z.array(z.string()).describe("The ids of the sections this announcement says changed: exactly the ids listed under changed_sections."),
 });
 
-const INSTRUCTIONS = `Write a plain Minecraft archive announcement and commit message. Use supplied facts and numbers only. Avoid hype, AI references and unnecessary “you”. In sectionsMentioned list exactly the changed section IDs.`;
+const INSTRUCTIONS = `Write a plain Minecraft archive announcement and commit message. Lead with what changed for builders. Describe the actual tested result only when supplied, without extending it to untested behavior. Do not infer a rename from a filename change. Use supplied facts and numbers only. Avoid hype, AI references, links, mentions and unnecessary “you”. In sectionsMentioned list exactly the changed section IDs.`;
+
+function testingSummary(submission: Submission) {
+    const config = submission.getConfigManager();
+    const record = config.getConfig(SubmissionConfigs.CREA_RECORD);
+    if (!record?.people) return "(no Crea evidence available)";
+    const counts = currentCounts(record, config.getConfig(SubmissionConfigs.ATTACHMENTS));
+    const result = counts && outcomeLine(counts);
+    return `Crea testing. ${result || "No current verdict"}. Only current pass/fail checks determine the verdict.${counts ? ` Current checks: ${counts.pass} passed, ${counts.fail} failed.` : ""}`;
+}
 
 /** An author as compared between versions: their Discord id, or the name of one without an account. */
 function authorKey(author: Author): string {
@@ -50,7 +60,10 @@ export async function changeFacts(submission: Submission): Promise<{ facts: Chan
     const revisionRef = submission.getRevisionsManager().getCurrentRevision();
     const revision = revisionRef ? await submission.getRevisionsManager().getRevisionById(revisionRef.id) : null;
     const records = revision?.records ?? {};
-    const attachments = (config.getConfig(SubmissionConfigs.ATTACHMENTS) ?? []).map(file => ({ name: file.name, hash: file.hash }));
+    const selected = config.getConfig(SubmissionConfigs.ATTACHMENTS) ?? [];
+    // Compare filenames in the same form the publisher writes to the repository.
+    const attachments = (old ? deduplicateAttachmentNames(selected, old.code + "_") : selected)
+        .map(({ name, hash, id, description }) => ({ name, hash, id, description }));
     const images = (config.getConfig(SubmissionConfigs.IMAGES) ?? []).map(image => image.hash ?? image.name);
     const authors = (config.getConfig(SubmissionConfigs.AUTHORS) ?? []).map(authorKey).sort();
     const tags = (config.getConfig(SubmissionConfigs.TAGS) ?? []).map(tag => tag.name).sort();
@@ -58,7 +71,9 @@ export async function changeFacts(submission: Submission): Promise<{ facts: Chan
     const result = (facts: ChangeFacts) => ({
         old, facts, basis: factsBasis(facts, revisionRef?.id ?? null, {
             previous: old?.updatedAt, name: config.getConfig(SubmissionConfigs.NAME), authors, tags, images, attachments,
-            category: config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID),
+            category: config.getConfig(SubmissionConfigs.ARCHIVE_CHANNEL_ID), testing: testingSummary(submission),
+            cover: config.getConfig(SubmissionConfigs.IMAGES)?.map(({id, name, alt}) => [id, name, alt]),
+            resolved: feedbackFor(submission).filter(item => item.state === "resolved" && (item.resolvedAt ?? 0) > (old?.updatedAt ?? 0)),
         }),
     });
     if (!old) {
@@ -95,13 +110,12 @@ export async function draftAnnouncement(submission: Submission): Promise<Announc
     const config = submission.getConfigManager();
     const { facts, old, basis } = await changeFacts(submission);
     const code = old?.code ?? "";
-    const prefix = code ? `${code}: ` : "";
     const fallback: AnnouncementDraft = {
         basis,
-        title: fit(factualTitle(code || config.getConfig(SubmissionConfigs.NAME), facts), TITLE_MAX),
+        title: fit(withoutCode(factualTitle(code || config.getConfig(SubmissionConfigs.NAME), facts)), TITLE_MAX),
         body: filesChanged(facts) ? fit(`Files changed: ${[...facts.filesReplaced, ...facts.filesAdded].join(", ") || "removed files"}. Do I need to rebuild? Compare the new files with your build before rebuilding.`, BODY_MAX) : "",
         size: minimumSize(facts),
-        at: Date.now(),
+        at: Date.now(), source: "facts",
     };
     if (!anythingChanged(facts)) {
         return storeDraft(submission, { ...fallback, size: "trivial" });
@@ -127,10 +141,10 @@ export async function draftAnnouncement(submission: Submission): Promise<Announc
     const draft: AnnouncementDraft = answer
         ? {
             basis,
-            title: fit(`${prefix}${answer.title.replace(/^[A-Z]{1,6}[0-9]{1,5}:\s*/, "")}`, TITLE_MAX),
+            title: fit(withoutCode(answer.title), TITLE_MAX),
             body: fit(answer.body, BODY_MAX),
             size: sizes[Math.max(sizes.indexOf(answer.size), sizes.indexOf(minimumSize(facts)))],
-            at: Date.now(),
+            at: Date.now(), source: "model",
         }
         : fallback;
     return storeDraft(submission, draft);
@@ -151,6 +165,11 @@ async function storeDraft(submission: Submission, draft: AnnouncementDraft): Pro
     return saved ? draft : null;
 }
 
+/** The archive and git each add the final code once, including after a move. */
+function withoutCode(title: string) {
+    return title.trim().replace(/^[A-Z][A-Z_-]{0,12}\d{2,8}:\s*/, "").trim() || "Updated submission";
+}
+
 /** Everything the agent reads, as named blocks (each is untrusted data). */
 async function announcementMaterial(submission: Submission, facts: ChangeFacts, old: ArchiveEntryData | null): Promise<Record<string, string>> {
     const config = submission.getConfigManager();
@@ -166,8 +185,8 @@ async function announcementMaterial(submission: Submission, facts: ChangeFacts, 
         return `## ${section}\nbefore: ${before.slice(0, 3000)}\nafter: ${after.slice(0, 3000)}`;
     });
     const resolved = feedbackFor(submission).filter(item => item.state === "resolved" && (item.resolvedAt ?? 0) > since);
-    const crea = config.getConfig(SubmissionConfigs.CREA_RECORD);
-    const attachments = config.getConfig(SubmissionConfigs.ATTACHMENTS) ?? [];
+    const selected = config.getConfig(SubmissionConfigs.ATTACHMENTS) ?? [];
+    const attachments = old ? deduplicateAttachmentNames(selected, old.code + "_") : selected;
     return {
         entry: `name: ${config.getConfig(SubmissionConfigs.NAME)}\ncode: ${old?.code ?? "(new; not assigned yet)"}\nis_new: ${facts.isNew}`,
         changed_sections: facts.sections.join(", ") || "(none)",
@@ -179,6 +198,6 @@ async function announcementMaterial(submission: Submission, facts: ChangeFacts, 
         last_edit: current && current.timestamp > since && current.summary || "(none recorded)",
         feedback_resolved: resolved.map(item => `- ${item.text}${item.resolution?.note ? ` (${item.resolution.note})` : ""}`).join("\n") || "(none recorded)",
         authors: (config.getConfig(SubmissionConfigs.AUTHORS) ?? []).filter(author => !author.dontDisplay).map(author => (author as AllAuthorPropertiesAccessor).displayName ?? author.username).join(", "),
-        crea_testing: crea && crea.people > 0 ? `Crea activity (Java ${CREA_VERSION} vanilla): ${crea.people} participants, ${crea.conversations} conversations. This establishes no test outcome.` : "(no Crea evidence available)",
+        crea_testing: testingSummary(submission),
     };
 }

@@ -3,6 +3,7 @@ import type { Submission } from "./Submission.js";
 import { SubmissionConfigs } from "./SubmissionConfigs.js";
 import { SubmissionStatus } from "./SubmissionStatus.js";
 import { copyCreaSessionLater } from "../crea/CreaPublishing.js";
+import type { SessionDecision } from "../crea/CreaPublish.js";
 import { requestHealthScan } from "../health/ArchiveHealth.js";
 
 /** Publishing a submission to the archive and retracting it, one at a time. */
@@ -13,7 +14,8 @@ export class SubmissionPublishing {
 
     public get inProgress(): boolean { return this.publishLock; }
 
-    public async publish(silent: boolean = false, force: boolean = false, reprocessImages: boolean = false, details?: PublishCommitMessage, statusCallback?: (status: string) => Promise<void>) {
+    public async publish(silent: boolean = false, force: boolean = false, reprocessImages: boolean = false, details?: PublishCommitMessage,
+        statusCallback?: (status: string) => Promise<void>, session?: SessionDecision) {
         if (this.publishLock) {
             throw new Error('Publish is already in progress');
         }
@@ -40,6 +42,7 @@ export class SubmissionPublishing {
             // published entry whose submission does not say it is accepted.
             guildHolder.getRepositoryManager().updateSubmissionFromEntryData(submission, newEntryData);
             submission.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.ACCEPTED);
+            if (session && session !== "skip") submission.getConfigManager().setConfig(SubmissionConfigs.CREA_PUBLISH, session.choice);
             if (submission.areEndorsersRequired()) {
                 submission.setLock(true, 'Auto-locked after publish to prevent republishing. Please contact an editor/endorser to unlock it if needed.');
             }
@@ -50,9 +53,10 @@ export class SubmissionPublishing {
                 await guildHolder.logUpdate(oldEntryData, newEntryData, details, cover)
                     .catch(() => console.warn(`Published ${submission.getId()} but could not post the archive notice.`));
             }
-            await submission.statusUpdated();
             // The tested Crea session follows in its own commit, never holding up the publish (M5.4).
-            copyCreaSessionLater(guildHolder, submission);
+            const exporting = session !== "skip" ? copyCreaSessionLater(guildHolder, submission, undefined, session?.expected) : undefined;
+            await submission.statusUpdated();
+            return { exporting };
         } finally {
             this.publishLock = false;
         }

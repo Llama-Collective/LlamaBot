@@ -47,11 +47,21 @@ for `.zip`, including `.crea.zip`.
 ## Testing records
 
 A shared test is optional. It can exist with or without an uploaded session.
+The editor’s publish preview selects all active timelines by default. Editors
+can narrow that selection, skip the export, or use `/crea publish` separately.
+Skipping leaves any existing GitHub copy in place. The export is bound to the
+session version the editor confirmed. Folded timelines are omitted except for
+history required by a selected timeline.
 Publishing the post can finish before the test export. An approved export
 writes only the two files under `crea/`. It leaves `data.json`, `persistent.idx`
 and every submitted download alone. Updating the downloads leaves `crea/` alone.
 Read both export files at the same commit. An absent export says nothing about
 whether anyone tested the design or what the result was.
+
+Discord’s **Testing** section links the live testing record and shows the
+verdict for the published files. It adds links to open and download the
+GitHub copy when available. This section is generated separately from the
+entry’s description and does not put the unlisted record link in Git.
 
 The separate export index records the timelines, participants, publication
 decisions, public activity, conversation metadata and spending. It excludes the

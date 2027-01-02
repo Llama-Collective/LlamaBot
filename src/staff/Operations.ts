@@ -198,6 +198,7 @@ export async function changeTarget(target: Target, task: Task, interaction: Butt
             return action === "quiet" ? "This thread is now quiet." : "This thread now follows the server’s notification settings.";
         case "endorse": case "unendorse": return (await setEndorsement(submission, member, action === "endorse")).text;
         case "publish":
+            if (isFeatureOn(holder, "aiAnnouncements")) throw new RequestError("Open Publish again to check the announcement.");
             await publishFromInteraction(submission, interaction, { staffRequest: true, silent: task.silent, details: { message: task.text } });
             return null;
         case "freeze": case "unfreeze": case "pool": {

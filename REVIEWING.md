@@ -215,6 +215,12 @@ retractions in red. Each announcement uses a thumbnail of the published cover
 when available. On retraction the thumbnail stays in that notice even after the
 post leaves the archive. Republishing starts a new announcement.
 
+When AI announcements are enabled, **Publish**, `/editorpowers publish` and
+asking LlamaBot to republish all let you review the summary first. **Edit summary**
+changes the title, details and destination. Choose **Git history only** to skip
+the archive update. The submission thread still gets a receipt. If the bot
+can’t generate a summary, check its list of changes and add any missing details.
+
 **Moving a conversation** is the exception. Mark both ends, then run `/moveconvo`
 to another open text channel or public thread with matching readers. You and the bot
 need Manage Messages in both places. LlamaBot also needs Manage Webhooks at the
@@ -317,10 +323,20 @@ You can reply to a result notice with an explicit mention to identify that
 result. Live cleanup leaves the existing archive copy untouched. Later exports
 omit folded timelines unless a retained branch depends on them.
 
-The uploaded ZIP and the shared test stay independent. Adding or replacing a ZIP
-changes the draft’s downloads. An editor can review which test timelines to
-include using `/crea publish`. Only the confirmed export goes in the archive’s
-separate `crea/` directory. See [the archive layout](ARCHIVE_FORMAT.md).
+When session publishing is enabled, editors and admins see all active timelines
+selected in the publication preview. **Adjust timelines** lets you choose which
+ones to include. Your choices carry across pages. The public copy includes a
+participant and activity index. Retained timelines can include earlier history
+they depend on. **Skip session** leaves any existing GitHub copy in place.
+**Publish** confirms the post, summary and selected timelines together. If the
+session changed, reopen the preview to check the latest version.
+
+The Discord post ends with **Testing** when there are test results or saved
+timelines. It links the testing record and shows the current verdict. Once
+the export reaches GitHub you can also open or download the session there.
+Use `/crea publish` to publish or update the copy independently of the design.
+The export leaves the live session and manually uploaded ZIPs alone. See
+[the archive layout](ARCHIVE_FORMAT.md).
 
 ## Preview images
 

@@ -24,9 +24,11 @@ export class PublishAddSummaryModal implements Modal<string | void> {
      */
     getBuilder(draft?: AnnouncementDraft, editId?: string): ModalBuilder {
 
-        const modal = new ModalBuilder()
-            .setCustomId(this.customId.write(draft?.basis ?? (editId ? `edit-${editId}` : undefined)))
-            .setTitle('Changelog Summary');
+        return this.summaryForm(this.customId.write(draft?.basis ?? (editId ? `edit-${editId}` : undefined)), draft);
+    }
+
+    summaryForm(id: string, draft?: Pick<AnnouncementDraft, "title" | "body" | "size">): ModalBuilder {
+        const modal = new ModalBuilder().setCustomId(id).setTitle('Changelog Summary');
 
         const titleInput = new TextInputBuilder()
             .setCustomId('titleInput')
@@ -37,7 +39,7 @@ export class PublishAddSummaryModal implements Modal<string | void> {
         if (draft?.title) titleInput.setValue(editableText(draft.title,"The summary",200));
 
         const titleLabel = new LabelBuilder()
-            .setLabel('Commit Message:')
+            .setLabel('Summary title')
             .setTextInputComponent(titleInput);
 
         const descriptionInput = new TextInputBuilder()
@@ -49,7 +51,7 @@ export class PublishAddSummaryModal implements Modal<string | void> {
         if (draft?.body) descriptionInput.setValue(editableText(draft.body,"The changelog",1000));
 
         const descriptionLabel = new LabelBuilder()
-            .setLabel('Detailed Changelog (optional):')
+            .setLabel('What changed (optional)')
             .setTextInputComponent(descriptionInput);
 
         modal.addLabelComponents(
@@ -65,7 +67,7 @@ export class PublishAddSummaryModal implements Modal<string | void> {
                 .setMaxValues(1)
                 .addOptions(
                     new StringSelectMenuOptionBuilder().setLabel('Announce in the updates channel').setValue('announce').setDefault(!trivial),
-                    new StringSelectMenuOptionBuilder().setLabel('Git history only (a trivial change)').setValue('git').setDefault(trivial),
+                    new StringSelectMenuOptionBuilder().setLabel('Git history only').setValue('git').setDefault(trivial),
                 );
             modal.addLabelComponents(new LabelBuilder().setLabel('Where it goes').setStringSelectMenuComponent(where));
         }
