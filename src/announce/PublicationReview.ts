@@ -20,7 +20,7 @@ import type { PublishCommitMessage } from "../submissions/Publish.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
 import { button, buttons, card, clip, silent } from "../ui/Design.js";
-import { draftAnnouncement, freshDraft } from "./AnnouncementDraft.js";
+import { BODY_MAX, draftAnnouncement, freshDraft, TITLE_MAX } from "./AnnouncementDraft.js";
 import { confirmSession, prepareSession, type PublishSession, type TimelineSelection } from "./PublishSession.js";
 
 type Component = ButtonInteraction | ModalSubmitInteraction;
@@ -141,7 +141,7 @@ async function preparePreview(sub: Submission, source: ToolInteraction | Message
     await options.authorize?.();
     const title = options.details?.message?.trim() || draft?.title || "";
     const body = options.details?.detailedDescription?.trim() || draft?.body || "";
-    if (title.length > 200 || body.length > 1000) throw new RequestError("Use up to 200 characters for the title and 1,000 for the summary.");
+    if (title.length > TITLE_MAX || body.length > BODY_MAX) throw new RequestError("Use up to 200 characters for the title and 1,000 for the summary.");
     const review: Review = {
         ...options, actor: actor.id, target: sub.getId(), expected, channel: source.channelId, panel: "", shared,
         expires: Date.now() + 10 * 60_000, draftBasis: draft?.basis, heading: sub.getConfigManager().getConfig(C.NAME),
@@ -271,7 +271,7 @@ export class PublicationModal implements Modal<string> {
                 review.title = interaction.fields.getTextInputValue("titleInput").trim();
                 review.body = interaction.fields.getTextInputValue("detailInput").trim();
                 const where = interaction.fields.getStringSelectValues("whereInput")[0];
-                if (!["announce","git"].includes(where) || review.title.length > 200 || review.body.length > 1000)
+                if (!["announce","git"].includes(where) || review.title.length > TITLE_MAX || review.body.length > BODY_MAX)
                     throw new RequestError(expired);
                 review.silent = where === "git";
                 review.fallback = false;

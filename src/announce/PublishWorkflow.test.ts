@@ -162,3 +162,22 @@ test("a test arriving after the standalone summary form opened requires a fresh 
     assert.deepEqual(f.posted,[]);
     assert.match(f.events.at(-1)?.content ?? "",/review the saved Crea session/);
 });
+
+test("publication form limits apply only to servers that use publication review",async ()=>{
+    const {EditorPowersCommand} = await import("../commands/EditorPowersCommand.js");
+    const holder = fakeGuild();
+    const limits = () => {
+        const command = new EditorPowersCommand().getBuilder(holder).toJSON();
+        const publish = command.options?.find(option=>option.name==="publish");
+        assert.ok(publish && "options" in publish && publish.options);
+        return publish.options.slice(0,2).map(option=>"max_length" in option ? option.max_length : undefined);
+    };
+    assert.deepEqual(limits(),[undefined,undefined]);
+    holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES,["testWithCrea"]);
+    assert.deepEqual(limits(),[undefined,undefined]);
+    holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES,["testWithCrea","publishToCrea"]);
+    assert.deepEqual(limits(),[200,1000]);
+    holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES,[]);
+    holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES,["aiAnnouncements"]);
+    assert.deepEqual(limits(),[200,1000]);
+});

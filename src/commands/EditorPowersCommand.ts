@@ -9,6 +9,7 @@ import { retagEverythingTask } from "../archive/Tasks.js";
 import type { PublishCommitMessage } from "../submissions/Publish.js";
 import { publishFromInteraction } from "../interaction/PublishSubmission.js";
 import { reviewPublication } from "../announce/PublicationReview.js";
+import { BODY_MAX, TITLE_MAX } from "../announce/AnnouncementDraft.js";
 import { hasTesting } from "../announce/PublishSession.js";
 import { isFeatureOn } from "../features/Features.js";
 import { clearEndorsements, setReviewHold, isPublished, lockSubmission, rejectSubmission, retractSubmission, unlockSubmission } from "../submissions/SubmissionModeration.js";
@@ -37,7 +38,9 @@ export class EditorPowersCommand implements Command {
         return "editorpowers";
     }
 
-    getBuilder(_guildHolder: GuildHolder): SlashCommandBuilder {
+    getBuilder(guildHolder: GuildHolder): SlashCommandBuilder {
+        const review = isFeatureOn(guildHolder, "aiAnnouncements") ||
+            (isFeatureOn(guildHolder, "testWithCrea") && isFeatureOn(guildHolder, "publishToCrea"));
         const data = new SlashCommandBuilder()
         data.setName(this.getID())
             .setDescription('Special powers for editors')
@@ -101,16 +104,14 @@ export class EditorPowersCommand implements Command {
                 subcommand
                     .setName('publish')
                     .setDescription('Publish a submission directly')
-                    .addStringOption(option =>
-                        option.setName('message')
-                            .setMaxLength(200)
-                            .setDescription('One line summary of changes made')
-                    )
-                    .addStringOption(option =>
-                        option.setName('details')
-                            .setMaxLength(1000)
-                            .setDescription('Optional detailed description of changes made')
-                    )
+                    .addStringOption(option => {
+                        option.setName('message').setDescription('One line summary of changes made');
+                        return review ? option.setMaxLength(TITLE_MAX) : option;
+                    })
+                    .addStringOption(option => {
+                        option.setName('details').setDescription('Optional detailed description of changes made');
+                        return review ? option.setMaxLength(BODY_MAX) : option;
+                    })
                     .addBooleanOption(option =>
                         option.setName('images')
                             .setDescription('Reprocess images during publishing')

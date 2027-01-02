@@ -1,4 +1,5 @@
 import { editableText } from "../../ui/DiscordLimits.js";
+import { BODY_MAX, TITLE_MAX } from "../../announce/AnnouncementDraft.js";
 import { publishFromInteraction } from "../../interaction/PublishSubmission.js";
 import { LabelBuilder, ModalBuilder, ModalSubmitInteraction, StringSelectMenuBuilder, StringSelectMenuOptionBuilder, TextInputBuilder, TextInputStyle } from "discord.js";
 import type { AnnouncementDraft } from "../../submissions/SubmissionState.js";
@@ -33,10 +34,10 @@ export class PublishAddSummaryModal implements Modal<string | void> {
         const titleInput = new TextInputBuilder()
             .setCustomId('titleInput')
             .setPlaceholder('One-line summary of changes made')
-            .setMaxLength(200)
+            .setMaxLength(TITLE_MAX)
             .setStyle(TextInputStyle.Short)
             .setRequired(false);
-        if (draft?.title) titleInput.setValue(editableText(draft.title,"The summary",200));
+        if (draft?.title) titleInput.setValue(editableText(draft.title,"The summary",TITLE_MAX));
 
         const titleLabel = new LabelBuilder()
             .setLabel('Summary title')
@@ -45,10 +46,10 @@ export class PublishAddSummaryModal implements Modal<string | void> {
         const descriptionInput = new TextInputBuilder()
             .setCustomId('detailInput')
             .setPlaceholder('Optional detailed description of changes made')
-            .setMaxLength(1000)
+            .setMaxLength(BODY_MAX)
             .setStyle(TextInputStyle.Paragraph)
             .setRequired(false);
-        if (draft?.body) descriptionInput.setValue(editableText(draft.body,"The changelog",1000));
+        if (draft?.body) descriptionInput.setValue(editableText(draft.body,"The changelog",BODY_MAX));
 
         const descriptionLabel = new LabelBuilder()
             .setLabel('What changed (optional)')
