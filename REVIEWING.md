@@ -290,7 +290,8 @@ reports a test, **View evidence** opens the supporting result and reply. Check
 what it tried, what happened and the next check. An earlier draft may have used
 different files. Opening a session alone tells reviewers nothing about a pass.
 
-The checklist follows saved tests after publication too. New results appear in
+The checklist follows saved tests after publication too. After a retraction,
+use **More → Optional testing** to verify a fix before republishing. New results appear in
 the submission thread unless notices are quiet or the thread is locked. An
 outstanding failure means **Failed**. With no current failure, a pass means
 **Passed**. Mixed or unrated findings alone mean **Inconclusive**. A pass or

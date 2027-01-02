@@ -58,7 +58,7 @@ export class TestWithCreaButton implements Button {
     /** The public shortcut is for reopening a test or starting with a selected simulation input.
      * The private tools also let eligible people start from an empty session. */
     static onChecklist(status: SubmissionStatus, draft: boolean, record: boolean, files: readonly Attachment[] | null): boolean {
-        return draft && isTestingStatus(status) &&
+        return draft && status !== SubmissionStatus.RETRACTED && isTestingStatus(status) &&
             (record || !!files?.some(file => (file.canDownload || file.path) && (
                 isAttachmentLitematic(file) || isAttachmentSchematic(file) || /\.(?:json|crea\.zip)$/i.test(file.name) ||
                 file.creaSessions?.length || file.wdl || file.wdls?.length

@@ -620,11 +620,16 @@ test("a published checklist resumes at the saved mixed and passing results and a
     assert.deepEqual(sent, ["Crea finding · Fail", "Crea finding · Pass"]);
     assert.equal(cfg.getConfig(C.CREA_FINDINGS_SEEN)?.length, 5);
     assert.equal(cfg.getConfig(C.STATUS), SubmissionStatus.ACCEPTED);
-    for (const status of [SubmissionStatus.REJECTED, SubmissionStatus.RETRACTED]) {
-        cfg.setConfig(C.STATUS, status);
-        await refreshCreaRecord(holder, room, true);
-        assert.equal(cfg.getConfig(C.CREA_RECORD)?.lastActivity, 500);
-    }
+    cfg.setConfig(C.STATUS, SubmissionStatus.RETRACTED);
+    recent.unshift({...check, at: 600, outcome: "pass"});
+    await tick();
+    assert.equal(cfg.getConfig(C.CREA_RECORD)?.lastActivity, 600);
+    assert.equal(sent.length, 3, "authors can still fix and retest a retracted post");
+    cfg.setConfig(C.STATUS, SubmissionStatus.REJECTED);
+    recent.unshift({...check, at: 700, outcome: "fail"});
+    await refreshCreaRecord(holder, room, true);
+    assert.equal(cfg.getConfig(C.CREA_RECORD)?.lastActivity, 600);
+    assert.equal(sent.length, 3);
 });
 
 test("an unavailable record cannot stall a change batch, and retries skip closed submissions", async t => {
@@ -636,7 +641,7 @@ test("an unavailable record cannot stall a change batch, and retries skip closed
     t.mock.method(Date, "now", () => now);
     const reads: string[] = [], polls: string[] = [];
     const closed = new ConfigManager("closed-never-written.json");
-    closed.setConfig(C.STATUS, SubmissionStatus.RETRACTED);
+    closed.setConfig(C.STATUS, SubmissionStatus.REJECTED);
     Object.assign(submission, { run: withoutPanelRedraw(), save: async () => {} });
     Object.assign(holder, { getSubmissionsManager: () => ({ getSubmission: async (id: string) => {
         if (id === other && recovered) return { getConfigManager: () => closed };
