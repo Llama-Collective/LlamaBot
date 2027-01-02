@@ -6,7 +6,7 @@ import { withSubmission } from "../interaction/SubmissionGuard.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import { isStaff, markBoardDirty } from "../review/BoardMessage.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
-import { isOpenStatus } from "../submissions/SubmissionRules.js";
+import { isTestingStatus } from "../submissions/SubmissionRules.js";
 import { button } from "../ui/Design.js";
 import { activeFailure, feedbackEnabled, findingId, readFindingRecord, recordLink, type CreaFinding } from "./CreaRecord.js";
 import { feedbackControl } from "./FindingOverview.js";
@@ -37,7 +37,7 @@ export class FindingFeedbackButton implements Button<string> {
         const ownsMessage = () => message.channelId === submission.getId() && interaction.channelId === submission.getId() &&
             !message.webhookId && message.author.id === interaction.client.user.id &&
             /^[a-f0-9]{24}$/.test(id) && cfg.getConfig(C.CREA_FINDING_NOTICES)[id]?.message === message.id &&
-            isOpenStatus(cfg.getConfig(C.STATUS));
+            isTestingStatus(cfg.getConfig(C.STATUS));
         if (!record || !ownsMessage()) {
             await answerEphemeral(interaction, STALE);
             return;

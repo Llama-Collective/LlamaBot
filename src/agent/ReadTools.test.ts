@@ -1,5 +1,6 @@
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
+import {generateKeyPairSync} from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -157,6 +158,18 @@ test("Crea tools expose published facts and active feedback without pruned timel
     assert.match(text, /Visible/);
     assert.match(text, /Check overflow/);
     assert.doesNotMatch(text, /Hidden|Pruned|access-link/);
+    const {privateKey} = generateKeyPairSync("ed25519");
+    Object.assign(f.holder, {getBot: () => ({getCreaGrantKey: () => privateKey})});
+    f.holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea"]);
+    const fresh = {at: 12, tried: "One million boxes", observed: "No items lost", outcome: "pass",
+        conversation: "never-send-this-id", tester: "Alex", revision};
+    t.mock.method(globalThis, "fetch", async () => Response.json({recordId: "A".repeat(22), summary: {
+        people: 1, conversations: 1, lastActivity: 12, latest: fresh, featured: fresh,
+        counts: {pass: 1, mixed: 1, fail: 0, invalid: 0, superseded: 1, changed: 0, untested: 0, unknown: 0, unrated: 0},
+    }}));
+    const both = await getTestingRecord(f.holder, id);
+    assert.match(both, /Shared Crea test[\s\S]*Passed[\s\S]*No items lost[\s\S]*Published Crea copy/);
+    assert.doesNotMatch(both, /Hidden|Pruned|access-link|A{22}|never-send-this-id/);
     await fs.writeFile(path.join(folder, "comments.json"), JSON.stringify([{ id: "c1", content: "Review comment" }]));
     const post = await getPost(f.holder, "IS012");
     assert.match(post, /Public/);

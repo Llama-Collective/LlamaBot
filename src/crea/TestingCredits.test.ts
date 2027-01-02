@@ -85,7 +85,7 @@ test("credit labels distinguish an empty pool, a freeze and an unavailable balan
     assert.deepEqual(creditsOf({ ...shared, state: "closed" }), { state: "closed" });
 });
 
-test("restart restores only existing open test records and caches credits without redrawing the panel", async t => {
+test("restart restores active and published test panels without re-queueing published reviews", async t => {
     const { holder, cfg, submission } = fixture();
     const folder = await fs.mkdtemp(path.join(process.cwd(), ".test-panels-"));
     t.after(() => fs.rm(folder, { recursive: true, force: true }));
@@ -127,11 +127,14 @@ test("restart restores only existing open test records and caches credits withou
     await restoreTestingPanels(holder);
     assert.deepEqual(requests, []);
     holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea"]);
+    const { openSubmissions } = await import("../review/OpenSubmissions.js");
+    assert.deepEqual((await openSubmissions(holder)).map(s => s.id), [room, ids[2], ids[3]]);
+    assert.deepEqual((await openSubmissions(holder, {testing: "watch"})).map(s => s.id), [room, author, ids[3]]);
     await restoreTestingPanels(holder);
     await refreshTestingCredits(submission);
     await import("../submissions/sections/LastLooked.js");
     await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(requests, ["record/" + room, "balance/" + room]);
+    assert.deepEqual(requests, ["record/" + room, "balance/" + room, "record/" + author]);
     assert.equal(draws, 0);
     assert.equal(cachedTestingCredits(submission)?.state, "open");
 });
@@ -471,6 +474,7 @@ test("feedback requires the exact announced failure and a current editor, and du
     await press();
     assert.deepEqual(cfg.getConfig(C.FEEDBACK), []);
     active = true;
+    cfg.setConfig(C.STATUS, SubmissionStatus.ACCEPTED);
     await press();
     await press();
     const feedback = cfg.getConfig(C.FEEDBACK);
@@ -548,6 +552,61 @@ test("a burst of forced reads shares the snapshot requested after the active loo
     assert.equal(reads, 2);
 });
 
+test("a published checklist resumes at the saved mixed and passing results and announces each new result once", async t => {
+    const { watchCreaRecordsIfDue } = await import("./CreaRecord.js");
+    await import("../review/OpenSubmissions.js");
+    await import("../review/BoardMessage.js");
+    await import("../submissions/sections/LastLooked.js");
+    const { holder, submission, cfg } = fixture();
+    const recordId = "A".repeat(22), cursor = "A".repeat(16);
+    const initial = { people: 1, conversations: 1, lastActivity: 300 };
+    cfg.setConfig(C.STATUS, SubmissionStatus.ACCEPTED);
+    cfg.setConfig(C.STATUS_MESSAGE_ID, "150000000000000009");
+    cfg.setConfig(C.CREA_RECORD, {id: recordId, ...initial});
+    const check = {conversation: "test", tester: "Alex", revision: null, tried: "Deposit items", observed: "Counted output"};
+    const mixed = (at: number) => ({...check, at, outcome: "mixed", supersededBy: {conversation: "test", at: at + 100}});
+    const recent = [{...check, at: 300, outcome: "pass"}, mixed(200), mixed(100)];
+    const sent: string[] = [];
+    const thread = {id: room, archived: false, locked: false, isSendable: () => true,
+        send: async (options: {embeds: APIEmbed[]}) => {
+            sent.push(options.embeds[0].title!);
+            return {id: "15000000000000001" + sent.length};
+        }};
+    Object.assign(submission, {run: withoutPanelRedraw(), save: async () => {}, getSubmissionChannel: async () => thread});
+    Object.assign(holder, {getGuildFolder: () => ".", getSubmissionsManager: () => ({
+        getSubmission: async () => submission, cachedSubmission: () => submission, getSubmissionsList: async () => [room],
+    })});
+    let polls = 0, reads = 0;
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const data = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
+        if (data.kind === "recordChanges") return Response.json({cursor: cursor + ":" + ++polls, reset: polls === 1, submissions: [room]});
+        if (data.kind === "balance") return Response.json(shared);
+        reads++;
+        return Response.json({recordId, summary: {...initial, lastActivity: recent[0].at, latest: recent[0], recent}});
+    });
+    const tick = async () => {
+        watchCreaRecordsIfDue(holder);
+        await new Promise(resolve => setImmediate(resolve));
+    };
+    await tick();
+    assert.equal(cfg.getConfig(C.CREA_FINDINGS_SEEN)?.length, 3);
+    assert.deepEqual(sent, []);
+    for (const outcome of ["fail", "pass"]) {
+        recent.unshift({...check, at: recent[0].at + 100, outcome});
+        await tick();
+        await tick();
+    }
+    assert.equal(reads, 5, "events bypass the 15s read cache and resume polling on the next tick");
+    assert.deepEqual(sent, ["Crea finding · Fail", "Crea finding · Pass"]);
+    assert.equal(cfg.getConfig(C.CREA_FINDINGS_SEEN)?.length, 5);
+    assert.equal(cfg.getConfig(C.STATUS), SubmissionStatus.ACCEPTED);
+    for (const status of [SubmissionStatus.REJECTED, SubmissionStatus.RETRACTED]) {
+        cfg.setConfig(C.STATUS, status);
+        await refreshCreaRecord(holder, room, true);
+        assert.equal(cfg.getConfig(C.CREA_RECORD)?.lastActivity, 500);
+    }
+});
+
 test("an unavailable record cannot stall a change batch, and retries skip closed submissions", async t => {
     const { watchCreaRecordsIfDue } = await import("./CreaRecord.js");
     await import("../review/OpenSubmissions.js");
@@ -557,7 +616,7 @@ test("an unavailable record cannot stall a change batch, and retries skip closed
     t.mock.method(Date, "now", () => now);
     const reads: string[] = [], polls: string[] = [];
     const closed = new ConfigManager("closed-never-written.json");
-    closed.setConfig(C.STATUS, SubmissionStatus.ACCEPTED);
+    closed.setConfig(C.STATUS, SubmissionStatus.RETRACTED);
     Object.assign(submission, { run: withoutPanelRedraw(), save: async () => {} });
     Object.assign(holder, { getSubmissionsManager: () => ({ getSubmission: async (id: string) => {
         if (id === other && recovered) return { getConfigManager: () => closed };

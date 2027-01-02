@@ -12,6 +12,7 @@ import { GRANT_LIFETIME_S, signGrant } from "../../crea/CreaGrant.js";
 import { cachedTestingCredits, creditLine, refreshTestingCredits, testingEnabled } from "../../crea/TestingCredits.js";
 import { creaRole, grantLink, sendThreadSnapshot } from "../../crea/CreaClient.js";
 import { refreshCreaRecordLater } from "../../crea/CreaRecord.js";
+import { isTestingStatus } from "../../submissions/SubmissionRules.js";
 import { withSubmission } from "../../interaction/SubmissionGuard.js";
 import { CustomIds } from "../CustomIds.js";
 
@@ -57,7 +58,7 @@ export class TestWithCreaButton implements Button {
     /** The public shortcut is for reopening a test or starting with a selected simulation input.
      * The private tools also let eligible people start from an empty session. */
     static onChecklist(status: SubmissionStatus, draft: boolean, record: boolean, files: readonly Attachment[] | null): boolean {
-        return draft && status !== SubmissionStatus.REJECTED && status !== SubmissionStatus.RETRACTED &&
+        return draft && isTestingStatus(status) &&
             (record || !!files?.some(file => (file.canDownload || file.path) && (
                 isAttachmentLitematic(file) || isAttachmentSchematic(file) || /\.(?:json|crea\.zip)$/i.test(file.name) ||
                 file.creaSessions?.length || file.wdl || file.wdls?.length
@@ -77,8 +78,8 @@ export class TestWithCreaButton implements Button {
             await replyEphemeral(interaction, "Only the submission's authors, endorsers and the archive's staff can test it with the shared budget.");
             return;
         }
-        if (submission.getConfigManager().getConfig(SubmissionConfigs.STATUS) === SubmissionStatus.REJECTED) {
-            await replyEphemeral(interaction, "This submission was rejected, so it takes no new testing.");
+        if (!isTestingStatus(submission.getConfigManager().getConfig(SubmissionConfigs.STATUS))) {
+            await replyEphemeral(interaction, "This submission is closed to testing.");
             return;
         }
         const revision = submission.getRevisionsManager().getCurrentRevision();

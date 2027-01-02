@@ -2,7 +2,7 @@ import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import type { Submission } from "../submissions/Submission.js";
 import { SubmissionConfigs as C } from "../submissions/SubmissionConfigs.js";
-import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
+import { isTestingStatus } from "../submissions/SubmissionRules.js";
 import { sendToCrea } from "./CreaClient.js";
 import { enabledCreaFeatures } from "./CreaFeatures.js";
 import { signMessage } from "./CreaGrant.js";
@@ -57,7 +57,7 @@ export function cachedTestingCredits(submission: Submission): TestingCredits | n
  * A staff adjustment supersedes any lookup started before Crea applied the change. */
 export function refreshTestingCredits(submission: Submission, force = false): Promise<TestingCredits | null | undefined> {
     const holder = submission.getGuildHolder();
-    if (!testingEnabled(holder) || submission.getConfigManager().getConfig(C.STATUS) === SubmissionStatus.REJECTED
+    if (!testingEnabled(holder) || !isTestingStatus(submission.getConfigManager().getConfig(C.STATUS))
         || !submission.getRevisionsManager().getCurrentRevision()) return Promise.resolve(undefined);
     const archive = holder.getGuildId(), id = submission.getId(), key = holder.getBot().getCreaGrantKey();
     if (key?.asymmetricKeyType !== "ed25519" || !snowflake.test(archive) || !snowflake.test(id)) return Promise.resolve(undefined);

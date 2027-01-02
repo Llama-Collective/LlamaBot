@@ -37,11 +37,12 @@ export function currentCounts(record: { counts?: FindingCounts; files?: readonly
 }
 
 export function outcomeLine(c: FindingCounts): string {
-    const current = [c.fail && c.fail + " failed", c.mixed && c.mixed + " mixed", c.pass && c.pass + " passed",
-        c.unrated && c.unrated + " unrated"].filter(Boolean);
-    if (c.changed) current.push(c.changed + " outdated");
-    if (!current.length && (c.superseded || c.invalid)) return "No current findings";
-    return current.join(" · ");
+    const total = c.pass + c.fail;
+    const verdict = c.fail ? (total === 1 ? "Failed" : `Failed · ${c.fail} of ${total} checks failed`)
+        : c.pass ? (total === 1 ? "Passed" : `Passed · ${total} checks`)
+        : c.mixed || c.unrated ? "Inconclusive"
+        : c.changed || c.superseded || c.invalid ? "No current findings" : "";
+    return [verdict, c.changed && c.changed + " outdated"].filter(Boolean).join(" · ");
 }
 
 export function coverageLine(c: FindingCounts): string {

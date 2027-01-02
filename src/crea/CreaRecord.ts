@@ -5,7 +5,7 @@ import { feedbackControl, findingCounts, recordLink, sessionLink, type FindingCo
 import { Notifier } from "../notify/Notifier.js";
 import { routeNotice } from "../notify/NoticePolicy.js";
 import { isThreadQuiet } from "../notify/ThreadQuiet.js";
-import { isOpenStatus } from "../submissions/SubmissionRules.js";
+import { isTestingStatus } from "../submissions/SubmissionRules.js";
 import { button, buttons, canIllustrate, card, illustrate, type Tone } from "../ui/Design.js";
 import type { Icon } from "../ui/Icons.js";
 import { editExactMessage } from "../ui/Outbound.js";
@@ -134,10 +134,21 @@ export function recordStateOf(answer: unknown): Snapshot | null {
     const feature = people && conversations && finding((summary as Record<string, unknown>).featured);
     const counts = findingCounts((summary as Record<string, unknown>).counts);
     const files = testedFiles((summary as Record<string, unknown>).files);
+    const window = people && conversations && Array.isArray(recent)
+        ? recent.slice(0, 32).map(finding).filter((value): value is CreaFinding => !!value) : undefined;
+    // Earlier services put a mixed result ahead of a pass. Never attach its
+    // evidence to a different verdict, even when the decisive check is older.
+    const decisive = counts?.fail ? "fail" : counts?.pass ? "pass" : undefined;
+    const featured = [feature, ...(decisive ? [check, ...window ?? []] : [])].find((row): row is CreaFinding =>
+        !!row && !row.supersededBy && row.outcome !== "invalid" && !row.files?.some(f => f.changed) &&
+        (!decisive || row.outcome === decisive));
     return { id: recordId, people, conversations, lastActivity, ...(counts && {counts}),
-        ...(feature && !feature.supersededBy && feature.outcome !== "invalid" && !feature.files?.some(f => f.changed) && {featured: feature}), ...(files && { files }), ...(count(timelines) ? { timelines } : {}),
-        ...(check && !check.supersededBy ? { latest: check } : {}), ...(people && conversations && Array.isArray(recent)
-            ? { recent: recent.slice(0, 32).map(finding).filter((value): value is CreaFinding => !!value) } : {}) };
+        ...(featured && {featured}), ...(files && { files }), ...(count(timelines) ? { timelines } : {}),
+        ...(check && !check.supersededBy ? { latest: check } : {}), ...(window && { recent: window }) };
+}
+
+export function primaryFinding(snapshot: Snapshot): CreaFinding | undefined {
+    return snapshot.featured ?? (snapshot.counts?.fail || snapshot.counts?.pass ? undefined : snapshot.latest);
 }
 
 export function sameRecordState(a: Snapshot | null, b: Snapshot | null): boolean {
@@ -158,7 +169,7 @@ const caches = new WeakMap<GuildHolder, Map<string, Entry>>();
 
 export function cachedFinding(submission: Submission, record: CreaRecordState): CreaFinding | undefined {
     const snapshot = caches.get(submission.getGuildHolder())?.get(submission.getId())?.value;
-    return snapshot?.id === record.id ? (snapshot.featured ?? snapshot.latest) : undefined;
+    return snapshot?.id === record.id ? primaryFinding(snapshot) : undefined;
 }
 
 /** Query one announcement even after 32 newer results. Never cache the
@@ -219,19 +230,20 @@ export function refreshCreaRecord(holder: GuildHolder, id: string, force = false
         if (!submission) return;
         void refreshTestingCredits(submission);
         const { featured, latest, recent, ...summary } = snapshot;
-        const focus = featured ?? latest;
+        const focus = primaryFinding(snapshot);
         await submission.run(async () => {
             const configs = submission.getConfigManager();
+            if (!isTestingStatus(configs.getConfig(SubmissionConfigs.STATUS)) || !testingEnabled(holder)) return;
             const previous = configs.getConfig(SubmissionConfigs.CREA_RECORD);
             const changed = !sameRecordState(previous, summary);
-            const openPanel = !!configs.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID) && isOpenStatus(configs.getConfig(SubmissionConfigs.STATUS));
+            const hasPanel = !!configs.getConfig(SubmissionConfigs.STATUS_MESSAGE_ID);
             const checks = recent ?? (latest ? [latest] : []);
             const seen = configs.getConfig(SubmissionConfigs.CREA_FINDINGS_SEEN);
             // Older services exposed only six results per conversation.
             // Backfill the cursor once when a larger window first appears.
             // Preserve suppressed receipts and announce only genuinely new arrivals.
             const expanded = !!seen?.length && previous?.id === summary.id && !previous.counts && !!summary.counts;
-            const initialize = openPanel && (seen === null || expanded);
+            const initialize = hasPanel && (seen === null || expanded);
             if (initialize) {
                 const historical = checks.filter(check => previous?.id === summary.id && check.at <= (previous.lastActivity ?? 0));
                 const ids = new Set([...(seen ?? []), ...historical.map(check => findingId(summary, check))]);
@@ -249,7 +261,7 @@ export function refreshCreaRecord(holder: GuildHolder, id: string, force = false
                 else displayed.delete(submission);
                 schedulePanelRedraw(submission);
             }
-            if (openPanel) {
+            if (hasPanel) {
                 await announceFindings(submission, summary, checks);
             }
         });
@@ -269,7 +281,7 @@ export const RECORD_REFRESH_DELAYS_MS: readonly number[] = [45_000, 120_000, 300
 export async function restoreTestingPanels(holder: GuildHolder): Promise<void> {
     if (!testingEnabled(holder)) return;
     const { openSubmissions } = await import("../review/OpenSubmissions.js");
-    for (const { id } of await openSubmissions(holder, { withTestPanel: true })) {
+    for (const { id } of await openSubmissions(holder, { testing: "panels" })) {
         if (!testingEnabled(holder)) break;
         await refreshCreaRecord(holder, id);
     }
@@ -391,7 +403,7 @@ export function watchCreaRecordsIfDue(holder: GuildHolder): void {
                 !Array.isArray(result.submissions) || result.submissions.length > 512 || !result.submissions.every(id => typeof id === "string" && snowflake.test(id))) throw new Error("Invalid Crea change response");
             if (!testingEnabled(holder)) return;
             const { openSubmissions } = await import("../review/OpenSubmissions.js");
-            const ids = result.reset ? (await openSubmissions(holder)).map(entry => entry.id) : result.submissions;
+            const ids = result.reset ? (await openSubmissions(holder, { testing: "watch" })).map(entry => entry.id) : result.submissions;
             const changes = new Map<string, boolean>();
             for (const id of ids) changes.set(id, result.reset);
             // Failed records can rejoin a later batch without blocking this one or the next poll.
@@ -410,13 +422,15 @@ export function watchCreaRecordsIfDue(holder: GuildHolder): void {
                 const submission = await holder.getSubmissionsManager().getSubmission(id);
                 if (!submission) continue;
                 const config = submission.getConfigManager();
-                if (!isOpenStatus(config.getConfig(SubmissionConfigs.STATUS))) continue;
+                if (!isTestingStatus(config.getConfig(SubmissionConfigs.STATUS))) continue;
                 if (reset && !config.getConfig(SubmissionConfigs.CREA_RECORD) && !Object.keys(config.getConfig(SubmissionConfigs.CREA_AVATARS)).length) continue;
                 await refreshCreaRecord(holder, id, true);
             } catch {
                 state.retry.set(id, { due: Date.now() + 30_000, reset });
             }
-            state.due = Date.now() + 5_000;
+            // The guild loop already limits us to one submission per tick. Re-arm immediately
+            // so the next saved check doesn't wait behind five seconds of idle time per record.
+            state.due = 0;
             return;
         }
     })().catch(() => { state.due = Date.now() + 30_000; }).finally(() => { state.running = false; });

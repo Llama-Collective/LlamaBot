@@ -7,6 +7,11 @@ export function isOpenStatus(status: string): boolean {
     return status === SubmissionStatus.NEW || status === SubmissionStatus.NEED_ENDORSEMENT || status === SubmissionStatus.WAITING;
 }
 
+/** Publishing ends editorial review, but the submission thread can still host Crea tests. */
+export function isTestingStatus(status: string): boolean {
+    return isOpenStatus(status) || status === SubmissionStatus.ACCEPTED;
+}
+
 /** The rules of a submission's flow, as pure functions of its settings (SubmissionFlow applies them). */
 
 /** The settings every submission needs before it can be reviewed or published (null: not chosen yet). */

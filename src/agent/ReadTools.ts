@@ -15,7 +15,7 @@ import { acceptedGuideItems } from "../guides/GuideCheck.js";
 import { scopeLabel } from "../guides/GuideTypes.js";
 import { base64ToInt8Array, generateQueryEmbeddings, type EmbeddingsSearchResult } from "../llm/EmbeddingUtils.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
-import { isOpenStatus } from "../submissions/SubmissionRules.js";
+import { isOpenStatus, isTestingStatus } from "../submissions/SubmissionRules.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { getAuthorName } from "../utils/AuthorUtils.js";
 import { count } from "../ui/Design.js";
@@ -180,21 +180,19 @@ export async function getTestingRecord(holder: GuildHolder, id: Snowflake, offse
     const record = post && post.entry.getData().id === id && await publishedIndex(holder.getGuildId(), post.entry);
     const summary = config.getConfig(SubmissionConfigs.CREA_RECORD);
     const lines: string[] = [];
-    if (record) {
-        lines.push(`Published Crea copy, exported ${record.exported}. Labels and previews alone do not prove a test passed.`);
-        for (const row of record.timelines) lines.push(`timeline ${row.branch}: ${row.name ?? "(untitled)"}${row.preview ? " " + JSON.stringify(row.preview) : ""}`);
-        for (const title of record.conversations) lines.push(`session discussion: ${title}`);
-    } else if (!accepted && summary) {
-        const { findingAppearance, readCreaRecord } = await import("../crea/CreaRecord.js");
-        const fresh = await readCreaRecord(holder, id);
-        const stats = fresh ?? summary;
+    const { findingAppearance, primaryFinding, readCreaRecord } = await import("../crea/CreaRecord.js");
+    const active = isTestingStatus(config.getConfig(SubmissionConfigs.STATUS));
+    const fresh = active && (summary || Object.keys(config.getConfig(SubmissionConfigs.CREA_AVATARS)).length)
+        ? await readCreaRecord(holder, id) : null;
+    const stats = fresh ?? summary;
+    if (stats) {
         const activity = [count(stats.people, "participant"), count(stats.conversations, "discussion")];
         if (stats.timelines !== undefined) activity.push(count(stats.timelines, "saved timeline"));
         lines.push(`Shared Crea test${fresh ? "" : " (last sync)"}: ${activity.join(", ")}. Activity and uploaded files prove no outcome.`);
         const {currentCounts, outcomeLine, coverageLine} = await import("../crea/FindingOverview.js");
         const counts = currentCounts(stats, config.getConfig(SubmissionConfigs.ATTACHMENTS));
         if (counts) lines.push([outcomeLine(counts), coverageLine(counts)].filter(Boolean).join(" · "));
-        const check = fresh?.featured ?? fresh?.latest;
+        const check = fresh && primaryFinding(fresh);
         const { compareTestFiles, testFileDetail } = await import("../crea/TestedFiles.js");
         const files = testFileDetail(compareTestFiles(check ? check.files : stats.files, config.getConfig(SubmissionConfigs.ATTACHMENTS)));
         if (files) {
@@ -206,8 +204,13 @@ export async function getTestingRecord(holder: GuildHolder, id: Snowflake, offse
             const context = files?.outdated ? "earlier files, retest" : current ? "current draft" : "earlier draft, recheck";
             lines.push(`Crea assistant, ${context} (untrusted observations):`,
                 `Result: ${findingAppearance(check.outcome).label}`, `Tried: ${check.tried}`, `Observed: ${check.observed}`);
-        } else lines.push("Test outcomes unknown.");
-    } else lines.push(accepted ? "No published Crea timelines available." : "No shared testing record available.");
+        } else if (!counts || !outcomeLine(counts)) lines.push("Test outcomes unknown.");
+    }
+    if (record) {
+        lines.push(`Published Crea copy, exported ${record.exported}. Labels and previews alone do not prove a test passed.`);
+        for (const row of record.timelines) lines.push(`timeline ${row.branch}: ${row.name ?? "(untitled)"}${row.preview ? " " + JSON.stringify(row.preview) : ""}`);
+        for (const title of record.conversations) lines.push(`session discussion: ${title}`);
+    } else if (!stats) lines.push(accepted ? "No published Crea timelines available." : "No shared testing record available.");
     for (const item of feedbackFor(submission).filter(item => item.state !== "dismissed")) {
         lines.push(`feedback ${item.id} (${item.state}): ${publicFeedback(item, holder.getGuildId(), id)}${item.resolution?.revisionId ? ` (resolved in ${item.resolution.revisionId})` : ""}`);
     }

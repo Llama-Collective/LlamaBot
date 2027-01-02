@@ -179,7 +179,7 @@ test("current outcomes and the highest-priority finding are independent of the n
     assert.deepEqual(state.counts, totals);
     assert.equal(state.featured?.observed, featured.observed);
     const field = testingField(state, state.featured, check.revision, 1024)!;
-    assert.equal(field.name, "Crea testing · 1 failed · 2 mixed · 41 passed · 3 outdated");
+    assert.equal(field.name, "Crea testing · Failed · 1 of 42 checks failed · 3 outdated");
     assert.match(field.value, /Power stopped.*\n1 file without findings/);
     assert.ok(!sameRecordState(state, {...state, counts: {...totals, pass: 42}}));
     for (const value of [null, -1, "2", 1.5, NaN, 1e16]) {
@@ -187,6 +187,20 @@ test("current outcomes and the highest-priority finding are independent of the n
         assert.equal(malformed.counts, undefined);
         assert.equal(malformed.featured?.branch, undefined);
         assert.equal(malformed.latest?.outcome, "pass");
+    }
+});
+
+test("mixed evidence alone is inconclusive and never takes the place of a current pass or failure", async () => {
+    const {primaryFinding} = await import("./CreaRecord.js");
+    const mixed = {...check, outcome: "mixed", observed: "Inconsistent timing"};
+    const counts = {...totals, fail: 0, pass: 0, changed: 0};
+    for (const outcome of ["pass", "fail", "mixed"]) {
+        const result = {...check, at: check.at - 1, outcome};
+        const state = recordStateOf({recordId: ID, summary: {...summary, counts: {...counts, [outcome]: 1},
+            latest: mixed, featured: mixed, recent: [mixed, result]}})!;
+        const field = testingField(state, primaryFinding(state), check.revision, 1024)!;
+        assert.equal(field.name, "Crea testing · " + (outcome === "pass" ? "Passed" : outcome === "fail" ? "Failed" : "Inconclusive"));
+        assert.equal(field.value.includes("Inconsistent timing"), outcome === "mixed");
     }
 });
 
