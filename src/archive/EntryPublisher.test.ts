@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import sharp from "sharp";
 import { ChannelType, RESTJSONErrorCodes } from "discord.js";
 import { fakeGuild } from "../testing/FakeGuild.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
@@ -118,7 +119,8 @@ test("publishing stores only selected images and never copies comment images int
     const image = { ...f.data.attachments[0], id: "100000000000000002", url, name: "renamed.png", path: "processed.png", contentType: "image/png" };
     config.setConfig(SubmissionConfigs.IMAGES, [image]);
     f.data.images = [{ ...image, path: "images/renamed.png" }];
-    await fs.writeFile(path.join(f.root, image.path), "selected bytes");
+    const png = await sharp({ create: { width: 800, height: 400, channels: 3, background: "#259950" } }).png().toBuffer();
+    await fs.writeFile(path.join(f.root, image.path), png);
     const commentPath = "comments_attachments/100000000000000003-view.jpg";
     await fs.mkdir(path.join(f.folder, "comments_attachments"));
     await fs.writeFile(path.join(f.folder, commentPath), "comment bytes");
@@ -136,7 +138,11 @@ test("publishing stores only selected images and never copies comment images int
         getSubmissionChannel: async () => f.upload, getProcessedImagesFolder: () => f.root,
     } as unknown as Submission;
     const publish = () => f.publisher.addOrUpdateEntryFromSubmission(submission, false, false);
-    const { newEntryData } = await publish();
+    const { newEntryData, cover } = await publish();
+    assert.ok(cover);
+    const thumbnail = await sharp(cover).metadata();
+    assert.deepEqual([thumbnail.format, thumbnail.width, thumbnail.height], ["png", 384, 192]);
+    assert.ok(!Object.hasOwn(newEntryData, "cover"));
     assert.equal(newEntryData.num_comments, 1);
     assert.deepEqual(newEntryData.records, records);
     assert.deepEqual(newEntryData.images.map(file => file.path), ["images/renamed.png"]);
@@ -151,7 +157,7 @@ test("publishing stores only selected images and never copies comment images int
     assert.deepEqual(again.versionRange, { min: "1.21", source: "versions" });
     assert.deepEqual(again.relations, [{ kind: "derived-from", code: "D002" }]);
     assert.deepEqual(await fs.readdir(path.join(f.folder, "images")), ["renamed.png"]);
-    assert.equal(await fs.readFile(path.join(f.folder, "images/renamed.png"), "utf8"), "selected bytes");
+    assert.deepEqual(await fs.readFile(path.join(f.folder, "images/renamed.png")), png);
     assert.equal(await fs.readFile(path.join(f.folder, commentPath), "utf8"), "comment bytes");
     assert.equal(await fs.readFile(path.join(f.folder, "comments.json"), "utf8"), comments);
     assert.ok(!(await fs.readdir(f.folder)).includes("figures"));

@@ -16,6 +16,20 @@ import { pruneMedia } from './MediaFiles.js'
 const processing = new WorkQueue();
 const imageOptions = { limitInputPixels: 40_000_000 };
 
+/** Make a small self-contained Discord thumbnail from a published, processed PNG.
+ * Re-encode in memory so the attachment contains neither metadata nor the full-size file. */
+export function archiveThumbnail(file: string) {
+    return processing.run(async () => {
+        const info = await managedFile(file);
+        if (!info || info.size > 8 * 1024 * 1024) return;
+        const bytes = await fs.readFile(file);
+        if (!bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return;
+        return sharp(bytes, imageOptions)
+            .resize({ width: 384, height: 384, fit: 'inside', withoutEnlargement: true })
+            .png().toBuffer();
+    });
+}
+
 export async function optimizeImage(path: string, processedPath: string): Promise<{
     width: number;
     height: number;

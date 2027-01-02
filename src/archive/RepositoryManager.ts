@@ -17,7 +17,7 @@ import { ArchiveRepository } from "./ArchiveRepository.js";
 import { ArchiveStore, FoundEntry } from "./ArchiveStore.js";
 import { ArchiveSearchIndex } from "./ArchiveSearchIndex.js";
 import { AddOrUpdateEntryOptions, EntryPublisher, EntryUpdate, MoveAttachments, updateSubmissionFromEntryData } from "./EntryPublisher.js";
-import { EntryRemoval } from "./EntryRemoval.js";
+import { EntryRemoval, type EntryRetraction } from "./EntryRemoval.js";
 import { ArchiveCommentSync } from "./ArchiveCommentSync.js";
 import { ArchiveTagSync } from "./ArchiveTagSync.js";
 import { ArchiveChannelSetup } from "./ArchiveChannelSetup.js";
@@ -257,7 +257,7 @@ export class RepositoryManager {
 
     // Removal (EntryRemoval)
 
-    async retractSubmission(submission: Submission, reason: string): Promise<ArchiveEntryData> {
+    async retractSubmission(submission: Submission, reason: string): Promise<EntryRetraction> {
         return this.removal.retractSubmission(submission, reason);
     }
 

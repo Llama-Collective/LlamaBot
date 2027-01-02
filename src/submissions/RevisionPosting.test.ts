@@ -773,7 +773,7 @@ test("a lost progress message or archive notice cannot undo a published or retra
         getRepositoryManager: () => ({
             addOrUpdateEntryFromSubmission: async () => ({ newEntryData: { post } }),
             updateSubmissionFromEntryData: () => config.setConfig(C.POST, post),
-            retractSubmission: async () => { config.setConfig(C.POST, null); return { post }; },
+            retractSubmission: async () => { config.setConfig(C.POST, null); return { oldEntryData: { post } }; },
         }),
         logUpdate: report, logRetraction: report,
     });

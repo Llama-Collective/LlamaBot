@@ -33,7 +33,7 @@ export class SubmissionPublishing {
             if (submission.shouldOptimizeAttachments()) {
                 await submission.optimizeAttachments(progress);
             }
-            const { oldEntryData, newEntryData } = await guildHolder.getRepositoryManager()
+            const { oldEntryData, newEntryData, cover } = await guildHolder.getRepositoryManager()
                 .addOrUpdateEntryFromSubmission(submission, force, reprocessImages, details, progress);
 
             // The entry is published: record that before announcing it, so a failed announcement cannot leave a
@@ -47,7 +47,7 @@ export class SubmissionPublishing {
             requestHealthScan(guildHolder);
             await progress('Finalizing publication...');
             if (!silent) {
-                await guildHolder.logUpdate(oldEntryData, newEntryData, details)
+                await guildHolder.logUpdate(oldEntryData, newEntryData, details, cover)
                     .catch(() => console.warn(`Published ${submission.getId()} but could not post the archive notice.`));
             }
             await submission.statusUpdated();
@@ -67,12 +67,12 @@ export class SubmissionPublishing {
         this.publishLock = true;
         try {
             const reason = submission.getConfigManager().getConfig(SubmissionConfigs.RETRACTION_REASON);
-            const oldEntryData = await guildHolder.getRepositoryManager().retractSubmission(submission, reason);
+            const { oldEntryData, cover } = await guildHolder.getRepositoryManager().retractSubmission(submission, reason);
             // The entry is gone: record that before announcing it (as in publish).
             submission.getConfigManager().setConfig(SubmissionConfigs.STATUS, SubmissionStatus.RETRACTED);
             await submission.save(true);
             requestHealthScan(guildHolder);
-            await guildHolder.logRetraction(oldEntryData, reason)
+            await guildHolder.logRetraction(oldEntryData, reason, cover)
                 .catch(() => console.warn(`Retracted ${submission.getId()} but could not post the archive notice.`));
             await submission.statusUpdated();
         } finally {

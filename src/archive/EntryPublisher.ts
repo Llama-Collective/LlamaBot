@@ -1,6 +1,7 @@
 import { existingDiscordItem } from "../guild/DiscordLookup.js";
 import { mediaChange } from "../utils/EntryChanges.js";
 import { withOpenThread } from "../guild/ThreadArchive.js";
+import { capturePostCover } from "../guild/PostThumbnail.js";
 import { MAX_APPLIED_TAGS, MAX_THREAD_NAME } from "../ui/DiscordLimits.js";
 import { retireOutput } from "../support/RemovalLimits.js";
 import fs from "fs/promises";
@@ -42,7 +43,7 @@ export interface AddOrUpdateEntryOptions {
 /** Puts files into the entry's folder before it is saved (a submission's images and attachments, or nothing). */
 export type MoveAttachments = (entryData: ArchiveEntryData, imageFolder: string, attachmentFolder: string) => Promise<void>;
 
-export type EntryUpdate = { oldEntryData?: ArchiveEntryData, newEntryData: ArchiveEntryData };
+export type EntryUpdate = { oldEntryData?: ArchiveEntryData, newEntryData: ArchiveEntryData, cover?: Buffer };
 
 /** Copies an entry's post, past threads and reserved codes into its submission (the post is cleared if removed). */
 export function updateSubmissionFromEntryData(submission: Submission, entryData?: ArchiveEntryData, removed: boolean = false): void {
@@ -625,7 +626,8 @@ export class EntryPublisher {
             });
         }
 
-        const result = { oldEntryData: existingData, newEntryData: entry.getData() };
+        const result: EntryUpdate = { oldEntryData: existingData, newEntryData: entry.getData() };
+        if (options.fromSubmission) result.cover = await capturePostCover(entry);
         // A submission publish retires the previous upload after its own commit. Maintenance
         // callers stage many entries in one transaction and can now use the saved replacement.
         if (!options.fromSubmission) await retirePreviousUpload(guildHolder, uploadChannel, result);

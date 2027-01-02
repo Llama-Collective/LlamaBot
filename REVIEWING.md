@@ -210,6 +210,11 @@ Discord thread, preserving replies. Deleting a thread directly in Discord leaves
 the archive entry available to republish. Making a post longer never clears its
 discussion.
 
+The archive updates channel marks additions in green, updates in yellow and
+retractions in red. Each announcement uses a thumbnail of the published cover
+when available. On retraction the thumbnail stays in that notice even after the
+post leaves the archive. Republishing starts a new announcement.
+
 **Moving a conversation** is the exception. Mark both ends, then run `/moveconvo`
 to another open text channel or public thread with matching readers. You and the bot
 need Manage Messages in both places. LlamaBot also needs Manage Webhooks at the

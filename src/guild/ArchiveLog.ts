@@ -2,8 +2,8 @@ import { existingDiscordItem } from "./DiscordLookup.js";
 import { editMessage } from "../ui/Outbound.js";
 import { discordUrl } from "../ui/DiscordLimits.js";
 import { MAX_EMBED_CHARS_PER_MESSAGE, MAX_FIELDS, MAX_FIELD_VALUE } from "../review/MessagePacking.js";
-import { ChannelType, EmbedBuilder, RESTJSONErrorCodes } from "discord.js";
-import { card, canIllustrate, clip, color, illustrate } from "../ui/Design.js";
+import { AttachmentBuilder, ChannelType, EmbedBuilder, RESTJSONErrorCodes } from "discord.js";
+import { canIllustrate, clip, silent } from "../ui/Design.js";
 import type { ArchiveEntryData } from "../archive/ArchiveEntry.js";
 import { GuildConfigs } from "../config/GuildConfigs.js";
 import type { GuildHolder } from "../GuildHolder.js";
@@ -20,11 +20,27 @@ import { BotStateConfigs } from "../features/BotState.js";
 /** Publishes of one entry within this window are one announcement (decision 82). */
 export const ANNOUNCEMENT_MERGE_MS = 30 * 60 * 1000;
 
+/** The updates channel uses the original traffic-light colors, independent of the checklist theme. */
+const archiveColor = { added: 0x00ff00, updated: 0xffff00, retracted: 0xff0000 } as const;
+
+function announcement(embed: EmbedBuilder, entry: ArchiveEntryData, cover?: Buffer) {
+    const files: AttachmentBuilder[] = [];
+    if (cover) {
+        const name = "archive-cover.png";
+        const alt = entry.images[0]?.alt;
+        const description = (typeof alt === "string" && alt.trim()) || `Cover of ${entry.code} · ${entry.name}`;
+        files.push(new AttachmentBuilder(cover, { name, description }));
+        embed.setThumbnail("attachment://" + name);
+    }
+    // A merged edit replaces the previous cover, even when the new post has no image.
+    return { embeds: [embed], files, attachments: [] as [], allowedMentions: silent };
+}
+
 /** The archive's log channel (/mwa setupdates): an embed for each entry added, changed or retracted. */
 export class ArchiveLog {
     constructor(private readonly guildHolder: GuildHolder) { }
 
-    public async logUpdate(oldEntryData: ArchiveEntryData | undefined, newEntryData: ArchiveEntryData, details?: PublishCommitMessage) {
+    private async destination(entry: ArchiveEntryData, cover?: Buffer) {
         const guild = this.guildHolder.getGuild();
 
         const logChannelId = this.guildHolder.getConfigManager().getConfig(GuildConfigs.LOGS_CHANNEL_ID);
@@ -39,25 +55,27 @@ export class ArchiveLog {
             return;
         }
 
-        const forumChannel = await guild.channels.fetch(newEntryData.post?.forumId || '');
+        const forumChannel = await guild.channels.fetch(entry.post?.forumId || '');
         if (!forumChannel || forumChannel.type !== ChannelType.GuildForum) {
             console.warn('Forum channel not found or not a forum channel, skipping log message');
             return;
         }
 
-        const submissionThread = await guild.channels.fetch(newEntryData.id);
+        const submissionThread = await guild.channels.fetch(entry.id);
         if (!submissionThread) {
             console.warn('Submission thread not found, skipping log message');
             return;
         }
 
+        const upload = cover && guild.members.me && canIllustrate(logChannel.permissionsFor(guild.members.me)) ? cover : undefined;
+        return { logChannel, forumChannel, submissionThread, upload };
+    }
 
+    public async logUpdate(oldEntryData: ArchiveEntryData | undefined, newEntryData: ArchiveEntryData, details?: PublishCommitMessage, cover?: Buffer) {
+        const destination = await this.destination(newEntryData, cover);
+        if (!destination) return;
+        const { logChannel, forumChannel, submissionThread, upload } = destination;
         const embed = new EmbedBuilder();
-
-        const imageURL = await getPostThumbnailURL(this.guildHolder, newEntryData);
-        if (imageURL) {
-            embed.setThumbnail(imageURL);
-        }
 
         let messageTitle = null;
         let messageDescription = null;
@@ -74,7 +92,7 @@ export class ArchiveLog {
             embed.setTitle(clip(messageTitle ?? `Added ${newEntryData.code} to ${forumChannel.name}`, 256));
             embed.setDescription(messageDescription ?? clip(`**Name:** ${newEntryData.name}\n[Submission Thread](${submissionThread.url})`, 4000));
             if (newEntryData.post?.threadURL && discordUrl(newEntryData.post.threadURL)) embed.setURL(newEntryData.post.threadURL);
-            embed.setColor(color.ready);
+            embed.setColor(archiveColor.added);
         } else {
             const changes = getChanges(oldEntryData, newEntryData);
             if (messageTitle) {
@@ -142,10 +160,15 @@ export class ArchiveLog {
                 if (fields.length > display.length) display.push({name:"More changes",value:`See the post for ${fields.length-display.length} additional changes.`});
                 embed.addFields(display);
             }
-            embed.setColor(color.teal);
+            embed.setColor(archiveColor.updated);
         }
 
         embed.setTimestamp();
+        if (!upload) {
+            const imageURL = await getPostThumbnailURL(this.guildHolder, newEntryData);
+            if (imageURL) embed.setThumbnail(imageURL);
+        }
+        const payload = announcement(embed, newEntryData, upload);
 
         // Publishes of one entry within the window become one announcement, edited in place (aiAnnouncements, decision 82).
         if (isFeatureOn(this.guildHolder, "aiAnnouncements")) {
@@ -160,58 +183,43 @@ export class ArchiveLog {
                     const description = embed.data.description ?? '';
                     const earlier = previous.title && previous.title !== embed.data.title ? `\n\n*Earlier in this update:* ${previous.title}` : '';
                     embed.setDescription(truncateStringWithEllipsis(description + earlier, 4000));
-                    await editMessage(message, { embeds: [embed] });
+                    await editMessage(message, payload);
                     log[newEntryData.id] = { ...previous, at: now, title: embed.data.title ?? previous.title };
                     state.setConfig(BotStateConfigs.ANNOUNCEMENT_LOG, log);
                     return;
                 }
             }
-            const sent = await Notifier.send('archive-log', logChannel, { embeds: [embed] });
+            const sent = await Notifier.send('archive-log', logChannel, payload);
             log[newEntryData.id] = { channelId: logChannel.id, messageId: sent.id, at: now, title: embed.data.title ?? '' };
             for (const [id, entry] of Object.entries(log)) if (now - entry.at > ANNOUNCEMENT_MERGE_MS) delete log[id];
             state.setConfig(BotStateConfigs.ANNOUNCEMENT_LOG, log);
             return;
         }
 
-        await Notifier.send('archive-log', logChannel, {
-            embeds: [embed],
-        });
+        await Notifier.send('archive-log', logChannel, payload);
     }
 
-    public async logRetraction(oldEntryData: ArchiveEntryData, reason: string) {
-        const guild = this.guildHolder.getGuild();
-
-        const logChannelId = this.guildHolder.getConfigManager().getConfig(GuildConfigs.LOGS_CHANNEL_ID);
-        if (!logChannelId) {
-            console.warn('No log channel configured, skipping log message');
-            return;
+    public async logRetraction(oldEntryData: ArchiveEntryData, reason: string, cover?: Buffer) {
+        // Republishing starts a new announcement after the retraction.
+        if (isFeatureOn(this.guildHolder, "aiAnnouncements")) {
+            const state = this.guildHolder.getBotState();
+            const log = state.getConfig(BotStateConfigs.ANNOUNCEMENT_LOG);
+            if (log[oldEntryData.id]) {
+                delete log[oldEntryData.id];
+                state.setConfig(BotStateConfigs.ANNOUNCEMENT_LOG, log);
+            }
         }
 
-        const logChannel = await guild.channels.fetch(logChannelId);
-        if (!logChannel || !logChannel.isTextBased()) {
-            console.warn('Log channel not found or not a text channel, skipping log message');
-            return;
-        }
-
-        const submissionThread = await guild.channels.fetch(oldEntryData.id);
-        if (!submissionThread) {
-            console.warn('Submission thread not found, skipping log message');
-            return;
-        }
-
-
-        const forumChannel = await guild.channels.fetch(oldEntryData.post?.forumId || '');
-        if (!forumChannel || forumChannel.type !== ChannelType.GuildForum) {
-            console.warn('Forum channel not found or not a forum channel, skipping log message');
-            return;
-        }
-
-        const embed = card(`${oldEntryData.code} · ${oldEntryData.name}`, "muted")
+        const destination = await this.destination(oldEntryData, cover);
+        if (!destination) return;
+        const { logChannel, forumChannel, submissionThread, upload } = destination;
+        const embed = new EmbedBuilder().setTitle(clip(`${oldEntryData.code} · ${oldEntryData.name}`, 256))
+            .setColor(archiveColor.retracted)
             .setAuthor({ name: `Retracted from ${forumChannel.name}` }).setURL(submissionThread.url)
             .setDescription(clip(reason.trim() || "No reason was given.", 1500))
             .addFields({ name: "Follow the discussion", value: `[Open the submission](${submissionThread.url})` })
             .setTimestamp();
-        await Notifier.send('archive-log', logChannel, await illustrate(embed, "retracted",
-            canIllustrate(logChannel.permissionsFor(guild.members.me!))));
+        // Crea revokes the preview URL at retraction. Only the archived cover is still valid.
+        await Notifier.send('archive-log', logChannel, announcement(embed, oldEntryData, upload));
     }
 }

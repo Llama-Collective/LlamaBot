@@ -11,10 +11,13 @@ import { IndexManager } from "./IndexManager.js";
 import { errorMessage } from "./GitUtils.js";
 import { guardedRetraction } from "../support/RemovalLimits.js";
 import { retirePost } from "./ArchivePost.js";
+import { capturePostCover } from "../guild/PostThumbnail.js";
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 import type { Submission } from "../submissions/Submission.js";
 import { safeJoinPath } from "../utils/SafePath.js";
+
+export type EntryRetraction = { oldEntryData: ArchiveEntryData, cover?: Buffer };
 
 /** Takes entries out of the archive: retraction by staff, and a post thread deleted in Discord. */
 export class EntryRemoval {
@@ -27,9 +30,9 @@ export class EntryRemoval {
         private readonly ignored: IgnoredUpdates,
     ) { }
 
-    async retractSubmission(submission: Submission, reason: string): Promise<ArchiveEntryData> {
+    async retractSubmission(submission: Submission, reason: string): Promise<EntryRetraction> {
         this.repo.requireGit();
-        const entryData = await guardedRetraction(this.guildHolder, () => this.repo.withRepoLock(async () => {
+        const result = await guardedRetraction(this.guildHolder, () => this.repo.withRepoLock(async () => {
             this.ignored.add(submission.getId());
             try {
                 // Find archived entry in all channels
@@ -40,6 +43,7 @@ export class EntryRemoval {
                 const { channel: foundChannel, entry: foundEntry, entryIndex: foundEntryIndex } = found;
                 const entryData = foundEntry.getData();
                 const entryPath = foundEntry.getFolderPath();
+                const cover = await capturePostCover(foundEntry);
 
                 await this.removeEntryFolder(entryPath);
 
@@ -61,15 +65,15 @@ export class EntryRemoval {
 
                 await this.indexManager.deleteSubmissionIDForPostID(entryData.post?.threadId || '');
 
-                return entryData;
+                return { oldEntryData: entryData, cover };
             } finally {
                 this.ignored.remove(submission.getId());
             }
         }));
 
         // Takes the repository lock itself, so it starts once this transaction has released it.
-        this.startPostDelete(entryData);
-        return entryData;
+        this.startPostDelete(result.oldEntryData);
+        return result;
     }
 
     async handlePostThreadDelete(thread: AnyThreadChannel): Promise<void> {

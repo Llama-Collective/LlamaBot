@@ -370,12 +370,12 @@ export class GuildHolder {
         return getPostThumbnailURL(this, entryData);
     }
 
-    public logUpdate(oldEntryData: ArchiveEntryData | undefined, newEntryData: ArchiveEntryData, details?: PublishCommitMessage): Promise<void> {
-        return this.archiveLog.logUpdate(oldEntryData, newEntryData, details);
+    public logUpdate(oldEntryData: ArchiveEntryData | undefined, newEntryData: ArchiveEntryData, details?: PublishCommitMessage, cover?: Buffer): Promise<void> {
+        return this.archiveLog.logUpdate(oldEntryData, newEntryData, details, cover);
     }
 
-    public logRetraction(oldEntryData: ArchiveEntryData, reason: string): Promise<void> {
-        return this.archiveLog.logRetraction(oldEntryData, reason);
+    public logRetraction(oldEntryData: ArchiveEntryData, reason: string, cover?: Buffer): Promise<void> {
+        return this.archiveLog.logRetraction(oldEntryData, reason, cover);
     }
 
     public onPostAdd(entryData: ArchiveEntryData): Promise<void> {
