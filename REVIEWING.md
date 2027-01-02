@@ -332,8 +332,14 @@ they depend on. **Skip session** leaves any existing GitHub copy in place.
 session changed, reopen the preview to check the latest version.
 
 The Discord post ends with **Testing** when there are test results or saved
-timelines. It links the testing record and shows the current verdict. Once
-the export reaches GitHub you can also open or download the session there.
+timelines. Under the verdict, **Test** describes what was tried and **Observed**
+gives the measured result. **View evidence** opens that check in Crea. The bot
+shows up to two distinct checks that explain the verdict, prioritizing current
+failures. **Testing record** opens the full history. If space is tight, the
+post shows fewer examples so measurements and links stay intact.
+
+The section updates when results change or are hidden. Once the export
+reaches GitHub you can also open or download the session there.
 Use `/crea publish` to publish or update the copy independently of the design.
 The export leaves the live session and manually uploaded ZIPs alone. See
 [the archive layout](ARCHIVE_FORMAT.md).

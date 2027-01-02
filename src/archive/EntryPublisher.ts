@@ -30,6 +30,8 @@ import { copyManagedFile, writeFileAtomic } from "../utils/AtomicFile.js";
 import { isFeatureOn } from "../features/Features.js";
 import { addHealthFields } from "../health/EntryHealth.js";
 import { sameVersionText } from "../health/VersionRange.js";
+import { postTestingRecord } from "../crea/PublishedTesting.js";
+import type { CreaRecordSnapshot } from "../crea/CreaRecord.js";
 
 export interface AddOrUpdateEntryOptions {
     forceNew?: boolean;
@@ -38,6 +40,8 @@ export interface AddOrUpdateEntryOptions {
     forceAttachmentUpload?: boolean;
     /** A submission rebuilds metadata from the draft and retires uploads after its own commit. */
     fromSubmission?: boolean;
+    /** Transient evidence for Discord only. Never part of the archived entry. */
+    testing?: CreaRecordSnapshot | null;
 }
 
 /** Puts files into the entry's folder before it is saved (a submission's images and attachments, or nothing). */
@@ -108,7 +112,10 @@ export class EntryPublisher {
             throw new Error("Submission does not have an archive channel set");
         }
 
-        const archiveChannel = await this.guildHolder.getGuild().channels.fetch(archiveChannelId);
+        const [archiveChannel, testing] = await Promise.all([
+            this.guildHolder.getGuild().channels.fetch(archiveChannelId),
+            postTestingRecord(this.guildHolder, submission.getId(), submission.getConfigManager().getConfig(SubmissionConfigs.CREA_RECORD)),
+        ]);
         if (!archiveChannel || archiveChannel.type !== ChannelType.GuildForum) {
             throw new Error("Archive channel not a valid forum channel");
         }
@@ -255,6 +262,7 @@ export class EntryPublisher {
                 forceNew,
                 reprocessImages,
                 fromSubmission: true,
+                testing,
             }, async (entryData, imageFolder, attachmentFolder) => {
                 // remove all images and attachments that exist in the folder.
 
@@ -534,7 +542,7 @@ export class EntryPublisher {
         const branchName = this.repo.getBranchName();
 
         // Next, create the post
-        const messageChunks = await buildPostChunks(this.guildHolder, newEntryData, entryPathPart, branchName, uploadMessage, entryFolderPath);
+        const messageChunks = await buildPostChunks(this.guildHolder, newEntryData, entryPathPart, branchName, uploadMessage, entryFolderPath, options.testing);
 
         const postName = truncateStringWithEllipsis((newEntryData.code + " " + newEntryData.name).trim(),MAX_THREAD_NAME);
         const appliedTags = [...new Set(newEntryData.tags.map(tag=>tag.id).filter(id=>

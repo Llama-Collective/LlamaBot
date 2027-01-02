@@ -5,6 +5,7 @@ import { feedbackControl, findingCounts, recordLink, sessionLink, type FindingCo
 import { Notifier } from "../notify/Notifier.js";
 import { routeNotice } from "../notify/NoticePolicy.js";
 import { refreshPublishedTesting, testingDisplayChanged } from "./PublishedTesting.js";
+import { publishedChecks } from "./PublishedEvidence.js";
 import { isThreadQuiet } from "../notify/ThreadQuiet.js";
 import { isTestingStatus } from "../submissions/SubmissionRules.js";
 import { button, buttons, canIllustrate, card, illustrate, type Tone } from "../ui/Design.js";
@@ -44,7 +45,7 @@ export type CreaFinding = {
     readonly files?: readonly TestedFile[];
 };
 export type FindingNotice = { readonly message: string; readonly stamp: string };
-type Snapshot = CreaRecordState & { readonly featured?: CreaFinding; readonly latest?: CreaFinding; readonly recent?: readonly CreaFinding[] };
+export type CreaRecordSnapshot = CreaRecordState & { readonly featured?: CreaFinding; readonly latest?: CreaFinding; readonly recent?: readonly CreaFinding[] };
 const RECORD_ID = /^[A-Za-z0-9_-]{22}$/;
 const snowflake = /^\d{17,20}$/;
 const count = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 0;
@@ -133,7 +134,7 @@ export function feedbackEnabled(holder: GuildHolder) {
 }
 
 /** An older server or a malformed optional finding can still supply a valid record link. */
-export function recordStateOf(answer: unknown): Snapshot | null {
+export function recordStateOf(answer: unknown): CreaRecordSnapshot | null {
     if (typeof answer !== "object" || answer === null) return null;
     const { recordId, summary } = answer as { recordId?: unknown; summary?: unknown };
     if (typeof recordId !== "string" || !RECORD_ID.test(recordId) || typeof summary !== "object" || summary === null) return null;
@@ -156,24 +157,24 @@ export function recordStateOf(answer: unknown): Snapshot | null {
         ...(check && !check.excluded && !check.supersededBy ? { latest: check } : {}), ...(window && { recent: window }) };
 }
 
-export function primaryFinding(snapshot: Snapshot): CreaFinding | undefined {
+export function primaryFinding(snapshot: CreaRecordSnapshot): CreaFinding | undefined {
     return snapshot.featured ?? (snapshot.counts?.fail || snapshot.counts?.pass ? undefined : snapshot.latest);
 }
 
-export function sameRecordState(a: Snapshot | null, b: Snapshot | null): boolean {
+export function sameRecordState(a: CreaRecordSnapshot | null, b: CreaRecordSnapshot | null): boolean {
     return a === b || (a !== null && b !== null && a.id === b.id && a.people === b.people &&
         a.conversations === b.conversations && a.lastActivity === b.lastActivity && a.timelines === b.timelines &&
         JSON.stringify(a.counts) === JSON.stringify(b.counts) && JSON.stringify(a.featured) === JSON.stringify(b.featured) &&
         JSON.stringify(a.files) === JSON.stringify(b.files) && JSON.stringify(a.latest) === JSON.stringify(b.latest));
 }
 
-export async function fetchCreaRecord(archive: string, submission: string, key: KeyObject, finding?: string): Promise<Snapshot> {
+export async function fetchCreaRecord(archive: string, submission: string, key: KeyObject, finding?: string): Promise<CreaRecordSnapshot> {
     const state = recordStateOf(await sendToCrea(signMessage({ archive, kind: "record", submission, ...(finding && {finding}) }, key), 2500));
     if (!state) throw new Error("Crea's record answer was not understood");
     return state;
 }
 
-type Entry = { until: number; pending?: Promise<Snapshot | null>; followUp?: Promise<Snapshot | null>; value?: Snapshot | null };
+type Entry = { until: number; pending?: Promise<CreaRecordSnapshot | null>; followUp?: Promise<CreaRecordSnapshot | null>; value?: CreaRecordSnapshot | null };
 const caches = new WeakMap<GuildHolder, Map<string, Entry>>();
 
 export function cachedFinding(submission: Submission, record: CreaRecordState): CreaFinding | undefined {
@@ -183,7 +184,7 @@ export function cachedFinding(submission: Submission, record: CreaRecordState): 
 
 /** Query one announcement even after 32 newer results. Never cache the
  * focused response as a notification window or change the panel's read position. */
-export async function readFindingRecord(holder: GuildHolder, submission: string, finding: string): Promise<Snapshot | null> {
+export async function readFindingRecord(holder: GuildHolder, submission: string, finding: string): Promise<CreaRecordSnapshot | null> {
     const key = holder.getBot().getCreaGrantKey();
     if (!snowflake.test(submission) || !/^[a-f0-9]{24}$/.test(finding) || !testingEnabled(holder) ||
         key?.asymmetricKeyType !== "ed25519") return null;
@@ -191,7 +192,7 @@ export async function readFindingRecord(holder: GuildHolder, submission: string,
 }
 
 /** Coalesce clicks and timed reads. Keep the network request outside the submission work queue. */
-export function readCreaRecord(holder: GuildHolder, id: string, force = false): Promise<Snapshot | null> {
+export function readCreaRecord(holder: GuildHolder, id: string, force = false): Promise<CreaRecordSnapshot | null> {
     if (!snowflake.test(id) || !testingEnabled(holder)) return Promise.resolve(null);
     const key = holder.getBot().getCreaGrantKey();
     if (key?.asymmetricKeyType !== "ed25519") return Promise.resolve(null);
@@ -219,6 +220,7 @@ export function readCreaRecord(holder: GuildHolder, id: string, force = false): 
 type Refresh = { pending: Promise<void>; followUp?: Promise<void> };
 const refreshes = new WeakMap<GuildHolder, Map<string, Refresh>>();
 const displayed = new WeakMap<Submission, CreaFinding>();
+const archivedEvidence = new WeakMap<Submission, string>();
 export function refreshCreaRecord(holder: GuildHolder, id: string, force = false): Promise<void> {
     const running = refreshes.get(holder) ?? new Map<string, Refresh>();
     refreshes.set(holder, running);
@@ -262,8 +264,17 @@ export function refreshCreaRecord(holder: GuildHolder, id: string, force = false
                 configs.setConfig(SubmissionConfigs.CREA_RECORD, summary);
                 await submission.save();
             }
-            if (changed && configs.getConfig(SubmissionConfigs.POST) && testingDisplayChanged(previous, summary)) {
-                void refreshPublishedTesting(submission).catch(() => console.warn(`Could not refresh published testing for ${id}.`));
+            if (configs.getConfig(SubmissionConfigs.POST)) {
+                // Two different trials can have the same outcome totals. Chat alone should not touch the post.
+                const examples = publishedChecks(snapshot);
+                const key = JSON.stringify(examples.map(row => [row.conversation, row.at, row.tried, row.observed, row.files]));
+                const prior = archivedEvidence.get(submission);
+                archivedEvidence.set(submission, key);
+                const different = prior !== undefined ? key !== prior
+                    : examples.length > 0 && previous?.lastActivity !== summary.lastActivity;
+                if (testingDisplayChanged(previous, summary) || different) {
+                    void refreshPublishedTesting(submission, snapshot).catch(() => console.warn(`Could not refresh published testing for ${id}.`));
+                }
             }
             if (changed || JSON.stringify(focus) !== JSON.stringify(displayed.get(submission))) {
                 const {markBoardDirty} = await import("../review/BoardMessage.js");

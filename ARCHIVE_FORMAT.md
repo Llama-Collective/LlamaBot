@@ -58,10 +58,11 @@ and every submitted download alone. Updating the downloads leaves `crea/` alone.
 Read both export files at the same commit. An absent export says nothing about
 whether anyone tested the design or what the result was.
 
-Discord’s **Testing** section links the live testing record and shows the
-verdict for the published files. It adds links to open and download the
-GitHub copy when available. This section is generated separately from the
-entry’s description and does not put the unlisted record link in Git.
+Discord’s **Testing** section shows the verdict for the published files
+alongside the checks and observations that support it. The bot reads this
+evidence from the visible, saved Crea record. It links to individual checks,
+the full record and the GitHub session copy when available. The bot keeps
+these Discord summaries and unlisted record links out of the Git files.
 
 The separate export index records the timelines, participants, publication
 decisions, public activity, conversation metadata and spending. It excludes the

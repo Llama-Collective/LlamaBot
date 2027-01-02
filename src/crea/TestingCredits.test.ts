@@ -674,3 +674,62 @@ test("an unavailable record cannot stall a change batch, and retries skip closed
     assert.equal(polls[1], cursor);
     assert.equal(cfg.getConfig(C.CREA_RECORD)?.lastActivity, 3);
 });
+
+
+test("published evidence follows a corrected observation at unchanged counts and clears hidden results without new posts", async t => {
+    const {holder,submission,cfg}=fixture();
+    const folder=await fs.mkdtemp(path.join(process.cwd(),".test-watch-post-"));
+    t.after(()=>fs.rm(folder,{recursive:true,force:true}));
+    const post={forumId:"archive", threadId:"test-post", threadURL:"https://example.org/post",
+        continuingMessageIds:["files"],uploadMessageId:"uploads"};
+    cfg.setConfig(C.STATUS, SubmissionStatus.ACCEPTED);
+    cfg.setConfig(C.POST,post);
+    holder.getConfigManager().setConfig(GuildConfigs.GITHUB_REPO_URL,"https://github.com/Example/Archive");
+    const changes:string[]=[];
+    const message={id:"files",channelId:post.threadId,author:{id:"bot"},content:"## Files\nSchematic",
+        edit:async (options:{content:string})=>{changes.push(options.content);message.content=options.content;}};
+    const thread={id:post.threadId,client:{user:message.author},ownerId:"bot",parentId:post.forumId,guildId:holder.getGuildId(),
+        isThread:()=>true,archived:false,messages:{fetch:async()=>message}};
+    const writes:Promise<unknown>[]=[];
+    const repository={
+        getLastPushError:()=>null,getBranchName:()=>"main",getConfigManager:()=>holder.getConfigManager(),
+        withRepoLock:(work:()=>Promise<unknown>)=>{const pending=work();writes.push(pending);return pending;},
+        findEntryBySubmissionId:async()=>({entry:{getData:()=>({id:room,post,attachments:[]}),getFolderPath:()=>folder},
+            entryRef:{path:"D001_Sorter"},channelRef:{path:"devices"}}),
+    };
+    Object.assign(holder,{getRepositoryManager:()=>repository,
+        getGuild:()=>({id:holder.getGuildId(),channels:{fetch:async()=>thread}})});
+    Object.assign(submission,{save:async()=>{},run:withoutPanelRedraw()});
+    const counts={pass:1,fail:0,mixed:0,invalid:0,changed:0,superseded:0,unrated:0,untested:0,unknown:0};
+    const finding={at:100,conversation:"trial",revision:null,tester:"Tester",outcome:"pass",
+        tried:"Sent a full stack.",observed:"First observation."};
+    let lastActivity=123,hidden=false,reads=0;
+    t.mock.method(globalThis,"fetch",async (_url:string,init:RequestInit)=>{
+        const data=JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1],"base64url").toString());
+        if (data.kind==="balance") return Response.json(shared);
+        reads++;
+        return Response.json({recordId:"B".repeat(22),summary:{people:1,conversations:hidden?0:1,lastActivity,
+            ...(!hidden&&{counts,featured:finding,recent:[finding]})}});
+    });
+    const refresh=async()=>{
+        await refreshCreaRecord(holder,room,true);
+        await Promise.all(writes);
+    };
+    await refresh();
+    assert.match(message.content,/First observation/);
+    assert.doesNotMatch(JSON.stringify(cfg.getConfig(C.CREA_RECORD)),/observation|trial|Sent a full stack/);
+    lastActivity++;
+    await refresh();
+    assert.equal(writes.length,1,"ordinary conversation activity never enters the archive lock");
+    finding.observed="All 64 items arrived.";
+    await refresh();
+    assert.match(message.content,/All 64 items arrived/);
+    assert.doesNotMatch(message.content,/First observation/);
+    assert.equal(changes.length,2);
+    hidden=true;
+    await refresh();
+    assert.equal(message.content,"## Files\nSchematic");
+    assert.equal(changes.length,3);
+    assert.equal(reads,4,"the watcher reuses its signed snapshot on each edit");
+    assert.equal(cfg.getConfig(C.STATUS),SubmissionStatus.ACCEPTED);
+});

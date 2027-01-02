@@ -19,7 +19,8 @@ import { filterAttachmentsForViewer } from "../utils/AttachmentUtils.js";
 import { getDiscordServersFromReferences } from "../utils/ReferenceUtils.js";
 import { getAuthorIconURL, getAuthorName, reclassifyAuthors, splitIntoChunks, truncateStringWithEllipsis } from "../utils/Util.js";
 import { privateDirectory, removePrivateDirectory, safeJoinPath } from "../utils/SafePath.js";
-import { publishedTesting } from "../crea/PublishedTesting.js";
+import { postTestingRecord, publishedTesting } from "../crea/PublishedTesting.js";
+import type { CreaRecordSnapshot } from "../crea/CreaRecord.js";
 import { testingEnabled } from "../crea/TestingCredits.js";
 import { SubmissionConfigs } from "../submissions/SubmissionConfigs.js";
 
@@ -45,6 +46,7 @@ export async function buildPostChunks(
     branchName: string,
     uploadMessage: Message | null,
     entryFolder?: string,
+    testing?: CreaRecordSnapshot | null,
 ): Promise<PostChunk[]> {
     const message = PostEmbed.createInitialMessage(guildHolder, entryData, entryPathPart);
     const messageChunks: PostChunk[] = splitIntoChunks(message, 2000).map((m) => {
@@ -95,9 +97,13 @@ export async function buildPostChunks(
         }
     }
     if (entryFolder && testingEnabled(guildHolder)) {
-        const submission = await guildHolder.getSubmissionsManager().getSubmission(entryData.id);
-        const record = submission?.getConfigManager().getConfig(SubmissionConfigs.CREA_RECORD) ?? null;
-        const section = await publishedTesting(guildHolder, entryData, entryFolder, entryPathPart, branchName, record);
+        // A metadata-only rebuild starts with the archived entry instead of a submission.
+        if (testing === undefined) {
+            const submission = await guildHolder.getSubmissionsManager().getSubmission(entryData.id);
+            const record = submission?.getConfigManager().getConfig(SubmissionConfigs.CREA_RECORD) ?? null;
+            testing = await postTestingRecord(guildHolder, entryData.id, record);
+        }
+        const section = await publishedTesting(guildHolder, entryData, entryFolder, entryPathPart, branchName, testing);
         if (section) {
             const last = messageChunks.at(-1);
             if (last && !last.showEmbed && last.content.length + 2 + section.reserve <= MAX_CONTENT) {
