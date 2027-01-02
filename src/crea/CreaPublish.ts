@@ -43,6 +43,8 @@ export interface CreaTimeline {
 }
 
 export interface PruneDraft {
+    readonly version?: string;
+    readonly folded?: readonly number[];
     readonly timelines: readonly CreaTimeline[];
     readonly leaveOut: readonly { readonly branch: number; readonly reason: string }[];
     readonly keep: readonly { readonly branch: number; readonly reason: string }[];
@@ -99,6 +101,7 @@ export interface PublishTarget {
     readonly archive: string;
     readonly submission: string;
     readonly key: KeyObject;
+    readonly expected?: string;
 }
 
 // ---- reading Crea's answers ---------------------------------------------------------------------------------------
@@ -127,10 +130,15 @@ export function pruneAnswerOf(value: unknown): PruneAnswer {
     if (answer.state === "failed") return { state: "failed", message: textOrNull(answer.message) ?? "Crea could not draft the suggestion" };
     if (answer.state !== "ready") throw new Error("Crea answered in an unknown shape");
     const draft = record(answer.draft);
+    const version = answer.version;
+    if (version !== undefined && (typeof version !== "string" || !/^[a-f0-9]{64}$/.test(version)))
+        throw new Error("Unknown Crea session version");
     const reasons = (value: unknown) => list(value).map(row => { const item = record(row); return { branch: branchOf(item.branch), reason: textOrNull(item.reason) ?? "" }; });
     return {
         state: "ready",
         draft: {
+            ...(version && {version}),
+            ...(answer.folded !== undefined && {folded: list(answer.folded).map(branchOf)}),
             timelines: list(draft.timelines).map(row => {
                 const item = record(row);
                 return { branch: branchOf(item.branch), owner: textOrNull(item.owner), ownerName: textOrNull(item.ownerName), name: textOrNull(item.name), parent: branchOrNull(item.parent) };
@@ -140,6 +148,27 @@ export function pruneAnswerOf(value: unknown): PruneAnswer {
             summary: textOrNull(draft.summary) ?? "",
         },
     };
+}
+
+/** Read all saved timelines without starting an export or using the Crea AI budget. */
+export async function reviewSession(transport: CreaTransport, target: PublishTarget, person: PublishPerson): Promise<PruneDraft> {
+    const answer = record(await transport.send(signMessage({archive: target.archive, kind: "reviewSession",
+        submission: target.submission, ...person}, target.key)));
+    const view = pruneAnswerOf({state: "ready", version: answer.version, folded: answer.folded,
+        draft: {timelines: answer.timelines, leaveOut: [], keep: [], summary: ""}});
+    if (view.state !== "ready" || !view.draft.version || !view.draft.folded ||
+        new Set(view.draft.timelines.map(row => row.branch)).size !== view.draft.timelines.length)
+        throw new Error("Crea could not confirm the session");
+    return view.draft;
+}
+
+export async function setTimelines(transport: CreaTransport, target: PublishTarget, person: PublishPerson,
+    branches: readonly number[], folded: boolean) {
+    if (!target.expected || !branches.length) throw new Error("Review these timelines first");
+    const answer = record(await transport.send(signMessage({archive: target.archive, kind: "setTimelines",
+        submission: target.submission, expected: target.expected, ...person, branches, folded}, target.key)));
+    const current = new Set(list(answer.folded).map(branchOf));
+    if (answer.ok !== true || branches.some(id => current.has(id) !== folded)) throw new Error("Could not verify the live timelines");
 }
 
 export function exportJobOf(value: unknown): ExportJob {
@@ -156,10 +185,10 @@ export function exportJobOf(value: unknown): ExportJob {
 /** Discord's limit on a select menu's options. */
 const MAX_OPTIONS = 25;
 /** The timelines the list shows (Discord caps a menu at 25): those suggested for leaving out first, then those kept. */
-export function listedTimelines(draft: PruneDraft): { readonly shown: PruneDraft["timelines"]; readonly hidden: number } {
+export function listedTimelines(draft: PruneDraft, page = 0): { readonly shown: PruneDraft["timelines"]; readonly hidden: number } {
     const out = new Set(draft.leaveOut.map(row => row.branch));
     const ordered = draft.timelines.filter(t => out.has(t.branch)).concat(draft.timelines.filter(t => !out.has(t.branch)));
-    return { shown: ordered.slice(0, MAX_OPTIONS), hidden: Math.max(0, ordered.length - MAX_OPTIONS) };
+    return { shown: ordered.slice(page * MAX_OPTIONS, (page + 1) * MAX_OPTIONS), hidden: Math.max(0, ordered.length - MAX_OPTIONS) };
 }
 
 /** A timeline's line in the list: its name (or number), its owner, and the draft's reason. */
@@ -185,7 +214,8 @@ export async function draftPrune(transport: CreaTransport, target: PublishTarget
 /** Starts (or finds) the export of the confirmed choice: one job per session revision and set of timelines left out. */
 export async function requestExport(transport: CreaTransport, target: PublishTarget, choice: CreaPublishChoice): Promise<ExportJob> {
     const person: PublishPerson = { by: choice.by, name: choice.name, role: choice.role };
-    return exportJobOf(await transport.send(signMessage({ archive: target.archive, kind: "export", submission: target.submission, leaveOut: choice.leaveOut, ...person }, target.key)));
+    return exportJobOf(await transport.send(signMessage({ archive: target.archive, kind: "export", submission: target.submission,
+        ...(target.expected && {expected: target.expected}), leaveOut: choice.leaveOut, ...person }, target.key)));
 }
 
 /** Backoff between polls of a running export: 10 s doubling to 5 minutes, about two hours in all. */

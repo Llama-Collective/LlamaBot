@@ -51,7 +51,6 @@ export async function updateEvidence(target: Target, source: UpdateSource | unde
 
 const agreement = /^(?:yes|yeah|yep|correct|right|exactly|please do|go ahead|do it|that(?:'s| is) (?:correct|right))(?:[\s,.!]+(?:please(?: do)?|go ahead|do it|that(?:'s| is) (?:correct|right)|correct|exactly))*[\s.!]*$/i;
 const generic = /^(?:please )?(?:update|edit|revise) (?:the |this )?(?:post|draft|submission)(?: from (?:this|that)(?: message| update)?)?[.!]?$/i;
-export function simpleUpdate(text: string) { return generic.test(text.trim()); }
 const updates = (text: string) => messageLinks(text).filter(link => link.channel !== link.id);
 
 /** A follow-up may outlive the bot's short-lived memory. Use only a single unambiguous,

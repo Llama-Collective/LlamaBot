@@ -29,7 +29,8 @@ import {
 import { SubmissionStatus } from "../submissions/SubmissionStatus.js";
 import { splitIntoChunks } from "../utils/StringUtils.js";
 import { admin, noPings } from "./Access.js";
-import { RequestError, rule, StaffFields, type Task } from "./Actions.js";
+import { isFindingAction, isSessionAction, RequestError, rule, StaffFields, type Task } from "./Actions.js";
+import { isTestingStatus } from "../submissions/SubmissionRules.js";
 import { currentJob } from "./Jobs.js";
 import { editorStamp, targetName, type Target } from "./Target.js";
 
@@ -42,7 +43,8 @@ export function checkTask(holder: GuildHolder, member: GuildMember, task: Task) 
     if (action === "creaReview" && !isFeatureOn(holder, "testWithCrea")) throw new RequestError("Crea testing is turned off.");
     const editor = hasEditorRole(member, holder);
     if (["capacity", "limit", "claim"].includes(action) && !editor) throw new RequestError("This needs a configured editor role.");
-    if (["freeze", "unfreeze", "pool", "creaReview", "tidy"].includes(action) && !editor && !admin(member)) throw new RequestError("Only editors and admins can do that.");
+    if ((isFindingAction(action) || isSessionAction(action) || ["freeze", "unfreeze", "pool", "tidy"].includes(action)) && !editor && !admin(member))
+        throw new RequestError("Only editors and admins can do that.");
     if (["proposals", "mineGuides", "guideLock", "guideUnlock"].includes(action) && !editor && !admin(member)) {
         const role = holder.getConfigManager().getConfig(GuildConfigs.GUIDE_MAINTAINER_ROLE_ID);
         if (!role || !member.roles.cache.has(role)) throw new RequestError("A guide maintainer or editor is required.");
@@ -55,6 +57,8 @@ export async function prepareTarget(task: Task, target: Target, member: GuildMem
     const config = submission.getConfigManager();
     const { action } = task;
     if (submission.publishingInProgress || submission.getRevisionsManager().isUpdating) throw new RequestError("Wait for the current save to finish.");
+    if ((isFindingAction(action) || isSessionAction(action)) && !isTestingStatus(config.getConfig(C.STATUS)))
+        throw new RequestError("This submission is closed to testing.");
     if (action === "suggest") {
         if (channel.archived || channel.locked || config.getConfig(C.STATUS) === SubmissionStatus.REJECTED)
             throw new RequestError("This submission isn’t open for edits.");

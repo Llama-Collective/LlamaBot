@@ -59,7 +59,6 @@ export async function publicView(holder: GuildHolder, message: Message<true>, me
     const show = (view: Page) => channelPage(message, view);
     const number = task.page ?? 1;
     if (target) {
-        if (action === "creaReview") return text("Use /crea publish in the submission to choose timelines.");
         await shareable(holder, member, where, target.channel.id);
         const result = await targetPage(target, task, member, false);
         if (!(await freshStaff(holder, member.id))) throw new RequestError(RESTRICTED);

@@ -24,6 +24,12 @@ export type Target = { submission: Submission; channel: TextThreadChannel; manag
 export async function resolveTarget(holder: GuildHolder, task: Task, here: string, member: GuildMember): Promise<Target> {
     let id = task.target ?? here;
     const bad = "Choose one accessible submission. Mention the thread or paste its Discord link.";
+    if (task.postCode) {
+        if (task.target || !/^[A-Z][A-Z_-]{0,12}\d{2,8}$/.test(task.postCode)) throw new RequestError(bad);
+        const item = await holder.getRepositoryManager().getEntryByPostCode(task.postCode);
+        if (!item || item.entry.getData().code !== task.postCode) throw new RequestError(bad);
+        id = item.entry.getData().id;
+    }
     if (!/^\d{17,20}$/.test(id)) throw new RequestError(bad);
     const guild = holder.getGuild();
     const fetch = (id: string) => guild.channels.fetch(id, { force: true }).catch(() => null);

@@ -1,4 +1,5 @@
 import "../testing/nativeStubs.js";
+import {scriptedAgent} from "../testing/AgentScript.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ChannelType, Collection, MessageType, PermissionFlagsBits as P, PermissionsBitField, RESTJSONErrorCodes,
@@ -37,7 +38,7 @@ function fixture() {
     const fields = new ConfigManager("conversation-unused.json");
     let draft: { id: string; timestamp: number } | null = null;
     const controls = { chat: 0, history: 0, spam: false, failInit: false, lookupError: 0, changed: false, withdrawn: false,
-        model: 0, init: 0, memberFetch: 0, loseRole: false, disable: false, noForumAccess: false };
+        model: 0, intents: 0, init: 0, memberFetch: 0, loseRole: false, disable: false, noForumAccess: false };
     const queue = new WorkQueue();
     const forumPosts: GuildForumThreadCreateOptions[] = [];
     const replies: MessageReplyOptions[] = [];
@@ -97,7 +98,7 @@ function fixture() {
         id: gid, roles, members: {
             me, fetch: async () => {
                 controls.memberFetch++;
-                if (controls.loseRole && controls.memberFetch > 1) member.roles.cache.clear();
+                if (controls.loseRole && controls.model) member.roles.cache.clear();
                 return member;
             },
         },
@@ -112,11 +113,15 @@ function fixture() {
     Object.assign(holder, {
         getSubmissionsChannelId: () => forumId, getGuild: () => guild,
         getSubmissionsManager: () => ({ getOrMakeSubmission: async () => ({ submission }), getSubmission: async () => submission }),
-        getBot: () => ({ client, models: { client: () => {
+        getBot: () => ({ client, models: scriptedAgent(prompt => {
+            if (prompt.includes("Identify the current Discord request")) {
+                controls.intents++;
+                return {structured: {operation: "submit"}};
+            }
             controls.model++;
             if (controls.disable) guildConfig.setConfig(GuildConfigs.BOT_FEATURES, []);
-            return null;
-        } } }),
+            return {structured: {title: "", sections: [], evidence: []}};
+        }).models }),
         getSchema: () => ({ properties: { description: { type: "string" } } }),
     });
     const events = new GuildEvents(holder, {
@@ -138,6 +143,7 @@ function fixture() {
 test("the gateway creates one editable draft, keeps original contributors distinct from staff and returns one silent link", async () => {
     const f = fixture();
     await f.send({ reference: { messageId: id(31), channelId: cid, guildId: gid } });
+    assert.equal(f.controls.intents, 1);
     assert.equal(f.controls.chat, 0);
     assert.equal(f.forumPosts.length, 1);
     const post = f.forumPosts[0];
@@ -197,6 +203,7 @@ test("non-staff never read history or invoke the model. Guild moderators and adm
         await f.send();
         assert.equal(f.controls.history, 0);
         assert.equal(f.controls.model, 0);
+        assert.equal(f.controls.intents, 0);
         assert.equal(f.controls.chat, 0);
         assert.match(f.replies[0].content!, /Only editors/);
     }
@@ -250,6 +257,7 @@ test("simultaneous requests, a later reply and a closed thread all lead to the s
     await f.send();
     assert.equal(f.controls.init, 1);
     assert.equal(f.controls.model, 1);
+    assert.equal(f.controls.intents, 4);
     assert.equal(f.edits.filter(edit => edit.includes("Already submitted")).length, 3);
     assert.equal(f.forumPosts.length, 1);
     assert.equal(f.saves(), 1);

@@ -11,7 +11,7 @@ import { findJob, listJobs, type Job } from "./Jobs.js";
 
 export type JobRequest = { action: "list" | "recent" | "mine" | "status" | "stop"; id?: string };
 
-/** Common controls deliberately work during a model outage. Cancellation needs explicit wording. */
+/** Cancellation also needs explicit wording, independently of the agent's interpretation. */
 export function jobRequest(input: string): JobRequest | null {
     const text = input.trim().toLowerCase().replace(/[.!?]+$/, "").replace(/^(?:please |(?:can|could|would) you (?:please )?)/, "").trim();
     const stop = text.match(/^(?:cancel|stop|abort) (?:the )?(?:job |import )?#?(j[\da-f]{7}|my (?:last |current )?(?:job|import))$/);
@@ -110,7 +110,7 @@ export async function postJobs(holder:GuildHolder, message:Message<true>, member
     });
 }
 
-/** A precise stop request can end one unambiguous, visible job owned by the requester, even without a model. */
+/** The interpreted request can stop only an unambiguous job visible to the requester. */
 export async function handleJobRequest(holder: GuildHolder, message: Message<true>, request: JobRequest): Promise<void> {
     const member = await freshStaff(holder, message.author.id);
     if (!member || !enabled(holder)) return;

@@ -41,7 +41,7 @@ function setup(count = 305) {
     const roles = { everyone: {} };
     const me = { id: bot, roles: {} };
     const activity = { posts: [] as GuildForumThreadCreateOptions[], sources: [] as ConversationSource[], chat: 0, history: 0,
-        denied: false, edited: false, abortAfterPost: false, abortModel: false, dropRole: false, model: 0, answers: [] as unknown[], prompts: [] as string[] };
+        denied: false, edited: false, abortAfterPost: false, abortModel: false, dropRole: false, model: 0, intents: [] as string[], answers: [] as unknown[], prompts: [] as string[] };
     const messages = new Map<string, ReturnType<typeof item>>();
     for (let i = 0; i < count; i++) {
         const row = item(100 + i, archive, i % 50 === 0 ? `Title: Device ${i / 50 + 1}\nPrototype` : `Correction ${i} for that design`);
@@ -96,22 +96,35 @@ function setup(count = 305) {
     Object.assign(holder, {
         getGuild: () => guild, getSubmissionsChannelId: () => forumId,
         getBot: () => ({ client, models: { client: () => {
-            if (activity.abortModel) listJobs(holder)[0]?.stop();
-            if (activity.dropRole) member.roles.cache.clear();
-            if (activity.edited) messages.get(id(100))!.content = "Changed!";
-            if (activity.answers.length) return { model: () => ({
+            return { model: () => ({
                 specificationVersion: "v4", provider: "test", modelId: "clarify", supportedUrls: {},
                 doGenerate: async ({ prompt }: { prompt: unknown }) => {
-                    activity.model++;
-                    activity.prompts.push(JSON.stringify(prompt));
+                    const query = JSON.stringify(prompt);
+                    let answer;
+                    if (query.includes("Identify the current Discord request")) {
+                        const operation = query.includes("cancel my import") ? "stop" : query.includes("create all") ? "create" :
+                            query.includes("cancel") && query.includes('\\\"cancel\\\"') ? "cancel" :
+                            query.includes("An import preview is open") ? "edit" :
+                            query.includes("The requested source requires an import preview") ? "preview" : "submit";
+                        activity.intents.push(operation);
+                        answer = {operation};
+                    } else if (query.includes("Draft a Minecraft device submission")) {
+                        if (activity.abortModel) listJobs(holder)[0]?.stop();
+                        if (activity.dropRole) member.roles.cache.clear();
+                        if (activity.edited) messages.get(id(100))!.content = "Changed!";
+                        answer = {title: "", sections: [], evidence: []};
+                    } else {
+                        activity.model++;
+                        activity.prompts.push(query);
+                        answer = activity.answers.shift() ?? {action:"question",text:"What counts as one submission here?",numbers:[],grouping:"auto"};
+                    }
                     return {
-                        content: [{ type: "text", text: JSON.stringify(activity.answers.shift()) }],
+                        content: [{ type: "text", text: JSON.stringify(answer) }],
                         warnings: [], finishReason: { unified: "stop", raw: "stop" },
                         usage: { inputTokens: { total: 50, noCache: 50, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 30, text: 30, reasoning: 0 } },
                     };
                 },
             }) };
-            return null;
         } } }),
         getSubmissionsManager: () => ({ getSubmission: async (key: string) => submissions.get(key), getOrMakeSubmission: async (key: string) => ({ submission: submissions.get(key) }) }),
         getSchema: () => ({ properties: { description: { type: "string" } } }),
@@ -152,11 +165,13 @@ test("an editor reviews a complete legacy channel across four fetches, clarifies
     assert.match(f.latest(), /Device 1/);
     assert.equal(f.jobs()[0].status, "waiting");
     assert.equal(f.activity.model, 0);
+    assert.deepEqual(f.activity.intents, ["preview"]);
     await f.send("create all");
     await f.send("create all", f.replies[0].id, id(101234));
     await f.send("create all", f.replies[0].id);
     await f.send("Should we regroup these?", f.replies[0].id);
     assert.equal(f.activity.model, 0);
+    assert.deepEqual(f.activity.intents, ["preview"]);
     assert.equal(f.activity.chat, 0);
     assert.equal(f.activity.posts.length, 0);
     await f.follow("What is a group?");
@@ -398,6 +413,7 @@ test("natural language staff turns can scan an entire legacy archive through a r
     const agent = scriptedAgent(
         {tool:"preview_import",input:{grouping:"heading"}},
         {reply:"I grouped the designs by title. Review the preview."},
+        {structured:{operation:"cancel"}},
     );
     Object.assign(f.holder,{getBot:() => ({...original,models:agent.models})});
     await f.send(`Our old catalogue is in <#${archive}>. ${ping} could we bring it over from the beginning, with a draft for each title?`);
@@ -419,6 +435,7 @@ test("an editor can ask the import agent about an off-page group and inspect its
         {tool:"find_groups",input:{first:1,title:"Device 7"}},
         {tool:"read_group",input:{group:7,first:1}},
         {structured:{action:"rename",text:"Lamp reset",grouping:"auto",numbers:[7]}},
+        {structured:{operation:"edit"}}, {structured:{operation:"cancel"}},
     );
     Object.assign(f.holder,{getBot:() => ({...original,models:agent.models})});
     await f.follow("Can you check the last device and call it Lamp reset if it has an update?");

@@ -41,6 +41,10 @@ export const actions = {
     publish: write("Publish to the archive"), reject: write("Permanently reject the submission"),
     retract: write("Retract one published entry"), suggest: write("Edit submission", "submissionAgent"),
     creaReview: read("Review Crea publication options", "publishToCrea"),
+    excludeFinding: write("Exclude a Crea result", "testWithCrea"),
+    restoreFinding: write("Restore a Crea result", "testWithCrea"),
+    foldTimelines: read("Clean up the shared Crea session", "testWithCrea"),
+    unfoldTimelines: read("Restore shared Crea timelines", "testWithCrea"),
     retry: write("Retry the missing first draft"), freeze: write("Freeze Crea testing spending", "testWithCrea"),
     unfreeze: write("Resume Crea testing spending", "testWithCrea"), pool: write("Adjust Crea testing credits", "testWithCrea"),
 };
@@ -56,7 +60,17 @@ export type Task = {
     preference?: Preference;
     wording?: Wording;
     draftUpdate?: DraftUpdate;
+    outcome?: "pass" | "fail" | "mixed" | "invalid" | "unrated";
+    timeline?: number;
+    notice?: string;
+    postCode?: string;
 };
+export function isFindingAction(action: Action) {
+    return action === "excludeFinding" || action === "restoreFinding";
+}
+export function isSessionAction(action: Action) {
+    return action === "creaReview" || action === "foldTimelines" || action === "unfoldTimelines";
+}
 export class RequestError extends Error {}
 
 /** A closed set of fields for the existing review and guide handlers. */

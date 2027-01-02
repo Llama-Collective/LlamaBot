@@ -3,6 +3,7 @@ import { screenText } from "../testing/ScreenText.js";
 import { modalFields } from "../testing/ModalFields.js";
 import "../testing/nativeStubs.js";
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import test from "node:test";
 import { ChannelType, Collection, MessageType, MessageFlags, PermissionsBitField, PermissionFlagsBits as P, type Message, type ModalBuilder,
     type ButtonInteraction, type MessageReplyOptions, type InteractionReplyOptions } from "discord.js";
@@ -198,21 +199,46 @@ function fixture(here = room, agent?:ReturnType<typeof scriptedAgent>) {
     return { holder, config, guild, member, state, permissions, publicMessages, publicEdits, answers, entries, request, ask, direct, history, click, notifications, assignments, submission };
 }
 
+const panelCall = (view: string, target: string | null = thread) => ({
+    tool: "open_panel", input: {view, target, page: 1, filter: "all", category: null},
+});
+const ready = {reply: "Review the selection."};
+function reportRefusal(prompt: string) {
+    const reason = prompt.match(/Unavailable: ([^"\\]+)/)?.[1];
+    assert.ok(reason, "the model should receive the tool refusal");
+    return {reply: reason};
+}
+
+test("a mention cannot use commands, cancel jobs or enter an upload edit when the model is unavailable", async () => {
+    const f = fixture(thread);
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, ["staffAssistant", "submissionAgent", "panel"]);
+    for (const input of ["status", "hold", "update files too", "toss the mixed result", "prune session file", "cancel my import"]) {
+        const answer = await f.direct(input);
+        assert.match(answer.content!, /couldn’t reach the assistant/);
+        assert.equal(answer.components, undefined);
+    }
+    assert.equal(f.entries.size, 0);
+    assert.equal(f.state.saved, 0);
+    assert.equal(f.state.chat, 0);
+});
+
 test("staff mention dispatch works from an ordinary channel, the submission itself and its archive post. Shared views answer directly", async () => {
     assert.ok(getButtons().some(item => item.getID() === "staff-tool"));
     for (const origin of [room, thread, archivedPost]) {
-        const f = fixture(origin);
+        const agent = scriptedAgent(panelCall("status", origin === room ? thread : null), ready);
+        const f = fixture(origin, agent);
         const result = await f.direct(origin === room ? `status ${tag}` : "status");
         assert.equal(f.state.spam, 1);
         assert.equal(f.state.chat, 0);
         assert.match(result.content!,/Private sorter/);
         assert.ok(!result.components?.length);
         assert.equal(f.notifications.length,0);
+        assert.equal(agent.prompts.length, 2);
     }
 });
 
 test("public confirmation is bound to the requester, preview and exact request. A double click runs once", async () => {
-    const f = fixture();
+    const f = fixture(room, scriptedAgent(proposal("hold", thread, "the notes need work"), ready));
     const key = await f.request(`hold ${tag} because the notes need work`);
     assert.match((await f.click(key, actor, id(55))).content!, /expired/);
     const panel = f.publicMessages.at(-1)!;
@@ -232,7 +258,8 @@ test("public confirmation is bound to the requester, preview and exact request. 
     assert.ok(f.config.getConfig(C.ON_HOLD));
     assert.equal(f.config.getConfig(C.HOLD_REASON), "the notes need work");
     assert.equal(listJobs(f.holder).length, 0);
-    assert.equal(f.entries.size, 0);
+    assert.deepEqual([...f.entries.keys()], [`llama-turn:${guildId}:${actor}:${room}:mention`],
+        "the short agent conversation survives, the approval ticket does not");
 });
 
 test("slash holds share one bounded notice, repeated commands do nothing and explicitly quiet threads get no post",async()=>{
@@ -294,7 +321,7 @@ test("a private staff request announces a hold and its release in the submission
 
 test("a changed assignment, draft, setting, command, role, forum access or feature switch invalidates a confirmation", async () => {
     for (const cause of ["assignment", "draft", "title", "request", "role", "target", "removed", "disabled", "cancel", "expired"]) {
-        const f = fixture();
+        const f = fixture(room, scriptedAgent(proposal("lock"), ready));
         const panel = await f.direct(`lock ${tag}`);
         const confirm = control(panel);
         if (cause === "assignment") f.config.setConfig(C.ASSIGNED_EDITOR, second);
@@ -314,7 +341,7 @@ test("a changed assignment, draft, setting, command, role, forum access or featu
 });
 
 test("assignments name the chosen editor before confirmation and use the existing rotation with the assignment and draft stamp", async () => {
-    const f = fixture();
+    const f = fixture(room, scriptedAgent(proposal("assign"), ready, proposal("release"), reportRefusal));
     const panel = await f.direct(`assign ${tag} to the next available editor`);
     assert.match(screenText(panel), new RegExp(second));
     assert.equal(f.assignments.length, 0);
@@ -327,7 +354,7 @@ test("assignments name the chosen editor before confirmation and use the existin
 });
 
 test("server-wide management permission cannot override a denied target permission. Unprivileged members continue to normal chat", async () => {
-    const f = fixture();
+    const f = fixture(room, scriptedAgent(proposal("hold"), reportRefusal, proposal("hold"), ready, panelCall("settings", null), reportRefusal));
     f.member.roles.cache.clear();
     await f.request(`status ${tag}`);
     assert.equal(f.publicMessages.length, 0);
@@ -344,7 +371,8 @@ test("server-wide management permission cannot override a denied target permissi
 });
 
 test("a cross-channel publish posts exactly one receipt in the target. A multi-entry retraction cannot start", async () => {
-    const f = fixture();
+    const f = fixture(room, scriptedAgent(proposal("publish"), ready, proposal("retract"), reportRefusal,
+        proposal("retract", thread, "Missing part"), ready));
     const panel = await f.direct(`publish ${tag} silently`);
     assert.equal(f.notifications.length, 0);
     await f.click(control(panel));
@@ -377,7 +405,7 @@ test("the private source view checks every channel in a combined draft and ident
 });
 
 test("staff list buttons open privately and check access again on each page", async () => {
-    const f = fixture();
+    const f = fixture(room, scriptedAgent(panelCall("sources"), ready));
     const list = new StaffListButton();
     assert.ok(getButtons().some(item => item.getID() === list.getID()));
     for (const args of [["publish", thread, "2"], ["sources", thread, "0"], ["feedback", thread, "3", "4"], ["editor", "?", "1"]]) {
@@ -442,6 +470,144 @@ test("inspect_submission gives the agent the original open question once, withou
 const proposal = (action:string, target:string|null = thread,note:string|null = null) =>
     ({tool:"propose_change",input:{action,target,note,editor:null,enabled:null,value:null}});
 
+const creaTool = (action: string, outcome: string | null = null, postCode: string | null = null) =>
+    ({tool: "review_crea", input: {action, outcome, postCode, target: null, timeline: null}});
+const {privateKey: creaKey} = generateKeyPairSync("ed25519");
+
+test("a model can preview Crea history, page to one exact result, exclude and restore it without draft edits", async t => {
+    const {findingId} = await import("../crea/CreaRecord.js");
+    const agent = scriptedAgent(creaTool("excludeFinding", "mixed"), ready, creaTool("restoreFinding", "mixed"), ready);
+    const f = fixture(thread, agent);
+    const bot = f.holder.getBot();
+    Object.assign(f.holder, {getBot: () => ({...bot, getCreaGrantKey: () => creaKey})});
+    f.holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea"]);
+    f.config.setConfig(C.STATUS, SubmissionStatus.ACCEPTED);
+    const recordId = "A".repeat(22);
+    const record = {id: recordId, people: 1, conversations: 1, lastActivity: 1500};
+    f.config.setConfig(C.CREA_RECORD, record);
+    const row = {conversation: "saved", revision: f.state.edit, tried: "Try normal boxes", observed: "One jam",
+        tester: "Alex", outcome: "mixed" as const, at: 1000};
+    const newer = {...row, at: 1200, observed: "Two jams"};
+    const key = findingId(record, row);
+    let excluded = false;
+    const writes: unknown[] = [];
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const args = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
+        if (args.kind === "record") return Response.json({recordId, summary: record});
+        if (args.kind === "balance") return Response.json({state: "open", submission: 100});
+        assert.equal(args.archive, guildId);
+        assert.equal(args.submission, thread);
+        assert.equal(args.by, actor);
+        assert.equal(args.role, "editor");
+        const version = (excluded ? "b" : "a").repeat(64);
+        if (args.kind === "setFinding") {
+            assert.equal(args.finding, key);
+            assert.equal(args.expected, version);
+            assert.equal(args.excluded, !excluded);
+            excluded = args.excluded;
+            writes.push(excluded);
+            return Response.json({ok: true, excluded, finding: key, verdict: "pass"});
+        }
+        assert.equal(args.kind, "reviewFindings");
+        assert.equal(args.outcome, "mixed");
+        assert.equal(args.excluded, excluded);
+        const rows = excluded ? [{...row, excluded: {at: 1550, by: "Editor"}}] : [newer, row];
+        return Response.json({recordId, rows: rows.slice(args.offset), version, total: rows.length, verdict: "pass", after: "pass"});
+    });
+    const first = await f.direct("Toss the mixed result");
+    assert.match(screenText(first), /1 of 2[\s\S]*Two jams[\s\S]*Passed \(unchanged\)/);
+    assert.ok(agent.available[0].includes("review_crea"));
+    assert.doesNotMatch(agent.prompts.at(-1)!, /A{22}|One jam|Two jams/);
+    await f.click(control(first, 1));
+    const selected = f.publicEdits.at(-1)!;
+    assert.match(screenText(selected), /2 of 2[\s\S]*One jam/);
+    await f.click(control(first, 2));
+    await f.click(control(selected, 2), second);
+    assert.deepEqual(writes, []);
+    await Promise.all([f.click(control(selected, 2)), f.click(control(selected, 2))]);
+    assert.deepEqual(writes, [true]);
+    const undo = await f.ask("Restore the mixed result");
+    assert.match(screenText(undo), /Restore Crea result/);
+    await f.click(control(undo));
+    assert.deepEqual(writes, [true, false]);
+    assert.equal(f.state.media + f.state.published + f.state.retracted, 0);
+    assert.equal(f.config.getConfig(C.STATUS), SubmissionStatus.ACCEPTED);
+});
+
+test("Crea review uses an explicit code, checks current editor access and never edits post attachments", async t => {
+    const agent = scriptedAgent(creaTool("excludeFinding", "fail", "FLS010"), ready);
+    const f = fixture(room, agent);
+    const bot = f.holder.getBot();
+    Object.assign(f.holder, {getBot: () => ({...bot, getCreaGrantKey: () => creaKey}),
+        getRepositoryManager: () => ({getEntryByPostCode: async () => ({entry: {getData: () => ({code: "FLS010", id: thread})}})})});
+    f.holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea"]);
+    const read = t.mock.method(globalThis, "fetch", async () => Response.json({recordId: "A".repeat(22), version: "c".repeat(64),
+        rows: [{at: 1000, tester: "Ava", tried: "Press button", observed: "No output", conversation: "one", revision: null, outcome: "fail"}],
+        total: 1, verdict: "fail", after: "inconclusive"}));
+    const confirm = await f.request("Exclude the failed result for FLS010");
+    assert.ok(confirm, screenText(f.publicMessages.at(-1)));
+    assert.match(screenText(f.publicMessages.at(-1)), /Failed → Inconclusive/);
+    f.member.roles.cache.clear();
+    await f.click(confirm);
+    assert.equal(read.mock.callCount(), 1);
+    assert.equal(f.state.saved, 0);
+});
+
+test("a reply binds the exact notice, and a changed result can never silently retarget a confirmation", async t => {
+    const {findingId} = await import("../crea/CreaRecord.js");
+    const agent = scriptedAgent(creaTool("excludeFinding"), ready);
+    const f = fixture(thread, agent);
+    const bot = f.holder.getBot();
+    Object.assign(f.holder, {getBot: () => ({...bot, getCreaGrantKey: () => creaKey})});
+    f.holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea"]);
+    const record = {id: "A".repeat(22), people: 1, conversations: 1, lastActivity: 1000};
+    const row = {conversation: "test", at: 500, tried: "Run a batch", observed: "One jam", outcome: "fail" as const,
+        tester: "Alex", revision: f.state.edit};
+    const finding = findingId(record, row);
+    f.config.setConfig(C.CREA_RECORD, record);
+    f.config.setConfig(C.CREA_FINDING_NOTICES, {[finding]: {message: id(27), stamp: "ok"}});
+    const calls: string[] = [];
+    t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
+        const args = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
+        assert.equal(args.finding, finding);
+        calls.push(args.kind);
+        if (args.kind === "setFinding") return Response.json({code: "changed"}, {status: 409});
+        return Response.json({recordId: record.id, version: "a".repeat(64), rows: [row], total: 1,
+            verdict: "fail", after: "inconclusive"});
+    });
+    const confirm = await f.request("Toss this result", id(27));
+    assert.match(screenText(f.publicMessages.at(-1)), /One jam/);
+    assert.match((await f.click(confirm)).content!, /results changed/);
+    await f.click(confirm);
+    assert.deepEqual(calls, ["reviewFindings", "setFinding"]);
+    assert.equal(f.state.saved, 0);
+});
+
+test("a mistaken model tool selection cannot replace an uploaded session when the editor asks for pruning", async () => {
+    const agent = scriptedAgent(proposal("suggest", null), reportRefusal);
+    const f = updateFixture(agent);
+    const response = await f.direct("Prune the session file");
+    assert.match(response.content!, /review_crea/);
+    assert.equal(response.components, undefined);
+    assert.equal(f.state.saved, 0);
+});
+
+test("pruning a Crea file and cleaning a shared session open distinct model-selected reviews", async () => {
+    const agent = scriptedAgent(creaTool("creaReview"), ready, creaTool("foldTimelines"), ready, creaTool("unfoldTimelines"), ready);
+    const f = fixture(thread, agent);
+    f.holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea", "publishToCrea"]);
+    f.holder.getConfigManager().setConfig(GuildConfigs.BOT_FEATURES, ["staffAssistant", "submissionAgent"]);
+    for (const [body, title] of [["Prune session file", "published copy"], ["Clean up the live session", "shared session"],
+        ["Restore folded timelines", "Restore shared Crea timelines"]]) {
+        const panel = await f.direct(body);
+        assert.ok(screenText(panel).includes(title), screenText(panel));
+        assert.match(screenText(panel), /Choose timelines/);
+        await f.click(control(panel, 1));
+    }
+    assert.equal(agent.prompts.length, 6);
+    assert.equal(f.state.media + f.state.saved + f.state.published, 0);
+});
+
 const sourceLink = (index: number, channel = thread) => `https://discord.com/channels/${guildId}/${channel}/${id(index)}`;
 const updateQuestion = {
     reply: `Should I update ${tag} to reflect [this design update](${sourceLink(12)}), or did you have other changes in mind?`,
@@ -494,7 +660,7 @@ function withUploads(f: ReturnType<typeof updateFixture>) {
 }
 
 test("FLS010 update files too immediately previews both replacement lists, keeps unrelated files, and applies exactly once", async () => {
-    const model = scriptedAgent();
+    const model = scriptedAgent(proposal("suggest", null), ready);
     const f = updateFixture(model);
     const a = withUploads(f);
     const key = await f.request("update files too");
@@ -510,7 +676,7 @@ test("FLS010 update files too immediately previews both replacement lists, keeps
     assert.match(preview, /Add .*2564byGufen/);
     assert.doesNotMatch(preview, /6.3astra|signature|cdn.discordapp|empty box/);
     assert.ok(preview.includes(sourceLink(12)));
-    assert.equal(model.prompts.length, 0);
+    assert.equal(model.prompts.length, 2);
     assert.equal(f.state.saved, 0);
     assert.equal(f.state.media, 0);
     assert.equal(f.config.getConfig(C.PENDING_CHANGES).length, 0);
@@ -536,12 +702,12 @@ test("FLS010 update files too immediately previews both replacement lists, keeps
     const record = f.config.getConfig(C.REVIEW_CHANGE)!;
     assert.match(record.summary, /2x5x6byGufen.*2564byGufen.*cover.*area_render_62_.*area_render_73_.*area_render_72_/);
     assert.doesNotMatch(JSON.stringify(record), /unrelated|wiring_diagram|https?:|signature|update files too/);
-    assert.equal(model.prompts.length, 0);
+    assert.equal(model.prompts.length, 2);
 });
 
 test("a full update previews credit, old and new uploads and text in one review, with manual amendments before the only save", async () => {
     const { checkModal } = await import("../ui/DiscordLimits.js");
-    const model = scriptedAgent(updateAnswer);
+    const model = scriptedAgent(proposal("suggest", null), ready, updateAnswer);
     const f = updateFixture(model);
     const a = withUploads(f);
     const key = await f.request("update the submission");
@@ -569,7 +735,7 @@ test("a full update previews credit, old and new uploads and text in one review,
     assert.equal(f.state.media, 0);
     assert.equal(f.state.changed, 0);
     assert.equal(f.state.saved, 0);
-    assert.equal(model.prompts.length, 1, "selects alone do not need another model call");
+    assert.equal(model.prompts.length, 3, "selects alone do not need another model call");
     assert.match((await f.click(key)).content!, /expired/);
     assert.match((await f.click(json.custom_id, actor, undefined, fields)).content!, /expired/);
     assert.match((await f.click(control(revised))).content!, /Applied changes/);
@@ -588,7 +754,7 @@ test("a full update previews credit, old and new uploads and text in one review,
 
 test("stale uploaded files, a changed selection and ambiguous upload batches fail without applying", async () => {
     for (const mode of ["missing", "changed", "selected", "ambiguous", "spoiler", "ignore"]) {
-        const f = updateFixture(scriptedAgent());
+        const f = updateFixture(scriptedAgent(proposal("suggest", null), ["ambiguous","spoiler","ignore"].includes(mode) ? reportRefusal : ready));
         const a = withUploads(f);
         if (mode === "ambiguous") f.history.push(Object.assign(post(14, "other update", thread), a.metadata));
         if (mode === "spoiler") for (const file of a.metadata.attachments.values()) Object.assign(file, {spoiler:true});
@@ -611,7 +777,7 @@ test("stale uploaded files, a changed selection and ambiguous upload batches fai
 });
 
 test("a private file preview can be amended in words, then declined without changing the submission", async () => {
-    const model = scriptedAgent({ structured: {...noEdit, title: "New title"} });
+    const model = scriptedAgent(proposal("suggest", null), ready, { structured: {...noEdit, title: "New title"} });
     const f = updateFixture(model);
     withUploads(f);
     const initial = await f.ask("Update the images");

@@ -39,12 +39,12 @@ const copies = new WeakMap<GuildHolder, Map<string, Job>>();
  * one. Runs in the background; returns at once. Without a confirmation nothing is copied: an editor may confirm later
  * (`/crea publish`), which copies then.
  */
-export function copyCreaSessionLater(guildHolder: GuildHolder, submission: Submission, transport: CreaTransport = CREA_TRANSPORT): void {
+export function copyCreaSessionLater(guildHolder: GuildHolder, submission: Submission, transport: CreaTransport = CREA_TRANSPORT, expected?: string): void {
     if (!publishesToCrea(guildHolder)) return;
     const choice = submission.getConfigManager().getConfig(SubmissionConfigs.CREA_PUBLISH);
     const key = guildHolder.getBot().getCreaGrantKey();
     if (choice === null || key === null) return;
-    const target = { archive: guildHolder.getGuild().id, submission: submission.getId(), key };
+    const target = { archive: guildHolder.getGuild().id, submission: submission.getId(), key, expected };
     const id = submission.getId();
     const pending = copies.get(guildHolder) ?? new Map<string, Job>();
     copies.set(guildHolder, pending);

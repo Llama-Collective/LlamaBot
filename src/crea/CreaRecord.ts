@@ -33,6 +33,7 @@ export type CreaFinding = {
     readonly branch?: number;
     readonly tried: string;
     readonly supersededBy?: { readonly conversation: string; readonly at: number };
+    readonly excluded?: { readonly at: number; readonly by: string };
     readonly observed: string;
     readonly next?: string;
     readonly outcome?: "pass" | "fail" | "mixed" | "invalid";
@@ -54,9 +55,9 @@ function safeLine(s: unknown, limit = 180): s is string {
         !/[\x00-\x1f\u202a-\u202e\u2066-\u2069<>]|\|\||https?:|www\.|#grant=|@(?:everyone|here)|\b(?:bearer\s+|(?:token|api[_ -]?key|password)\s*[:=])/i.test(s);
 }
 
-function finding(input: unknown): CreaFinding | undefined {
+export function finding(input: unknown): CreaFinding | undefined {
     if (!input || typeof input !== "object") return;
-    const { at, tried, observed, next, outcome, conversation, revision, tester, files, supersededBy, branch } = input as Record<string, unknown>;
+    const { at, tried, observed, next, outcome, conversation, revision, tester, files, supersededBy, branch, excluded } = input as Record<string, unknown>;
     if (!count(at) || !safeLine(tried) || !safeLine(observed) || (next !== undefined && !safeLine(next)) ||
         (outcome !== undefined && outcome !== "pass" && outcome !== "fail" && outcome !== "mixed" && outcome !== "invalid") ||
         typeof conversation !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(conversation) ||
@@ -68,8 +69,13 @@ function finding(input: unknown): CreaFinding | undefined {
         if (!count(target.at) || target.at <= at || typeof target.conversation !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(target.conversation)) return;
         replacement = { conversation: target.conversation, at: target.at };
     }
+    let decision: CreaFinding["excluded"];
+    if (excluded !== undefined) {
+        if (!excluded || typeof excluded !== "object" || !("at" in excluded) || !count(excluded.at)) return;
+        decision = {at: excluded.at, by: "by" in excluded && safeLine(excluded.by, 64) ? excluded.by : "Editor"};
+    }
     const used = testedFiles(files);
-    return { at, ...(count(branch) && {branch}), ...(replacement && { supersededBy: replacement }), tried: tried.trim(), observed: observed.trim(), ...(typeof next === "string" ? { next: next.trim() } : {}), ...(used && { files: used }),
+    return { at, ...(decision && {excluded: decision}), ...(count(branch) && {branch}), ...(replacement && { supersededBy: replacement }), tried: tried.trim(), observed: observed.trim(), ...(typeof next === "string" ? { next: next.trim() } : {}), ...(used && { files: used }),
         ...(outcome ? { outcome } : {}), conversation,
         revision, tester: safeLine(tester, 64) ? tester.trim() : "Tester" };
 }
@@ -89,12 +95,14 @@ export function findingEmbed(summary: CreaRecordState, check: CreaFinding, draft
     const detail = testFileDetail(check.files);
     const older = !draft || check.revision !== draft;
     const evidence = recordLink(summary.id, check);
-    const embed = card(`Crea finding · ${label}${check.supersededBy ? " · Superseded" : detail?.outdated ? " · Potentially outdated" : ""}`, check.supersededBy ? "muted" : detail?.outdated ? "waiting" : tone,
+    const history = check.excluded ? " · Excluded" : check.supersededBy ? " · Superseded" : "";
+    const embed = card(`Crea finding · ${label}${history || (detail?.outdated ? " · Potentially outdated" : "")}`, history ? "muted" : detail?.outdated ? "waiting" : tone,
         escapeMarkdown(check.observed))
         .setURL(evidence)
         .setFooter({ text: `Tested by ${check.tester}${older && !detail?.outdated ? " · Earlier draft" : ""}` })
         .addFields(
             { name: "Tried", value: escapeMarkdown(check.tried) },
+            ...(check.excluded ? [{name: "In history", value: `Excluded from the verdict by ${escapeMarkdown(check.excluded.by)}.`}] : []),
             ...(detail ? [{ name: detail.label, value: detail.text }] : []),
             ...(check.supersededBy ? [{ name: "Superseded", value: `[View newer result](<${recordLink(summary.id, check.supersededBy)}>)`, inline: true }] : []),
             { name: "Evidence", value: `[View evidence](<${evidence}>)`, inline: !!check.supersededBy },
@@ -105,7 +113,7 @@ export function findingEmbed(summary: CreaRecordState, check: CreaFinding, draft
 
 /** Keep a stale or replaced result visually distinct from a current pass. */
 export async function findingMessage(summary: CreaRecordState, check: CreaFinding, draft: string | undefined, art: boolean, feedback = true) {
-    const icon: Icon = check.supersededBy ? "superseded" : testFileDetail(check.files)?.outdated ? "outdated"
+    const icon: Icon = check.excluded || check.supersededBy ? "superseded" : testFileDetail(check.files)?.outdated ? "outdated"
         : check.outcome === "pass" ? "testPass" : check.outcome === "fail" ? "testFail" : check.outcome === "mixed" ? "testMixed" : "testing";
     const { embeds, files } = await illustrate(findingEmbed(summary, check, draft), icon, art);
     const actions: ButtonBuilder[] = [];
@@ -116,7 +124,7 @@ export async function findingMessage(summary: CreaRecordState, check: CreaFindin
 }
 
 export function activeFailure(check: CreaFinding) {
-    return check.outcome === "fail" && !check.supersededBy && !check.files?.some(file => file.changed);
+    return check.outcome === "fail" && !check.excluded && !check.supersededBy && !check.files?.some(file => file.changed);
 }
 
 export function feedbackEnabled(holder: GuildHolder) {
@@ -140,11 +148,11 @@ export function recordStateOf(answer: unknown): Snapshot | null {
     // evidence to a different verdict, even when the decisive check is older.
     const decisive = counts?.fail ? "fail" : counts?.pass ? "pass" : undefined;
     const featured = [feature, ...(decisive ? [check, ...window ?? []] : [])].find((row): row is CreaFinding =>
-        !!row && !row.supersededBy && row.outcome !== "invalid" && !row.files?.some(f => f.changed) &&
+        !!row && !row.excluded && !row.supersededBy && row.outcome !== "invalid" && !row.files?.some(f => f.changed) &&
         (!decisive || row.outcome === decisive));
     return { id: recordId, people, conversations, lastActivity, ...(counts && {counts}),
         ...(featured && {featured}), ...(files && { files }), ...(count(timelines) ? { timelines } : {}),
-        ...(check && !check.supersededBy ? { latest: check } : {}), ...(window && { recent: window }) };
+        ...(check && !check.excluded && !check.supersededBy ? { latest: check } : {}), ...(window && { recent: window }) };
 }
 
 export function primaryFinding(snapshot: Snapshot): CreaFinding | undefined {
@@ -307,28 +315,51 @@ export function refreshCreaRecordLater(holder: GuildHolder, id: string): void {
 }
 
 /** Only findings present in the shared saved record are public. Persist receipts to avoid repeat notices. */
-export function findingId(summary: CreaRecordState, check: CreaFinding): string {
+export function findingId(summary: Pick<CreaRecordState, "id">, check: CreaFinding): string {
     return createHash("sha256").update(`${summary.id}:${check.conversation}:${check.at}`).digest("hex").slice(0, 24);
+}
+
+/** A reviewed notice may be older than the latest 32 checks. Refresh the
+ * normal checklist first and only fetch the specific receipt if necessary. */
+export async function refreshFindingDecision(submission: Submission, receipt: string) {
+    const holder = submission.getGuildHolder(), id = submission.getId();
+    await refreshCreaRecord(holder, id, true);
+    const config = submission.getConfigManager();
+    if (!config.getConfig(SubmissionConfigs.CREA_FINDING_NOTICES)[receipt]) return;
+    const current = caches.get(holder)?.get(id)?.value;
+    if (current?.recent?.some(row => findingId(current, row) === receipt)) return;
+    const focused = await readFindingRecord(holder, id, receipt);
+    const row = focused?.recent?.find(check => findingId(focused, check) === receipt);
+    if (!focused || !row) return;
+    await submission.run(async () => {
+        if (!testingEnabled(holder) || !isTestingStatus(config.getConfig(SubmissionConfigs.STATUS)) ||
+            focused.id !== config.getConfig(SubmissionConfigs.CREA_RECORD)?.id ||
+            !config.getConfig(SubmissionConfigs.CREA_FINDING_NOTICES)[receipt]) return;
+        await announceFindings(submission, focused, [row]);
+    });
 }
 
 async function announceFindings(submission: Submission, summary: CreaRecordState, findings: readonly CreaFinding[]): Promise<void> {
     const config = submission.getConfigManager();
     const seen = new Set(config.getConfig(SubmissionConfigs.CREA_FINDINGS_SEEN) ?? []);
     const notices = { ...config.getConfig(SubmissionConfigs.CREA_FINDING_NOTICES) };
+    // A stored message is also a receipt, even after many suppressed results.
+    for (const id of Object.keys(notices)) seen.add(id);
     const selected = config.getConfig(SubmissionConfigs.ATTACHMENTS);
     const feedback = feedbackEnabled(submission.getGuildHolder());
     const pending = findings.flatMap(original => {
         const id = findingId(summary, original);
         const files = compareTestFiles(original.files, selected);
         const detail = testFileDetail(files) ?? null;
-        const stamp = createHash("sha256").update(JSON.stringify([detail, original.supersededBy, original.branch, original.outcome, feedback && original.outcome === "fail"])).digest("hex").slice(0, 24);
+        const stamp = createHash("sha256").update(JSON.stringify([detail, original.supersededBy, original.branch, original.outcome, feedback && original.outcome === "fail",
+            ...(original.excluded ? [original.excluded] : [])])).digest("hex").slice(0, 24);
         const old = notices[id];
         if (seen.has(id)) {
             if (!old || old.stamp === stamp || original.outcome === "invalid") return [];
             // An unchanged pre-upgrade card does not need a mass edit just for
             // new controls. A real correction/file change still amends it.
             const prior = original.supersededBy ? [detail, original.supersededBy] : detail;
-            if (old.stamp === createHash("sha256").update(JSON.stringify(prior)).digest("hex").slice(0, 24)) return [];
+            if (!original.excluded && old.stamp === createHash("sha256").update(JSON.stringify(prior)).digest("hex").slice(0, 24)) return [];
         }
         return [{ id, check: { ...original, files }, stamp }];
     });
@@ -358,7 +389,7 @@ async function announceFindings(submission: Submission, summary: CreaRecordState
             }
             continue;
         }
-        if (!check.supersededBy && check.outcome !== "invalid" && routeNotice(submission.getGuildHolder(), "crea-finding", submission.getId(), isThreadQuiet(submission)) === "post") {
+        if (!check.excluded && !check.supersededBy && check.outcome !== "invalid" && routeNotice(submission.getGuildHolder(), "crea-finding", submission.getId(), isThreadQuiet(submission)) === "post") {
             if (thread.archived) await thread.setArchived(false);
             if (!thread.isSendable()) return;
             const sent = await Notifier.send("crea-finding", thread, {

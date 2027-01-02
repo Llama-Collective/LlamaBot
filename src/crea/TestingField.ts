@@ -13,7 +13,7 @@ export function testingField(summary: CreaRecordState, latest: CreaFinding | und
     const counts = currentCounts(summary, selected);
     const totals = counts && outcomeLine(counts);
     const coverage = counts && coverageLine(counts);
-    if (counts && latest && (latest.outcome === "invalid" || latest.supersededBy || latest.files?.some(f => f.changed))) latest = undefined;
+    if (latest?.excluded || (counts && latest && (latest.outcome === "invalid" || latest.supersededBy || latest.files?.some(f => f.changed)))) latest = undefined;
     const old = latest && (!draft || latest.revision !== draft);
     const files = testFileDetail(compareTestFiles(latest ? latest.files : summary.files, selected));
     const note = files?.outdated ? " · Potentially outdated" : old ? " · Earlier draft" : "";

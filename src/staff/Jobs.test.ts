@@ -13,7 +13,7 @@ const { LLMQueue } = await import("../llm/LLMQueue.js");
 const { LLMRequest } = await import("../llm/LLMRequest.js");
 const { LLMResponseStatus } = await import("../llm/LLMResponseStatus.js");
 
-test("staff job phrases require explicit controls and work without a model", () => {
+test("the job parser requires explicit controls independently of model intent", () => {
     for (const query of ["what jobs are currently running?", "jobs", "show active jobs", "what are you working on", "list all jobs", "are there any active jobs?", "what jobs are you running right now?"]) {
         assert.deepEqual(jobRequest(query), { action: "list" }, query);
     }

@@ -2,10 +2,11 @@ import { explicitlyMentions } from "./ChatStart.js";
 import { agentQuestion, recall } from "../staff/AgentContext.js";
 import { uploadRemoved } from "../candidates/UploadPrompt.js";
 import { personalTopic } from "../preferences/SettingsTools.js";
-import { offerStaffTool, staffMention } from "../staff/Assistant.js";
+import { staffMention } from "../staff/Assistant.js";
+import { confirmMentionIntent } from "../staff/MentionIntent.js";
 import { memberIsStaff } from "../permissions/Permissions.js";
 import { handleImport, importFollowup } from "../conversation/ImportSession.js";
-import { wantsImport } from "../conversation/ImportRequests.js";
+import { importStep, wantsImport } from "../conversation/ImportRequests.js";
 import { addressed, freshStaff } from "../staff/Access.js";
 import { handleJobRequest, jobRequest } from "../staff/JobControls.js";
 import { AnyThreadChannel, ChannelType, GuildAuditLogsEntry, GuildChannel, GuildMember, Message, PartialGuildMember, PartialMessage, Role, Snowflake } from "discord.js";
@@ -116,7 +117,6 @@ export class GuildEvents {
             return;
         }
 
-        let checkedSpam = false;
         const conversations = isFeatureOn(this.guildHolder, "conversationSubmissions");
         const staff = isFeatureOn(this.guildHolder, "staffAssistant");
         if ((staff || conversations) && !message.webhookId && !message.messageSnapshots?.size && message.inGuild()) {
@@ -128,49 +128,44 @@ export class GuildEvents {
             const self = staff && question !== null && message.reference?.messageId
                 ? recall(this.guildHolder, message.author.id, message.channelId, "my-mention") : undefined;
             const selfReply = !!self?.prompt && self.prompt === message.reference?.messageId;
-            // Keep existing import confirmations and an explicit quick submission deterministic.
-            // All other direct staff turns can use tools without matching a command pattern.
-            if (staff && question !== null && !followup && (!request || guided)) {
+            const jobs = body && jobRequest(body);
+            // Mentions always go through the agent. Explicit import commands
+            // also need their existing source, permission and confirmation checks.
+            if (staff && question !== null && !followup && !request && !guided && !jobs) {
                 const isStaff=message.member ? memberIsStaff(message.member,this.guildHolder) : !!await freshStaff(this.guildHolder,message.author.id);
                 if (isStaff || selfReply || personalTopic(question)) {
                     if (await this.services.antiSpam.handleMessage(message)) return;
-                    checkedSpam = true;
-                    if (await staffMention(this.guildHolder,message,question,!isStaff || selfReply)) return;
+                    await staffMention(this.guildHolder,message,question,!isStaff || selfReply);
+                    return;
                 }
             }
-            const jobs = body && jobRequest(body);
-            if (jobs) {
-                if (checkedSpam || !await this.services.antiSpam.handleMessage(message)) await handleJobRequest(this.guildHolder, message, jobs);
+            if (body && jobs) {
+                if (!await this.services.antiSpam.handleMessage(message) &&
+                    await confirmMentionIntent(this.guildHolder, message, body, jobs.action === "stop" ? "stop" : "jobs"))
+                    await handleJobRequest(this.guildHolder, message, jobs);
                 return;
             }
             if (followup || guided) {
-                if (checkedSpam || !await this.services.antiSpam.handleMessage(message)) {
-                    await handleImport(this.guildHolder, message, body ?? question ?? "", undefined, request?.title);
+                if (await this.services.antiSpam.handleMessage(message)) return;
+                const text = body ?? question ?? "";
+                const step = followup && importStep(text);
+                // Free-form follow-ups already use the import clarification agent.
+                if (!followup || step) {
+                    const intent = !step ? "preview" : step.kind === "create" ? "create" : step.kind === "cancel" ? "cancel" : "edit";
+                    if (!await confirmMentionIntent(this.guildHolder, message, text, intent)) return;
                 }
+                await handleImport(this.guildHolder, message, text, undefined, request?.title);
                 return;
             }
             if (request) {
-                if (!checkedSpam && await this.services.antiSpam.handleMessage(message)) return;
+                if (await this.services.antiSpam.handleMessage(message) ||
+                    !await confirmMentionIntent(this.guildHolder, message, body ?? question ?? "", "submit")) return;
                 const parent = message.channel.isThread() ? message.channel.parentId : null;
                 const managed = !!parent && (parent === this.guildHolder.getSubmissionsChannelId() ||
                     parent === this.getDictionaryChannelId() || this.isArchiveChannel(parent));
                 const longer = await handleConversationRequest(this.guildHolder, message, request, managed);
                 if (longer) await handleImport(this.guildHolder, message, body ?? "", longer, request.title);
                 return;
-            }
-            if (staff && body !== null && (message.member ? memberIsStaff(message.member, this.guildHolder) : await freshStaff(this.guildHolder, message.author.id))) {
-                if (!checkedSpam && await this.services.antiSpam.handleMessage(message)) return;
-                checkedSpam = true;
-                if (await offerStaffTool(this.guildHolder, message, body)) return;
-                const parent = message.channel.isThread() ? message.channel.parentId : null;
-                if (parent && (parent === this.guildHolder.getSubmissionsChannelId() || parent === this.getDictionaryChannelId() ||
-                    this.isArchiveChannel(parent))) {
-                    if (parent === this.guildHolder.getSubmissionsChannelId() &&
-                        isFeatureOn(this.guildHolder, "submissionAgent") && /\b(?:edit|add|tag|remove|change|update|rewrite|correct|fix)\b/i.test(body)) {
-                        await this.handleSubmissionMessage(message);
-                    } else await this.services.chat.handleMessage(message);
-                    return;
-                }
             }
         }
 
@@ -213,7 +208,7 @@ export class GuildEvents {
             }
         }
 
-        if (!checkedSpam && await this.services.antiSpam.handleMessage(message)) return;
+        if (await this.services.antiSpam.handleMessage(message)) return;
 
         await this.services.autoLookup.handleMessageReferences(message).catch(e => {
             console.error('Error handling post references:', e);

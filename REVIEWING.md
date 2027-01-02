@@ -31,8 +31,9 @@ schematics and newer versions. Other files stay accessible at the source.
 Review the draft, confirm design credit and choose files, channel and tags in the
 panel. An uploader is only a candidate for credit. The person who asked for the
 draft gets the checklist and is excluded from editor assignment on that submission.
-The usual endorsement and publishing steps still apply. If the model is unavailable
-or the budget is exhausted, the first draft uses excerpts you can edit.
+The usual endorsement and publishing steps still apply. If the model has already
+interpreted the request but cannot produce a usable draft, the first draft uses
+excerpts you can edit.
 
 ## Import a legacy archive
 
@@ -55,8 +56,7 @@ The editor who started the import
 controls it. The numbered links open the first message of each proposed draft.
 The bot can ask for clarification, search other groups by title, or read earlier
 messages in your selection. For example, “Does the last group describe a new
-design or a fix for the one above it?” You can also give precise directions
-without a model.
+design or a fix for the one above it?” You can also give precise directions.
 
 | What to do | Reply |
 | --- | --- |
@@ -86,6 +86,9 @@ Mention **@LlamaBot** anywhere it can read and answer. Ask in your own words.
 The bot can check several sources, ask a question and keep track of a short
 exchange. Mention **@LlamaBot** on each turn, including when you reply to a message.
 You can still use Discord replies just to point someone to an earlier discussion.
+Every operation requested by mention requires a model response, including short
+follow-ups and job controls. If the assistant is unavailable, use the buttons
+or the dedicated slash commands.
 
 **Mentions are answered in the channel.** Use `/llama ask` for a private exchange,
 including staff notes and administrator-only details. Use it again in the same
@@ -150,9 +153,8 @@ remain under **More → Suggestions → Pending**.
 Ask in the channel for current work, or use **/llama jobs** for a private list
 with active, personal and recent views. Each job shows its progress and ID.
 Administrator work and restricted sources stay out of public lists. Choose
-**Cancel** on a job you own. Moderators can stop other eligible jobs. If the
-model is offline, an explicit request to cancel one of your own jobs by ID
-can stop it immediately.
+**Cancel** on a job you own. Moderators can stop other eligible jobs.
+The buttons in `/llama jobs` also work during a model outage.
 
 A cancellation leaves completed work in place. A post already being written
 can finish. Some repository changes lock cancellation until they finish.
@@ -287,6 +289,27 @@ Use **Testing record** to inspect the saved activity. When the Crea assistant
 reports a test, **View evidence** opens the supporting result and reply. Check
 what it tried, what happened and the next check. An earlier draft may have used
 different files. Opening a session alone tells reviewers nothing about a pass.
+
+The checklist follows saved tests after publication too. New results appear in
+the submission thread unless notices are quiet or the thread is locked. An
+outstanding failure means **Failed**. With no current failure, a pass means
+**Passed**. Mixed or unrated findings alone mean **Inconclusive**. A pass or
+failure on the same input and timeline in that test conversation moves earlier
+mixed results into history. These results never change editorial approval.
+
+Editors and administrators can ask in the submission or use `/llama ask`.
+
+| Request | What to review |
+| --- | --- |
+| “Toss the mixed result.” | Check the tester, time, evidence and effect on the verdict. Use Previous and Next to choose one result. **Exclude this result** leaves the evidence in history. |
+| “Restore the mixed result.” | Choose an excluded finding to re-evaluate. It can still be superseded or refer to older files. |
+| “Prune the session file.” | Choose timelines to omit from the archive copy. Your selection carries across pages. The live view stays intact. |
+| “Fold timeline 3 in the live session.” | Confirm separately to hide it for everyone in the shared session. The data stays recoverable. |
+| “Restore live timeline 3.” | Bring the folded timeline back into the shared session. |
+
+You can reply to a result notice with an explicit mention to identify that
+result. Live cleanup leaves the existing archive copy untouched. Later exports
+omit folded timelines unless a retained branch depends on them.
 
 The uploaded ZIP and the shared test stay independent. Adding or replacing a ZIP
 changes the draft’s downloads. An editor can review which test timelines to

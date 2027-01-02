@@ -5,8 +5,6 @@ import { allFeatures, isFeatureOn } from "../features/Features.js";
 import { type AgentContext, checkScope, checkAudience, openContext, type StaffInput } from "./AgentContext.js";
 import { modelText } from "../guild/ChatText.js";
 import { messageLinks } from "./Requests.js";
-import { uploadRequest } from "./EditUploads.js";
-import { simpleUpdate } from "./DraftUpdate.js";
 import { preferenceMember } from "../preferences/Preferences.js";
 import { AgentTools, type Presentation } from "./AgentTools.js";
 import { JobStopped, withJob } from "./Jobs.js";
@@ -27,10 +25,11 @@ const instructions = [
     "LlamaBot, Minecraft archive staff assistant. Answer briefly (<800 chars). Verify with tools. Cite real codes, <#IDs> or message links. No invented facts, credentials, private notes or signed URLs.",
     "Only the current request authorizes a preview. Prior turns resolve references only. No action on quotes, negations, hypotheticals or bulk requests. Clarify ambiguity. One preview per turn. Never claim execution. Confirmation is human.",
     "Use read_history for older evidence, open_panel for controls, jobs before cancellation, preview_import for mentions with a source. Ask for missing sources.",
+    "Use inspect_submission testing to read Crea results. For an explicit request use review_crea excludeFinding or restoreFinding to review one existing result. Use creaReview for pruning a published session file, foldTimelines to clean up the live shared session, unfoldTimelines to restore live timelines. These are separate editor previews. Never treat them as draft attachment edits or publish the submission.",
     personal,
 ].join("\n");
 const wordingPrompt =
-    "For an isolated sentence rewrite, inspect_submission (draft) and return wording. Otherwise use propose_change (suggest) for any submission edit, including title, versions, credits, tags, destination, attachments and images. Prepare changes immediately. Only ask when a source or change is ambiguous. For a design update use its exact message URL in note and cite it in any clarification. The requester can apply, amend or decline. Never use publish to prepare an update.";
+    "For an isolated sentence rewrite, inspect_submission (draft) and return wording. Otherwise use propose_change (suggest) for any submission edit, including title, versions, credits, tags, destination, attachments and images. For short follow-ups like “update files too”, use propose_change with suggest and the relevant source message URL. Prepare changes immediately. Only ask when a source or change is ambiguous. For a design update use its exact message URL in note and cite it in any clarification. The requester can apply, amend or decline. Never use publish to prepare an update.";
 
 export type AgentAnswer = { steps: readonly string[]; context: AgentContext; reply: string; clarification: boolean; presentation?: Presentation };
 
@@ -67,12 +66,6 @@ export async function askStaff(input: StaffInput): Promise<AgentAnswer | null> {
                 !input.personalOnly &&
                 isFeatureOn(holder, "submissionAgent") &&
                 (context.direct.size === 1 || (context.direct.size === 0 && inSubmission));
-            const plainUpdate = simpleUpdate(input.body) && (input.origin?.attachments?.size || recent?.items.some(item => item.files?.length));
-            if (canSuggest && inSubmission && [...context.direct].every(id => id === channel) && (uploadRequest(input.body) || plainUpdate)) {
-                const presentation = await agent.submissionEdit();
-                job.checkpoint();
-                return { steps: agent.steps, context, reply: "Review the submission changes.", clarification: false, presentation };
-            }
             const result: (z.infer<typeof answer> & Partial<z.infer<typeof draftAnswer>>) | null = await runAgent({
                 holder,
                 instructions: input.personalOnly

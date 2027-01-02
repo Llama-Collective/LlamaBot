@@ -222,6 +222,7 @@ test("only current failed findings get feedback and only a known branch gets a d
     assert.equal((await links({...fail, branch: undefined})).length, 1);
     assert.equal((await links(fail, false)).length, 1);
     for (const disabled of [{...fail, outcome: "pass" as const}, {...fail, outcome: "mixed" as const},
+        {...fail, excluded: {at: fail.at + 100, by: "Editor"}},
         {...fail, supersededBy: {at: fail.at + 1, conversation: "new"}},
         {...fail, files: [{id: "old", name: "a.litematic", hash: "0".repeat(64), changed: true}]}]) {
         assert.deepEqual((await links(disabled)).map(b => "label" in b && b.label), ["Open in Crea"]);

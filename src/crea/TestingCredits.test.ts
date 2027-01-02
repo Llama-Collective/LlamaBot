@@ -323,10 +323,13 @@ test("a replacement and restoration amend the original evidence embed without a 
     Object.assign(submission, { run: withoutPanelRedraw(), save: async () => {}, getSubmissionChannel: async () => thread });
     const latest = { conversation: "lamp", at: Date.now(), tried: "Used lever", observed: "Lamp lit", tester: "Ava",
         revision: "150000000000000003", outcome: "pass", files: [{...file, changed: false}] };
+    let outsideWindow = false;
+    const focused: string[] = [];
     t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => {
         const data = JSON.parse(Buffer.from(JSON.parse(String(init.body)).message.split(".")[1], "base64url").toString());
+        if (data.finding) focused.push(data.finding);
         return Response.json(data.kind === "balance" ? shared : { recordId: "A".repeat(22), summary: {
-            people: 1, conversations: 1, lastActivity: latest.at, latest, recent: [latest],
+            people: 1, conversations: 1, lastActivity: latest.at, latest, recent: outsideWindow && !data.finding ? [] : [latest],
         } });
     });
     const refresh = () => refreshCreaRecord(holder, room, true);
@@ -348,6 +351,23 @@ test("a replacement and restoration amend the original evidence embed without a 
     assert.equal(edits[1].title, "Crea finding · Pass");
     assert.equal(sent.length, 1);
     assert.deepEqual(edits[1], sent[0]);
+    const decision = latest as typeof latest & {excluded?: {by: string; at: number}};
+    decision.excluded = {by: "Editor", at: latest.at + 50};
+    await refresh();
+    await refresh();
+    assert.equal(edits[2]?.title, "Crea finding · Pass · Excluded");
+    assert.match(edits[2]?.fields?.find(row => row.name === "In history")?.value ?? "", /Editor/);
+    assert.equal(cachedFinding(submission, cfg.getConfig(C.CREA_RECORD)!), undefined);
+    delete decision.excluded;
+    outsideWindow = true;
+    cfg.setConfig(C.CREA_FINDINGS_SEEN, []);
+    const [receipt] = Object.keys(cfg.getConfig(C.CREA_FINDING_NOTICES));
+    const {refreshFindingDecision} = await import("./CreaRecord.js");
+    await refreshFindingDecision(submission, receipt);
+    assert.deepEqual(focused, [receipt]);
+    assert.equal(edits.length, 4);
+    assert.deepEqual(edits[3], sent[0]);
+    assert.equal(sent.length, 1);
 });
 
 test("a corrected mixed outcome amends its own notice once and only posts the new result", async t => {

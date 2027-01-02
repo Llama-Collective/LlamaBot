@@ -223,7 +223,8 @@ test("a Crea review opened privately can confirm once and cannot apply a changed
         holder.getConfigManager().setConfig(GuildConfigs.EDITOR_ROLE_IDS, ["editor"]);
         Object.assign(holder, { getGuild: () => ({ id: target.archive }), getBot: () => ({ getCreaGrantKey: () => key }) });
         const config = holder.getBotState();
-        const submission = { getId: () => target.submission, getConfigManager: () => config, save: async () => {} };
+        const submission = { getId: () => target.submission, getConfigManager: () => config, save: async () => {},
+            run: (work: () => Promise<unknown>) => work() };
         const { transport, sent } = scripted([ready, job("queued")]);
         let handler!: (component: unknown) => Promise<void>;
         let id = "", stopped = false, valid = true;
@@ -262,6 +263,84 @@ test("a Crea review opened privately can confirm once and cannot apply a changed
             assert.equal(config.getConfig(SubmissionConfigs.CREA_PUBLISH), null);
             assert.deepEqual(sent.map(item => item.kind), ["prune"]);
             assert.match(replies.at(-1)!, /[Nn]o timelines were confirmed/);
+        }
+    }
+});
+
+test("editor timeline pages retain selections, require a separate live confirmation and leave published choices independent", async () => {
+    const { fakeGuild } = await import("../testing/FakeGuild.js");
+    const { GuildConfigs } = await import("../config/GuildConfigs.js");
+    const { SubmissionConfigs: C } = await import("../submissions/SubmissionConfigs.js");
+    const { reviewCreaPublish } = await import("./CreaPublishReview.js");
+    const timelines = Array.from({length: 29}, (_, branch) => ({branch, parent: branch ? 0 : null, name: "Test " + branch}));
+    const version = "e".repeat(64);
+    for (const mode of ["publish", "fold", "unfold", "changed", "refused", "cancel"] as const) {
+        const holder = fakeGuild([], target.archive);
+        holder.getConfigManager().setConfig(GuildConfigs.CREA_FEATURES, ["testWithCrea", "publishToCrea"]);
+        holder.getConfigManager().setConfig(GuildConfigs.EDITOR_ROLE_IDS, ["editor"]);
+        Object.assign(holder, {getGuild: () => ({id: target.archive}), getBot: () => ({getCreaGrantKey: () => key})});
+        const config = holder.getBotState();
+        const saved = {...choice, leaveOut: [1]};
+        config.setConfig(C.CREA_PUBLISH, saved);
+        const submission = {getId: () => target.submission, getConfigManager: () => config, save: async () => {},
+            run: (work: () => Promise<unknown>) => work()};
+        const {transport, sent} = scripted([{version, timelines, folded: mode === "unfold" ? [3] : []},
+            mode === "refused" ? new Error("Crea answered 409") : mode === "publish" ? job("queued") : {ok: true, folded: mode === "unfold" ? [] : [3, 28]}]);
+        let collect!: (input: unknown) => Promise<void>;
+        let response = "", valid = true;
+        const interaction = {
+            guildId: target.archive, member: {roles: {cache: new Set(["editor"])}, displayName: "Alice"},
+            user: {id: editor.by}, memberPermissions: {has: () => false}, inGuild: () => true, inCachedGuild: () => true,
+            deferred: true, editReply: async (v: unknown) => {
+                response = JSON.stringify(v);
+                return {createMessageComponentCollector: () => ({on: (event: string, fn: typeof collect) => {
+                    if (event === "collect") collect = fn;
+                }, stop: () => {}})};
+            },
+        };
+        const buttonId = (name: string) => {
+            const id = response.match(new RegExp("creaPublish~[a-f0-9]+~" + name))?.[0];
+            assert.ok(id, name + " missing from " + response.slice(0, 200));
+            return id;
+        };
+        const press = (name: string, values?: string[], customId = buttonId(name)) => collect({
+            ...interaction, customId, values, isStringSelectMenu: () => !!values, isButton: () => !values,
+            deferUpdate: async () => {}, update: interaction.editReply,
+        });
+        const publish = mode === "publish" || mode === "refused";
+        await reviewCreaPublish(holder, interaction as never, submission as never, transport, async () => {
+            if (!valid) throw new Error("changed");
+        }, {mode: publish ? "publish" : mode === "unfold" ? "unfold" : "fold", timeline: 3});
+        assert.match(response, /#3/);
+        assert.deepEqual(sent.map(row => row.kind), ["reviewSession"]);
+        if (mode !== "unfold") {
+            const early = buttonId("confirm");
+            await press("next");
+            await press("leave", ["28"]);
+            await press("prev");
+            assert.match(response, /#3, #28/);
+            await press("confirm", undefined, early);
+            assert.equal(sent.length, 1);
+        }
+        await press("confirm");
+        if (!publish) {
+            assert.match(response, /Confirm live/);
+            assert.equal(sent.length, 1);
+            if (mode === "changed") valid = false;
+            if (mode === "cancel") await press("cancel");
+            else await press("apply");
+        }
+        const applied = mode !== "changed" && mode !== "cancel";
+        if (applied) assert.equal(sent[1].expected, version);
+        if (!applied) assert.equal(sent.length, 1);
+        if (mode === "publish") {
+            assert.deepEqual(sent[1].leaveOut, [1, 3, 28]);
+            assert.deepEqual(config.getConfig(C.CREA_PUBLISH)?.leaveOut, [1, 3, 28]);
+        } else assert.deepEqual(config.getConfig(C.CREA_PUBLISH), saved);
+        if (mode === "fold" || mode === "unfold") {
+            assert.equal(sent[1].kind, "setTimelines");
+            assert.equal(sent[1].folded, mode === "fold");
+            assert.deepEqual(sent[1].branches, mode === "fold" ? [3, 28] : [3]);
         }
     }
 });

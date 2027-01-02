@@ -13,7 +13,7 @@ export function recordLink(id: string, focus?: {readonly conversation: string; r
 }
 
 const keys = ["fail", "mixed", "pass", "unrated", "changed", "invalid", "superseded", "untested", "unknown"] as const;
-export type FindingCounts = Readonly<Record<typeof keys[number], number>>;
+export type FindingCounts = Readonly<Record<typeof keys[number], number> & {excluded?: number}>;
 
 export function findingCounts(value: unknown): FindingCounts | undefined {
     if (!value || typeof value !== "object") return;
@@ -23,7 +23,9 @@ export function findingCounts(value: unknown): FindingCounts | undefined {
         if (typeof n !== "number" || !Number.isSafeInteger(n) || n < 0 || n > 1_000_000_000) return;
         counts[key] = n;
     }
-    return counts;
+    const extra = (value as Record<string, unknown>).excluded;
+    return typeof extra === "number" && Number.isSafeInteger(extra) && extra > 0 && extra <= 1_000_000_000
+        ? {...counts, excluded: extra} : counts;
 }
 
 /** Don't show a passing total against newly replaced files in the interval
@@ -41,7 +43,7 @@ export function outcomeLine(c: FindingCounts): string {
     const verdict = c.fail ? (total === 1 ? "Failed" : `Failed · ${c.fail} of ${total} checks failed`)
         : c.pass ? (total === 1 ? "Passed" : `Passed · ${total} checks`)
         : c.mixed || c.unrated ? "Inconclusive"
-        : c.changed || c.superseded || c.invalid ? "No current findings" : "";
+        : c.changed || c.superseded || c.invalid || c.excluded ? "No current findings" : "";
     return [verdict, c.changed && c.changed + " outdated"].filter(Boolean).join(" · ");
 }
 

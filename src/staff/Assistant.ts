@@ -3,8 +3,9 @@ import { applyEditPlan } from "./ApplyEditPlan.js";
 import { canEditVersion, prepareEdit, type Review } from "./EditPlan.js";
 import { amendForm, amendmentControl, amendValues, editPreview, reviewEdit } from "./EditReview.js";
 import { updateEvidence } from "./DraftUpdate.js";
-import { uploadRequest } from "./EditUploads.js";
 import { reviewCreaPublish } from "../crea/CreaPublishReview.js";
+import { refreshFindingDecision } from "../crea/CreaRecord.js";
+import { applyResult, resultCard, resultReceipt, resultReview, type ResultReview } from "./ResultReview.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
     ActionRowBuilder,
@@ -17,7 +18,6 @@ import {
     type ModalSubmitInteraction,
 } from "discord.js";
 import { one } from "../components/CustomIds.js";
-import { isFeatureOn } from "../features/Features.js";
 import type { GuildHolder } from "../GuildHolder.js";
 import { answerEphemeral } from "../interaction/Reply.js";
 import type { Button } from "../interface/Button.js";
@@ -27,10 +27,10 @@ import { memberIsStaff } from "../permissions/Permissions.js";
 import { applyPreference, preparePreference, preferenceMember, type PreferencePlan } from "../preferences/Preferences.js";
 import { asPersonalTask } from "../preferences/SettingsTools.js";
 import { RemovalDenied, retireOutput } from "../support/RemovalLimits.js";
-import { canRead, freshStaff, noPings } from "./Access.js";
-import { RequestError, rule, type Task } from "./Actions.js";
+import { canRead, noPings } from "./Access.js";
+import { isFindingAction, isSessionAction, RequestError, rule, type Task } from "./Actions.js";
 import { JobStopped, withJob } from "./Jobs.js";
-import { looksLikeTool, staffRequest } from "./Requests.js";
+import { staffRequest } from "./Requests.js";
 import { askStaff } from "./StaffAgent.js";
 import { checkScope, recall, remember, STAFF_TTL as ttl, type Scope, type StaffInput } from "./AgentContext.js";
 import type { ToolInteraction } from "../interaction/ToolInput.js";
@@ -61,6 +61,7 @@ type Ticket = {
     personalOnly?: boolean;
     plan?: PreferencePlan;
     edit?: Review;
+    result?: ResultReview;
     panel?: string;
     expected?: string;
     expectedEdit?: string | null;
@@ -143,7 +144,7 @@ async function respond(holder: GuildHolder, input: StaffInput, interaction?: Too
     };
     const checked = await check(holder, interaction, ticket);
     let prompt;
-    if (rule(task.action).change) {
+    if (rule(task.action).change || (origin && isSessionAction(task.action))) {
         await review(holder, interaction, ticket, id, checked);
         prompt = ticket.panel;
     } else if (interaction) await perform(holder, interaction, ticket, checked);
@@ -158,15 +159,13 @@ export async function staffMention(
     body: string,
     personalOnly = false
 ): Promise<boolean> {
-    if (!holder.getBot().models?.client() && !(uploadRequest(body) && !personalOnly &&
-        message.channel.isThread() && message.channel.parentId === holder.getSubmissionsChannelId())) return false;
     const actor = message.author.id,
         channel = message.channelId;
     const prior = recall(holder, actor, channel, personalOnly ? "my-mention" : "mention");
     const continuing = !message.reference?.messageId || message.reference.messageId === prior?.prompt;
     try {
         if ("sendTyping" in message.channel) void message.channel.sendTyping().catch(() => {});
-        return await respond(holder, {
+        const handled = await respond(holder, {
             holder,
             actor,
             channel,
@@ -175,6 +174,8 @@ export async function staffMention(
             origin: message,
             prior: continuing ? prior : undefined,
         });
+        if (!handled) throw new RequestError("I couldn’t reach the assistant. Nothing was changed. Try again or use a slash command.");
+        return true;
     } catch (error) {
         if (error instanceof JobStopped) return true;
         if (!(error instanceof RequestError))
@@ -233,41 +234,6 @@ export async function privateQuestion(holder: GuildHolder, interaction: ToolInte
                 : "I couldn’t complete that request. No further action will run."
         );
     }
-}
-
-/** Return false for an ordinary chat or submission request. Never let a chat answer execute a tool. */
-export async function offerStaffTool(holder: GuildHolder, message: Message<true>, body: string): Promise<boolean> {
-    if (
-        !isFeatureOn(holder, "staffAssistant") ||
-        !looksLikeTool(body) ||
-        message.author.bot ||
-        message.webhookId ||
-        message.system ||
-        message.messageSnapshots?.size ||
-        message.guildId !== holder.getGuildId() ||
-        (message.member && !memberIsStaff(message.member, holder))
-    )
-        return false;
-    const actor = message.author.id,
-        channel = message.channelId;
-    const original = digest(message);
-    const member = await freshStaff(holder, actor);
-    if (!member) return false;
-    try {
-        const parsed = staffRequest(body, holder.getGuildId());
-        if (!parsed) return false;
-        const task = asPersonalTask(parsed);
-        const ticket: Ticket = { actor, channel, original: message.id, digest: original, task, expires: Date.now() + ttl };
-        const checked = await check(holder, undefined, ticket);
-        if (rule(task.action).change) await review(holder, undefined, ticket, randomUUID(), checked);
-        else await publicView(holder, message, checked.member, task, checked.target);
-    } catch (error) {
-        if (error instanceof JobStopped) return true;
-        if (!(error instanceof RequestError))
-            console.warn("Staff fallback unavailable", error instanceof Error ? error.name : "unknown");
-        await channelText(message, error instanceof RequestError ? error.message : "I couldn’t get an answer for that request.");
-    }
-    return true;
 }
 
 async function check(holder: GuildHolder, interaction: ToolInteraction | ModalSubmitInteraction | undefined, ticket: Ticket): Promise<Checked> {
@@ -337,8 +303,28 @@ export function changePreview(
     token: string,
     actor: string,
     expires: number,
-    plan?: PreferencePlan
+    plan?: PreferencePlan,
+    result?: ResultReview,
+    showEvidence = false
 ) {
+    if (target && result) {
+        const controls = new ActionRowBuilder<ButtonBuilder>();
+        if (result.total > 1) controls.addComponents(
+            button("prev:" + token, "Previous").setDisabled(!result.offset),
+            button("next:" + token, "Next").setDisabled(result.offset + 1 >= result.total));
+        controls.addComponents(button("confirm:" + token, result.exclude ? "Exclude this result" : "Restore this result",
+            ButtonStyle.Primary), button("cancel:" + token, "Cancel"));
+        return {embeds: [resultCard(result, target, actor, expires, showEvidence)], allowedMentions: noPings, components: [controls]};
+    }
+    if (target && isSessionAction(task.action)) {
+        const text = task.action === "creaReview" ? "Choose which timelines to leave out of the published copy. The live session keeps every timeline."
+            : task.action === "foldTimelines" ? "Choose timelines to fold out of the shared session. The original data stays recoverable."
+            : "Choose which folded timelines to return to the shared session.";
+        const description = `<#${target.channel.id}> · ${text}\n\n<@${actor}> can review privately until <t:${Math.floor(expires / 1000)}:t>.`;
+        return {embeds: [card(rule(task.action).label, "waiting", description)], allowedMentions: noPings,
+            components: [new ActionRowBuilder<ButtonBuilder>().addComponents(button("confirm:" + token, "Choose timelines", ButtonStyle.Primary),
+                button("cancel:" + token, "Cancel"))]};
+    }
     const danger = ["retract", "reject", "clear"].includes(task.action);
     if (task.action === "suggest") throw new RequestError("Wait for the edit preview.");
     const title = plan?.title ?? rule(task.action).label;
@@ -394,6 +380,10 @@ async function review(
             ticket.original ? ticket.channel : undefined
         );
     }
+    if (target && isFindingAction(ticket.task.action)) {
+        ticket.result = await resultReview(target, member, ticket.task, 0, undefined, checked.message?.reference?.messageId);
+        await check(holder, interaction, ticket);
+    }
     if (target && ticket.task.action === "suggest") {
         if (interaction) await privateText(interaction, "Preparing the preview…");
         else if (checked.message && "sendTyping" in checked.message.channel)
@@ -401,7 +391,8 @@ async function review(
         ticket.edit = await buildReview(holder, interaction, ticket, target, member);
     }
     const options = ticket.edit ? editPreview(ticket.edit, token, ticket.actor, ticket.expires)
-        : changePreview(ticket.task, target, token, ticket.actor, ticket.expires, ticket.plan);
+        : changePreview(ticket.task, target, token, ticket.actor, ticket.expires, ticket.plan, ticket.result,
+            !ticket.original || ticket.channel === target?.channel.id);
     if (!checked.message && !interaction) throw new RequestError(expired);
     const panel = checked.message
         ? await Notifier.reply("command-output", checked.message, {
@@ -467,10 +458,28 @@ async function perform(holder: GuildHolder, interaction: ToolInteraction, ticket
         async (job) => {
             if (!target) return archiveOperation(holder, interaction, task);
             let result: string | null;
-            if (task.action === "creaReview") {
+            if (isSessionAction(task.action)) {
+                await prepareTarget(task, target, member);
                 ticket.expected = basis(target.submission);
                 ticket.targetId = target.channel.id;
-                return reviewCreaPublish(holder, interaction, target.submission, undefined, verify);
+                return reviewCreaPublish(holder, interaction, target.submission, undefined, verify,
+                    {mode: task.action === "foldTimelines" ? "fold" : task.action === "unfoldTimelines" ? "unfold" : "publish", timeline: task.timeline});
+            }
+            if (isFindingAction(task.action)) {
+                const decision = ticket.result;
+                if (!interaction.isButton() || !decision || decision.exclude !== (task.action === "excludeFinding"))
+                    throw new RequestError(expired);
+                await privateText(interaction, decision.exclude ? "Moving the result to history…" : "Restoring the result…");
+                const receipt = await target.submission.run(async () => {
+                    const live = await check(holder, interaction, ticket);
+                    if (!live.target || live.target.submission !== target.submission) throw new RequestError(changed);
+                    await prepareTarget(task, live.target, live.member);
+                    return applyResult(live.target, live.member, decision);
+                });
+                // Refresh outside the submission queue. The long poll may already be applying the same change.
+                const refreshed = await refreshFindingDecision(target.submission, decision.receipt).then(() => true, () => false);
+                return privateText(interaction, receipt + (refreshed ? "" : "\nCrea saved the decision. The checklist update is pending."))
+                    .catch(() => console.warn("Could not deliver the Crea decision receipt."));
             }
             if (!policy.change) {
                 const view = await targetPage(target, task, member);
@@ -602,7 +611,8 @@ export class StaffToolButton implements Button<string> {
         if (
             !ticket ||
             extra !== undefined ||
-            !(["confirm", "cancel"].includes(action) || (ticket.edit && ["amend", "prev", "next"].includes(action))) ||
+            !(["confirm", "cancel"].includes(action) || (ticket.edit && ["amend", "prev", "next"].includes(action)) ||
+                (ticket.result && ["prev", "next"].includes(action))) ||
             interaction.guildId !== holder.getGuildId() ||
             interaction.channelId !== ticket.channel ||
             interaction.user.id !== ticket.actor ||
@@ -629,6 +639,23 @@ export class StaffToolButton implements Button<string> {
             return answerEphemeral(interaction, "Review the remaining pages before applying.");
         // Consume before awaiting Discord. A double click or simultaneous Cancel cannot start another transaction.
         store.removeEntry(handle);
+        if (ticket.result && (action === "prev" || action === "next")) {
+            await interaction.deferUpdate();
+            try {
+                const {target, member} = await check(holder, interaction, ticket);
+                if (!target) throw new RequestError(expired);
+                const offset = ticket.result.offset + (action === "prev" ? -1 : 1);
+                const result = await resultReview(target, member, ticket.task, offset, ticket.result.version);
+                await check(holder, interaction, ticket);
+                const token = randomUUID();
+                await interaction.editReply(changePreview(ticket.task, target, token, ticket.actor, ticket.expires, undefined, result,
+                    !ticket.original || ticket.channel === target.channel.id));
+                store.addEntry(key(holder, token), {...ticket, result}, Math.max(0, ticket.expires - Date.now()));
+            } catch {
+                await interaction.editReply({content: "This result review is out of date. Ask for a new one.", embeds: [], components: []});
+            }
+            return;
+        }
         if (ticket.edit && (action === "prev" || action === "next")) {
             await interaction.deferUpdate();
             try {
@@ -668,7 +695,9 @@ export class StaffToolButton implements Button<string> {
                 );
             } else if (shared)
                 await editMessage(interaction.message, {
-                    content: ticket.plan
+                    content: ticket.result ? resultReceipt(ticket.result) + ` · <@${ticket.actor}>`
+                        : isSessionAction(ticket.task.action) ? `Timeline review opened privately for <@${ticket.actor}>.`
+                        : ticket.plan
                         ? `Settings updated for <@${ticket.actor}>.`
                         : `${rule(ticket.task.action).label} · Confirmed by <@${ticket.actor}>`,
                     components: [],

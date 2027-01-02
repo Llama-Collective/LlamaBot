@@ -22,7 +22,7 @@ import { collectRows } from "../review/BoardRows.js";
 import { boardRows } from "../review/ReviewBoard.js";
 import { teamLimits, workloads } from "../review/QueueClaims.js";
 import { canRead, freshStaff } from "./Access.js";
-import { RequestError, rule, type Task } from "./Actions.js";
+import { isFindingAction, isSessionAction, RequestError, rule, type Task } from "./Actions.js";
 import { AgentContext } from "./AgentContext.js";
 import { modelText } from "../guild/ChatText.js";
 import { preferenceMember } from "../preferences/Preferences.js";
@@ -32,7 +32,7 @@ import { JobStopped, type Job } from "./Jobs.js";
 import { prepareTarget } from "./Operations.js";
 import { basis, targetPage } from "./Target.js";
 import { draftUpdate } from "./DraftUpdate.js";
-import { destinationRequest } from "./Requests.js";
+import { destinationRequest, messageLinks } from "./Requests.js";
 
 export type ImportPlan = { scanned: Scanned[]; range: ImportRange; grouping: Grouping };
 export type Presentation =
@@ -102,6 +102,10 @@ function proposalTask(ctx: AgentContext, args: z.infer<typeof proposed>, destina
     }
     if (action === "publish" && !/\b(?:publish|republish|re-publish)\b/i.test(body))
         throw new RequestError("Use suggest for edits. Publishing needs an explicit request.");
+    if ((action === "suggest" || action === "publish") &&
+        /\b(?:prune|fold|unfold|toss|exclude|discard|restore)\b/i.test(body) &&
+        /\b(?:session|timelines?|crea|results?|findings?)\b/i.test(body))
+        throw new RequestError("Use review_crea to review a saved test or session. Leave the draft and its uploads alone.");
     if (
         /\b(?:all|every|bulk|both|multiple|these|those|several)\s+(?:the\s+)?(?:old\s+)?(?:submissions?|designs?|posts?|entries|threads?)\b/i.test(
             body
@@ -229,8 +233,14 @@ export class AgentTools {
         return this.filter ? { kind: "jobs", filter: this.filter } : undefined;
     }
 
-    async submissionEdit(): Promise<Presentation> {
-        return this.choose(() => this.prepare({ action: "suggest", target: this.ctx.input.channel, text: this.ctx.input.body }));
+    private async testingReview(task: Task): Promise<Presentation> {
+        const {input, direct} = this.ctx;
+        if (input.personalOnly || (!isFindingAction(task.action) && !isSessionAction(task.action)))
+            throw new RequestError("Choose a Crea review.");
+        if (direct.size > 1 || (task.target && task.target !== input.channel && !direct.has(task.target)) ||
+            (direct.size && task.target && !direct.has(task.target))) throw new RequestError("Choose one submission here or by its Discord link.");
+        if (!task.target && !task.postCode && direct.size === 1) task.target = [...direct][0];
+        return this.choose(() => this.prepare(task));
     }
 
     /** A short rewrite in the final answer uses the same target, permission and preview checks as a tool call. */
@@ -370,7 +380,7 @@ export class AgentTools {
                     }),
             }),
             open_panel: tool({
-                description: "Open interactive controls, for questions use lookup tools.",
+                description: "Open interactive controls. Use Crea result and timeline panels only for explicit editor requests. A human reviews every change.",
                 inputSchema: z.object({
                     view: z.enum([
                         "help",
@@ -383,7 +393,7 @@ export class AgentTools {
                         "proposals",
                         "charter",
                         "settings",
-                        "creaReview",
+                        "status", "sources", "files", "editor", "pending", "feedback", "testing",
                         "guide",
                     ]),
                     target,
@@ -402,6 +412,44 @@ export class AgentTools {
                         };
                         await this.choose(() => this.prepare(task));
                         return "The view is ready.";
+                    }),
+            }),
+            review_crea: tool({
+                description: "Preview a reversible change to one Crea finding, or open an editor's timeline picker. Exclude moves a result to history. Restore puts it back. Prune the published copy by default. Live folding and unfolding are separate. Never use this for a draft attachment.",
+                inputSchema: z.object({
+                    action: z.enum(["excludeFinding", "restoreFinding", "creaReview", "foldTimelines", "unfoldTimelines"]),
+                    target,
+                    postCode: z.string().nullable().describe("An explicit archive code in the current message instead of a thread ID, otherwise null."),
+                    outcome: z.enum(["pass", "fail", "mixed", "invalid", "unrated"]).nullable().describe("Filter results by the requested outcome. Null for any."),
+                    timeline: z.number().int().min(0).nullable().describe("Only an explicit timeline number in the request. Otherwise null."),
+                }),
+                execute: ({action, target, postCode, outcome, timeline}) =>
+                    this.run("Preparing Crea review", async () => {
+                        const {body} = ctx.input;
+                        if (/\b(?:never|not|don['’]t|without|would happen|what if)\b|^\s*[>"\x60]/i.test(body))
+                            throw new RequestError("Ask for one explicit Crea review.");
+                        const task: Task = {action};
+                        if (postCode) {
+                            const code = postCode.trim().toUpperCase();
+                            if (target || ctx.direct.size || !/^[A-Z][A-Z_-]{0,12}\d{2,8}$/.test(code) ||
+                                !body.toUpperCase().split(/[^A-Z0-9_-]+/).includes(code))
+                                throw new RequestError("Use one archive code from the request.");
+                            task.postCode = code;
+                        } else if (target) task.target = target;
+                        if (isFindingAction(action)) {
+                            if (timeline !== null || /\b(?:all|every|both|bulk)\b/i.test(body)) throw new RequestError("Review one finding at a time.");
+                            const links = messageLinks(body);
+                            if (links.length > 1) throw new RequestError("Link one finding at a time.");
+                            if (links[0]) task.notice = links[0].id;
+                            if (outcome) task.outcome = outcome;
+                        } else if (timeline !== null) {
+                            if (!Number.isSafeInteger(timeline) ||
+                                !new RegExp(`(?:\\b(?:timeline|branch)\\s*(?:#|number\\s*)?|#)${timeline}\\b`, "i").test(body))
+                                throw new RequestError("Only use a timeline number provided by the editor.");
+                            task.timeline = timeline;
+                        }
+                        await this.testingReview(task);
+                        return "A review will be shown. No findings or files have been changed.";
                     }),
             }),
             propose_change: tool({
